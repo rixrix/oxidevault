@@ -1,0 +1,7 @@
+/target
+**/*.rs.bk
+.DS_Store
+# Scratch vaults produced by interop runs. Committed fixtures live in fixtures/kdbx/.
+/tmp-vaults/
+*.kdbx.tmp
+.*.ov-save-*

@@ -1,0 +1,33 @@
+[workspace]
+resolver = "3"
+members = ["crates/oxidevault-core", "crates/oxidevault-app"]
+# The vault core builds and tests without GPUI or Xcode.
+default-members = ["crates/oxidevault-core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+# Licence is an open owner decision (see docs/blueprint.md, open question 1).
+
+[workspace.dependencies]
+# KDBX parsing and KDBX 4 writing. MIT. Reviewed in docs/research/res-kdbx-library-review.md.
+keepass = { version = "=0.18.5", features = ["save_kdbx4"] }
+roxmltree = "0.20"
+sha2 = "0.10"
+tempfile = "3"
+thiserror = "2"
+zeroize = { version = "1", features = ["zeroize_derive"] }
+
+# Key derivation is very slow unoptimised; optimise dependencies even in dev/test builds.
+[profile.dev.package."*"]
+opt-level = 3
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+print_stdout = "warn"
+unwrap_used = "warn"

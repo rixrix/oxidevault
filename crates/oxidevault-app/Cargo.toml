@@ -1,0 +1,24 @@
+[package]
+name = "oxidevault-app"
+description = "OxideVault desktop app (GPUI, macOS first)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "oxidevault"
+path = "src/main.rs"
+
+[dependencies]
+oxidevault-core = { path = "../oxidevault-core" }
+# GPUI pinned by exact version. gpui-pre is the crates.io release of Zed's GPUI that
+# gpui-component 0.12.0 is built against; keep the two in lockstep.
+gpui = { package = "gpui-pre", version = "=0.3.15" }
+gpui-component = { version = "=0.12.0" }
+# Platform backend. `runtime_shaders` compiles Metal shaders at launch, so building
+# doesn't need Xcode's `metal` compiler (Command Line Tools are enough).
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", default-features = false, features = ["font-kit", "runtime_shaders"] }
+
+[lints]
+workspace = true

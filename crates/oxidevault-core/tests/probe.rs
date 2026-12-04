@@ -1,0 +1,26 @@
+mod common;
+
+use common::*;
+use oxidevault_core::{Preservation, Vault};
+
+#[test]
+#[ignore = "diagnostic: prints the preservation report for each fixture"]
+fn print_preservation_reports() {
+    for name in ["interop-sample.kdbx", "kdbx31-minimal.kdbx"] {
+        let vault = Vault::unlock(fixture(name), password(FIXTURE_PASSWORD)).expect("unlock");
+        match vault.preservation() {
+            Preservation::Writable { added } => {
+                eprintln!("{name}: WRITABLE ({} added)", added.len());
+                for i in added {
+                    eprintln!("  + {i}");
+                }
+            }
+            Preservation::ReadOnly { issues } => {
+                eprintln!("{name}: READ-ONLY ({} issues)", issues.len());
+                for i in issues {
+                    eprintln!("  ! {i}");
+                }
+            }
+        }
+    }
+}
