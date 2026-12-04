@@ -7,7 +7,7 @@
 //!
 //! Only already-encrypted KDBX bytes are ever written; there are no plaintext temp files.
 //!
-//! @see docs/specs/vault-first-slice/vault-first-slice.md [FR-6] [DES-SAVE]
+//! @see docs/specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md [FR-6] [DES-SAVE]
 
 use std::fs::{self, File};
 use std::io::{Read, Write};

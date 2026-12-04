@@ -42,7 +42,7 @@ tags: ["vault-first-slice", "journal"]
 - **[VFS-D001.N1]** **[2026-12-04T12:59:58.000Z]** Start time is the timestamp of the owner's "start the sprint" message. `[timing]`
 - **[VFS-D001.N2]** **[2026-12-04T19:27:00.000Z]** Agent handoff. Wall clock 6 h 40 min; active ~41 min. Session timestamps show a 359-minute gap (13:25:49–19:24:49Z) waiting on an unanswered macOS Screen Recording/Accessibility prompt, and a 7-minute gap during the first GPUI build. `[timing]`
 
-**Related Files**: docs/blueprint.md
+**Related Files**: docs/specs/00-blueprint/blueprint.md
 **Participants**: @richard-sentino
 
 ---
@@ -102,7 +102,7 @@ tags: ["vault-first-slice", "journal"]
 
 - `type:prompt-capture` `2026-12-04T12:59:00.000Z` `[timing]`
 - trigger: new-nfr
-- triggered-change: docs/blueprint.md Build timeline
+- triggered-change: docs/specs/00-blueprint/blueprint.md Build timeline
 - agent: claude-code
 - model: claude-opus-5-5
 
@@ -114,6 +114,6 @@ tags: ["vault-first-slice", "journal"]
 
 > Noted. I'll record a start time now and an end time at handoff, in the sprint journal and the blueprint.
 
-**Outcome**: Build timeline table in `docs/blueprint.md`; VFS-D001.
+**Outcome**: Build timeline table in `docs/specs/00-blueprint/blueprint.md`; VFS-D001.
 
 ---

@@ -17,7 +17,8 @@ paths:
 # Active features (used by /afx:report, /afx:next)
 # Add your feature folder names here. Use /afx:scaffold spec to scaffold a new feature.
 features:
-  - vault-first-slice
+  - 900-sprint/01-vault-first-slice
+  - 900-sprint/02-daily-driver
   # - my-feature                         # Example: uncomment and rename
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -35,7 +36,8 @@ library:
 # Format: feature-folder: PREFIX (2-3 letters, uppercase)
 prefixes:
   specs: GEN                             # General cross-cutting discussions
-  vault-first-slice: VFS
+  01-vault-first-slice: VFS
+  02-daily-driver: DD
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Packs & Skills — Managed by afx-cli, do not edit manually

@@ -1,0 +1,18 @@
+//! OxideVault desktop app (GPUI).
+//!
+//! All vault access goes through `oxidevault_core::VaultService` via [`session::Session`];
+//! this crate never touches the KDBX library directly.
+//!
+//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [DES-ARCH] [DES-UI]
+
+pub mod actions;
+pub mod app;
+pub mod entry_detail;
+pub mod entry_list;
+pub mod idle;
+pub mod prefs;
+pub mod session;
+pub mod shell;
+pub mod sidebar;
+pub mod theme;
+pub mod unlock;

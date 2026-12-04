@@ -66,7 +66,7 @@ Use **`keepass` 0.18.5** (MIT), pinned with `=0.18.5`, feature `save_kdbx4`, and
 
 - [keepass-rs](https://github.com/sseemayer/keepass-rs) 0.18.5
 - [KeePassXC](https://github.com/keepassxreboot/keepassxc) at `2bc4c186808a877226d3ec5bc1ed247d0dccc70e`: `src/format/KdbxXmlReader.cpp`, `src/format/KdbxXmlWriter.cpp`, `src/core/Entry.cpp`
-- Sprint brief: [vault-first-slice.md](../specs/vault-first-slice/vault-first-slice.md) [DES-PRES]
+- Sprint brief: [vault-first-slice.md](../specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md) [DES-PRES]
 
 ---
 

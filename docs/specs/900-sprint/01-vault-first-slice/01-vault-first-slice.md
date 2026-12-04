@@ -25,8 +25,8 @@ approval:
 
 ## References
 
-- **Blueprint**: [docs/blueprint.md](../../blueprint.md)
-- **Research**: [KDBX library review](../../research/res-kdbx-library-review.md), [TOTP and passkeys plan](../../research/res-totp-and-passkeys.md)
+- **Blueprint**: [docs/specs/00-blueprint/blueprint.md](../../00-blueprint/blueprint.md)
+- **Research**: [KDBX library review](../../../research/res-kdbx-library-review.md), [TOTP and passkeys plan](../../../research/res-totp-and-passkeys.md)
 - **Behaviour reference**: [KeePassXC](https://github.com/keepassxreboot/keepassxc) at commit `2bc4c186808a877226d3ec5bc1ed247d0dccc70e` (2026-12-02), read from a local
   checkout. Read for behaviour only; no code or assets copied.
   Paths below are relative to that checkout.
@@ -301,7 +301,7 @@ impl Vault {
 #### 1.1 Workspace and fixtures
 
 <!-- files: Cargo.toml, fixtures/xml/interop-sample.xml, scripts/make-fixtures.sh, fixtures/kdbx/*.kdbx -->
-<!-- @see docs/specs/vault-first-slice/vault-first-slice.md [NFR-3] [NFR-5] -->
+<!-- @see docs/specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md [NFR-3] [NFR-5] -->
 
 - [x] Workspace with `oxidevault-core` (default member) and `oxidevault-app`
 - [x] Synthetic XML fixture; KeePassXC-generated KDBX 4.1 and KDBX 3.1 fixtures
@@ -309,7 +309,7 @@ impl Vault {
 #### 1.2 Unlock, browse, search, edit
 
 <!-- files: crates/oxidevault-core/src/vault.rs, crates/oxidevault-core/src/error.rs -->
-<!-- @see docs/specs/vault-first-slice/vault-first-slice.md [FR-1] [FR-2] [FR-3] [FR-4] [FR-5] [FR-9] -->
+<!-- @see docs/specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md [FR-1] [FR-2] [FR-3] [FR-4] [FR-5] [FR-9] -->
 
 - [x] `Vault::unlock` with distinct wrong-password error
 - [x] `entries`, `search`, `entry`, `update_login` with history tracking
@@ -318,7 +318,7 @@ impl Vault {
 #### 1.3 Preservation guard
 
 <!-- files: crates/oxidevault-core/src/guard.rs -->
-<!-- @see docs/specs/vault-first-slice/vault-first-slice.md [FR-7] [DES-PRES] -->
+<!-- @see docs/specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md [FR-7] [DES-PRES] -->
 
 - [x] XML + model round-trip check; read-only on loss
 - [x] Unit tests for every comparison rule
@@ -326,7 +326,7 @@ impl Vault {
 #### 1.4 Atomic save
 
 <!-- files: crates/oxidevault-core/src/save.rs, crates/oxidevault-core/src/vault.rs -->
-<!-- @see docs/specs/vault-first-slice/vault-first-slice.md [FR-6] [FR-8] [DES-SAVE] -->
+<!-- @see docs/specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md [FR-6] [FR-8] [DES-SAVE] -->
 
 - [x] Changed-on-disk refusal, in-memory verification, atomic replace
 - [x] Failure tests (read-only folder, injected fault before rename)
@@ -338,7 +338,7 @@ impl Vault {
 #### 2.1 KeePassXC round trip
 
 <!-- files: scripts/interop-roundtrip.sh, crates/oxidevault-core/examples/ov.rs -->
-<!-- @see docs/specs/vault-first-slice/vault-first-slice.md [NFR-2] [DES-TEST] -->
+<!-- @see docs/specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md [NFR-2] [DES-TEST] -->
 
 - [x] Automated two-way round trip with `keepassxc-cli` (31 checks)
 - [ ] KDBX 4.0 (Argon2) vault from KeePassXC GUI — owner step
@@ -350,7 +350,7 @@ impl Vault {
 #### 3.1 App shell and unlock
 
 <!-- files: crates/oxidevault-app/src/main.rs, crates/oxidevault-app/src/app.rs -->
-<!-- @see docs/specs/vault-first-slice/vault-first-slice.md [FR-1] [FR-9] [NFR-4] [DES-UI] -->
+<!-- @see docs/specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md [FR-1] [FR-9] [NFR-4] [DES-UI] -->
 
 - [x] Unlock screen with background unlock (built; not yet seen running)
 - [x] Lock returns to unlock screen (built; not yet seen running)
@@ -358,14 +358,14 @@ impl Vault {
 #### 3.2 Browse, search, edit, save
 
 <!-- files: crates/oxidevault-app/src/app.rs -->
-<!-- @see docs/specs/vault-first-slice/vault-first-slice.md [FR-2] [FR-3] [FR-4] [FR-5] [FR-6] [FR-7] [FR-8] [DES-UI] -->
+<!-- @see docs/specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md [FR-2] [FR-3] [FR-4] [FR-5] [FR-6] [FR-7] [FR-8] [DES-UI] -->
 
 - [x] Search + list + detail/edit form, Save with read-only and error handling (built; not yet seen running)
 
 #### 3.3 Clipboard and auto-lock
 
 <!-- files: crates/oxidevault-app/src/app.rs -->
-<!-- @see docs/specs/vault-first-slice/vault-first-slice.md [FR-10] [FR-11] -->
+<!-- @see docs/specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md [FR-10] [FR-11] -->
 
 - [x] Copy with 30 s clear; 5 min idle lock (built; idle lock is postponed when there are unsaved changes)
 
@@ -402,7 +402,7 @@ impl Vault {
 
 ## 4. Work Sessions
 
-<!-- IMPORTANT: This section MUST remain the LAST section in vault-first-slice.md. Do not add content below it. -->
+<!-- IMPORTANT: This section MUST remain the LAST section in 01-vault-first-slice.md. Do not add content below it. -->
 
 | Date | Task | Action | Files Modified | Agent | Human |
 | ---- | ---- | ------ | -------------- | ----- | ----- |

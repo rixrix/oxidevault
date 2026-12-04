@@ -1,6 +1,6 @@
 //! Error types. Messages never contain secrets or field values.
 //!
-//! @see docs/specs/vault-first-slice/vault-first-slice.md [DES-ERR]
+//! @see docs/specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md [DES-ERR]
 
 use std::path::PathBuf;
 
@@ -11,8 +11,12 @@ use crate::guard::PreservationIssue;
 /// Why a vault could not be unlocked.
 #[derive(Debug, Error)]
 pub enum UnlockError {
-    #[error("Wrong password, or the vault needs a key file this app doesn't support yet.")]
+    #[error("Wrong password or key file.")]
     WrongPassword,
+    #[error("Enter a password or choose a key file.")]
+    NoCredentials,
+    #[error("Couldn't read the key file {path}: {reason}")]
+    KeyFile { path: PathBuf, reason: String },
     #[error("Couldn't read {path}: {source}")]
     Io {
         path: PathBuf,
@@ -47,8 +51,18 @@ pub enum SaveError {
 pub enum VaultError {
     #[error("Entry not found.")]
     EntryNotFound,
+    #[error("Group not found.")]
+    GroupNotFound,
     #[error("History entries can't be edited.")]
     NotEditable,
+    #[error("This vault is read-only.")]
+    ReadOnly,
+    #[error("{0}")]
+    InvalidOperation(String),
+    #[error("Not available yet: {0}.")]
+    NotImplemented(&'static str),
+    #[error(transparent)]
+    Save(#[from] SaveError),
 }
 
 fn summarize(issues: &[PreservationIssue]) -> String {

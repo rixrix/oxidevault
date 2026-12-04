@@ -17,7 +17,7 @@
 //! The probe uses a 1-round AES-KDF so it doesn't repeat the vault's slow KDF. The probe output
 //! only ever exists in zeroised memory; it is never written to disk.
 //!
-//! @see docs/specs/vault-first-slice/vault-first-slice.md [FR-7] [DES-PRES]
+//! @see docs/specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md [FR-7] [DES-PRES]
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -84,7 +84,7 @@ impl fmt::Display for PreservationIssue {
 }
 
 /// Run the preservation check for a freshly unlocked, unmodified vault.
-pub(crate) fn check(original: &[u8], password: &str, db: &Database) -> Preservation {
+pub(crate) fn check(original: &[u8], key: &dyn Fn() -> DatabaseKey, db: &Database) -> Preservation {
     if !matches!(db.config.version, DatabaseVersion::KDB4(_)) {
         return Preservation::ReadOnly {
             issues: vec![PreservationIssue {
@@ -93,7 +93,7 @@ pub(crate) fn check(original: &[u8], password: &str, db: &Database) -> Preservat
             }],
         };
     }
-    match probe(original, password, db) {
+    match probe(original, key, db) {
         Ok(p) => p,
         Err(reason) => Preservation::ReadOnly {
             issues: vec![PreservationIssue { kind: PreservationIssueKind::ProbeFailed, location: reason }],
@@ -101,25 +101,21 @@ pub(crate) fn check(original: &[u8], password: &str, db: &Database) -> Preservat
     }
 }
 
-fn key(password: &str) -> DatabaseKey {
-    DatabaseKey::new().with_password(password)
-}
-
-fn probe(original: &[u8], password: &str, db: &Database) -> Result<Preservation, String> {
+fn probe(original: &[u8], key: &dyn Fn() -> DatabaseKey, db: &Database) -> Result<Preservation, String> {
     let original_xml = Zeroizing::new(
-        Database::get_xml(&mut &original[..], key(password)).map_err(|e| format!("decrypt: {e}"))?,
+        Database::get_xml(&mut &original[..], key()).map_err(|e| format!("decrypt: {e}"))?,
     );
 
     let mut probe_db = db.clone();
     probe_db.config.kdf_config = KdfConfig::Aes { rounds: 1 };
     let mut written = Zeroizing::new(Vec::new());
     probe_db
-        .save(&mut *written, key(password))
+        .save(&mut *written, key())
         .map_err(|e| format!("serialise: {e}"))?;
     let rewritten_xml = Zeroizing::new(
-        Database::get_xml(&mut &written[..], key(password)).map_err(|e| format!("re-read: {e}"))?,
+        Database::get_xml(&mut &written[..], key()).map_err(|e| format!("re-read: {e}"))?,
     );
-    let reloaded = Database::parse(&written, key(password)).map_err(|e| format!("re-parse: {e}"))?;
+    let reloaded = Database::parse(&written, key()).map_err(|e| format!("re-parse: {e}"))?;
 
     let mut issues = compare_xml(&original_xml, &rewritten_xml)?;
     if reloaded != probe_db {

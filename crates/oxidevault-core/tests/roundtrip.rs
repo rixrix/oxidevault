@@ -1,6 +1,6 @@
 //! Round-trip and failure-path tests against fixtures written by KeePassXC 2.8.0.
 //!
-//! @see docs/specs/vault-first-slice/vault-first-slice.md [DES-TEST]
+//! @see docs/specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md [DES-TEST]
 
 mod common;
 
@@ -56,9 +56,10 @@ fn browse_and_search() {
     assert!(hits("fixture-password").is_empty(), "passwords must not be searched");
 
     let detail = vault.entry(find(&vault, "Untouched Entry")).expect("detail");
-    assert_eq!(detail.attachments, ["added-by-cli.txt", "readme.txt"]);
+    let names: Vec<_> = detail.attachments.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, ["added-by-cli.txt", "readme.txt"]);
     assert!(detail.has_totp);
-    assert!(detail.custom_fields.contains(&("Custom Plain".to_string(), false)));
+    assert!(detail.custom_fields.iter().any(|f| f.name == "Custom Plain" && !f.protected));
     let passkey = vault.entry(find(&vault, "Passkey Storage Sample")).expect("detail");
     assert!(passkey.has_passkey);
     assert!(!format!("{detail:?}").contains("untouched-fixture-secret"), "Debug must redact");
@@ -97,7 +98,7 @@ fn edit_save_lock_reopen_preserves_everything_else() {
     assert_eq!(detail.password.as_str(), "edited-in-oxidevault");
     assert!(detail.notes.ends_with("Edited by OxideVault."));
     assert_eq!(detail.history_len, 2, "previous version kept in history");
-    assert!(detail.custom_fields.contains(&("Recovery Code".to_string(), true)));
+    assert!(detail.custom_fields.iter().any(|f| f.name == "Recovery Code" && f.protected));
     assert!(reopened.is_writable(), "a vault we saved must stay writable: {:?}", reopened.preservation());
 
     // Everything except the edited entry is identical at the model level, including

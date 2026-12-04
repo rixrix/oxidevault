@@ -32,12 +32,19 @@ It is an independent implementation: KeePassXC source is read to understand beha
 
 | Sprint | Goal | Status |
 | --- | --- | --- |
-| S1 `vault-first-slice` | Password unlock, browse, search, edit one login, atomic save, lock, reopen. Preservation guard. KeePassXC round-trip. | Active — [sprint brief](specs/vault-first-slice/vault-first-slice.md) |
-| S2 `totp` | Read KeePassXC `otp` / legacy `TOTP Seed` attributes, show live codes, copy code, then edit/add TOTP. | Planned — [plan](research/res-totp-and-passkeys.md) |
-| S3 `passkeys-proof` | Prove browser registration and sign-in on a throwaway account with a passkey stored in the vault, usable by both apps. | Planned — [plan](research/res-totp-and-passkeys.md) |
-| Later | Key files, YubiKey challenge-response, new entry/group, password generator, history UI, Touch ID quick unlock, auto-type. | Backlog |
+| S1 `vault-first-slice` | Password unlock, browse, search, edit one login, atomic save, lock, reopen. Preservation guard. KeePassXC round-trip. | Committed — [sprint brief](../900-sprint/01-vault-first-slice/01-vault-first-slice.md) |
+| S2 `daily-driver` | Full entry and group management, recycle bin, key files, attachments, history, TOTP, simple three-pane UI, command/event service (extension seam), end-to-end tests. | Draft — [sprint brief](../900-sprint/02-daily-driver/02-daily-driver.md) |
+| S3 browser and passkeys | Browser bridge speaking the KeePassXC-Browser protocol; passkey registration and sign-in proven on a throwaway account in both apps. | Planned — [plan](../../research/res-totp-and-passkeys.md) |
+| S4 convenience | Touch ID unlock, auto-type, password generator polish, health reports. | Planned |
+| S5 data in and out | Import/export, command-line tool, vault merge, database settings. | Planned |
+| S6 distribution | SSH agent, vault sharing (KeeShare), signed and packaged macOS app. | Planned |
+| Later | Windows and Linux; loadable plugins. | Backlog |
 
-Out of scope until explicitly planned: mobile, sync, Windows/Linux packaging, KDBX 3.x writing, full KeePassXC parity.
+**Scale**: KeePassXC is about 115,000 lines of its own C++ (GUI 50,500; core, formats, crypto, keys 30,900; browser and passkeys 8,000; CLI 4,800; auto-type 4,600; SSH agent 3,100; sharing 2,700; quick unlock 1,250; Linux secret service 8,100, not needed on macOS).
+
+**Compatibility over parity**: OxideVault matches KeePassXC's data behaviour exactly (file format, fields, history, recycle bin, TOTP, passkey storage, browser protocol) and designs its own, simpler UI. Features without a OxideVault screen are preserved untouched in the vault.
+
+Out of scope until explicitly planned: mobile, sync, KDBX 3.x writing.
 
 ## Architecture at a glance
 
@@ -62,13 +69,14 @@ Each sprint records its start when work begins and its end at handoff; per-sprin
 | Sprint | Start (UTC) | End (UTC) | Elapsed | Notes |
 | --- | --- | --- | --- | --- |
 | S1 `vault-first-slice` (agent handoff) | 2026-12-04T12:47:06Z ("start the sprint") | 2026-12-04T19:27:00Z | 6 h 40 min wall clock; **~41 min active** (12:47–13:26 and 19:25–19:27). The 359-min gap 13:26–19:25 was an unanswered macOS permission prompt. | Model: Claude Opus 5.5 in Claude Code. Owner's GUI smoke test and approvals not yet included. |
+| S2 `daily-driver` | 2026-12-04T23:13:34Z (planning) | _in progress_ | — | Lead: Claude Fable 5.2, medium effort. Sub-agents: Sonnet 5.5 / Haiku 5.5. |
 
 ## Reference
 
 - KeePassXC reference: a local checkout of [KeePassXC](https://github.com/keepassxreboot/keepassxc) at commit
   `2bc4c186808a877226d3ec5bc1ed247d0dccc70e` (2026-12-02, "Docs: Add note about AutoOpen skipping (#14183)").
 - KeePassXC used for interop testing: 2.8.0 (Homebrew cask).
-- KDBX library review: [research/res-kdbx-library-review.md](research/res-kdbx-library-review.md).
+- KDBX library review: [research/res-kdbx-library-review.md](../../research/res-kdbx-library-review.md).
 
 ## Open questions
 
