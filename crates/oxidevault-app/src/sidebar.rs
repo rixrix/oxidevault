@@ -1,36 +1,237 @@
-//! Left pane: scopes (all entries, groups, tags, recycle bin).
+//! Left pane: scopes (all entries, group tree with counts, tags, recycle bin).
 //!
-//! Phase 0 placeholder: shows the "All entries" scope and any tags the core reports.
-//! The group tree, counts and recycle bin arrive with task 4.1.
+//! Clicking a row sets the session scope; the selected scope is highlighted. When the core has
+//! no group tree yet (`session.tree` is `None`) only "All entries" and the tags are shown.
 //!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-3] [FR-10] [DES-UI]
+//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-3] [FR-10] [FR-11] [DES-UI]
 
-use gpui::{Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Window, div};
+use std::collections::HashSet;
+
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, Context, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+};
 use gpui_component::{ActiveTheme as _, v_flex};
+use oxidevault_core::{Command, GroupId, GroupNode, SearchScope};
 
 use crate::session::Session;
 
 pub struct Sidebar {
     session: Entity<Session>,
+    /// Groups the user collapsed; everything else is expanded.
+    collapsed: HashSet<GroupId>,
+    /// Entry count for "All entries" when the group tree can't provide it.
+    fallback_total: usize,
+    fallback_revision: Option<u64>,
+}
+
+/// One visible row of the flattened group tree.
+struct GroupRow {
+    id: GroupId,
+    name: String,
+    depth: usize,
+    count: usize,
+    has_children: bool,
+    expanded: bool,
+}
+
+/// Entries in this group and all its subgroups.
+fn subtree_count(node: &GroupNode) -> usize {
+    node.entry_count + node.children.iter().filter(|c| !c.is_recycle_bin).map(subtree_count).sum::<usize>()
+}
+
+fn find_bin(node: &GroupNode) -> Option<&GroupNode> {
+    if node.is_recycle_bin {
+        return Some(node);
+    }
+    node.children.iter().find_map(find_bin)
+}
+
+fn flatten(node: &GroupNode, depth: usize, collapsed: &HashSet<GroupId>, out: &mut Vec<GroupRow>) {
+    let children: Vec<&GroupNode> = node.children.iter().filter(|c| !c.is_recycle_bin).collect();
+    let expanded = !collapsed.contains(&node.id);
+    out.push(GroupRow {
+        id: node.id,
+        name: node.name.clone(),
+        depth,
+        count: subtree_count(node),
+        has_children: !children.is_empty(),
+        expanded,
+    });
+    if expanded {
+        for child in children {
+            flatten(child, depth + 1, collapsed, out);
+        }
+    }
 }
 
 impl Sidebar {
     pub fn new(session: Entity<Session>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe(&session, |_, _, cx| cx.notify()).detach();
-        Self { session }
+        cx.observe(&session, |this, _, cx| {
+            this.refresh_total(cx);
+            cx.notify();
+        })
+        .detach();
+        let mut this = Self { session, collapsed: HashSet::new(), fallback_total: 0, fallback_revision: None };
+        this.refresh_total(cx);
+        this
+    }
+
+    /// Without a group tree, count all entries once per vault revision.
+    fn refresh_total(&mut self, cx: &mut Context<Self>) {
+        let (revision, has_tree, plain_all) = {
+            let s = self.session.read(cx);
+            (s.revision, s.tree.is_some(), s.scope == SearchScope::All && s.query.is_empty())
+        };
+        if has_tree {
+            return;
+        }
+        if plain_all {
+            self.fallback_total = self.session.read(cx).results.len();
+            self.fallback_revision = Some(revision);
+            return;
+        }
+        if self.fallback_revision == Some(revision) {
+            return;
+        }
+        self.fallback_revision = Some(revision);
+        let list = Command::List { scope: SearchScope::All, query: String::new() };
+        if let Ok(oxidevault_core::Outcome::Entries(entries)) = self.session.update(cx, |s, cx| s.execute(list, cx)) {
+            self.fallback_total = entries.len();
+        }
+    }
+
+    fn set_scope(&mut self, scope: SearchScope, cx: &mut Context<Self>) {
+        self.session.update(cx, |s, cx| s.set_scope(scope, cx));
+    }
+
+    /// A clickable row: label on the left, optional count on the right.
+    #[allow(clippy::too_many_arguments)]
+    fn row(
+        &self,
+        id: impl Into<ElementId>,
+        depth: usize,
+        selected: bool,
+        label: String,
+        count: Option<usize>,
+        lead: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let theme = cx.theme();
+        let (hover, accent, accent_fg, muted_fg) =
+            (theme.muted, theme.accent, theme.accent_foreground, theme.muted_foreground);
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap_1()
+            .h(px(28.))
+            .pl(px(8. + 14. * depth as f32))
+            .pr_2()
+            .rounded_md()
+            .text_sm()
+            .cursor_pointer()
+            .when(selected, move |el| el.bg(accent).text_color(accent_fg))
+            .when(!selected, move |el| el.hover(move |s| s.bg(hover)))
+            .children(lead)
+            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(label))
+            .when_some(count, move |el, n| {
+                el.child(div().text_xs().when(!selected, move |d| d.text_color(muted_fg)).child(n.to_string()))
+            })
     }
 }
 
 impl Render for Sidebar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let session = self.session.read(cx);
-        let heading = |text: &'static str| div().pt_3().text_xs().text_color(cx.theme().muted_foreground).child(text);
+        let (scope, tree, tags) = {
+            let s = self.session.read(cx);
+            (s.scope.clone(), s.tree.clone(), s.tags.clone())
+        };
+        let muted = cx.theme().muted_foreground;
+        let heading = |text: &'static str| {
+            div().px_2().pt_3().pb_1().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(muted).child(text)
+        };
+
+        let total = match &tree {
+            Some(root) => subtree_count(root),
+            None => self.fallback_total,
+        };
+        let mut rows: Vec<AnyElement> = Vec::new();
+
+        rows.push(
+            self.row("scope-all", 0, scope == SearchScope::All, "All entries".into(), Some(total), None, cx)
+                .on_click(cx.listener(|this, _, _, cx| this.set_scope(SearchScope::All, cx)))
+                .into_any_element(),
+        );
+
+        if let Some(root) = &tree {
+            rows.push(heading("GROUPS").into_any_element());
+            let mut flat = Vec::new();
+            flatten(root, 0, &self.collapsed, &mut flat);
+            for (i, g) in flat.into_iter().enumerate() {
+                let (gid, selected) = (g.id, scope == SearchScope::Group(g.id));
+                let chevron = if !g.has_children {
+                    "  "
+                } else if g.expanded {
+                    "▾"
+                } else {
+                    "▸"
+                };
+                let has_children = g.has_children;
+                let chevron_el = div()
+                    .id(ElementId::NamedInteger("chevron".into(), i as u64))
+                    .w(px(14.))
+                    .text_xs()
+                    .child(chevron)
+                    .when(has_children, |el| {
+                        el.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.collapsed.remove(&gid) {
+                                this.collapsed.insert(gid);
+                            }
+                            cx.stop_propagation();
+                            cx.notify();
+                        }))
+                    });
+                let row = self
+                    .row(ElementId::NamedInteger("group".into(), i as u64), g.depth, selected, g.name, Some(g.count), Some(chevron_el.into_any_element()), cx)
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_scope(SearchScope::Group(gid), cx)));
+                rows.push(row.into_any_element());
+            }
+        }
+
+        if !tags.is_empty() {
+            rows.push(heading("TAGS").into_any_element());
+            for (i, tag) in tags.into_iter().enumerate() {
+                let selected = scope == SearchScope::Tag(tag.clone());
+                let target = tag.clone();
+                rows.push(
+                    self.row(ElementId::NamedInteger("tag".into(), i as u64), 0, selected, format!("# {tag}"), None, None, cx)
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_scope(SearchScope::Tag(target.clone()), cx)))
+                        .into_any_element(),
+                );
+            }
+        }
+
+        let bin = tree.as_ref().and_then(find_bin).map(|b| b.entry_count);
         v_flex()
+            .id("sidebar")
             .size_full()
-            .p_3()
-            .gap_1()
-            .child(div().child(format!("All entries  {}", session.results.len())))
-            .children((!session.tags.is_empty()).then(|| heading("TAGS")))
-            .children(session.tags.iter().map(|tag| div().text_sm().child(format!("# {tag}"))))
+            .p_2()
+            .gap_px()
+            .overflow_y_scroll()
+            .children(rows)
+            .when_some(bin, |el, count| {
+                el.child(div().flex_1()).child(self.row(
+                    "scope-bin",
+                    0,
+                    scope == SearchScope::RecycleBin,
+                    "Recycle bin".into(),
+                    Some(count),
+                    None,
+                    cx,
+                ))
+                .child(div())
+            })
     }
 }

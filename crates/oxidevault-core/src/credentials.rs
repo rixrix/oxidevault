@@ -1,6 +1,7 @@
 //! Master key material: password and/or key file.
 //!
-//! Key-file parsing and key derivation are the `keepass` crate's; this module only loads the
+//! Key-file parsing and key derivation are the `keepass` crate's (XML v1/v2, 32-byte binary,
+//! 64-character hex, anything else SHA-256 hashed, as KeePassXC does); this module only loads the
 //! parts and keeps them in zeroised memory while the vault is unlocked (needed to re-encrypt).
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-2] [DES-SEC]
@@ -28,10 +29,16 @@ impl KeyParts {
         }
         let bytes = match &key_file {
             None => None,
-            Some(path) => Some(Zeroizing::new(std::fs::read(path).map_err(|e| UnlockError::KeyFile {
-                path: path.clone(),
-                reason: e.to_string(),
-            })?)),
+            Some(path) => {
+                let read = std::fs::read(path)
+                    .map_err(|e| UnlockError::KeyFile { path: path.clone(), reason: e.to_string() })?;
+                let read = Zeroizing::new(read);
+                // KeePassXC refuses an empty key file instead of hashing nothing.
+                if read.is_empty() {
+                    return Err(UnlockError::KeyFile { path: path.clone(), reason: "the key file is empty".into() });
+                }
+                Some(read)
+            }
         };
         Ok(Self { password, key_file: bytes, key_file_path: key_file })
     }

@@ -3,7 +3,7 @@ afx: true
 type: JOURNAL
 owner: "@richard-sentino"
 created_at: "2026-12-04T23:13:34.000Z"
-updated_at: "2026-12-04T23:34:45.000Z"
+updated_at: "2026-12-04T23:48:16.000Z"
 tags: ["daily-driver", "journal"]
 ---
 
@@ -33,7 +33,8 @@ tags: ["daily-driver", "journal"]
 - [x] Sprint brief drafted (spec, design, tasks)
 - [x] Owner approval of spec, design, tasks _(N2)_
 - [x] Phase 0 _(N3)_
-- [ ] Phases 1–7
+- [x] Phases 1, 2, 4 (first sub-agent wave) _(DD-D002)_
+- [ ] Phases 3, 5, 6, 7
 
 **Decisions**:
 
@@ -51,6 +52,31 @@ tags: ["daily-driver", "journal"]
 - **[DD-D001.N4]** **[2026-12-04T23:34:45.000Z]** Design notes from Phase 0: a `session.rs` module was added (not in the original file table) so panes share state without touching each other's files; clipboard handling lives there instead of a separate `clipboard.rs`. ⌘C stays with text fields; Copy Password is ⌘⇧C. `[design]`
 
 **Related Files**: docs/specs/900-sprint/02-daily-driver/02-daily-driver.md, docs/specs/00-blueprint/blueprint.md, scripts/make-dev-app.sh
+**Participants**: @richard-sentino
+
+---
+
+### DD-D002 - First sub-agent wave and the history-order bug
+
+`status:closed` `2026-12-04T23:48:16.000Z` `[sub-agents, history, compatibility]`
+
+**Context**: Phases 1, 2 and 4 ran as three Sonnet 5.5 sub-agents in parallel on one checkout, each with its own files.
+
+**Summary**: All three delivered. Phase 2 reported that the `keepass` crate files the replaced version at the front of an entry's history; KDBX and KeePassXC store history oldest first and KeePassXC trims from the front (`src/core/Entry.cpp`, `truncateHistory`), so a vault edited by OxideVault could have lost its newest earlier versions in KeePassXC. This existed since Sprint 1; the round trip only counted versions. Phase 1 reported that moving or recycling an entry with history made the next save fail verification, because the crate leaves history versions pointing at the old group.
+
+**Decisions**:
+
+- `Vault::finish_tracked_edit` runs after every tracked edit: moves the new version to the end, trims to `HistoryMaxItems`, rebuilds attachment back-references with the crate's public `remove_unused_attachments`. No fork needed.
+- `Vault::reparse` (serialise and re-parse in memory, 1-round KDF, zeroised) runs after moving an entry that has history.
+- Round trip now checks history order through KeePassXC's export (32 checks).
+- Entry shortcuts are handled by the shell so they work while focus is in the search field.
+
+**Tips/Ideas**:
+
+- Known deviations left: `HistoryMaxSize` not applied; Duplicate doesn't copy history (KeePassXC's default does); tampered or unsupported XML key files report "wrong password or key file"; deleted-object records and history restore verified by re-reading with the library, not in the KeePassXC GUI.
+- Still missing in the browse UI: open URL, save attachment to file.
+
+**Related Files**: crates/oxidevault-core/src/vault.rs, crates/oxidevault-core/tests/history.rs, scripts/interop-roundtrip.sh
 **Participants**: @richard-sentino
 
 ---

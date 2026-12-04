@@ -38,6 +38,19 @@ for e in ET.parse(sys.stdin).iter("Entry"):
 ' "$1"
 }
 
+# Passwords of an entry's stored history versions in file order, comma-separated.
+history_passwords() {
+  kpxc export -f xml "$VAULT" | python3 -I -c '
+import sys, xml.etree.ElementTree as ET
+title = sys.argv[1]
+for e in ET.parse(sys.stdin).iter("Entry"):
+    if any(s.findtext("Key") == "Title" and s.findtext("Value") == title for s in e.findall("String")):
+        h = e.find("History")
+        print(",".join(next((s.findtext("Value") or "" for s in v.findall("String") if s.findtext("Key") == "Password"), "") for v in (h.findall("Entry") if h is not None else [])))
+        break
+' "$1"
+}
+
 # Hash KeePassXC's own full XML export of: every entry except the edited one (with history),
 # the edited entry minus the fields we changed, the vault metadata, the group tree (names,
 # settings, custom data) and the deleted-objects list. One line per part: "<part> <hash>".
@@ -131,6 +144,7 @@ check "$(attr "Example Login" Notes | tail -1)" "Edited by OxideVault." "edited 
 check "$(attr "Example Login" "Account Number")" "ACCT-0001" "custom field on edited entry"
 check "$(attr "Example Login" "Recovery Code")" "RECOVERY-FAKE-1234" "protected custom field on edited entry"
 check "$(history_count "Example Login")" "2" "previous version added to history"
+check "$(history_passwords "Example Login")" "fixture-password-v1,fixture-password-v2" "history stored oldest first (replaced version last)"
 i=0
 for e in "${UNTOUCHED[@]}"; do
   check "$(entry_hash "$e")" "${BEFORE[$i]}" "untouched entry '$e' identical (all attributes + attachment list)"

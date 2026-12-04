@@ -1,12 +1,13 @@
 //! Entry operations.
 //!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-4] [FR-6] [DES-API]
+//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-4] [FR-5] [FR-6] [DES-API]
 
 use chrono::NaiveDateTime;
-use keepass::db::{EntryRef, Value, fields};
+use keepass::db::{EntryRef, Icon, Times, Value, fields};
 use zeroize::Zeroizing;
 
 use crate::error::VaultError;
+use crate::groups;
 use crate::model::*;
 use crate::totp;
 use crate::vault::Vault;
@@ -159,26 +160,176 @@ pub(crate) fn update(vault: &mut Vault, id: EntryId, edit: &EntryEdit) -> Result
             }
         }
     });
+    vault.finish_tracked_edit(id);
+    Ok(true)
+}
+
+/// Move without `EntryMut::track_changes`: that would file a history version, which KeePassXC
+/// does not do for a move. Sets `LocationChanged` as KeePassXC does; the crate sets the
+/// previous-parent group.
+fn relocate(vault: &mut Vault, id: EntryId, to: GroupId) -> Result<(), VaultError> {
+    let mut entry = vault.db.entry_mut(id).ok_or(VaultError::EntryNotFound)?;
+    entry.move_to(to).map_err(|_| VaultError::GroupNotFound)?;
+    entry.times.location_changed = Some(Times::now());
+    let has_history = entry.history.as_ref().is_some_and(|h| !h.get_entries().is_empty());
+    if has_history {
+        // The crate leaves history versions pointing at the old group; see `Vault::reparse`.
+        vault.reparse()?;
+    }
+    Ok(())
+}
+
+/// Permanently remove an entry and record a deleted object, as KeePassXC does.
+pub(crate) fn remove_permanently(vault: &mut Vault, id: EntryId) -> Result<(), VaultError> {
+    let entry = vault.db.entry_mut(id).ok_or(VaultError::EntryNotFound)?;
+    entry.remove();
+    vault.db.deleted_objects.insert(id.uuid(), Some(Times::now()));
+    Ok(())
+}
+
+/// Add a new entry to `group` with a fresh id and creation/modification times, as KeePassXC
+/// does. All five standard fields are written; only the password is protected.
+///
+/// @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-4]
+pub(crate) fn create(vault: &mut Vault, group: GroupId, edit: &EntryEdit) -> Result<EntryId, VaultError> {
+    validate(edit)?;
+    let expiry = edit.expires.and_then(from_timestamp);
+    let mut group = vault.db.group_mut(group).ok_or(VaultError::GroupNotFound)?;
+    let mut entry = group.add_entry();
+    let id = entry.id();
+    let standard: [(&str, &str); 5] = [
+        (fields::TITLE, &edit.title),
+        (fields::USERNAME, &edit.username),
+        (fields::PASSWORD, edit.password.as_str()),
+        (fields::URL, &edit.url),
+        (fields::NOTES, &edit.notes),
+    ];
+    for (name, value) in standard {
+        let value = if name == fields::PASSWORD { Value::protected(value) } else { Value::unprotected(value) };
+        entry.set(name, value);
+    }
+    for field in &edit.custom_fields {
+        let value = field.value.as_str();
+        let value = if field.protected { Value::protected(value) } else { Value::unprotected(value) };
+        entry.set(field.name.clone(), value);
+    }
+    entry.tags = edit.tags.clone();
+    if let Some(when) = expiry {
+        entry.times.expires = Some(true);
+        entry.times.expiry = when;
+    }
+    vault.dirty = true;
+    Ok(id)
+}
+
+/// Clone an entry into the same group the way KeePassXC's Clone dialog does by default: new id,
+/// times reset (creation, modification, access, location), title suffixed " - Clone", every
+/// other piece of data copied. Not copied: history (the `keepass` crate cannot re-id history
+/// items), previous-parent.
+///
+/// @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-4]
+pub(crate) fn duplicate(vault: &mut Vault, id: EntryId) -> Result<EntryId, VaultError> {
+    let src = vault.db.entry(id).ok_or(VaultError::EntryNotFound)?;
+    let parent = src.parent().id();
+    let mut copied: Vec<(String, String, bool)> =
+        src.fields.iter().map(|(k, v)| (k.clone(), v.get().clone(), v.is_protected())).collect();
+    copied.sort();
+    let attachments: Vec<(String, Vec<u8>, bool)> = src
+        .attachments_named()
+        .map(|(name, a)| (name.to_string(), a.data.get().clone(), a.data.is_protected()))
+        .collect();
+    let autotype = src.autotype.clone();
+    let tags = src.tags.clone();
+    let custom_data = src.custom_data.clone();
+    let (foreground, background) = (src.foreground_color.clone(), src.background_color.clone());
+    let override_url = src.override_url.clone();
+    let quality_check = src.quality_check;
+    let icon = src.icon().cloned();
+    let (expires, expiry, usage) = (src.times.expires, src.times.expiry, src.times.usage_count);
+
+    let mut group = vault.db.group_mut(parent).ok_or(VaultError::GroupNotFound)?;
+    let mut entry = group.add_entry();
+    let new_id = entry.id();
+    for (name, value, protect) in copied {
+        let value = if name == fields::TITLE { format!("{value} - Clone") } else { value };
+        entry.set(name, if protect { Value::protected(value) } else { Value::unprotected(value) });
+    }
+    if entry.get(fields::TITLE).is_none() {
+        entry.set(fields::TITLE, Value::unprotected(" - Clone"));
+    }
+    for (name, data, protect) in attachments {
+        entry.add_attachment(name, if protect { Value::protected(data) } else { Value::unprotected(data) });
+    }
+    entry.autotype = autotype;
+    entry.tags = tags;
+    entry.custom_data = custom_data;
+    entry.foreground_color = foreground;
+    entry.background_color = background;
+    entry.override_url = override_url;
+    entry.quality_check = quality_check;
+    entry.times.expires = expires;
+    entry.times.expiry = expiry;
+    entry.times.usage_count = usage;
+    match icon {
+        Some(Icon::BuiltIn(n)) => entry.set_icon_builtin(n),
+        // The custom icon is known to exist: the source entry refers to it.
+        Some(Icon::Custom(c)) => {
+            let _ = entry.set_icon_custom(c);
+        }
+        None => {}
+    }
+    vault.dirty = true;
+    Ok(new_id)
+}
+
+/// Move an entry to another group. Updates `LocationChanged` and the previous-parent group.
+/// Returns `false` if it is already there.
+///
+/// @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-4]
+pub(crate) fn move_to(vault: &mut Vault, id: EntryId, to: GroupId) -> Result<bool, VaultError> {
+    let current = vault.db.entry(id).ok_or(VaultError::EntryNotFound)?.parent().id();
+    if vault.db.group(to).is_none() {
+        return Err(VaultError::GroupNotFound);
+    }
+    if current == to {
+        return Ok(false);
+    }
+    relocate(vault, id, to)?;
     vault.dirty = true;
     Ok(true)
 }
 
-pub(crate) fn create(_vault: &mut Vault, _group: GroupId, _edit: &EntryEdit) -> Result<EntryId, VaultError> {
-    Err(VaultError::NotImplemented("creating entries"))
+/// Recycle the entry, or delete it permanently (recording a deleted object) if it is already in
+/// the recycle bin or the bin is disabled, as KeePassXC does.
+///
+/// @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-5]
+pub(crate) fn delete(vault: &mut Vault, id: EntryId) -> Result<bool, VaultError> {
+    let parent = vault.db.entry(id).ok_or(VaultError::EntryNotFound)?.parent().id();
+    if groups::bin_enabled(vault) && !groups::in_recycle_bin(vault, parent) {
+        let bin = groups::ensure_recycle_bin(vault);
+        relocate(vault, id, bin)?;
+    } else {
+        remove_permanently(vault, id)?;
+    }
+    vault.dirty = true;
+    Ok(true)
 }
 
-pub(crate) fn duplicate(_vault: &mut Vault, _id: EntryId) -> Result<EntryId, VaultError> {
-    Err(VaultError::NotImplemented("duplicating entries"))
-}
-
-pub(crate) fn move_to(_vault: &mut Vault, _id: EntryId, _to: GroupId) -> Result<bool, VaultError> {
-    Err(VaultError::NotImplemented("moving entries"))
-}
-
-pub(crate) fn delete(_vault: &mut Vault, _id: EntryId) -> Result<bool, VaultError> {
-    Err(VaultError::NotImplemented("deleting entries"))
-}
-
-pub(crate) fn restore(_vault: &mut Vault, _id: EntryId) -> Result<bool, VaultError> {
-    Err(VaultError::NotImplemented("restoring entries"))
+/// Move an entry out of the recycle bin to its previous group if that still exists and is not
+/// in the bin, else to the root. Returns `false` if the entry is not in the bin.
+///
+/// @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-5]
+pub(crate) fn restore(vault: &mut Vault, id: EntryId) -> Result<bool, VaultError> {
+    let entry = vault.db.entry(id).ok_or(VaultError::EntryNotFound)?;
+    if !groups::in_recycle_bin(vault, entry.parent().id()) {
+        return Ok(false);
+    }
+    let target = entry
+        .previous_parent()
+        .map(|g| g.id())
+        .filter(|g| !groups::in_recycle_bin(vault, *g))
+        .unwrap_or_else(|| vault.db.root().id());
+    relocate(vault, id, target)?;
+    vault.dirty = true;
+    Ok(true)
 }

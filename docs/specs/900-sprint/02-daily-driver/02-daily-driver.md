@@ -5,7 +5,7 @@ status: Approved
 owner: "@richard-sentino"
 version: "1.0"
 created_at: "2026-12-04T23:13:34.000Z"
-updated_at: "2026-12-04T23:34:45.000Z"
+updated_at: "2026-12-04T23:48:16.000Z"
 tags: ["daily-driver", "sprint"]
 approval:
   spec: Approved
@@ -145,7 +145,7 @@ Free for us to design: every screen, layout, wording, shortcut and workflow.
 
 | # | Question | Status | Blocking | Resolution |
 | --- | --- | --- | --- | --- |
-| 1 | History limits: the `keepass` crate has no public trim. Keep all versions (KeePassXC trims on its next save) or carry a small patch/fork? | Open | No | Default: keep all, document. |
+| 1 | History limits: the `keepass` crate has no public trim. | Resolved | No | History is rebuilt after each edit (`Vault::finish_tracked_edit`): oldest first, trimmed to `HistoryMaxItems`. `HistoryMaxSize` is not applied (KeePassXC applies it on its next save). |
 | 2 | Does GPUI's headless test mode (`test-support`) build and run on this toolchain? | Resolved | No | Yes: `crates/oxidevault-app/tests/e2e_ui.rs` drives the real window with simulated input. |
 | 3 | Auto-save default | Resolved | No | Off by default (explicit save), option to turn on. |
 | 4 | Project licence | Open | No | Owner decision (blueprint). |
@@ -273,7 +273,7 @@ Shortcuts: ⌘O open, ⌘F search, ⌘N new entry, ⌘E edit, ⌘S save, ⌘L lo
 | Save model | Auto-save always; explicit; option | Explicit + optional auto-save | Predictable; each save re-runs the KDF, so auto-save is opt-in. |
 | Delete | Immediate; recycle bin as KeePassXC | As KeePassXC | Contract item. |
 | TOTP engine | `keepass` `totp` feature; own parser + RustCrypto HMAC | Decide in Phase 3 | Crate parses `otpauth` only; legacy/Steam need our parser. No hand-written HMAC either way. |
-| History trim | Keep all; patch crate | Keep all (S2) | No public API; KeePassXC trims on next save. |
+| History order and trim | Use the crate's order (newest first); rebuild oldest first | Rebuild after each edit | The crate files the replaced version first; KDBX and KeePassXC expect oldest first and trim from the front. Rebuilding also allows the item-count trim. |
 | E2E | GPUI headless tests; service-level flows + interop script | Both if spike passes | See [DES-TEST]. |
 | List widget | `List` vs `DataTable` | `List` with virtual scrolling | Two-line rows, 5,000-entry target. |
 
@@ -420,8 +420,8 @@ Rules for sub-agents: touch only the phase's files; code against `service.rs`/`m
 | # | Question | Status |
 | --- | --- | --- |
 | 1 | `test-support` on macOS without Xcode | Resolved: works |
-| 2 | Does `keepass` expose enough to create the recycle-bin group with KeePassXC's settings (icon 43, searching/auto-type disabled)? | Open (Phase 1) |
-| 3 | Attachment de-duplication in the binary pool on add/remove | Open (Phase 2) |
+| 2 | Does `keepass` expose enough to create the recycle-bin group with KeePassXC's settings (icon 43, searching/auto-type disabled)? | Resolved: yes |
+| 3 | Attachment de-duplication in the binary pool on add/remove | Resolved: handled by the crate; unused attachments are dropped when history is rebuilt |
 
 <!-- SPRINT-SECTION-END: DESIGN -->
 
@@ -482,23 +482,23 @@ Each task group lists the only files it may edit.
 <!-- files: crates/oxidevault-core/src/entries.rs, crates/oxidevault-core/tests/entries.rs -->
 <!-- @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-4] [FR-6] [DES-API] -->
 
-- [ ] Create, update (all `EntryEdit` data, history + timestamps), duplicate, move
-- [ ] Custom fields add/rename/remove/protect; tags; expiry
+- [x] Create, update (all `EntryEdit` data, history + timestamps), duplicate, move
+- [x] Custom fields add/rename/remove/protect; tags; expiry
 
 #### 1.2 Groups and recycle bin
 
 <!-- files: crates/oxidevault-core/src/groups.rs, crates/oxidevault-core/tests/groups.rs -->
 <!-- @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-3] [FR-5] [DES-API] -->
 
-- [ ] Tree with counts; create/rename/move/delete group
-- [ ] Recycle, restore, permanent delete with deleted-object record, empty bin — matching KeePassXC
+- [x] Tree with counts; create/rename/move/delete group
+- [x] Recycle, restore, permanent delete with deleted-object record, empty bin — matching KeePassXC
 
 #### 1.3 Search
 
 <!-- files: crates/oxidevault-core/src/search.rs, crates/oxidevault-core/tests/search.rs -->
 <!-- @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-10] [DES-DATA] -->
 
-- [ ] Scope, tag filter, notes and custom field names; protected values excluded
+- [x] Scope, tag filter, notes and custom field names; protected values excluded
 
 ### Phase 2: Core — key files, attachments, history
 
@@ -509,21 +509,21 @@ Each task group lists the only files it may edit.
 <!-- files: crates/oxidevault-core/src/credentials.rs, crates/oxidevault-core/tests/credentials.rs -->
 <!-- @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-2] [DES-SEC] -->
 
-- [ ] Password, key file, both; all key-file formats; guard and save work with each
+- [x] Password, key file, both; all key-file formats; guard and save work with each
 
 #### 2.2 Attachments
 
 <!-- files: crates/oxidevault-core/src/attachments.rs, crates/oxidevault-core/tests/attachments.rs -->
 <!-- @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-7] [DES-SEC] -->
 
-- [ ] List, add, read, remove; history references stay valid
+- [x] List, add, read, remove; history references stay valid
 
 #### 2.3 History
 
 <!-- files: crates/oxidevault-core/src/history.rs, crates/oxidevault-core/tests/history.rs -->
 <!-- @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-8] -->
 
-- [ ] List, view version, restore version (current goes to history)
+- [x] List, view version, restore version (current goes to history)
 
 ### Phase 3: Core — TOTP
 
@@ -547,21 +547,21 @@ Each task group lists the only files it may edit.
 <!-- files: crates/oxidevault-app/src/sidebar.rs -->
 <!-- @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-3] [FR-10] [DES-UI] -->
 
-- [ ] All entries, group tree with counts, tags, recycle bin; selection drives the list
+- [x] All entries, group tree with counts, tags, recycle bin; selection drives the list
 
 #### 4.2 Entry list and search
 
 <!-- files: crates/oxidevault-app/src/entry_list.rs -->
 <!-- @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-10] [FR-11] [NFR-5] [DES-UI] -->
 
-- [ ] Virtualised two-line rows, keyboard navigation, search field, empty states
+- [x] Virtualised two-line rows, keyboard navigation, search field, empty states
 
 #### 4.3 Entry detail
 
 <!-- files: crates/oxidevault-app/src/entry_detail.rs -->
 <!-- @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-6] [FR-7] [FR-9] [DES-UI] -->
 
-- [ ] All fields with copy/reveal, live TOTP with countdown, attachments (save to file), history count
+- [x] All fields with copy/reveal, live TOTP with countdown, attachments (save to file), history count
 
 ### Phase 5: UI — editing
 
@@ -653,5 +653,9 @@ Each task group lists the only files it may edit.
 | 2026-12-04 | 0.1 | Coded + Verified (21 vault tests) | crates/oxidevault-core/src/{service,model,credentials,entries,search,groups,attachments,history,totp,vault,guard,error,lib}.rs, tests/service.rs | [x] | [] |
 | 2026-12-04 | 0.2, 0.3 | Coded (builds, clippy clean) | crates/oxidevault-app/src/** | [x] | [] |
 | 2026-12-04 | 0.4 | Verified (2 headless UI tests) | crates/oxidevault-app/tests/e2e_ui.rs | [x] | [] |
+| 2026-12-04 | 1.1–1.3 | Coded (Sonnet sub-agent) + Verified by lead (22 tests) | crates/oxidevault-core/src/{entries,groups,search}.rs, tests/{entries,groups,search}.rs | [x] | [] |
+| 2026-12-04 | 2.1–2.3 | Coded (Sonnet sub-agent) + Verified by lead (22 tests) | crates/oxidevault-core/src/{credentials,attachments,history}.rs, tests/*, fixtures/kdbx/keyfile-*, fixtures/keys/* | [x] | [] |
+| 2026-12-04 | 4.1–4.3 | Coded (Sonnet sub-agent) + Verified by lead (4 UI tests; not seen on screen) | crates/oxidevault-app/src/{sidebar,entry_list,entry_detail}.rs, tests/browse_ui.rs | [x] | [] |
+| 2026-12-04 | fix | History order and trim; reparse after moving an entry with history; shortcuts routed via shell | crates/oxidevault-core/src/{vault,entries,attachments,history}.rs, crates/oxidevault-app/src/shell.rs, scripts/interop-roundtrip.sh | [x] | [] |
 
 <!-- SPRINT-SECTION-END: SESSIONS -->

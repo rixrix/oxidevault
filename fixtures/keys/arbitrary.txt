@@ -1,0 +1,1 @@
+This is an arbitrary synthetic key file; its SHA-256 is the key.

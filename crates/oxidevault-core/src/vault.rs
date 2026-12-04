@@ -138,6 +138,61 @@ impl Vault {
         entries::update(self, id, &full)
     }
 
+    /// Call after every `track_changes()` edit of entry `id`.
+    ///
+    /// The `keepass` crate files the previous version at the *front* of the entry's history.
+    /// KDBX stores history oldest first, and KeePassXC relies on that: it appends new versions
+    /// and trims from the front (`Entry::truncateHistory`), so a newest-first history would
+    /// make it drop the newest versions. This moves the new version to the end, keeps at most
+    /// the vault's `HistoryMaxItems` newest versions as KeePassXC does, rebuilds the
+    /// attachment back-references the reorder invalidates, and marks the vault dirty.
+    ///
+    /// Not applied: the `HistoryMaxSize` limit (KeePassXC applies it on its next save).
+    pub(crate) fn finish_tracked_edit(&mut self, id: EntryId) {
+        self.dirty = true;
+        let max_items = self.db.meta.history_max_items.filter(|n| *n >= 0).map(|n| n as usize);
+        let Some(mut entry) = self.db.entry_mut(id) else { return };
+        let Some(history) = entry.history.as_ref() else { return };
+        let mut versions = history.get_entries().clone();
+        if versions.is_empty() {
+            return;
+        }
+        versions.rotate_left(1); // [new, old0, old1, ..] -> [old0, old1, .., new]
+        if let Some(max) = max_items {
+            let excess = versions.len().saturating_sub(max);
+            versions.drain(..excess);
+        }
+        // `History::add_entry` always inserts at the front, so add newest first.
+        let mut rebuilt = keepass::db::History::default();
+        for version in versions.into_iter().rev() {
+            rebuilt.add_entry(version);
+        }
+        entry.history = Some(rebuilt);
+        // Rebuilds every attachment back-reference and drops attachments that only trimmed
+        // versions used.
+        self.db.remove_unused_attachments();
+    }
+
+    /// Rebuild the in-memory database from its own serialised form.
+    ///
+    /// Needed after moving an entry that has history: the `keepass` crate leaves the history
+    /// versions pointing at the old group, which only a fresh parse corrects, and without it
+    /// the save-time read-back comparison fails. Uses a 1-round KDF in zeroised memory, like
+    /// the preservation probe; nothing is written to disk and the vault's own KDF settings are
+    /// kept. On failure the database is left as it was.
+    pub(crate) fn reparse(&mut self) -> Result<(), VaultError> {
+        let fail = |what: &str| VaultError::InvalidOperation(format!("Couldn't apply the change ({what})."));
+        let config = self.db.config.clone();
+        let mut probe = self.db.clone();
+        probe.config.kdf_config = keepass::config::KdfConfig::Aes { rounds: 1 };
+        let mut bytes = Zeroizing::new(Vec::new());
+        probe.save(&mut *bytes, self.keys.database_key()).map_err(|_| fail("serialise"))?;
+        let mut parsed = Database::parse(&bytes, self.keys.database_key()).map_err(|_| fail("re-read"))?;
+        parsed.config = config;
+        self.db = parsed;
+        Ok(())
+    }
+
     /// Save atomically. Refuses read-only vaults and vaults changed on disk since unlock.
     /// The encrypted output is decrypted and compared to the in-memory vault before it replaces
     /// the original; on any failure the original file is untouched.

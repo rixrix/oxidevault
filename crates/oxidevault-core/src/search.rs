@@ -2,53 +2,25 @@
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-10] [DES-DATA]
 
-use keepass::db::GroupRef;
+use keepass::db::{GroupRef, fields};
 
 use crate::entries;
 use crate::error::VaultError;
+use crate::groups;
 use crate::model::*;
 use crate::vault::Vault;
 
-/// Entries in `scope` matching `query`, in group order. An empty query matches everything.
-/// Case-insensitive; every whitespace-separated term must match somewhere in the title,
-/// username, URL, tags or group names. Protected values are never searched.
-pub(crate) fn list(vault: &Vault, scope: &SearchScope, query: &str) -> Result<Vec<EntrySummary>, VaultError> {
-    if *scope != SearchScope::All {
-        return Err(VaultError::NotImplemented("searching within a group, tag or the recycle bin"));
-    }
-    let recycle_bin = vault.db.recycle_bin().map(|g| g.id());
-    let mut all = Vec::new();
-    collect(vault.db.root(), recycle_bin, &mut all);
-
-    let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    if terms.is_empty() {
-        return Ok(all);
-    }
-    Ok(all
-        .into_iter()
-        .filter(|e| {
-            let haystack = [&e.title, &e.username, &e.url]
-                .into_iter()
-                .chain(e.tags.iter())
-                .chain(e.group_path.iter())
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join("\n")
-                .to_lowercase();
-            terms.iter().all(|t| haystack.contains(t.as_str()))
-        })
-        .collect())
-}
-
-fn collect(group: GroupRef<'_>, recycle_bin: Option<GroupId>, out: &mut Vec<EntrySummary>) {
-    for entry in group.entries() {
-        out.push(entries::summary(&entry));
-    }
+fn collect(group: GroupRef<'_>, skip: Option<GroupId>, out: &mut Vec<EntryId>) {
+    out.extend(group.entries().map(|e| e.id()));
     for child in group.groups() {
-        if Some(child.id()) != recycle_bin {
-            collect(child, recycle_bin, out);
+        if Some(child.id()) != skip {
+            collect(child, skip, out);
         }
     }
+}
+
+fn collect_all(group: GroupRef<'_>, out: &mut Vec<EntryId>) {
+    collect(group, None, out);
 }
 
 /// All tags in use outside the recycle bin, sorted, without duplicates.
@@ -57,4 +29,63 @@ pub(crate) fn tags(vault: &Vault) -> Result<Vec<String>, VaultError> {
     tags.sort();
     tags.dedup();
     Ok(tags)
+}
+
+/// Entries in `scope` matching `query`, in group order. An empty query matches everything.
+/// Case-insensitive; every whitespace-separated term must match somewhere in the title,
+/// username, URL, tags, group names, notes or custom field names. Protected values and custom
+/// field values are never searched. Everything except `RecycleBin` excludes the bin, unless a
+/// group inside the bin is itself the scope.
+pub(crate) fn list(vault: &Vault, scope: &SearchScope, query: &str) -> Result<Vec<EntrySummary>, VaultError> {
+    let bin = vault.db.recycle_bin().map(|g| g.id());
+    let mut ids = Vec::new();
+    match scope {
+        SearchScope::All | SearchScope::Tag(_) => collect(vault.db.root(), bin, &mut ids),
+        SearchScope::Group(id) => {
+            let group = vault.db.group(*id).ok_or(VaultError::GroupNotFound)?;
+            if groups::in_recycle_bin(vault, *id) {
+                collect_all(group, &mut ids);
+            } else {
+                collect(group, bin, &mut ids);
+            }
+        }
+        SearchScope::RecycleBin => {
+            if let Some(bin) = vault.db.recycle_bin() {
+                collect_all(bin, &mut ids);
+            }
+        }
+    }
+
+    let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let mut out = Vec::new();
+    for id in ids {
+        let Some(entry) = vault.db.entry(id) else { continue };
+        if let SearchScope::Tag(tag) = scope
+            && !entry.tags.iter().any(|t| t.eq_ignore_ascii_case(tag))
+        {
+            continue;
+        }
+        let summary = entries::summary(&entry);
+        if !terms.is_empty() {
+            let mut parts: Vec<&str> = vec![&summary.title, &summary.username, &summary.url];
+            parts.extend(summary.tags.iter().map(String::as_str));
+            parts.extend(summary.group_path.iter().map(String::as_str));
+            if let Some(notes) = entry.fields.get(fields::NOTES).filter(|v| !v.is_protected()) {
+                parts.push(notes.get().as_str());
+            }
+            parts.extend(
+                entry
+                    .fields
+                    .keys()
+                    .filter(|k| !entries::STANDARD_FIELDS.contains(&k.as_str()))
+                    .map(String::as_str),
+            );
+            let haystack = parts.join("\n").to_lowercase();
+            if !terms.iter().all(|t| haystack.contains(t.as_str())) {
+                continue;
+            }
+        }
+        out.push(summary);
+    }
+    Ok(out)
 }

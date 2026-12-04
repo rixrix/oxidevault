@@ -16,7 +16,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
 
-use crate::actions::{Find, Lock, Save};
+use crate::actions::{CopyPassword, CopyTotp, CopyUsername, EditEntry, Find, Lock, Save};
 use crate::entry_detail::EntryDetailView;
 use crate::entry_list::EntryList;
 use crate::session::Session;
@@ -103,6 +103,11 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &Find, window, cx| {
                 this.list.update(cx, |list, cx| list.focus_search(window, cx));
             }))
+            // Entry shortcuts work wherever focus is (usually the search field).
+            .on_action(cx.listener(|this, _: &EditEntry, _, cx| this.detail.update(cx, |d, cx| d.toggle_edit(cx))))
+            .on_action(cx.listener(|this, _: &CopyUsername, _, cx| this.detail.update(cx, |d, cx| d.copy(false, cx))))
+            .on_action(cx.listener(|this, _: &CopyPassword, _, cx| this.detail.update(cx, |d, cx| d.copy(true, cx))))
+            .on_action(cx.listener(|this, _: &CopyTotp, _, cx| this.detail.update(cx, |d, cx| d.copy_totp(cx))))
             .child(top)
             .child(
                 h_flex()
@@ -110,7 +115,7 @@ impl Render for Shell {
                     .min_h_0()
                     .child(
                         div()
-                            .w(px(200.))
+                            .w(px(220.))
                             .h_full()
                             .border_r_1()
                             .border_color(cx.theme().border)
