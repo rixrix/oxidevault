@@ -56,7 +56,10 @@ impl Vault {
     /// preservation check), so call it off the UI thread.
     pub fn unlock_with(path: impl AsRef<Path>, credentials: Credentials) -> Result<Vault, UnlockError> {
         let given = path.as_ref();
-        let io_err = |source| UnlockError::Io { path: given.to_path_buf(), source };
+        let io_err = |source| UnlockError::Io {
+            path: given.to_path_buf(),
+            source,
+        };
         let keys = KeyParts::load(credentials)?;
         // Resolve symlinks so saves replace the real file, not the link.
         let path = fs::canonicalize(given).map_err(io_err)?;
@@ -65,7 +68,10 @@ impl Vault {
         let db = Database::parse(&bytes, keys.database_key()).map_err(|e| match e {
             DatabaseOpenError::Key(DatabaseKeyError::IncorrectKey) => UnlockError::WrongPassword,
             DatabaseOpenError::Key(other) => keys.key_file_error(other.to_string()),
-            DatabaseOpenError::Io(source) => UnlockError::Io { path: path.clone(), source },
+            DatabaseOpenError::Io(source) => UnlockError::Io {
+                path: path.clone(),
+                source,
+            },
             DatabaseOpenError::UnsupportedVersion | DatabaseOpenError::VersionParse(_) => {
                 UnlockError::UnsupportedFormat(e.to_string())
             }
@@ -95,7 +101,12 @@ impl Vault {
             .database_name
             .clone()
             .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| self.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default())
+            .unwrap_or_else(|| {
+                self.path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            })
     }
 
     pub fn preservation(&self) -> &Preservation {
@@ -186,7 +197,9 @@ impl Vault {
         let mut probe = self.db.clone();
         probe.config.kdf_config = keepass::config::KdfConfig::Aes { rounds: 1 };
         let mut bytes = Zeroizing::new(Vec::new());
-        probe.save(&mut *bytes, self.keys.database_key()).map_err(|_| fail("serialise"))?;
+        probe
+            .save(&mut *bytes, self.keys.database_key())
+            .map_err(|_| fail("serialise"))?;
         let mut parsed = Database::parse(&bytes, self.keys.database_key()).map_err(|_| fail("re-read"))?;
         parsed.config = config;
         self.db = parsed;
@@ -247,10 +260,12 @@ mod tests {
         fs::copy(&src, &path).expect("copy");
         let original = fs::read(&path).expect("read");
 
-        let mut vault =
-            Vault::unlock(&path, Zeroizing::new("ov-fixture-password".into())).expect("unlock");
+        let mut vault = Vault::unlock(&path, Zeroizing::new("ov-fixture-password".into())).expect("unlock");
         let id = vault.entries()[0].id;
-        let edit = LoginEdit { title: "changed".into(), ..LoginEdit::default() };
+        let edit = LoginEdit {
+            title: "changed".into(),
+            ..LoginEdit::default()
+        };
         vault.update_login(id, &edit).expect("edit");
 
         vault.fault = Some(Fault::BeforeRename);

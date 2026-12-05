@@ -26,7 +26,9 @@ fn scratch_vault_from(name: &str) -> (tempfile::TempDir, PathBuf, std::sync::Mut
     let guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("vault.kdbx");
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kdbx").join(name);
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/kdbx")
+        .join(name);
     std::fs::copy(fixture, &path).expect("copy fixture");
     prefs::set_file_override(dir.path().join("prefs.conf"));
     (dir, path, guard)
@@ -79,7 +81,10 @@ async fn create_entry_through_editor(cx: &mut TestAppContext) {
     let detail = shell.read_with(cx, |s, _| s.detail());
     let editor = detail.read_with(cx, |d, _| d.editor()).expect("⌘N opens the editor");
     assert!(matches!(editor.read_with(cx, |e, _| e.target()), Target::New { .. }));
-    assert!(!detail.read_with(cx, |d, cx| d.has_unsaved(cx)), "an untouched new entry isn't unsaved");
+    assert!(
+        !detail.read_with(cx, |d, cx| d.has_unsaved(cx)),
+        "an untouched new entry isn't unsaved"
+    );
 
     cx.update(|window, cx| {
         editor.update(cx, |e, cx| {
@@ -129,7 +134,10 @@ async fn edit_custom_field_and_tag_survive_save_lock_unlock(cx: &mut TestAppCont
     session.update(cx, |s, cx| s.select(Some(id), cx));
     let (field, tags) = session.read_with(cx, |s, _| {
         let d = s.detail.as_ref().expect("detail");
-        (d.custom_fields.iter().find(|f| f.name == "Test Field").cloned(), d.summary.tags.clone())
+        (
+            d.custom_fields.iter().find(|f| f.name == "Test Field").cloned(),
+            d.summary.tags.clone(),
+        )
     });
     let field = field.expect("custom field kept");
     assert_eq!(field.value.as_str(), "RC-1234");
@@ -151,7 +159,10 @@ async fn cancel_discards_changes(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(detail.read_with(cx, |d, _| d.editor()).is_none());
     assert!(!session.read_with(cx, |s, _| s.is_dirty()));
-    assert_eq!(session.read_with(cx, |s, _| s.detail.as_ref().map(|d| d.summary.title.clone())), title_before);
+    assert_eq!(
+        session.read_with(cx, |s, _| s.detail.as_ref().map(|d| d.summary.title.clone())),
+        title_before
+    );
 }
 
 #[gpui::test]
@@ -196,9 +207,15 @@ async fn attachments_and_totp_apply_on_done(cx: &mut TestAppContext) {
         assert!(editor.read_with(cx, |e, _| e.error().is_some()));
     }
     let names = session.read_with(cx, |s, _| {
-        s.detail.as_ref().map(|d| d.attachments.iter().map(|a| a.name.clone()).collect::<Vec<_>>()).unwrap_or_default()
+        s.detail
+            .as_ref()
+            .map(|d| d.attachments.iter().map(|a| a.name.clone()).collect::<Vec<_>>())
+            .unwrap_or_default()
     });
-    assert!(names.contains(&"notes.bin".to_string()), "attachment applied: {names:?}");
+    assert!(
+        names.contains(&"notes.bin".to_string()),
+        "attachment applied: {names:?}"
+    );
 }
 
 #[gpui::test]
@@ -211,14 +228,21 @@ async fn delete_removes_from_list_and_recycle_bin_offers_undo(cx: &mut TestAppCo
     // This fixture has the recycle bin disabled, so the delete would be permanent: it must ask
     // first and delete nothing until confirmed.
     session.update(cx, |s, cx| s.delete_entry(id, cx));
-    assert_eq!(session.read_with(cx, |s, _| s.results.len()), before, "nothing deleted before confirming");
+    assert_eq!(
+        session.read_with(cx, |s, _| s.results.len()),
+        before,
+        "nothing deleted before confirming"
+    );
     assert!(session.read_with(cx, |s, _| s.prompt.is_some()), "confirmation shown");
     session.update(cx, |s, cx| {
         s.set_prompt(None, cx);
         s.delete_entry_now(id, cx);
     });
     assert_eq!(session.read_with(cx, |s, _| s.results.len()), before - 1);
-    assert!(session.read_with(cx, |s, _| s.undo.is_none()), "no undo for a permanent delete");
+    assert!(
+        session.read_with(cx, |s, _| s.undo.is_none()),
+        "no undo for a permanent delete"
+    );
 }
 
 #[gpui::test]
@@ -238,8 +262,14 @@ async fn recycle_bin_delete_restore_and_permanent_confirm(cx: &mut TestAppContex
     session.update(cx, |s, cx| s.set_scope(SearchScope::RecycleBin, cx));
     assert!(session.read_with(cx, |s, _| s.results.iter().any(|e| e.id == id)));
     session.update(cx, |s, cx| s.delete_entry(id, cx));
-    assert_eq!(session.read_with(cx, |s, _| s.prompt.clone()), Some(Prompt::ConfirmDeleteEntry(id)));
-    assert!(session.read_with(cx, |s, _| s.results.iter().any(|e| e.id == id)), "not deleted before confirming");
+    assert_eq!(
+        session.read_with(cx, |s, _| s.prompt.clone()),
+        Some(Prompt::ConfirmDeleteEntry(id))
+    );
+    assert!(
+        session.read_with(cx, |s, _| s.results.iter().any(|e| e.id == id)),
+        "not deleted before confirming"
+    );
     session.update(cx, |s, cx| s.set_prompt(None, cx));
     session.update(cx, |s, cx| s.restore_entry(id, cx));
     session.update(cx, |s, cx| s.set_scope(SearchScope::All, cx));
@@ -251,7 +281,9 @@ async fn group_create_and_rename_through_dialog(cx: &mut TestAppContext) {
     let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
     let (app, cx) = open_app(path, cx);
     let (session, shell) = unlock(&app, cx);
-    let root = session.read_with(cx, |s, _| s.tree.as_ref().map(|t| t.id)).expect("tree");
+    let root = session
+        .read_with(cx, |s, _| s.tree.as_ref().map(|t| t.id))
+        .expect("tree");
     let dialogs = shell.read_with(cx, |s, _| s.dialogs());
 
     session.update(cx, |s, cx| s.set_prompt(Some(Prompt::NewGroup { parent: root }), cx));
@@ -265,11 +297,23 @@ async fn group_create_and_rename_through_dialog(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(session.read_with(cx, |s, _| s.prompt.is_none()));
     let group = session
-        .read_with(cx, |s, _| s.tree.as_ref().and_then(|t| t.children.iter().find(|c| c.name == "Projects").map(|c| c.id)))
+        .read_with(cx, |s, _| {
+            s.tree
+                .as_ref()
+                .and_then(|t| t.children.iter().find(|c| c.name == "Projects").map(|c| c.id))
+        })
         .expect("group in tree");
 
     // An empty name is an error shown in the dialog, which stays open.
-    session.update(cx, |s, cx| s.set_prompt(Some(Prompt::RenameGroup { id: group, name: "Projects".into() }), cx));
+    session.update(cx, |s, cx| {
+        s.set_prompt(
+            Some(Prompt::RenameGroup {
+                id: group,
+                name: "Projects".into(),
+            }),
+            cx,
+        )
+    });
     cx.run_until_parked();
     cx.update(|window, cx| {
         dialogs.update(cx, |d, cx| {
@@ -286,7 +330,11 @@ async fn group_create_and_rename_through_dialog(cx: &mut TestAppContext) {
         })
     });
     cx.run_until_parked();
-    assert!(session.read_with(cx, |s, _| s.tree.as_ref().is_some_and(|t| t.children.iter().any(|c| c.name == "Work Projects"))));
+    assert!(session.read_with(cx, |s, _| {
+        s.tree
+            .as_ref()
+            .is_some_and(|t| t.children.iter().any(|c| c.name == "Work Projects"))
+    }));
 }
 
 #[gpui::test]
@@ -302,11 +350,16 @@ async fn history_lists_views_and_restores(cx: &mut TestAppContext) {
         edit.title = "Second title".into();
         s.execute(Command::UpdateEntry { id, edit }, cx).expect("update");
         s.set_prompt(Some(Prompt::History(id)), cx);
-        let Ok(Outcome::History(items)) = s.execute(Command::History(id), cx) else { panic!("history") };
+        let Ok(Outcome::History(items)) = s.execute(Command::History(id), cx) else {
+            panic!("history")
+        };
         let last = items.last().expect("a version").index;
-        let Ok(Outcome::Entry(old)) = s.execute(Command::HistoryVersion { id, index: last }, cx) else { panic!("version") };
+        let Ok(Outcome::Entry(old)) = s.execute(Command::HistoryVersion { id, index: last }, cx) else {
+            panic!("version")
+        };
         assert_eq!(old.summary.title, original);
-        s.execute(Command::RestoreHistory { id, index: last }, cx).expect("restore");
+        s.execute(Command::RestoreHistory { id, index: last }, cx)
+            .expect("restore");
         assert_eq!(s.detail.as_ref().map(|d| d.summary.title.clone()), Some(original));
     });
 }
@@ -327,7 +380,10 @@ async fn unsaved_changes_prompt_blocks_lock_until_answered(cx: &mut TestAppConte
     cx.simulate_keystrokes("cmd-l");
     cx.run_until_parked();
     assert!(app.read_with(cx, |a, _| a.session()).is_some(), "still unlocked");
-    assert_eq!(session.read_with(cx, |s, _| s.prompt.clone()), Some(Prompt::UnsavedOnLock));
+    assert_eq!(
+        session.read_with(cx, |s, _| s.prompt.clone()),
+        Some(Prompt::UnsavedOnLock)
+    );
 
     // Cancel keeps everything.
     shell.update(cx, |s, cx| s.answer_lock_prompt(LockChoice::Cancel, cx));
@@ -397,15 +453,41 @@ async fn auto_save_writes_after_each_change(cx: &mut TestAppContext) {
 #[test]
 fn generator_honours_length_and_classes() {
     for length in [4, 12, 20, 64, 128] {
-        let o = GeneratorOptions { length, lower: true, upper: false, digits: true, symbols: false };
+        let o = GeneratorOptions {
+            length,
+            lower: true,
+            upper: false,
+            digits: true,
+            symbols: false,
+        };
         let p = generator::generate(&o).expect("password");
         assert_eq!(p.chars().count(), length);
-        assert!(p.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()), "only selected classes: {p}");
+        assert!(
+            p.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()),
+            "only selected classes: {p}"
+        );
         assert!(p.chars().any(|c| c.is_ascii_lowercase()) && p.chars().any(|c| c.is_ascii_digit()));
     }
-    let only_symbols = GeneratorOptions { length: 30, lower: false, upper: false, digits: false, symbols: true };
-    assert!(generator::generate(&only_symbols).expect("password").chars().all(|c| generator::SYMBOLS.contains(c)));
-    let none = GeneratorOptions { length: 10, lower: false, upper: false, digits: false, symbols: false };
+    let only_symbols = GeneratorOptions {
+        length: 30,
+        lower: false,
+        upper: false,
+        digits: false,
+        symbols: true,
+    };
+    assert!(
+        generator::generate(&only_symbols)
+            .expect("password")
+            .chars()
+            .all(|c| generator::SYMBOLS.contains(c))
+    );
+    let none = GeneratorOptions {
+        length: 10,
+        lower: false,
+        upper: false,
+        digits: false,
+        symbols: false,
+    };
     assert!(generator::generate(&none).is_none());
     let a = generator::generate(&GeneratorOptions::default());
     let b = generator::generate(&GeneratorOptions::default());
@@ -419,7 +501,10 @@ fn dates_and_urls() {
     assert_eq!(iso_date(ts), "2026-12-02");
     assert_eq!(parse_iso_date("2026-02-30"), None);
     assert_eq!(parse_iso_date("nonsense"), None);
-    assert_eq!(browser_url("example.com/login").as_deref(), Some("https://example.com/login"));
+    assert_eq!(
+        browser_url("example.com/login").as_deref(),
+        Some("https://example.com/login")
+    );
     assert_eq!(browser_url("http://example.com").as_deref(), Some("http://example.com"));
     assert_eq!(browser_url("file:///etc/passwd"), None);
     assert_eq!(browser_url("javascript:alert(1)"), None);

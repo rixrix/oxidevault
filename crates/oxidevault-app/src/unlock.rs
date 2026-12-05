@@ -7,8 +7,7 @@ use std::path::PathBuf;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
-    PathPromptOptions, Render,
-    SharedString, Styled as _, Subscription, Window, div, px,
+    PathPromptOptions, Render, SharedString, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -17,8 +16,8 @@ use oxidevault_core::{Credentials, SecretString, UnlockError, VaultService};
 
 use crate::actions::OpenVault;
 use crate::icons::{Ph, icon};
-use crate::theme::{icon_sm, icon_tile};
 use crate::prefs::Prefs;
+use crate::theme::{icon_sm, icon_tile};
 
 pub enum UnlockEvent {
     /// A vault was unlocked; take it with [`UnlockView::take_service`].
@@ -48,13 +47,28 @@ impl UnlockView {
     pub fn new(initial_path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let prefs = Prefs::load();
         let from_prefs = initial_path.is_none();
-        let path = initial_path.or(prefs.last_vault).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        let path = initial_path
+            .or(prefs.last_vault)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
         // Only offer the remembered key file together with the remembered vault.
-        let key_file = if from_prefs { prefs.last_key_file.filter(|p| p.exists()) } else { None };
+        let key_file = if from_prefs {
+            prefs.last_key_file.filter(|p| p.exists())
+        } else {
+            None
+        };
 
-        let path_input = cx.new(|cx| InputState::new(window, cx).placeholder("/path/to/vault.kdbx").default_value(path));
+        let path_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("/path/to/vault.kdbx")
+                .default_value(path)
+        });
         let password_input = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Master password"));
-        let on_enter = |this: &mut Self, _: &Entity<InputState>, event: &InputEvent, window: &mut Window, cx: &mut Context<Self>| {
+        let on_enter = |this: &mut Self,
+                        _: &Entity<InputState>,
+                        event: &InputEvent,
+                        window: &mut Window,
+                        cx: &mut Context<Self>| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 this.unlock(window, cx);
             }
@@ -64,7 +78,15 @@ impl UnlockView {
             cx.subscribe_in(&path_input, window, on_enter),
         ];
         password_input.update(cx, |input, cx| input.focus(window, cx));
-        Self { path_input, password_input, key_file, error: None, busy: false, service: None, _subscriptions: subscriptions }
+        Self {
+            path_input,
+            password_input,
+            key_file,
+            error: None,
+            busy: false,
+            service: None,
+            _subscriptions: subscriptions,
+        }
     }
 
     pub fn take_service(&mut self) -> Option<VaultService> {
@@ -93,7 +115,8 @@ impl UnlockView {
                 match what {
                     Pick::Vault => {
                         let text = path.to_string_lossy().into_owned();
-                        this.path_input.update(cx, |input, cx| input.set_value(text, window, cx));
+                        this.path_input
+                            .update(cx, |input, cx| input.set_value(text, window, cx));
                         this.password_input.update(cx, |input, cx| input.focus(window, cx));
                     }
                     Pick::KeyFile => this.key_file = Some(path),
@@ -120,7 +143,10 @@ impl UnlockView {
         let key_file = self.key_file.clone();
         // An empty password box with a key file means "key file only".
         let password = (!password.is_empty() || key_file.is_none()).then(|| SecretString::new(password));
-        let credentials = Credentials { password, key_file: key_file.clone() };
+        let credentials = Credentials {
+            password,
+            key_file: key_file.clone(),
+        };
         self.busy = true;
         self.error = None;
         cx.notify();
@@ -131,7 +157,8 @@ impl UnlockView {
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
-            this.update_in(cx, |this, window, cx| this.finish(result, path, key_file, window, cx)).ok();
+            this.update_in(cx, |this, window, cx| this.finish(result, path, key_file, window, cx))
+                .ok();
         })
         .detach();
     }
@@ -146,10 +173,16 @@ impl UnlockView {
     ) {
         self.busy = false;
         // Never keep the master password in the text field.
-        self.password_input.update(cx, |input, cx| input.set_value("", window, cx));
+        self.password_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
         match result {
             Ok(service) => {
-                Prefs { last_vault: Some(service.path().to_path_buf()), last_key_file: key_file, ..Prefs::load() }.save();
+                Prefs {
+                    last_vault: Some(service.path().to_path_buf()),
+                    last_key_file: key_file,
+                    ..Prefs::load()
+                }
+                .save();
                 let _ = path;
                 self.service = Some(service);
                 cx.emit(UnlockEvent::Unlocked);
@@ -165,11 +198,22 @@ impl UnlockView {
 
 impl Render for UnlockView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let label = |text: &'static str| div().w(px(72.)).flex_none().text_sm().text_color(cx.theme().muted_foreground).child(text);
+        let label = |text: &'static str| {
+            div()
+                .w(px(72.))
+                .flex_none()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(text)
+        };
         let key_file_name = self
             .key_file
             .as_ref()
-            .map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+            .map(|p| {
+                p.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            })
             .unwrap_or_else(|| "none".into());
         let has_key_file = self.key_file.is_some();
         let busy = self.busy;
@@ -197,7 +241,12 @@ impl Render for UnlockView {
                             .gap_2()
                             .pb_2()
                             .child(icon_tile(Ph::Vault, 56., cx))
-                            .child(div().text_xl().font_weight(gpui::FontWeight::SEMIBOLD).child("OxideVault"))
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child("OxideVault"),
+                            )
                             .child(div().text_sm().text_color(muted).child("Unlock your vault")),
                     )
                     .child(
@@ -235,7 +284,13 @@ impl Render for UnlockView {
                                     .text_sm()
                                     .text_color(if has_key_file { cx.theme().foreground } else { muted })
                                     .child(icon_sm(Ph::File, muted))
-                                    .child(div().min_w_0().overflow_hidden().whitespace_nowrap().child(key_file_name)),
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .child(key_file_name),
+                                    ),
                             )
                             .when(has_key_file, |el| {
                                 el.child(

@@ -20,30 +20,73 @@ use crate::{SecretString, attachments, entries, groups, history, search, totp};
 pub enum Command {
     // ---- read ----
     Tree,
-    List { scope: SearchScope, query: String },
+    List {
+        scope: SearchScope,
+        query: String,
+    },
     Entry(EntryId),
     Tags,
     History(EntryId),
-    HistoryVersion { id: EntryId, index: usize },
-    Totp { id: EntryId, at_unix: u64 },
-    ReadAttachment { id: EntryId, name: String },
+    HistoryVersion {
+        id: EntryId,
+        index: usize,
+    },
+    Totp {
+        id: EntryId,
+        at_unix: u64,
+    },
+    ReadAttachment {
+        id: EntryId,
+        name: String,
+    },
     // ---- write (in memory; nothing reaches disk until Save) ----
-    CreateEntry { group: GroupId, edit: EntryEdit },
-    UpdateEntry { id: EntryId, edit: EntryEdit },
+    CreateEntry {
+        group: GroupId,
+        edit: EntryEdit,
+    },
+    UpdateEntry {
+        id: EntryId,
+        edit: EntryEdit,
+    },
     DuplicateEntry(EntryId),
-    MoveEntry { id: EntryId, to: GroupId },
+    MoveEntry {
+        id: EntryId,
+        to: GroupId,
+    },
     /// Recycle, or delete permanently if already in the bin or the bin is disabled.
     DeleteEntry(EntryId),
     /// Move an entry out of the recycle bin, back to its previous group if that still exists.
     RestoreEntry(EntryId),
-    RestoreHistory { id: EntryId, index: usize },
-    SetTotp { id: EntryId, otpauth_or_secret: SecretString },
+    RestoreHistory {
+        id: EntryId,
+        index: usize,
+    },
+    SetTotp {
+        id: EntryId,
+        otpauth_or_secret: SecretString,
+    },
     RemoveTotp(EntryId),
-    AddAttachment { id: EntryId, name: String, data: Vec<u8> },
-    RemoveAttachment { id: EntryId, name: String },
-    CreateGroup { parent: GroupId, name: String },
-    RenameGroup { id: GroupId, name: String },
-    MoveGroup { id: GroupId, to: GroupId },
+    AddAttachment {
+        id: EntryId,
+        name: String,
+        data: Vec<u8>,
+    },
+    RemoveAttachment {
+        id: EntryId,
+        name: String,
+    },
+    CreateGroup {
+        parent: GroupId,
+        name: String,
+    },
+    RenameGroup {
+        id: GroupId,
+        name: String,
+    },
+    MoveGroup {
+        id: GroupId,
+        to: GroupId,
+    },
     DeleteGroup(GroupId),
     EmptyRecycleBin,
     Save,
@@ -86,7 +129,13 @@ impl Command {
         use Command::*;
         !matches!(
             self,
-            Tree | List { .. } | Entry(_) | Tags | History(_) | HistoryVersion { .. } | Totp { .. } | ReadAttachment { .. }
+            Tree | List { .. }
+                | Entry(_)
+                | Tags
+                | History(_)
+                | HistoryVersion { .. }
+                | Totp { .. }
+                | ReadAttachment { .. }
         )
     }
 }
@@ -140,7 +189,9 @@ pub struct VaultService {
 impl VaultService {
     /// Unlock a vault. Runs slow key derivation; call off the UI thread.
     pub fn unlock(path: &Path, credentials: Credentials) -> Result<Self, UnlockError> {
-        Ok(Self { vault: Vault::unlock_with(path, credentials)? })
+        Ok(Self {
+            vault: Vault::unlock_with(path, credentials)?,
+        })
     }
 
     pub fn execute(&mut self, command: Command) -> Result<Outcome, VaultError> {

@@ -25,7 +25,10 @@ fn collect_all(group: GroupRef<'_>, out: &mut Vec<EntryId>) {
 
 /// All tags in use outside the recycle bin, sorted, without duplicates.
 pub(crate) fn tags(vault: &Vault) -> Result<Vec<String>, VaultError> {
-    let mut tags: Vec<String> = list(vault, &SearchScope::All, "")?.into_iter().flat_map(|e| e.tags).collect();
+    let mut tags: Vec<String> = list(vault, &SearchScope::All, "")?
+        .into_iter()
+        .flat_map(|e| e.tags)
+        .collect();
     tags.sort();
     tags.dedup();
     Ok(tags)

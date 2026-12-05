@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use gpui::{App, AppContext as _, ClipboardItem, Context, EventEmitter, SharedString};
 use oxidevault_core::{
-    Command, EntryDetail, EntryId, EntrySummary, GroupId, GroupNode, Outcome, Preservation, SearchScope,
-    SecretString, VaultError, VaultService,
+    Command, EntryDetail, EntryId, EntrySummary, GroupId, GroupNode, Outcome, Preservation, SearchScope, SecretString,
+    VaultError, VaultService,
 };
 
 use crate::dialogs::Prompt;
@@ -74,9 +74,13 @@ impl Session {
     pub fn new(service: VaultService, _cx: &mut Context<Self>) -> Self {
         let read_only_reason = match service.preservation() {
             Preservation::Writable { .. } => None,
-            Preservation::ReadOnly { issues } => {
-                Some(issues.first().map(|i| format!("Read-only: {i}")).unwrap_or_else(|| "Read-only".into()).into())
-            }
+            Preservation::ReadOnly { issues } => Some(
+                issues
+                    .first()
+                    .map(|i| format!("Read-only: {i}"))
+                    .unwrap_or_else(|| "Read-only".into())
+                    .into(),
+            ),
         };
         let mut this = Self {
             name: service.name().into(),
@@ -130,7 +134,10 @@ impl Session {
     pub fn execute(&mut self, command: Command, cx: &mut Context<Self>) -> Result<Outcome, VaultError> {
         let is_write = command.is_write();
         let command_name = command.name();
-        let service = self.service.as_mut().ok_or(VaultError::InvalidOperation("The vault is busy saving.".into()))?;
+        let service = self
+            .service
+            .as_mut()
+            .ok_or(VaultError::InvalidOperation("The vault is busy saving.".into()))?;
         let outcome = service.execute(command)?;
         if is_write && !matches!(outcome, Outcome::Changed(false)) {
             self.revision += 1;
@@ -160,7 +167,10 @@ impl Session {
 
     fn reload(&mut self) {
         let Some(service) = self.service.as_mut() else { return };
-        let list = Command::List { scope: self.scope.clone(), query: self.query.clone() };
+        let list = Command::List {
+            scope: self.scope.clone(),
+            query: self.query.clone(),
+        };
         if let Ok(Outcome::Entries(entries)) = service.execute(list) {
             self.results = entries;
         }
@@ -274,7 +284,11 @@ impl Session {
     /// Turn auto-save on or off and remember the choice.
     pub fn set_auto_save(&mut self, on: bool, cx: &mut Context<Self>) {
         self.auto_save = on;
-        Prefs { auto_save: on, ..Prefs::load() }.save();
+        Prefs {
+            auto_save: on,
+            ..Prefs::load()
+        }
+        .save();
         if on && self.is_dirty() {
             self.schedule_auto_save(cx);
         }
@@ -419,7 +433,13 @@ impl Session {
         self.clipboard_generation += 1;
         let generation = self.clipboard_generation;
         self.last_copied = Some(SecretString::new(value));
-        self.set_status(format!("{label} copied. Clipboard clears in {}s.", CLIPBOARD_CLEAR_AFTER.as_secs()), cx);
+        self.set_status(
+            format!(
+                "{label} copied. Clipboard clears in {}s.",
+                CLIPBOARD_CLEAR_AFTER.as_secs()
+            ),
+            cx,
+        );
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(CLIPBOARD_CLEAR_AFTER).await;
             this.update(cx, |this, cx| {
@@ -434,7 +454,9 @@ impl Session {
 
     /// Clear the clipboard if it still holds the last value we copied. Returns true if cleared.
     fn clear_clipboard_now(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(copied) = self.last_copied.take() else { return false };
+        let Some(copied) = self.last_copied.take() else {
+            return false;
+        };
         if clipboard_is(cx, &copied) {
             cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
             return true;
@@ -444,5 +466,7 @@ impl Session {
 }
 
 fn clipboard_is(cx: &App, value: &str) -> bool {
-    cx.read_from_clipboard().and_then(|item| item.text()).is_some_and(|t| t == value)
+    cx.read_from_clipboard()
+        .and_then(|item| item.text())
+        .is_some_and(|t| t == value)
 }

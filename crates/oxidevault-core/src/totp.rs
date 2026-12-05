@@ -69,7 +69,9 @@ fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' && i + 2 < b.len() {
-            let h = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok());
+            let h = std::str::from_utf8(&b[i + 1..i + 3])
+                .ok()
+                .and_then(|h| u8::from_str_radix(h, 16).ok());
             if let Some(v) = h {
                 out.push(v);
                 i += 3;
@@ -146,11 +148,22 @@ fn decode_base32(input: &str) -> Option<Zeroizing<Vec<u8>>> {
         return None;
     }
     let bytes = base32().decode(clean.as_bytes()).ok()?;
-    if bytes.is_empty() { None } else { Some(Zeroizing::new(bytes)) }
+    if bytes.is_empty() {
+        None
+    } else {
+        Some(Zeroizing::new(bytes))
+    }
 }
 
 fn base_settings(secret: Zeroizing<Vec<u8>>, format: TotpFormat) -> Settings {
-    Settings { secret, digits: DEFAULT_DIGITS, step: DEFAULT_STEP, algorithm: Algorithm::Sha1, steam: false, format }
+    Settings {
+        secret,
+        digits: DEFAULT_DIGITS,
+        step: DEFAULT_STEP,
+        algorithm: Algorithm::Sha1,
+        steam: false,
+        format,
+    }
 }
 
 /// KeePassXC's `parseSettings`: `raw` is the `otp` / `TOTP Settings` text, `seed` the legacy key.
@@ -167,7 +180,10 @@ fn parse_settings(raw: &str, seed: &str) -> Option<Settings> {
     let scheme_ok = raw.len() >= 10 && raw[..10].eq_ignore_ascii_case("otpauth://");
     if scheme_ok {
         format = TotpFormat::OtpUrl;
-        let query = raw.split_once('?').map(|(_, q)| q.split('#').next().unwrap_or("")).unwrap_or("");
+        let query = raw
+            .split_once('?')
+            .map(|(_, q)| q.split('#').next().unwrap_or(""))
+            .unwrap_or("");
         let items = query_items(query);
         key = item(&items, "secret").unwrap_or("").to_string();
         if let Some(v) = item(&items, "digits") {
@@ -234,7 +250,11 @@ fn kp2_secret(entry: &keepass::db::EntryRef<'_>) -> Option<Zeroizing<Vec<u8>>> {
     }
     if let Some(v) = get(KP2_SECRET_B64) {
         let t = v.trim();
-        return BASE64.decode(t.as_bytes()).or_else(|_| BASE64_NOPAD.decode(t.as_bytes())).ok().map(Zeroizing::new);
+        return BASE64
+            .decode(t.as_bytes())
+            .or_else(|_| BASE64_NOPAD.decode(t.as_bytes()))
+            .ok()
+            .map(Zeroizing::new);
     }
     get(KP2_SECRET).map(|v| Zeroizing::new(v.as_bytes().to_vec()))
 }
@@ -242,7 +262,10 @@ fn kp2_secret(entry: &keepass::db::EntryRef<'_>) -> Option<Zeroizing<Vec<u8>>> {
 fn settings_of(vault: &Vault, id: EntryId) -> Option<Settings> {
     let entry = vault.db.entry(id)?;
     if entry.fields.contains_key(ATTR_SETTINGS) {
-        return parse_settings(entry.get(ATTR_SETTINGS).unwrap_or(""), entry.get(ATTR_SEED).unwrap_or(""));
+        return parse_settings(
+            entry.get(ATTR_SETTINGS).unwrap_or(""),
+            entry.get(ATTR_SEED).unwrap_or(""),
+        );
     }
     if entry.fields.contains_key(ATTR_OTP) {
         return parse_settings(entry.get(ATTR_OTP).unwrap_or(""), "");
@@ -305,12 +328,19 @@ fn generate(s: &Settings, at_unix: u64) -> TotpCode {
         pos += 1;
     }
     let seconds_left = (u64::from(s.step) - at_unix % u64::from(s.step)) as u32;
-    TotpCode { code: String::from_utf8(out).expect("ascii alphabet"), seconds_left }
+    TotpCode {
+        code: String::from_utf8(out).expect("ascii alphabet"),
+        seconds_left,
+    }
 }
 
 /// Settings of the entry's TOTP, if it has one that can be parsed.
 pub(crate) fn info(vault: &Vault, id: EntryId) -> Option<TotpInfo> {
-    settings_of(vault, id).map(|s| TotpInfo { digits: s.digits as u8, period: s.step, format: s.format })
+    settings_of(vault, id).map(|s| TotpInfo {
+        digits: s.digits as u8,
+        period: s.step,
+        format: s.format,
+    })
 }
 
 pub(crate) fn code(vault: &Vault, id: EntryId, at_unix: u64) -> Result<TotpCode, VaultError> {
@@ -322,8 +352,16 @@ pub(crate) fn code(vault: &Vault, id: EntryId, at_unix: u64) -> Result<TotpCode,
 
 /// The `otp` URL as KeePassXC writes it (label from title and username, `issuer` = title).
 fn write_url(s: &Settings, title: &str, username: &str) -> String {
-    let t = if title.is_empty() { "KeePassXC".to_string() } else { percent_encode(title) };
-    let u = if username.is_empty() { "none".to_string() } else { percent_encode(username) };
+    let t = if title.is_empty() {
+        "KeePassXC".to_string()
+    } else {
+        percent_encode(title)
+    };
+    let u = if username.is_empty() {
+        "none".to_string()
+    } else {
+        percent_encode(username)
+    };
     let key = base32().encode(&s.secret);
     let mut url = format!(
         "otpauth://totp/{t}:{u}?secret={}&period={}&digits={}&issuer={t}",
@@ -382,7 +420,10 @@ pub(crate) fn set(vault: &mut Vault, id: EntryId, otpauth_or_secret: &str) -> Re
 /// `TimeOtp-*` attributes are left alone, as in KeePassXC.
 pub(crate) fn remove(vault: &mut Vault, id: EntryId) -> Result<bool, VaultError> {
     let entry = vault.db.entry(id).ok_or(VaultError::EntryNotFound)?;
-    if ![ATTR_OTP, ATTR_SEED, ATTR_SETTINGS].iter().any(|f| entry.fields.contains_key(*f)) {
+    if ![ATTR_OTP, ATTR_SEED, ATTR_SETTINGS]
+        .iter()
+        .any(|f| entry.fields.contains_key(*f))
+    {
         return Ok(false);
     }
     let mut entry = vault.db.entry_mut(id).ok_or(VaultError::EntryNotFound)?;

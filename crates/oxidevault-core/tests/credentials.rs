@@ -11,19 +11,33 @@ use common::*;
 use oxidevault_core::{Command, Credentials, EntryEdit, Outcome, SearchScope, UnlockError, VaultService};
 
 fn key(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/keys").join(name)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/keys")
+        .join(name)
 }
 
 fn key_only(key_file: PathBuf) -> Credentials {
-    Credentials { password: None, key_file: Some(key_file) }
+    Credentials {
+        password: None,
+        key_file: Some(key_file),
+    }
 }
 
 fn both(key_file: PathBuf) -> Credentials {
-    Credentials { password: Some(password(FIXTURE_PASSWORD)), key_file: Some(key_file) }
+    Credentials {
+        password: Some(password(FIXTURE_PASSWORD)),
+        key_file: Some(key_file),
+    }
 }
 
 fn first_entry(service: &mut VaultService) -> oxidevault_core::EntrySummary {
-    match service.execute(Command::List { scope: SearchScope::All, query: "Example Login".into() }).expect("list") {
+    match service
+        .execute(Command::List {
+            scope: SearchScope::All,
+            query: "Example Login".into(),
+        })
+        .expect("list")
+    {
         Outcome::Entries(mut e) => e.remove(0),
         other => panic!("unexpected {other:?}"),
     }
@@ -53,7 +67,10 @@ fn every_key_file_format_unlocks_stays_writable_and_survives_a_save() {
         };
         edit.notes = "edited with a key file".into();
         service.execute(Command::UpdateEntry { id, edit }).expect("update");
-        assert!(matches!(service.execute(Command::Save).expect("save"), Outcome::Saved), "{vault}");
+        assert!(
+            matches!(service.execute(Command::Save).expect("save"), Outcome::Saved),
+            "{vault}"
+        );
         service.lock();
 
         let mut service = VaultService::unlock(&path, credentials).unwrap_or_else(|e| panic!("{vault} reopen: {e:?}"));
@@ -74,7 +91,8 @@ fn password_and_key_file_together_unlock_and_both_are_required() {
 
     let err = VaultService::unlock(&path, key_only(key("xml2.keyx"))).expect_err("key file alone");
     assert!(matches!(err, UnlockError::WrongPassword), "{err:?}");
-    let err = VaultService::unlock(&path, Credentials::password(password(FIXTURE_PASSWORD))).expect_err("password alone");
+    let err =
+        VaultService::unlock(&path, Credentials::password(password(FIXTURE_PASSWORD))).expect_err("password alone");
     assert!(matches!(err, UnlockError::WrongPassword), "{err:?}");
 
     // Save and reopen with both.
@@ -112,7 +130,10 @@ fn a_missing_unreadable_or_empty_key_file_is_a_key_file_error() {
     let (dir, path) = scratch_copy("keyfile-xml2.kdbx");
     let missing = dir.path().join("does-not-exist.key");
     let err = VaultService::unlock(&path, key_only(missing.clone())).expect_err("missing");
-    assert!(matches!(&err, UnlockError::KeyFile { path, .. } if *path == missing), "{err:?}");
+    assert!(
+        matches!(&err, UnlockError::KeyFile { path, .. } if *path == missing),
+        "{err:?}"
+    );
     assert!(err.to_string().contains("does-not-exist.key"));
 
     // A directory can't be read as a key file.
@@ -148,7 +169,9 @@ fn key_file_content_is_read_when_unlocking_not_just_the_path() {
     let (dir, path) = scratch_copy("keyfile-binary.kdbx");
     let copy = dir.path().join("copy.key");
     std::fs::copy(key("binary32.key"), &copy).expect("copy");
-    VaultService::unlock(&path, key_only(copy.clone())).expect("unlock").lock();
+    VaultService::unlock(&path, key_only(copy.clone()))
+        .expect("unlock")
+        .lock();
     std::fs::write(&copy, [0u8; 32]).expect("overwrite");
     let err = VaultService::unlock(&path, key_only(copy)).expect_err("changed key file");
     assert!(matches!(err, UnlockError::WrongPassword), "{err:?}");

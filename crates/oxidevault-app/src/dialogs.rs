@@ -16,22 +16,29 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, Selectable as _, Sizable as _, h_flex, v_flex};
-use oxidevault_core::{
-    Command, EntryDetail, EntryId, GroupId, GroupNode, HistoryItem, Outcome, SearchScope,
-};
+use oxidevault_core::{Command, EntryDetail, EntryId, GroupId, GroupNode, HistoryItem, Outcome, SearchScope};
 
 use crate::entry_detail::format_date;
 use crate::icons::{Ph, icon};
-use crate::theme::{icon_button, icon_sm, icon_tile};
 use crate::session::Session;
+use crate::theme::{icon_button, icon_sm, icon_tile};
 
 /// A dialog the session wants shown. Plain data, so any pane can request one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Prompt {
-    NewGroup { parent: GroupId },
-    RenameGroup { id: GroupId, name: String },
-    MoveGroup { id: GroupId },
-    MoveEntry { id: EntryId },
+    NewGroup {
+        parent: GroupId,
+    },
+    RenameGroup {
+        id: GroupId,
+        name: String,
+    },
+    MoveGroup {
+        id: GroupId,
+    },
+    MoveEntry {
+        id: EntryId,
+    },
     /// Permanent delete of an entry (it is in the recycle bin).
     ConfirmDeleteEntry(EntryId),
     ConfirmDeleteGroup(GroupId),
@@ -70,7 +77,11 @@ pub fn group_options(tree: &GroupNode, exclude: Option<GroupId>) -> Vec<GroupOpt
         }
         let mut here = path.to_vec();
         here.push(node.name.clone());
-        out.push(GroupOption { id: node.id, label: here.join(" / "), depth });
+        out.push(GroupOption {
+            id: node.id,
+            label: here.join(" / "),
+            depth,
+        });
         for child in &node.children {
             walk(child, &here, depth + 1, exclude, out);
         }
@@ -126,7 +137,15 @@ impl Dialogs {
                 }
             }),
         ];
-        Self { session, input, focus: cx.focus_handle(), shown: None, error: None, history: None, _subscriptions: subscriptions }
+        Self {
+            session,
+            input,
+            focus: cx.focus_handle(),
+            shown: None,
+            error: None,
+            history: None,
+            _subscriptions: subscriptions,
+        }
     }
 
     /// Rebuild what the dialog shows when the requested prompt changed.
@@ -167,11 +186,18 @@ impl Dialogs {
                 Vec::new()
             }
         };
-        self.history = Some(HistoryState { items, viewing: None, reveal: false });
+        self.history = Some(HistoryState {
+            items,
+            viewing: None,
+            reveal: false,
+        });
     }
 
     fn view_version(&mut self, id: EntryId, index: usize, cx: &mut Context<Self>) {
-        match self.session.update(cx, |s, cx| s.execute(Command::HistoryVersion { id, index }, cx)) {
+        match self
+            .session
+            .update(cx, |s, cx| s.execute(Command::HistoryVersion { id, index }, cx))
+        {
             Ok(Outcome::Entry(detail)) => {
                 if let Some(h) = &mut self.history {
                     h.viewing = Some((index, detail));
@@ -186,7 +212,10 @@ impl Dialogs {
     }
 
     fn restore_version(&mut self, id: EntryId, index: usize, cx: &mut Context<Self>) {
-        match self.session.update(cx, |s, cx| s.execute(Command::RestoreHistory { id, index }, cx)) {
+        match self
+            .session
+            .update(cx, |s, cx| s.execute(Command::RestoreHistory { id, index }, cx))
+        {
             Ok(_) => {
                 self.session.update(cx, |s, cx| {
                     s.prompt = None;
@@ -222,7 +251,9 @@ impl Dialogs {
         let name = self.input.read(cx).value().to_string();
         match prompt {
             Prompt::NewGroup { parent } => {
-                let result = self.session.update(cx, |s, cx| s.execute(Command::CreateGroup { parent, name }, cx));
+                let result = self
+                    .session
+                    .update(cx, |s, cx| s.execute(Command::CreateGroup { parent, name }, cx));
                 match result {
                     Ok(_) => self.session.update(cx, |s, cx| {
                         s.prompt = None;
@@ -235,7 +266,9 @@ impl Dialogs {
                 }
             }
             Prompt::RenameGroup { id, .. } => {
-                let result = self.session.update(cx, |s, cx| s.execute(Command::RenameGroup { id, name }, cx));
+                let result = self
+                    .session
+                    .update(cx, |s, cx| s.execute(Command::RenameGroup { id, name }, cx));
                 match result {
                     Ok(_) => self.session.update(cx, |s, cx| {
                         s.prompt = None;
@@ -296,9 +329,16 @@ fn title_of(prompt: &Prompt) -> &'static str {
 
 impl Render for Dialogs {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(prompt) = self.shown.clone() else { return div().into_any_element() };
+        let Some(prompt) = self.shown.clone() else {
+            return div().into_any_element();
+        };
         let theme = cx.theme();
-        let (muted, popover, border, overlay) = (theme.muted_foreground, theme.popover, theme.border, theme.foreground.opacity(0.28));
+        let (muted, popover, border, overlay) = (
+            theme.muted_foreground,
+            theme.popover,
+            theme.border,
+            theme.foreground.opacity(0.28),
+        );
         let tree = self.session.read(cx).tree.clone();
 
         let mut body = v_flex().gap_2();
@@ -308,17 +348,34 @@ impl Render for Dialogs {
             Prompt::NewGroup { .. } | Prompt::RenameGroup { .. } => {
                 body = body.child(Input::new(&self.input));
                 buttons = buttons
-                    .child(Button::new("cancel").icon(icon(Ph::X)).label("Cancel").on_click(cx.listener(|this, _, _, cx| this.close(cx))))
+                    .child(
+                        Button::new("cancel")
+                            .icon(icon(Ph::X))
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                    )
                     .child(
                         Button::new("ok")
                             .primary()
-                            .icon(icon(if matches!(prompt, Prompt::NewGroup { .. }) { Ph::FolderPlus } else { Ph::PencilSimple }))
-                            .label(if matches!(prompt, Prompt::NewGroup { .. }) { "Create" } else { "Rename" })
+                            .icon(icon(if matches!(prompt, Prompt::NewGroup { .. }) {
+                                Ph::FolderPlus
+                            } else {
+                                Ph::PencilSimple
+                            }))
+                            .label(if matches!(prompt, Prompt::NewGroup { .. }) {
+                                "Create"
+                            } else {
+                                "Rename"
+                            })
                             .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx))),
                     );
             }
             Prompt::MoveGroup { .. } | Prompt::MoveEntry { .. } => {
-                let exclude = if let Prompt::MoveGroup { id } = &prompt { Some(*id) } else { None };
+                let exclude = if let Prompt::MoveGroup { id } = &prompt {
+                    Some(*id)
+                } else {
+                    None
+                };
                 let options = tree.as_ref().map(|t| group_options(t, exclude)).unwrap_or_default();
                 let rows = options.into_iter().enumerate().map(|(i, option)| {
                     let (target, p) = (option.id, prompt.clone());
@@ -332,17 +389,31 @@ impl Render for Dialogs {
                     )
                 });
                 body = body.child(
-                    v_flex().id("targets").max_h(px(280.)).overflow_y_scroll().gap_px().children(rows),
+                    v_flex()
+                        .id("targets")
+                        .max_h(px(280.))
+                        .overflow_y_scroll()
+                        .gap_px()
+                        .children(rows),
                 );
-                buttons = buttons
-                    .child(Button::new("cancel").icon(icon(Ph::X)).label("Cancel").on_click(cx.listener(|this, _, _, cx| this.close(cx))));
+                buttons = buttons.child(
+                    Button::new("cancel")
+                        .icon(icon(Ph::X))
+                        .label("Cancel")
+                        .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                );
             }
             Prompt::ConfirmDeleteEntry(_) => {
                 body = body.child(div().text_sm().text_color(muted).child(
                     "This entry will be deleted for good and can't be restored. It is recorded as deleted in the vault.",
                 ));
                 buttons = buttons
-                    .child(Button::new("cancel").icon(icon(Ph::X)).label("Cancel").on_click(cx.listener(|this, _, _, cx| this.close(cx))))
+                    .child(
+                        Button::new("cancel")
+                            .icon(icon(Ph::X))
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                    )
                     .child(
                         Button::new("ok")
                             .danger()
@@ -362,7 +433,12 @@ impl Render for Dialogs {
                      It goes to the recycle bin when the vault uses one, otherwise it is deleted for good."
                 )));
                 buttons = buttons
-                    .child(Button::new("cancel").icon(icon(Ph::X)).label("Cancel").on_click(cx.listener(|this, _, _, cx| this.close(cx))))
+                    .child(
+                        Button::new("cancel")
+                            .icon(icon(Ph::X))
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                    )
                     .child(
                         Button::new("ok")
                             .danger()
@@ -373,10 +449,18 @@ impl Render for Dialogs {
             }
             Prompt::ConfirmEmptyBin => {
                 body = body.child(
-                    div().text_sm().text_color(muted).child("Everything in the recycle bin is deleted for good."),
+                    div()
+                        .text_sm()
+                        .text_color(muted)
+                        .child("Everything in the recycle bin is deleted for good."),
                 );
                 buttons = buttons
-                    .child(Button::new("cancel").icon(icon(Ph::X)).label("Cancel").on_click(cx.listener(|this, _, _, cx| this.close(cx))))
+                    .child(
+                        Button::new("cancel")
+                            .icon(icon(Ph::X))
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                    )
                     .child(
                         Button::new("ok")
                             .danger()
@@ -386,7 +470,12 @@ impl Render for Dialogs {
                     );
             }
             Prompt::UnsavedOnLock => {
-                body = body.child(div().text_sm().text_color(muted).child("Lock now and keep your changes, or throw them away?"));
+                body = body.child(
+                    div()
+                        .text_sm()
+                        .text_color(muted)
+                        .child("Lock now and keep your changes, or throw them away?"),
+                );
                 buttons = buttons
                     .child(
                         Button::new("cancel")
@@ -416,7 +505,11 @@ impl Render for Dialogs {
                         let index = item.index;
                         let selected = h.viewing.as_ref().is_some_and(|(i, _)| *i == index);
                         let when = item.modified.map(format_date).unwrap_or_else(|| "unknown date".into());
-                        let title = if item.title.is_empty() { "(untitled)".to_string() } else { item.title.clone() };
+                        let title = if item.title.is_empty() {
+                            "(untitled)".to_string()
+                        } else {
+                            item.title.clone()
+                        };
                         Button::new(gpui::ElementId::NamedInteger("version".into(), index as u64))
                             .ghost()
                             .small()
@@ -426,9 +519,19 @@ impl Render for Dialogs {
                             .on_click(cx.listener(move |this, _, _, cx| this.view_version(id, index, cx)))
                     });
                     body = body.child(if h.items.is_empty() {
-                        div().text_sm().text_color(muted).child("This entry has no earlier versions.").into_any_element()
+                        div()
+                            .text_sm()
+                            .text_color(muted)
+                            .child("This entry has no earlier versions.")
+                            .into_any_element()
                     } else {
-                        v_flex().id("versions").max_h(px(160.)).overflow_y_scroll().gap_px().children(rows).into_any_element()
+                        v_flex()
+                            .id("versions")
+                            .max_h(px(160.))
+                            .overflow_y_scroll()
+                            .gap_px()
+                            .children(rows)
+                            .into_any_element()
                     });
                     if let Some((index, d)) = &h.viewing {
                         let index = *index;
@@ -438,7 +541,11 @@ impl Render for Dialogs {
                                 .child(div().w(px(80.)).flex_none().text_sm().text_color(muted).child(label))
                                 .child(div().flex_1().min_w_0().text_sm().child(value))
                         };
-                        let password = if h.reveal { d.password.to_string() } else { "••••••••••".to_string() };
+                        let password = if h.reveal {
+                            d.password.to_string()
+                        } else {
+                            "••••••••••".to_string()
+                        };
                         body = body.child(
                             v_flex()
                                 .gap_1()
@@ -458,12 +565,14 @@ impl Render for Dialogs {
                                                 if h.reveal { Ph::EyeSlash } else { Ph::Eye },
                                                 if h.reveal { "Hide password" } else { "Show password" },
                                             )
-                                                .on_click(cx.listener(|this, _, _, cx| {
+                                            .on_click(cx.listener(
+                                                |this, _, _, cx| {
                                                     if let Some(h) = &mut this.history {
                                                         h.reveal = !h.reveal;
                                                     }
                                                     cx.notify();
-                                                })),
+                                                },
+                                            )),
                                         ),
                                 )
                                 .child(field("URL", d.summary.url.clone()))
@@ -478,8 +587,12 @@ impl Render for Dialogs {
                         );
                     }
                 }
-                buttons = buttons
-                    .child(Button::new("close").icon(icon(Ph::X)).label("Close").on_click(cx.listener(|this, _, _, cx| this.close(cx))));
+                buttons = buttons.child(
+                    Button::new("close")
+                        .icon(icon(Ph::X))
+                        .label("Close")
+                        .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                );
             }
         }
 
@@ -495,27 +608,34 @@ impl Render for Dialogs {
             .border_color(border)
             .bg(popover)
             .shadow_lg()
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| match event.keystroke.key.as_str() {
-                "escape" => {
-                    if this.shown == Some(Prompt::UnsavedOnLock) {
-                        this.lock_choice(LockChoice::Cancel, cx);
-                    } else {
-                        this.close(cx);
+            .on_key_down(cx.listener(
+                |this, event: &KeyDownEvent, window, cx| match event.keystroke.key.as_str() {
+                    "escape" => {
+                        if this.shown == Some(Prompt::UnsavedOnLock) {
+                            this.lock_choice(LockChoice::Cancel, cx);
+                        } else {
+                            this.close(cx);
+                        }
+                        cx.stop_propagation();
                     }
-                    cx.stop_propagation();
-                }
-                "enter" => {
-                    this.accept(window, cx);
-                    cx.stop_propagation();
-                }
-                _ => {}
-            }))
+                    "enter" => {
+                        this.accept(window, cx);
+                        cx.stop_propagation();
+                    }
+                    _ => {}
+                },
+            ))
             .child(
                 h_flex()
                     .gap_3()
                     .items_center()
                     .child(icon_tile(dialog_icon(&prompt), 32., cx))
-                    .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(title_of(&prompt))),
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(title_of(&prompt)),
+                    ),
             )
             .child(body)
             .when_some(self.error.clone(), |el, error| {

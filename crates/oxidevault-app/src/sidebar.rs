@@ -19,8 +19,8 @@ use oxidevault_core::{Command, GroupId, GroupNode, SearchScope};
 
 use crate::dialogs::Prompt;
 use crate::icons::Ph;
-use crate::theme::icon_sm;
 use crate::session::Session;
+use crate::theme::icon_sm;
 
 pub struct Sidebar {
     session: Entity<Session>,
@@ -43,7 +43,13 @@ struct GroupRow {
 
 /// Entries in this group and all its subgroups.
 fn subtree_count(node: &GroupNode) -> usize {
-    node.entry_count + node.children.iter().filter(|c| !c.is_recycle_bin).map(subtree_count).sum::<usize>()
+    node.entry_count
+        + node
+            .children
+            .iter()
+            .filter(|c| !c.is_recycle_bin)
+            .map(subtree_count)
+            .sum::<usize>()
 }
 
 fn find_bin(node: &GroupNode) -> Option<&GroupNode> {
@@ -97,7 +103,12 @@ impl Sidebar {
             cx.notify();
         })
         .detach();
-        let mut this = Self { session, collapsed: HashSet::new(), fallback_total: 0, fallback_revision: None };
+        let mut this = Self {
+            session,
+            collapsed: HashSet::new(),
+            fallback_total: 0,
+            fallback_revision: None,
+        };
         this.refresh_total(cx);
         this
     }
@@ -106,7 +117,11 @@ impl Sidebar {
     fn refresh_total(&mut self, cx: &mut Context<Self>) {
         let (revision, has_tree, plain_all) = {
             let s = self.session.read(cx);
-            (s.revision, s.tree.is_some(), s.scope == SearchScope::All && s.query.is_empty())
+            (
+                s.revision,
+                s.tree.is_some(),
+                s.scope == SearchScope::All && s.query.is_empty(),
+            )
         };
         if has_tree {
             return;
@@ -120,7 +135,10 @@ impl Sidebar {
             return;
         }
         self.fallback_revision = Some(revision);
-        let list = Command::List { scope: SearchScope::All, query: String::new() };
+        let list = Command::List {
+            scope: SearchScope::All,
+            query: String::new(),
+        };
         if let Ok(oxidevault_core::Outcome::Entries(entries)) = self.session.update(cx, |s, cx| s.execute(list, cx)) {
             self.fallback_total = entries.len();
         }
@@ -143,8 +161,12 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.theme();
-        let (hover, accent, accent_fg, muted_fg) =
-            (theme.muted, theme.accent, theme.accent_foreground, theme.muted_foreground);
+        let (hover, accent, accent_fg, muted_fg) = (
+            theme.muted,
+            theme.accent,
+            theme.accent_foreground,
+            theme.muted_foreground,
+        );
         div()
             .id(id)
             .flex()
@@ -156,10 +178,21 @@ impl Sidebar {
             .rounded_md()
             .text_sm()
             .cursor_pointer()
-            .when(selected, move |el| el.bg(accent).text_color(accent_fg).font_weight(gpui::FontWeight::MEDIUM))
+            .when(selected, move |el| {
+                el.bg(accent)
+                    .text_color(accent_fg)
+                    .font_weight(gpui::FontWeight::MEDIUM)
+            })
             .when(!selected, move |el| el.hover(move |s| s.bg(hover)))
             .children(lead)
-            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(label))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(label),
+            )
             .when_some(count, move |el, n| {
                 el.child(div().text_xs().text_color(muted_fg).child(n.to_string()))
             })
@@ -174,9 +207,17 @@ impl Render for Sidebar {
         };
         let muted = cx.theme().muted_foreground;
         let primary = cx.theme().primary;
-        let lead_icon = move |name: Ph, selected: bool| icon_sm(name, if selected { primary } else { muted }).into_any_element();
+        let lead_icon =
+            move |name: Ph, selected: bool| icon_sm(name, if selected { primary } else { muted }).into_any_element();
         let heading = |text: &'static str| {
-            div().px_2().pt_4().pb_1().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(muted).child(text)
+            div()
+                .px_2()
+                .pt_4()
+                .pb_1()
+                .text_xs()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(muted)
+                .child(text)
         };
 
         let total = match &tree {
@@ -186,9 +227,17 @@ impl Render for Sidebar {
         let mut rows: Vec<AnyElement> = Vec::new();
 
         rows.push(
-            self.row("scope-all", 0, scope == SearchScope::All, "All entries".into(), Some(total), Some(lead_icon(Ph::Stack, scope == SearchScope::All)), cx)
-                .on_click(cx.listener(|this, _, _, cx| this.set_scope(SearchScope::All, cx)))
-                .into_any_element(),
+            self.row(
+                "scope-all",
+                0,
+                scope == SearchScope::All,
+                "All entries".into(),
+                Some(total),
+                Some(lead_icon(Ph::Stack, scope == SearchScope::All)),
+                cx,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.set_scope(SearchScope::All, cx)))
+            .into_any_element(),
         );
 
         if let Some(root) = &tree {
@@ -210,7 +259,9 @@ impl Render for Sidebar {
                     .when(has_children, |el| {
                         el.cursor_pointer()
                             .hover(|s| s.bg(cx.theme().muted))
-                            .child(icon_sm(if g.expanded { Ph::CaretDown } else { Ph::CaretRight }, muted).size(px(12.)))
+                            .child(
+                                icon_sm(if g.expanded { Ph::CaretDown } else { Ph::CaretRight }, muted).size(px(12.)),
+                            )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if !this.collapsed.remove(&gid) {
                                     this.collapsed.insert(gid);
@@ -219,7 +270,11 @@ impl Render for Sidebar {
                                 cx.notify();
                             }))
                     });
-                let folder = if g.expanded && g.has_children { Ph::FolderOpen } else { Ph::Folder };
+                let folder = if g.expanded && g.has_children {
+                    Ph::FolderOpen
+                } else {
+                    Ph::Folder
+                };
                 let chevron_el = h_flex()
                     .gap_1()
                     .items_center()
@@ -227,7 +282,15 @@ impl Render for Sidebar {
                     .child(lead_icon(folder, selected));
                 let (is_root, name, session) = (g.depth == 0, g.name.clone(), self.session.clone());
                 let row = self
-                    .row(ElementId::NamedInteger("group".into(), i as u64), g.depth, selected, g.name, Some(g.count), Some(chevron_el.into_any_element()), cx)
+                    .row(
+                        ElementId::NamedInteger("group".into(), i as u64),
+                        g.depth,
+                        selected,
+                        g.name,
+                        Some(g.count),
+                        Some(chevron_el.into_any_element()),
+                        cx,
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| this.set_scope(SearchScope::Group(gid), cx)))
                     .context_menu(move |menu, _, _| group_menu(menu, &session, gid, name.clone(), is_root));
                 rows.push(row.into_any_element());
@@ -240,9 +303,17 @@ impl Render for Sidebar {
                 let selected = scope == SearchScope::Tag(tag.clone());
                 let target = tag.clone();
                 rows.push(
-                    self.row(ElementId::NamedInteger("tag".into(), i as u64), 0, selected, tag.clone(), None, Some(lead_icon(Ph::Tag, selected)), cx)
-                        .on_click(cx.listener(move |this, _, _, cx| this.set_scope(SearchScope::Tag(target.clone()), cx)))
-                        .into_any_element(),
+                    self.row(
+                        ElementId::NamedInteger("tag".into(), i as u64),
+                        0,
+                        selected,
+                        tag.clone(),
+                        None,
+                        Some(lead_icon(Ph::Tag, selected)),
+                        cx,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_scope(SearchScope::Tag(target.clone()), cx)))
+                    .into_any_element(),
                 );
             }
         }
@@ -251,9 +322,19 @@ impl Render for Sidebar {
         let new_group_parent = self.session.read(cx).target_group();
         let bin_row = bin.map(|count| {
             let session = self.session.clone();
-            self.row("scope-bin", 0, scope == SearchScope::RecycleBin, "Recycle bin".into(), Some(count), Some(lead_icon(Ph::Trash, scope == SearchScope::RecycleBin)), cx)
-                .on_click(cx.listener(|this, _, _, cx| this.set_scope(SearchScope::RecycleBin, cx)))
-                .context_menu(move |menu, _, _| menu.item(prompt_item("Empty recycle bin", &session, Prompt::ConfirmEmptyBin)))
+            self.row(
+                "scope-bin",
+                0,
+                scope == SearchScope::RecycleBin,
+                "Recycle bin".into(),
+                Some(count),
+                Some(lead_icon(Ph::Trash, scope == SearchScope::RecycleBin)),
+                cx,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.set_scope(SearchScope::RecycleBin, cx)))
+            .context_menu(move |menu, _, _| {
+                menu.item(prompt_item("Empty recycle bin", &session, Prompt::ConfirmEmptyBin))
+            })
         });
         v_flex()
             .id("sidebar")
@@ -268,9 +349,14 @@ impl Render for Sidebar {
                 let session = self.session.clone();
                 el.child(
                     div().pt_1().child(
-                        Button::new("new-group").ghost().small().icon(crate::icons::icon(Ph::FolderPlus)).label("New group").on_click(move |_, _, cx| {
-                            session.update(cx, |s, cx| s.set_prompt(Some(Prompt::NewGroup { parent }), cx));
-                        }),
+                        Button::new("new-group")
+                            .ghost()
+                            .small()
+                            .icon(crate::icons::icon(Ph::FolderPlus))
+                            .label("New group")
+                            .on_click(move |_, _, cx| {
+                                session.update(cx, |s, cx| s.set_prompt(Some(Prompt::NewGroup { parent }), cx));
+                            }),
                     ),
                 )
             })

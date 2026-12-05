@@ -39,7 +39,9 @@ fn file() -> Option<PathBuf> {
 impl Prefs {
     pub fn load() -> Self {
         let mut prefs = Self::default();
-        let Some(text) = file().and_then(|f| std::fs::read_to_string(f).ok()) else { return prefs };
+        let Some(text) = file().and_then(|f| std::fs::read_to_string(f).ok()) else {
+            return prefs;
+        };
         for line in text.lines() {
             match line.split_once('=') {
                 Some(("last_vault", v)) if !v.is_empty() => prefs.last_vault = Some(PathBuf::from(v)),
@@ -58,9 +60,16 @@ impl Prefs {
             let _ = std::fs::create_dir_all(dir);
         }
         let line = |key: &str, value: &Option<PathBuf>| {
-            format!("{key}={}\n", value.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
+            format!(
+                "{key}={}\n",
+                value
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            )
         };
-        let text = line("last_vault", &self.last_vault) + &line("last_key_file", &self.last_key_file)
+        let text = line("last_vault", &self.last_vault)
+            + &line("last_key_file", &self.last_key_file)
             + &format!("auto_save={}\n", self.auto_save);
         let _ = std::fs::write(file, text);
     }

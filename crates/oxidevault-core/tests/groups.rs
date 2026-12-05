@@ -45,8 +45,11 @@ fn fresh_vault() -> Option<(tempfile::TempDir, PathBuf)> {
 }
 
 fn raw_db(path: &Path) -> Database {
-    Database::open(&mut fs::File::open(path).expect("open"), DatabaseKey::new().with_password(FIXTURE_PASSWORD))
-        .expect("parse")
+    Database::open(
+        &mut fs::File::open(path).expect("open"),
+        DatabaseKey::new().with_password(FIXTURE_PASSWORD),
+    )
+    .expect("parse")
 }
 
 fn tree(service: &mut VaultService) -> GroupNode {
@@ -68,7 +71,13 @@ fn group(service: &mut VaultService, name: &str) -> GroupId {
 }
 
 fn list_in(service: &mut VaultService, scope: SearchScope, query: &str) -> Vec<EntrySummary> {
-    match service.execute(Command::List { scope, query: query.into() }).expect("list") {
+    match service
+        .execute(Command::List {
+            scope,
+            query: query.into(),
+        })
+        .expect("list")
+    {
         Outcome::Entries(e) => e,
         other => panic!("unexpected {other:?}"),
     }
@@ -79,7 +88,11 @@ fn titles(entries: &[EntrySummary]) -> Vec<String> {
 }
 
 fn entry_id(service: &mut VaultService, title: &str) -> EntryId {
-    list_in(service, SearchScope::All, title).into_iter().find(|e| e.title == title).expect(title).id
+    list_in(service, SearchScope::All, title)
+        .into_iter()
+        .find(|e| e.title == title)
+        .expect(title)
+        .id
 }
 
 fn detail(service: &mut VaultService, id: EntryId) -> EntryDetail {
@@ -90,7 +103,11 @@ fn detail(service: &mut VaultService, id: EntryId) -> EntryDetail {
 }
 
 fn new_entry(service: &mut VaultService, group: GroupId, title: &str) -> EntryId {
-    let edit = EntryEdit { title: title.into(), password: password("pw-secret"), ..EntryEdit::default() };
+    let edit = EntryEdit {
+        title: title.into(),
+        password: password("pw-secret"),
+        ..EntryEdit::default()
+    };
     match service.execute(Command::CreateEntry { group, edit }).expect("create") {
         Outcome::Created(id) => id,
         other => panic!("unexpected {other:?}"),
@@ -98,7 +115,13 @@ fn new_entry(service: &mut VaultService, group: GroupId, title: &str) -> EntryId
 }
 
 fn new_group(service: &mut VaultService, parent: GroupId, name: &str) -> GroupId {
-    match service.execute(Command::CreateGroup { parent, name: name.into() }).expect("create group") {
+    match service
+        .execute(Command::CreateGroup {
+            parent,
+            name: name.into(),
+        })
+        .expect("create group")
+    {
         Outcome::GroupCreated(id) => id,
         other => panic!("unexpected {other:?}"),
     }
@@ -116,7 +139,10 @@ fn err(service: &mut VaultService, command: Command) -> VaultError {
 }
 
 fn child<'a>(node: &'a GroupNode, name: &str) -> &'a GroupNode {
-    node.children.iter().find(|c| c.name == name).unwrap_or_else(|| panic!("no child {name}"))
+    node.children
+        .iter()
+        .find(|c| c.name == name)
+        .unwrap_or_else(|| panic!("no child {name}"))
 }
 
 #[test]
@@ -139,10 +165,28 @@ fn create_rename_and_move_group_round_trip() {
     let a = new_group(&mut service, root, "Alpha");
     let b = new_group(&mut service, a, "Beta");
     assert!(service.is_dirty());
-    assert!(changed(&mut service, Command::RenameGroup { id: a, name: "Alpha 2".into() }));
-    assert!(!changed(&mut service, Command::RenameGroup { id: a, name: "Alpha 2".into() }), "same name");
+    assert!(changed(
+        &mut service,
+        Command::RenameGroup {
+            id: a,
+            name: "Alpha 2".into()
+        }
+    ));
+    assert!(
+        !changed(
+            &mut service,
+            Command::RenameGroup {
+                id: a,
+                name: "Alpha 2".into()
+            }
+        ),
+        "same name"
+    );
     assert!(changed(&mut service, Command::MoveGroup { id: a, to: email }));
-    assert!(!changed(&mut service, Command::MoveGroup { id: a, to: email }), "already there");
+    assert!(
+        !changed(&mut service, Command::MoveGroup { id: a, to: email }),
+        "already there"
+    );
     let id = new_entry(&mut service, b, "Deep");
     save(&mut service);
     let mut service = reopen(service);
@@ -151,7 +195,10 @@ fn create_rename_and_move_group_round_trip() {
     let moved = child(child(&t, "Email"), "Alpha 2");
     assert_eq!(moved.id, a);
     assert_eq!(child(moved, "Beta").entry_count, 1);
-    assert_eq!(detail(&mut service, id).summary.group_path, ["Email", "Alpha 2", "Beta"]);
+    assert_eq!(
+        detail(&mut service, id).summary.group_path,
+        ["Email", "Alpha 2", "Beta"]
+    );
 
     let raw = raw_db(&path);
     let g = raw.group(a).expect("raw group");
@@ -174,17 +221,59 @@ fn group_operations_refuse_invalid_requests() {
 
     assert!(inv(err(&mut service, Command::DeleteGroup(root))));
     assert!(inv(err(&mut service, Command::MoveGroup { id: root, to: email })));
-    assert!(inv(err(&mut service, Command::MoveGroup { id: email, to: email })), "into itself");
-    assert!(inv(err(&mut service, Command::MoveGroup { id: email, to: sub })), "into a descendant");
-    assert!(inv(err(&mut service, Command::CreateGroup { parent: root, name: "  ".into() })));
-    assert!(inv(err(&mut service, Command::RenameGroup { id: email, name: String::new() })));
+    assert!(
+        inv(err(&mut service, Command::MoveGroup { id: email, to: email })),
+        "into itself"
+    );
+    assert!(
+        inv(err(&mut service, Command::MoveGroup { id: email, to: sub })),
+        "into a descendant"
+    );
+    assert!(inv(err(
+        &mut service,
+        Command::CreateGroup {
+            parent: root,
+            name: "  ".into()
+        }
+    )));
+    assert!(inv(err(
+        &mut service,
+        Command::RenameGroup {
+            id: email,
+            name: String::new()
+        }
+    )));
     let missing = GroupId::new();
-    assert!(matches!(err(&mut service, Command::DeleteGroup(missing)), VaultError::GroupNotFound));
-    assert!(matches!(err(&mut service, Command::MoveGroup { id: email, to: missing }), VaultError::GroupNotFound));
-    assert!(matches!(err(&mut service, Command::MoveGroup { id: missing, to: root }), VaultError::GroupNotFound));
-    assert!(matches!(err(&mut service, Command::RenameGroup { id: missing, name: "x".into() }), VaultError::GroupNotFound));
     assert!(matches!(
-        err(&mut service, Command::CreateGroup { parent: missing, name: "x".into() }),
+        err(&mut service, Command::DeleteGroup(missing)),
+        VaultError::GroupNotFound
+    ));
+    assert!(matches!(
+        err(&mut service, Command::MoveGroup { id: email, to: missing }),
+        VaultError::GroupNotFound
+    ));
+    assert!(matches!(
+        err(&mut service, Command::MoveGroup { id: missing, to: root }),
+        VaultError::GroupNotFound
+    ));
+    assert!(matches!(
+        err(
+            &mut service,
+            Command::RenameGroup {
+                id: missing,
+                name: "x".into()
+            }
+        ),
+        VaultError::GroupNotFound
+    ));
+    assert!(matches!(
+        err(
+            &mut service,
+            Command::CreateGroup {
+                parent: missing,
+                name: "x".into()
+            }
+        ),
         VaultError::GroupNotFound
     ));
     // None of the refused requests changed the tree.
@@ -219,7 +308,9 @@ fn delete_group_with_recycle_bin_disabled_records_every_object() {
 
 #[test]
 fn delete_group_with_recycle_bin_enabled_moves_it_into_the_bin() {
-    let Some((_dir, path)) = fresh_vault() else { return eprintln!("fixture setup failed") };
+    let Some((_dir, path)) = fresh_vault() else {
+        return eprintln!("fixture setup failed");
+    };
     let mut service = unlock(&path);
     let root = tree(&mut service).id;
     let work = new_group(&mut service, root, "Work");
@@ -249,7 +340,10 @@ fn delete_group_with_recycle_bin_enabled_moves_it_into_the_bin() {
     }
 
     // Deleting the bin is refused; deleting the recycled group is permanent and recursive.
-    assert!(matches!(err(&mut service, Command::DeleteGroup(bin.id)), VaultError::InvalidOperation(_)));
+    assert!(matches!(
+        err(&mut service, Command::DeleteGroup(bin.id)),
+        VaultError::InvalidOperation(_)
+    ));
     assert!(changed(&mut service, Command::DeleteGroup(work)));
     save(&mut service);
     let service = reopen(service);
@@ -261,7 +355,9 @@ fn delete_group_with_recycle_bin_enabled_moves_it_into_the_bin() {
 
 #[test]
 fn empty_recycle_bin_deletes_everything_in_it_but_keeps_the_bin() {
-    let Some((_dir, path)) = fresh_vault() else { return eprintln!("fixture setup failed") };
+    let Some((_dir, path)) = fresh_vault() else {
+        return eprintln!("fixture setup failed");
+    };
     let mut service = unlock(&path);
     let root = tree(&mut service).id;
     assert!(!changed(&mut service, Command::EmptyRecycleBin), "no bin yet");

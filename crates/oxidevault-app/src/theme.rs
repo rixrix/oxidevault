@@ -4,9 +4,7 @@
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-11] [DES-UI]
 
 use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    AnyElement, App, Div, ElementId, Hsla, ParentElement as _, SharedString, Styled as _, Window, div, px,
-};
+use gpui::{AnyElement, App, Div, ElementId, Hsla, ParentElement as _, SharedString, Styled as _, Window, div, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _, Theme, h_flex, v_flex};
 
@@ -29,7 +27,14 @@ pub fn icon_button(id: impl Into<ElementId>, name: Ph, tooltip: impl Into<Shared
 /// A rounded card with a subtle border; rows go inside, separated with [`divided`].
 pub fn card(cx: &App) -> Div {
     let theme = cx.theme();
-    v_flex().w_full().rounded_lg().border_1().border_color(theme.border).bg(theme.background).overflow_hidden().flex_shrink_0()
+    v_flex()
+        .w_full()
+        .rounded_lg()
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.background)
+        .overflow_hidden()
+        .flex_shrink_0()
 }
 
 /// Put `rows` into a card with a divider line between neighbours.
@@ -37,7 +42,10 @@ pub fn divided(rows: Vec<AnyElement>, cx: &App) -> Div {
     let border = cx.theme().border;
     let last = rows.len().saturating_sub(1);
     card(cx).children(rows.into_iter().enumerate().map(move |(i, row)| {
-        div().w_full().when(i != last, move |el| el.border_b_1().border_color(border)).child(row)
+        div()
+            .w_full()
+            .when(i != last, move |el| el.border_b_1().border_color(border))
+            .child(row)
     }))
 }
 

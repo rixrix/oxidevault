@@ -14,7 +14,13 @@ fn unlock(path: &std::path::Path) -> VaultService {
 }
 
 fn find(service: &mut VaultService, query: &str) -> EntryId {
-    match service.execute(Command::List { scope: SearchScope::All, query: query.into() }).expect("list") {
+    match service
+        .execute(Command::List {
+            scope: SearchScope::All,
+            query: query.into(),
+        })
+        .expect("list")
+    {
         Outcome::Entries(e) => e[0].id,
         other => panic!("unexpected {other:?}"),
     }
@@ -44,7 +50,10 @@ fn version(service: &mut VaultService, id: EntryId, index: usize) -> Result<Entr
 fn set_password(service: &mut VaultService, id: EntryId, new: &str) {
     let mut edit = EntryEdit::from(&detail(service, id));
     edit.password = password(new);
-    assert!(matches!(service.execute(Command::UpdateEntry { id, edit }).expect("update"), Outcome::Changed(true)));
+    assert!(matches!(
+        service.execute(Command::UpdateEntry { id, edit }).expect("update"),
+        Outcome::Changed(true)
+    ));
 }
 
 fn save(service: &mut VaultService) {
@@ -78,7 +87,9 @@ fn an_entry_without_history_lists_nothing_and_a_bad_index_is_invalid() {
     let len = history(&mut service, id).len();
     let err = version(&mut service, id, len).expect_err("out of range");
     assert!(matches!(err, VaultError::InvalidOperation(_)), "{err:?}");
-    let err = service.execute(Command::RestoreHistory { id, index: len }).expect_err("out of range");
+    let err = service
+        .execute(Command::RestoreHistory { id, index: len })
+        .expect_err("out of range");
     assert!(matches!(err, VaultError::InvalidOperation(_)), "{err:?}");
     let other = find(&mut service, "CLI Added");
     assert!(history(&mut service, other).is_empty());
@@ -102,7 +113,12 @@ fn each_edit_adds_one_version_and_indexes_match_between_list_and_version() {
     assert!(items.iter().enumerate().all(|(i, item)| item.index == i));
     // Whatever order the vault stores them in, the timestamps say which is older.
     let mut by_time: Vec<(Option<i64>, String)> = (0..2)
-        .map(|i| (items[i].modified, version(&mut service, id, i).expect("v").password.as_str().to_string()))
+        .map(|i| {
+            (
+                items[i].modified,
+                version(&mut service, id, i).expect("v").password.as_str().to_string(),
+            )
+        })
         .collect();
     by_time.sort();
     let pws: Vec<&str> = by_time.iter().map(|(_, p)| p.as_str()).collect();
@@ -120,7 +136,9 @@ fn restore_makes_the_version_current_and_files_the_replaced_one() {
     let len = before.history_len;
 
     assert!(matches!(
-        service.execute(Command::RestoreHistory { id, index: 0 }).expect("restore"),
+        service
+            .execute(Command::RestoreHistory { id, index: 0 })
+            .expect("restore"),
         Outcome::Changed(true)
     ));
     assert!(service.is_dirty());
@@ -138,8 +156,14 @@ fn restore_makes_the_version_current_and_files_the_replaced_one() {
     let pws: Vec<String> = (0..after.history_len)
         .map(|i| version(&mut service, id, i).expect("v").password.as_str().to_string())
         .collect();
-    assert!(pws.contains(&before.password.as_str().to_string()), "replaced version kept in history");
-    assert!(pws.contains(&"fixture-password-v1".to_string()), "restored version stays in history");
+    assert!(
+        pws.contains(&before.password.as_str().to_string()),
+        "replaced version kept in history"
+    );
+    assert!(
+        pws.contains(&"fixture-password-v1".to_string()),
+        "restored version stays in history"
+    );
 
     // Restoring data the entry already has changes nothing.
     let again = (0..after.history_len)
@@ -149,7 +173,9 @@ fn restore_makes_the_version_current_and_files_the_replaced_one() {
         })
         .expect("the restored version is still in history");
     assert!(matches!(
-        service.execute(Command::RestoreHistory { id, index: again }).expect("again"),
+        service
+            .execute(Command::RestoreHistory { id, index: again })
+            .expect("again"),
         Outcome::Changed(false)
     ));
     assert_eq!(detail(&mut service, id).history_len, len + 1);
@@ -178,7 +204,11 @@ fn restore_covers_fields_tags_expiry_and_attachments() {
     edit.notes = "new notes".into();
     service.execute(Command::UpdateEntry { id, edit }).expect("update");
     service
-        .execute(Command::AddAttachment { id, name: "extra.bin".into(), data: vec![1, 2, 3] })
+        .execute(Command::AddAttachment {
+            id,
+            name: "extra.bin".into(),
+            data: vec![1, 2, 3],
+        })
         .expect("attach");
     let changed = detail(&mut service, id);
     assert_eq!(changed.history_len, original.history_len + 2);
@@ -191,7 +221,9 @@ fn restore_covers_fields_tags_expiry_and_attachments() {
         })
         .last()
         .expect("original version in history");
-    service.execute(Command::RestoreHistory { id, index: last }).expect("restore");
+    service
+        .execute(Command::RestoreHistory { id, index: last })
+        .expect("restore");
 
     let restored = detail(&mut service, id);
     assert_eq!(restored.summary.title, original.summary.title);
@@ -200,7 +232,10 @@ fn restore_covers_fields_tags_expiry_and_attachments() {
     assert_eq!(restored.notes, original.notes);
     assert_eq!(restored.password.as_str(), original.password.as_str());
     assert_eq!(restored.custom_fields, original.custom_fields);
-    assert!(restored.attachments.iter().all(|a| a.name != "extra.bin"), "attachment added later is gone");
+    assert!(
+        restored.attachments.iter().all(|a| a.name != "extra.bin"),
+        "attachment added later is gone"
+    );
     assert_eq!(restored.attachments, original.attachments);
     assert_eq!(restored.history_len, changed.history_len + 1);
     save(&mut service);
@@ -217,9 +252,18 @@ fn restore_covers_fields_tags_expiry_and_attachments() {
 fn history_commands_on_unknown_entries_fail_cleanly() {
     let mut service = unlock(&fixture("interop-sample.kdbx"));
     let id = EntryId::new();
-    assert!(matches!(service.execute(Command::History(id)), Err(VaultError::EntryNotFound)));
-    assert!(matches!(service.execute(Command::HistoryVersion { id, index: 0 }), Err(VaultError::EntryNotFound)));
-    assert!(matches!(service.execute(Command::RestoreHistory { id, index: 0 }), Err(VaultError::EntryNotFound)));
+    assert!(matches!(
+        service.execute(Command::History(id)),
+        Err(VaultError::EntryNotFound)
+    ));
+    assert!(matches!(
+        service.execute(Command::HistoryVersion { id, index: 0 }),
+        Err(VaultError::EntryNotFound)
+    ));
+    assert!(matches!(
+        service.execute(Command::RestoreHistory { id, index: 0 }),
+        Err(VaultError::EntryNotFound)
+    ));
 }
 
 #[test]
@@ -234,7 +278,9 @@ fn history_versions_never_expose_secrets_in_debug_output() {
 fn restore_needs_a_writable_vault() {
     let mut service = unlock(&fixture("kdbx31-minimal.kdbx"));
     let id = find(&mut service, "Minimal");
-    let err = service.execute(Command::RestoreHistory { id, index: 0 }).expect_err("read-only");
+    let err = service
+        .execute(Command::RestoreHistory { id, index: 0 })
+        .expect_err("read-only");
     assert!(matches!(err, VaultError::ReadOnly), "{err:?}");
 }
 
@@ -245,13 +291,21 @@ fn edits_file_the_replaced_version_last_and_respect_the_item_limit() {
     use keepass::{Database, DatabaseKey};
     let (_dir, path) = scratch_copy("interop-sample.kdbx");
     let mut service = VaultService::unlock(&path, Credentials::password(password(FIXTURE_PASSWORD))).expect("unlock");
-    let id = match service.execute(Command::List { scope: SearchScope::All, query: "Example Login".into() }).expect("list") {
+    let id = match service
+        .execute(Command::List {
+            scope: SearchScope::All,
+            query: "Example Login".into(),
+        })
+        .expect("list")
+    {
         Outcome::Entries(e) => e[0].id,
         other => panic!("unexpected {other:?}"),
     };
     // The fixture has 1 stored version (password v1) and HistoryMaxItems = 10. Make 12 edits.
     for n in 0..12 {
-        let Outcome::Entry(d) = service.execute(Command::Entry(id)).expect("entry") else { panic!() };
+        let Outcome::Entry(d) = service.execute(Command::Entry(id)).expect("entry") else {
+            panic!()
+        };
         let mut edit = EntryEdit::from(&*d);
         edit.password = password(&format!("edit-{n}"));
         service.execute(Command::UpdateEntry { id, edit }).expect("update");
@@ -274,6 +328,9 @@ fn edits_file_the_replaced_version_last_and_respect_the_item_limit() {
         .map(|v| v.get_password().unwrap_or_default().to_string())
         .collect();
     let expected: Vec<String> = (1..=10).map(|n| format!("edit-{n}")).collect();
-    assert_eq!(stored, expected, "oldest first, newest replaced version last, trimmed to 10");
+    assert_eq!(
+        stored, expected,
+        "oldest first, newest replaced version last, trimmed to 10"
+    );
     assert_eq!(entry.get_password(), Some("edit-11"));
 }

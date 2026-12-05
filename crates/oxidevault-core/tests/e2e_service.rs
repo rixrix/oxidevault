@@ -18,7 +18,13 @@ fn unlock(path: &std::path::Path) -> VaultService {
 }
 
 fn list(s: &mut VaultService, scope: SearchScope, query: &str) -> Vec<EntrySummary> {
-    match s.execute(Command::List { scope, query: query.into() }).expect("list") {
+    match s
+        .execute(Command::List {
+            scope,
+            query: query.into(),
+        })
+        .expect("list")
+    {
         Outcome::Entries(e) => e,
         other => panic!("unexpected {other:?}"),
     }
@@ -45,12 +51,23 @@ fn full_acceptance_flow() {
     let mut s = unlock(&path);
     assert!(s.is_writable(), "{:?}", s.preservation());
     assert!(s.recycle_bin_enabled());
-    let untouched: Vec<EntryDetail> = list(&mut s, SearchScope::All, "").iter().map(|e| detail(&mut s, e.id)).collect();
+    let untouched: Vec<EntryDetail> = list(&mut s, SearchScope::All, "")
+        .iter()
+        .map(|e| detail(&mut s, e.id))
+        .collect();
     assert!(untouched.len() >= 3);
     let root = tree(&mut s).id;
 
     // Create a group and an entry in it.
-    let Outcome::GroupCreated(group) = s.execute(Command::CreateGroup { parent: root, name: "Projects".into() }).expect("group") else { panic!() };
+    let Outcome::GroupCreated(group) = s
+        .execute(Command::CreateGroup {
+            parent: root,
+            name: "Projects".into(),
+        })
+        .expect("group")
+    else {
+        panic!()
+    };
     let edit = EntryEdit {
         title: "E2E Login".into(),
         username: "e2e@example.com".into(),
@@ -58,22 +75,46 @@ fn full_acceptance_flow() {
         url: "https://e2e.example.com".into(),
         ..EntryEdit::default()
     };
-    let Outcome::Created(id) = s.execute(Command::CreateEntry { group: root, edit }).expect("create") else { panic!() };
+    let Outcome::Created(id) = s.execute(Command::CreateEntry { group: root, edit }).expect("create") else {
+        panic!()
+    };
 
     // Edit: custom fields, tags, expiry, new password.
     let mut edit = EntryEdit::from(&detail(&mut s, id));
     edit.password = password("e2e-second-password");
-    edit.custom_fields.push(CustomField { name: "PIN".into(), value: password("9876"), protected: true });
-    edit.custom_fields.push(CustomField { name: "Account".into(), value: password("ACCT-E2E"), protected: false });
+    edit.custom_fields.push(CustomField {
+        name: "PIN".into(),
+        value: password("9876"),
+        protected: true,
+    });
+    edit.custom_fields.push(CustomField {
+        name: "Account".into(),
+        value: password("ACCT-E2E"),
+        protected: false,
+    });
     edit.tags = vec!["e2e".into(), "work".into()];
     edit.expires = Some(1_900_000_000);
-    assert!(matches!(s.execute(Command::UpdateEntry { id, edit }).expect("update"), Outcome::Changed(true)));
+    assert!(matches!(
+        s.execute(Command::UpdateEntry { id, edit }).expect("update"),
+        Outcome::Changed(true)
+    ));
 
     // Attachment and TOTP.
     let blob: Vec<u8> = (0..=255u8).cycle().take(10_000).collect();
-    s.execute(Command::AddAttachment { id, name: "blob.bin".into(), data: blob.clone() }).expect("attach");
-    s.execute(Command::SetTotp { id, otpauth_or_secret: password("JBSWY3DPEHPK3PXP") }).expect("set totp");
-    let Outcome::Totp(code) = s.execute(Command::Totp { id, at_unix: 59 }).expect("totp") else { panic!() };
+    s.execute(Command::AddAttachment {
+        id,
+        name: "blob.bin".into(),
+        data: blob.clone(),
+    })
+    .expect("attach");
+    s.execute(Command::SetTotp {
+        id,
+        otpauth_or_secret: password("JBSWY3DPEHPK3PXP"),
+    })
+    .expect("set totp");
+    let Outcome::Totp(code) = s.execute(Command::Totp { id, at_unix: 59 }).expect("totp") else {
+        panic!()
+    };
     assert_eq!(code.code.len(), 6);
     assert_eq!(code.seconds_left, 1);
 
@@ -87,9 +128,13 @@ fn full_acceptance_flow() {
     assert_eq!(detail(&mut s, id).summary.group_path, ["Projects"]);
 
     // History holds the earlier versions, oldest first.
-    let Outcome::History(history) = s.execute(Command::History(id)).expect("history") else { panic!() };
+    let Outcome::History(history) = s.execute(Command::History(id)).expect("history") else {
+        panic!()
+    };
     assert!(history.len() >= 3, "{history:?}");
-    let Outcome::Entry(first) = s.execute(Command::HistoryVersion { id, index: 0 }).expect("version") else { panic!() };
+    let Outcome::Entry(first) = s.execute(Command::HistoryVersion { id, index: 0 }).expect("version") else {
+        panic!()
+    };
     assert_eq!(first.password.as_str(), "e2e-first-password");
 
     // Search finds it by tag, custom field name and group; never by a protected value.
@@ -113,10 +158,22 @@ fn full_acceptance_flow() {
     assert_eq!(d.password.as_str(), "e2e-second-password");
     assert_eq!(d.summary.tags, ["e2e", "work"]);
     assert_eq!(d.expires, Some(1_900_000_000));
-    assert!(d.custom_fields.iter().any(|f| f.name == "PIN" && f.protected && f.value.as_str() == "9876"));
+    assert!(
+        d.custom_fields
+            .iter()
+            .any(|f| f.name == "PIN" && f.protected && f.value.as_str() == "9876")
+    );
     assert!(d.custom_fields.iter().any(|f| f.name == "Account" && !f.protected));
     assert!(d.totp.is_some());
-    let Outcome::Bytes(read) = s.execute(Command::ReadAttachment { id, name: "blob.bin".into() }).expect("read") else { panic!() };
+    let Outcome::Bytes(read) = s
+        .execute(Command::ReadAttachment {
+            id,
+            name: "blob.bin".into(),
+        })
+        .expect("read")
+    else {
+        panic!()
+    };
     assert_eq!(read, blob);
     for before in &untouched {
         let after = detail(&mut s, before.summary.id);

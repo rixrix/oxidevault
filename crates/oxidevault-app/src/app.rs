@@ -5,11 +5,11 @@
 
 use std::path::PathBuf;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     Styled as _, Subscription, Window, div,
 };
-use gpui::prelude::FluentBuilder as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 
@@ -21,7 +21,10 @@ use crate::unlock::{UnlockEvent, UnlockView};
 
 enum Screen {
     Locked(Entity<UnlockView>),
-    Unlocked { session: Entity<Session>, shell: Entity<Shell> },
+    Unlocked {
+        session: Entity<Session>,
+        shell: Entity<Shell>,
+    },
 }
 
 pub struct OxideVault {
@@ -65,7 +68,9 @@ impl OxideVault {
         self._subscriptions = match &self.screen {
             Screen::Locked(view) => vec![
                 cx.subscribe_in(view, window, |this, view, _: &UnlockEvent, window, cx| {
-                    let Some(service) = view.update(cx, |view, _| view.take_service()) else { return };
+                    let Some(service) = view.update(cx, |view, _| view.take_service()) else {
+                        return;
+                    };
                     let session = cx.new(|cx| Session::new(service, cx));
                     let shell = cx.new(|cx| Shell::new(session.clone(), window, cx));
                     this.screen = Screen::Unlocked { session, shell };
@@ -103,13 +108,17 @@ impl OxideVault {
     }
 
     fn check_idle(&mut self, cx: &mut Context<Self>) {
-        let Screen::Unlocked { session, shell } = &self.screen else { return };
+        let Screen::Unlocked { session, shell } = &self.screen else {
+            return;
+        };
         if !self.activity.is_idle() || session.read(cx).is_saving() {
             return;
         }
         if shell.read(cx).has_unsaved(cx) {
             // Don't throw away edits; ask the user to save or lock.
-            session.update(cx, |s, cx| s.set_status("Idle with unsaved changes: save or lock now.", cx));
+            session.update(cx, |s, cx| {
+                s.set_status("Idle with unsaved changes: save or lock now.", cx)
+            });
         } else {
             self.notice = Some("Locked after 5 minutes idle.".into());
             session.update(cx, |s, cx| s.lock(cx));
@@ -129,7 +138,9 @@ impl OxideVault {
             Screen::Locked(view) => view.read(cx).status(),
             Screen::Unlocked { session, .. } => session.read(cx).status.clone(),
         };
-        current.or_else(|| self.notice.clone()).unwrap_or_else(|| "OxideVault".into())
+        current
+            .or_else(|| self.notice.clone())
+            .unwrap_or_else(|| "OxideVault".into())
     }
 }
 
@@ -156,11 +167,25 @@ impl Render for OxideVault {
                     .gap_2()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(self.status(cx)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(self.status(cx)),
+                    )
                     .when_some(self.undo_session(cx), |el, session| {
-                        el.child(Button::new("undo").ghost().xsmall().icon(icon(Ph::ArrowCounterClockwise)).label("Undo").on_click(move |_, _, cx| {
-                            session.update(cx, |s, cx| s.undo(cx));
-                        }))
+                        el.child(
+                            Button::new("undo")
+                                .ghost()
+                                .xsmall()
+                                .icon(icon(Ph::ArrowCounterClockwise))
+                                .label("Undo")
+                                .on_click(move |_, _, cx| {
+                                    session.update(cx, |s, cx| s.undo(cx));
+                                }),
+                        )
                     }),
             )
     }

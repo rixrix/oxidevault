@@ -28,8 +28,8 @@ use crate::dialogs::group_options;
 use crate::entry_detail::format_size;
 use crate::generator::{self, GeneratorOptions};
 use crate::icons::{Ph, icon};
-use crate::theme::{divided, icon_button, icon_sm, icon_tile};
 use crate::session::Session;
+use crate::theme::{divided, icon_button, icon_sm, icon_tile};
 
 const LABEL_WIDTH: f32 = 96.;
 
@@ -37,7 +37,9 @@ const LABEL_WIDTH: f32 = 96.;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     /// Not created yet; Done creates it in this group.
-    New { group: GroupId },
+    New {
+        group: GroupId,
+    },
     Existing(EntryId),
 }
 
@@ -144,11 +146,26 @@ fn edit_differs(a: &EntryEdit, b: &EntryEdit) -> bool {
 impl EntryEditor {
     /// An editor for a new entry in `group`.
     pub fn new_entry(session: Entity<Session>, group: GroupId, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::build(session, Target::New { group }, EntryEdit::default(), Vec::new(), false, Vec::new(), window, cx)
+        Self::build(
+            session,
+            Target::New { group },
+            EntryEdit::default(),
+            Vec::new(),
+            false,
+            Vec::new(),
+            window,
+            cx,
+        )
     }
 
     /// An editor for an existing entry, filled from `detail`.
-    pub fn edit_entry(session: Entity<Session>, id: EntryId, detail: &EntryDetail, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn edit_entry(
+        session: Entity<Session>,
+        id: EntryId,
+        detail: &EntryDetail,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self::build(
             session,
             Target::Existing(id),
@@ -182,8 +199,16 @@ impl EntryEditor {
         let password_text = base.password.to_string();
         let password = cx.new(|cx| InputState::new(window, cx).masked(true).default_value(password_text));
         let notes_text = base.notes.clone();
-        let notes = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 12).default_value(notes_text));
-        let totp_input = cx.new(|cx| InputState::new(window, cx).placeholder("otpauth:// URL or secret").masked(true));
+        let notes = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(3, 12)
+                .default_value(notes_text)
+        });
+        let totp_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("otpauth:// URL or secret")
+                .masked(true)
+        });
         let tag_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a tag"));
         let expiry_input = field(&base.expires.map(iso_date).unwrap_or_default(), window, cx);
         let gen_length = field("20", window, cx);
@@ -223,18 +248,32 @@ impl EntryEditor {
             this.push_custom_row(&f.name, &f.value, f.protected, window, cx);
         }
         // Enter in the tag field adds the tag.
-        this._subscriptions.push(cx.subscribe_in(&tag_input, window, |this, _, event: &InputEvent, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                this.commit_tag_input(window, cx);
-            }
-        }));
+        this._subscriptions.push(
+            cx.subscribe_in(&tag_input, window, |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.commit_tag_input(window, cx);
+                }
+            }),
+        );
         this
     }
 
-    fn push_custom_row(&mut self, name: &str, value: &str, protected: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn push_custom_row(
+        &mut self,
+        name: &str,
+        value: &str,
+        protected: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (name, value) = (name.to_string(), value.to_string());
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name").default_value(name));
-        let value = cx.new(|cx| InputState::new(window, cx).placeholder("Value").masked(protected).default_value(value));
+        let value = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Value")
+                .masked(protected)
+                .default_value(value)
+        });
         self.custom.push(CustomRow { name, value, protected });
     }
 
@@ -336,7 +375,15 @@ impl EntryEditor {
         let id = match self.target {
             Target::New { group } => {
                 let to = self.group.unwrap_or(group);
-                match session.update(cx, |s, cx| s.execute(Command::CreateEntry { group: to, edit: edit.clone() }, cx)) {
+                match session.update(cx, |s, cx| {
+                    s.execute(
+                        Command::CreateEntry {
+                            group: to,
+                            edit: edit.clone(),
+                        },
+                        cx,
+                    )
+                }) {
                     Ok(Outcome::Created(id)) => {
                         self.target = Target::Existing(id);
                         self.group = None;
@@ -348,7 +395,9 @@ impl EntryEditor {
                 }
             }
             Target::Existing(id) => {
-                if let Err(err) = session.update(cx, |s, cx| s.execute(Command::UpdateEntry { id, edit: edit.clone() }, cx)) {
+                if let Err(err) = session.update(cx, |s, cx| {
+                    s.execute(Command::UpdateEntry { id, edit: edit.clone() }, cx)
+                }) {
                     return self.fail(err.to_string());
                 }
                 id
@@ -359,7 +408,10 @@ impl EntryEditor {
         if let Some(action) = self.totp_action.clone() {
             let is_set = matches!(action, TotpAction::Set(_));
             let command = match action {
-                TotpAction::Set(secret) => Command::SetTotp { id, otpauth_or_secret: secret },
+                TotpAction::Set(secret) => Command::SetTotp {
+                    id,
+                    otpauth_or_secret: secret,
+                },
                 TotpAction::Remove => Command::RemoveTotp(id),
             };
             match session.update(cx, |s, cx| s.execute(command, cx)) {
@@ -371,7 +423,9 @@ impl EntryEditor {
             }
         }
         while let Some(name) = self.pending_removes.first().cloned() {
-            match session.update(cx, |s, cx| s.execute(Command::RemoveAttachment { id, name: name.clone() }, cx)) {
+            match session.update(cx, |s, cx| {
+                s.execute(Command::RemoveAttachment { id, name: name.clone() }, cx)
+            }) {
                 Ok(_) => {
                     self.pending_removes.remove(0);
                     self.attachments.retain(|a| a.name != name);
@@ -381,7 +435,16 @@ impl EntryEditor {
         }
         while let Some((name, data)) = self.pending_adds.first().cloned() {
             let size = data.len();
-            match session.update(cx, |s, cx| s.execute(Command::AddAttachment { id, name: name.clone(), data }, cx)) {
+            match session.update(cx, |s, cx| {
+                s.execute(
+                    Command::AddAttachment {
+                        id,
+                        name: name.clone(),
+                        data,
+                    },
+                    cx,
+                )
+            }) {
                 Ok(_) => {
                     self.pending_adds.remove(0);
                     self.attachments.push(AttachmentInfo { name, size });
@@ -400,7 +463,12 @@ impl EntryEditor {
         }
         if created_now {
             session.update(cx, |s, cx| s.select(Some(id), cx));
-            self.group_path = session.read(cx).detail.as_ref().map(|d| d.summary.group_path.clone()).unwrap_or_default();
+            self.group_path = session
+                .read(cx)
+                .detail
+                .as_ref()
+                .map(|d| d.summary.group_path.clone())
+                .unwrap_or_default();
         }
         cx.notify();
         Ok(())
@@ -453,7 +521,14 @@ impl EntryEditor {
         Self::text(&self.password, cx)
     }
 
-    pub fn add_custom_field(&mut self, name: &str, value: &str, protected: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn add_custom_field(
+        &mut self,
+        name: &str,
+        value: &str,
+        protected: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.push_custom_row(name, value, protected, window, cx);
         cx.notify();
     }
@@ -522,7 +597,10 @@ impl EntryEditor {
 
     /// Fill the password field from the generator options.
     pub fn generate_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let length = Self::text(&self.gen_length, cx).trim().parse::<usize>().unwrap_or(self.gen_options.length);
+        let length = Self::text(&self.gen_length, cx)
+            .trim()
+            .parse::<usize>()
+            .unwrap_or(self.gen_options.length);
         self.gen_options.length = length.clamp(generator::MIN_LENGTH, generator::MAX_LENGTH);
         match generator::generate(&self.gen_options) {
             Some(password) => {
@@ -548,8 +626,14 @@ impl EntryEditor {
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = paths.await else { return };
             for path in paths {
-                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let read = cx.background_executor().spawn(async move { std::fs::read(&path) }).await;
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let read = cx
+                    .background_executor()
+                    .spawn(async move { std::fs::read(&path) })
+                    .await;
                 this.update(cx, |this, cx| match read {
                     Ok(data) => this.add_attachment_bytes(name, data, cx),
                     Err(err) => {
@@ -568,11 +652,23 @@ impl EntryEditor {
 
 impl EntryEditor {
     fn label(&self, text: &'static str, cx: &Context<Self>) -> gpui::Div {
-        div().w(px(LABEL_WIDTH)).flex_none().pt_1().text_sm().text_color(cx.theme().muted_foreground).child(text)
+        div()
+            .w(px(LABEL_WIDTH))
+            .flex_none()
+            .pt_1()
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child(text)
     }
 
     fn row(&self, label: &'static str, content: impl IntoElement, cx: &Context<Self>) -> gpui::Div {
-        h_flex().px_4().py_2p5().gap_3().items_start().child(self.label(label, cx)).child(div().flex_1().min_w_0().child(content))
+        h_flex()
+            .px_4()
+            .py_2p5()
+            .gap_3()
+            .items_start()
+            .child(self.label(label, cx))
+            .child(div().flex_1().min_w_0().child(content))
     }
 
     fn group_label(&self, cx: &App) -> String {
@@ -584,7 +680,11 @@ impl EntryEditor {
             Target::Existing(_) => None,
         });
         match chosen {
-            Some(id) => options.into_iter().find(|o| o.id == id).map(|o| o.label).unwrap_or(root),
+            Some(id) => options
+                .into_iter()
+                .find(|o| o.id == id)
+                .map(|o| o.label)
+                .unwrap_or(root),
             None if self.group_path.is_empty() => root,
             None => format!("{root} / {}", self.group_path.join(" / ")),
         }
@@ -627,13 +727,18 @@ impl EntryEditor {
                 h_flex()
                     .gap_2()
                     .child(div().flex_1().child(Input::new(&self.totp_input)))
-                    .child(Button::new("totp-use").primary().small().icon(icon(Ph::Check)).label("Use").on_click(cx.listener(
-                        |this, _, window, cx| {
-                            let text = Self::text(&this.totp_input, cx);
-                            this.set_totp(&text, cx);
-                            this.totp_input.update(cx, |i, cx| i.set_value("", window, cx));
-                        },
-                    ))),
+                    .child(
+                        Button::new("totp-use")
+                            .primary()
+                            .small()
+                            .icon(icon(Ph::Check))
+                            .label("Use")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let text = Self::text(&this.totp_input, cx);
+                                this.set_totp(&text, cx);
+                                this.totp_input.update(cx, |i, cx| i.set_value("", window, cx));
+                            })),
+                    ),
             );
         }
         col.into_any_element()
@@ -644,13 +749,16 @@ impl EntryEditor {
         let opts = self.gen_options;
         let class = |id: &'static str, label: &'static str, on: bool, set: fn(&mut GeneratorOptions, bool)| {
             let me = me.clone();
-            Checkbox::new(id).label(label).checked(on).on_click(move |checked, _, cx| {
-                let checked = *checked;
-                me.update(cx, |this, cx| {
-                    set(&mut this.gen_options, checked);
-                    cx.notify();
-                });
-            })
+            Checkbox::new(id)
+                .label(label)
+                .checked(on)
+                .on_click(move |checked, _, cx| {
+                    let checked = *checked;
+                    me.update(cx, |this, cx| {
+                        set(&mut this.gen_options, checked);
+                        cx.notify();
+                    });
+                })
         };
         h_flex()
             .gap_3()
@@ -689,39 +797,53 @@ impl EntryEditor {
                         }),
                 )
                 .child(
-                    icon_button(ElementId::NamedInteger("field-remove".into(), i as u64), Ph::X, "Remove field")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if i < this.custom.len() {
-                                this.custom.remove(i);
-                            }
-                            cx.notify();
-                        })),
+                    icon_button(
+                        ElementId::NamedInteger("field-remove".into(), i as u64),
+                        Ph::X,
+                        "Remove field",
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if i < this.custom.len() {
+                            this.custom.remove(i);
+                        }
+                        cx.notify();
+                    })),
                 )
         });
         v_flex()
             .gap_2()
             .children(rows)
-            .child(h_flex().child(Button::new("field-add").small().icon(icon(Ph::Plus)).label("Add field").on_click(cx.listener(
-                |this, _, window, cx| this.add_custom_field("", "", false, window, cx),
-            ))))
+            .child(
+                h_flex().child(
+                    Button::new("field-add")
+                        .small()
+                        .icon(icon(Ph::Plus))
+                        .label("Add field")
+                        .on_click(cx.listener(|this, _, window, cx| this.add_custom_field("", "", false, window, cx))),
+                ),
+            )
             .into_any_element()
     }
 
     fn render_tags(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let chips = self.tags.iter().enumerate().map(|(i, tag)| {
-            h_flex().gap_px().items_center().child(Tag::secondary().child(tag.clone())).child(
-                Button::new(ElementId::NamedInteger("tag-remove".into(), i as u64))
-                    .ghost()
-                    .xsmall()
-                    .icon(icon(Ph::X))
-                    .tooltip("Remove tag")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if i < this.tags.len() {
-                            this.tags.remove(i);
-                        }
-                        cx.notify();
-                    })),
-            )
+            h_flex()
+                .gap_px()
+                .items_center()
+                .child(Tag::secondary().child(tag.clone()))
+                .child(
+                    Button::new(ElementId::NamedInteger("tag-remove".into(), i as u64))
+                        .ghost()
+                        .xsmall()
+                        .icon(icon(Ph::X))
+                        .tooltip("Remove tag")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if i < this.tags.len() {
+                                this.tags.remove(i);
+                            }
+                            cx.notify();
+                        })),
+                )
         });
         v_flex()
             .gap_2()
@@ -730,7 +852,13 @@ impl EntryEditor {
                 h_flex()
                     .gap_2()
                     .child(div().w(px(200.)).child(Input::new(&self.tag_input)))
-                    .child(Button::new("tag-add").small().icon(icon(Ph::Plus)).label("Add").on_click(cx.listener(|this, _, window, cx| this.commit_tag_input(window, cx)))),
+                    .child(
+                        Button::new("tag-add")
+                            .small()
+                            .icon(icon(Ph::Plus))
+                            .label("Add")
+                            .on_click(cx.listener(|this, _, window, cx| this.commit_tag_input(window, cx))),
+                    ),
             )
             .into_any_element()
     }
@@ -742,7 +870,10 @@ impl EntryEditor {
             .iter()
             .filter(|a| !self.pending_removes.contains(&a.name))
             .map(|a| (a.name.clone(), format!("{}  ({})", a.name, format_size(a.size))));
-        let added = self.pending_adds.iter().map(|(n, d)| (n.clone(), format!("{n}  ({}, new)", format_size(d.len()))));
+        let added = self
+            .pending_adds
+            .iter()
+            .map(|(n, d)| (n.clone(), format!("{n}  ({}, new)", format_size(d.len()))));
         let rows = existing.chain(added).enumerate().map(|(i, (name, text))| {
             h_flex()
                 .gap_2()
@@ -750,8 +881,12 @@ impl EntryEditor {
                 .child(icon_sm(Ph::Paperclip, muted))
                 .child(div().flex_1().min_w_0().text_sm().child(text))
                 .child(
-                    icon_button(ElementId::NamedInteger("attachment-remove".into(), i as u64), Ph::X, "Remove attachment")
-                        .on_click(cx.listener(move |this, _, _, cx| this.remove_attachment(&name, cx))),
+                    icon_button(
+                        ElementId::NamedInteger("attachment-remove".into(), i as u64),
+                        Ph::X,
+                        "Remove attachment",
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.remove_attachment(&name, cx))),
                 )
         });
         v_flex()
@@ -760,15 +895,27 @@ impl EntryEditor {
             .when(self.visible_attachment_names().is_empty(), |el| {
                 el.child(div().text_sm().text_color(muted).child("No attachments"))
             })
-            .child(h_flex().child(
-                Button::new("attachment-add").small().icon(icon(Ph::Plus)).label("Add file").on_click(cx.listener(|this, _, _, cx| this.add_file(cx))),
-            ))
+            .child(
+                h_flex().child(
+                    Button::new("attachment-add")
+                        .small()
+                        .icon(icon(Ph::Plus))
+                        .label("Add file")
+                        .on_click(cx.listener(|this, _, _, cx| this.add_file(cx))),
+                ),
+            )
             .into_any_element()
     }
 
     fn render_group_picker(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let me = cx.entity();
-        let options = self.session.read(cx).tree.as_ref().map(|t| group_options(t, None)).unwrap_or_default();
+        let options = self
+            .session
+            .read(cx)
+            .tree
+            .as_ref()
+            .map(|t| group_options(t, None))
+            .unwrap_or_default();
         Button::new("group-picker")
             .small()
             .label(self.group_label(cx))
@@ -779,8 +926,11 @@ impl EntryEditor {
                     let me = me.clone();
                     let indent = "  ".repeat(option.depth);
                     menu = menu.item(
-                        PopupMenuItem::new(format!("{indent}{}", option.label.rsplit(" / ").next().unwrap_or_default()))
-                            .on_click(move |_, _, cx| me.update(cx, |this, cx| this.set_group(option.id, cx))),
+                        PopupMenuItem::new(format!(
+                            "{indent}{}",
+                            option.label.rsplit(" / ").next().unwrap_or_default()
+                        ))
+                        .on_click(move |_, _, cx| me.update(cx, |this, cx| this.set_group(option.id, cx))),
                     );
                 }
                 menu
@@ -806,14 +956,19 @@ impl Render for EntryEditor {
                         icon_button(
                             "reveal",
                             if self.password_visible { Ph::EyeSlash } else { Ph::Eye },
-                            if self.password_visible { "Hide password" } else { "Show password" },
+                            if self.password_visible {
+                                "Hide password"
+                            } else {
+                                "Show password"
+                            },
                         )
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.password_visible = !this.password_visible;
-                                let masked = !this.password_visible;
-                                this.password.update(cx, |input, cx| input.set_masked(masked, window, cx));
-                                cx.notify();
-                            })),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.password_visible = !this.password_visible;
+                            let masked = !this.password_visible;
+                            this.password
+                                .update(cx, |input, cx| input.set_masked(masked, window, cx));
+                            cx.notify();
+                        })),
                     )
                     .child(
                         Button::new("generate")
@@ -838,25 +993,33 @@ impl Render for EntryEditor {
         let expiry = h_flex()
             .gap_3()
             .items_center()
-            .child(Switch::new("expiry-on").checked(self.expiry_on).label("Expires").on_click(move |on, window, cx| {
-                let on = *on;
-                me.update(cx, |this, cx| {
-                    this.expiry_on = on;
-                    // Suggest today's date a year out would be a guess; start from today.
-                    if on && Self::text(&this.expiry_input, cx).is_empty() {
-                        let now = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map(|d| d.as_secs() as i64)
-                            .unwrap_or(0);
-                        let text = iso_date(now);
-                        this.expiry_input.update(cx, |i, cx| i.set_value(text, window, cx));
-                    }
-                    cx.notify();
-                });
-            }))
+            .child(
+                Switch::new("expiry-on")
+                    .checked(self.expiry_on)
+                    .label("Expires")
+                    .on_click(move |on, window, cx| {
+                        let on = *on;
+                        me.update(cx, |this, cx| {
+                            this.expiry_on = on;
+                            // Suggest today's date a year out would be a guess; start from today.
+                            if on && Self::text(&this.expiry_input, cx).is_empty() {
+                                let now = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_secs() as i64)
+                                    .unwrap_or(0);
+                                let text = iso_date(now);
+                                this.expiry_input.update(cx, |i, cx| i.set_value(text, window, cx));
+                            }
+                            cx.notify();
+                        });
+                    }),
+            )
             .when(self.expiry_on, |el| {
                 el.child(div().w(px(140.)).child(Input::new(&self.expiry_input))).child(
-                    div().text_xs().text_color(cx.theme().muted_foreground).child("YYYY-MM-DD"),
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("YYYY-MM-DD"),
                 )
             });
 
@@ -899,9 +1062,15 @@ impl Render for EntryEditor {
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                     )
-                    .child(Button::new("done").primary().icon(icon(Ph::Check)).label("Done").on_click(cx.listener(|this, _, _, cx| {
-                        this.done(cx).ok();
-                    }))),
+                    .child(
+                        Button::new("done")
+                            .primary()
+                            .icon(icon(Ph::Check))
+                            .label("Done")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.done(cx).ok();
+                            })),
+                    ),
             )
             .when_some(self.error.clone(), |el, error| {
                 el.child(

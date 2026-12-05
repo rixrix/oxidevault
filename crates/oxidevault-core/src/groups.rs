@@ -20,7 +20,9 @@ pub(crate) fn bin_enabled(vault: &Vault) -> bool {
 
 /// True if `group` is the recycle bin or lies inside it.
 pub(crate) fn in_recycle_bin(vault: &Vault, group: GroupId) -> bool {
-    let Some(bin) = vault.db.recycle_bin().map(|g| g.id()) else { return false };
+    let Some(bin) = vault.db.recycle_bin().map(|g| g.id()) else {
+        return false;
+    };
     is_self_or_descendant(vault, group, bin)
 }
 
@@ -112,7 +114,9 @@ pub(crate) fn move_to(vault: &mut Vault, id: GroupId, to: GroupId) -> Result<boo
         return Err(VaultError::InvalidOperation("The root group can't be moved.".into()));
     };
     if is_self_or_descendant(vault, to, id) {
-        return Err(VaultError::InvalidOperation("A group can't be moved into itself or one of its subgroups.".into()));
+        return Err(VaultError::InvalidOperation(
+            "A group can't be moved into itself or one of its subgroups.".into(),
+        ));
     }
     if parent == to {
         return Ok(false);
@@ -135,7 +139,9 @@ pub(crate) fn delete(vault: &mut Vault, id: GroupId) -> Result<bool, VaultError>
     }
     let bin = vault.db.recycle_bin().map(|b| b.id());
     if bin == Some(id) {
-        return Err(VaultError::InvalidOperation("The recycle bin can't be deleted; empty it instead.".into()));
+        return Err(VaultError::InvalidOperation(
+            "The recycle bin can't be deleted; empty it instead.".into(),
+        ));
     }
     let holds_bin = bin.is_some_and(|b| is_self_or_descendant(vault, b, id));
     if bin_enabled(vault) && !in_recycle_bin(vault, id) && !holds_bin {
@@ -162,7 +168,9 @@ pub(crate) fn empty_recycle_bin(vault: &mut Vault) -> Result<bool, VaultError> {
     if !bin_enabled(vault) {
         return Ok(false);
     }
-    let Some(bin) = vault.db.recycle_bin() else { return Ok(false) };
+    let Some(bin) = vault.db.recycle_bin() else {
+        return Ok(false);
+    };
     let entries: Vec<_> = bin.entries().map(|e| e.id()).collect();
     let subgroups: Vec<_> = bin.groups().map(|g| g.id()).collect();
     if entries.is_empty() && subgroups.is_empty() {

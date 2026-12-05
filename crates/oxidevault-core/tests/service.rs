@@ -14,7 +14,13 @@ fn unlock(path: &std::path::Path) -> VaultService {
 }
 
 fn list(service: &mut VaultService, query: &str) -> Vec<oxidevault_core::EntrySummary> {
-    match service.execute(Command::List { scope: SearchScope::All, query: query.into() }).expect("list") {
+    match service
+        .execute(Command::List {
+            scope: SearchScope::All,
+            query: query.into(),
+        })
+        .expect("list")
+    {
         Outcome::Entries(e) => e,
         other => panic!("unexpected {other:?}"),
     }
@@ -42,12 +48,18 @@ fn update_entry_with_custom_fields_tags_and_expiry_round_trips() {
 
     let mut edit = EntryEdit::from(&before);
     assert!(matches!(
-        service.execute(Command::UpdateEntry { id, edit: edit.clone() }).expect("no-op"),
+        service
+            .execute(Command::UpdateEntry { id, edit: edit.clone() })
+            .expect("no-op"),
         Outcome::Changed(false)
     ));
     assert!(!service.is_dirty());
 
-    edit.custom_fields.push(CustomField { name: "PIN".into(), value: password("4321"), protected: true });
+    edit.custom_fields.push(CustomField {
+        name: "PIN".into(),
+        value: password("4321"),
+        protected: true,
+    });
     edit.tags = vec!["mail".into(), "personal".into()];
     edit.expires = Some(1_900_000_000);
     assert!(matches!(
@@ -80,8 +92,14 @@ fn duplicate_or_reserved_custom_field_names_are_rejected() {
     let mut service = unlock(&fixture("interop-sample.kdbx"));
     let id = list(&mut service, "Mail Account")[0].id;
     let mut edit = EntryEdit::from(&detail(&mut service, id));
-    edit.custom_fields.push(CustomField { name: "Password".into(), value: password("x"), protected: false });
-    let err = service.execute(Command::UpdateEntry { id, edit }).expect_err("must fail");
+    edit.custom_fields.push(CustomField {
+        name: "Password".into(),
+        value: password("x"),
+        protected: false,
+    });
+    let err = service
+        .execute(Command::UpdateEntry { id, edit })
+        .expect_err("must fail");
     assert!(matches!(err, VaultError::InvalidOperation(_)), "{err:?}");
     assert!(!service.is_dirty());
 }
@@ -90,8 +108,13 @@ fn duplicate_or_reserved_custom_field_names_are_rejected() {
 fn write_commands_are_refused_on_a_read_only_vault() {
     let mut service = unlock(&fixture("kdbx31-minimal.kdbx"));
     let id = list(&mut service, "")[0].id;
-    let edit = EntryEdit { title: "changed".into(), ..EntryEdit::from(&detail(&mut service, id)) };
-    let err = service.execute(Command::UpdateEntry { id, edit }).expect_err("must refuse");
+    let edit = EntryEdit {
+        title: "changed".into(),
+        ..EntryEdit::from(&detail(&mut service, id))
+    };
+    let err = service
+        .execute(Command::UpdateEntry { id, edit })
+        .expect_err("must refuse");
     assert!(matches!(err, VaultError::ReadOnly), "{err:?}");
     assert!(matches!(service.execute(Command::Save), Err(VaultError::ReadOnly)));
 }
@@ -101,9 +124,21 @@ fn debug_output_never_contains_secrets() {
     let mut service = unlock(&fixture("interop-sample.kdbx"));
     let id = list(&mut service, "Untouched")[0].id;
     let d = detail(&mut service, id);
-    let command = Command::SetTotp { id, otpauth_or_secret: password("SECRETSECRET") };
-    let text = format!("{command:?} {d:?} {:?} {:?}", EntryEdit::from(&d), Credentials::password(password("hunter2")));
-    for secret in ["SECRETSECRET", "untouched-fixture-secret", "hunter2", "JBSWY3DPEHPK3PXP"] {
+    let command = Command::SetTotp {
+        id,
+        otpauth_or_secret: password("SECRETSECRET"),
+    };
+    let text = format!(
+        "{command:?} {d:?} {:?} {:?}",
+        EntryEdit::from(&d),
+        Credentials::password(password("hunter2"))
+    );
+    for secret in [
+        "SECRETSECRET",
+        "untouched-fixture-secret",
+        "hunter2",
+        "JBSWY3DPEHPK3PXP",
+    ] {
         assert!(!text.contains(secret), "leaked {secret}");
     }
 }

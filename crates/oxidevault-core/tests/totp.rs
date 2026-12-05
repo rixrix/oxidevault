@@ -32,7 +32,11 @@ fn make(service: &mut VaultService, title: &str, fields: &[(&str, &str, bool)]) 
         password: password("pw"),
         custom_fields: fields
             .iter()
-            .map(|(n, v, p)| CustomField { name: (*n).into(), value: password(v), protected: *p })
+            .map(|(n, v, p)| CustomField {
+                name: (*n).into(),
+                value: password(v),
+                protected: *p,
+            })
             .collect(),
         ..EntryEdit::default()
     };
@@ -57,7 +61,13 @@ fn detail(service: &mut VaultService, id: EntryId) -> oxidevault_core::EntryDeta
 }
 
 fn find(service: &mut VaultService, title: &str) -> EntryId {
-    match service.execute(Command::List { scope: SearchScope::All, query: title.into() }).expect("list") {
+    match service
+        .execute(Command::List {
+            scope: SearchScope::All,
+            query: title.into(),
+        })
+        .expect("list")
+    {
         Outcome::Entries(e) => e.iter().find(|e| e.title == title).expect("entry").id,
         other => panic!("unexpected {other:?}"),
     }
@@ -73,10 +83,20 @@ fn scratch() -> (tempfile::TempDir, std::path::PathBuf, VaultService) {
     (dir, path, service)
 }
 
-const RFC_TIMES: [u64; 6] = [59, 1_111_111_109, 1_111_111_111, 1_234_567_890, 2_000_000_000, 20_000_000_000];
+const RFC_TIMES: [u64; 6] = [
+    59,
+    1_111_111_109,
+    1_111_111_111,
+    1_234_567_890,
+    2_000_000_000,
+    20_000_000_000,
+];
 
 fn rfc_vectors(service: &mut VaultService, seed: &[u8], algo: &str, expected: [&str; 6]) {
-    let url = format!("otpauth://totp/x?secret={}&digits=8&period=30&algorithm={algo}", BASE32.encode(seed));
+    let url = format!(
+        "otpauth://totp/x?secret={}&digits=8&period=30&algorithm={algo}",
+        BASE32.encode(seed)
+    );
     let id = make(service, &format!("rfc-{algo}"), &[("otp", &url, true)]);
     let info = detail(service, id).totp.expect("totp info");
     assert_eq!((info.digits, info.period, info.format), (8, 30, TotpFormat::OtpUrl));
@@ -128,14 +148,30 @@ fn fixture_entry_with_otp_url_yields_code_and_countdown() {
 fn legacy_seed_and_settings() {
     let (_d, _p, mut s) = scratch();
     let secret = "JBSWY3DPEHPK3PXP";
-    let legacy = make(&mut s, "legacy", &[("TOTP Seed", secret, true), ("TOTP Settings", "30;6", false)]);
-    let url = make(&mut s, "url", &[("otp", &format!("otpauth://totp/a:b?secret={secret}&period=30&digits=6"), true)]);
+    let legacy = make(
+        &mut s,
+        "legacy",
+        &[("TOTP Seed", secret, true), ("TOTP Settings", "30;6", false)],
+    );
+    let url = make(
+        &mut s,
+        "url",
+        &[(
+            "otp",
+            &format!("otpauth://totp/a:b?secret={secret}&period=30&digits=6"),
+            true,
+        )],
+    );
     assert_eq!(detail(&mut s, legacy).totp.unwrap().format, TotpFormat::LegacySeed);
     for t in [0u64, 59, 1_700_000_000] {
         assert_eq!(code(&mut s, legacy, t), code(&mut s, url, t));
     }
     // Custom period and digits.
-    let custom = make(&mut s, "legacy8", &[("TOTP Seed", secret, true), ("TOTP Settings", "60;8", false)]);
+    let custom = make(
+        &mut s,
+        "legacy8",
+        &[("TOTP Seed", secret, true), ("TOTP Settings", "60;8", false)],
+    );
     let i = detail(&mut s, custom).totp.unwrap();
     assert_eq!((i.digits, i.period), (8, 60));
     assert_eq!(code(&mut s, custom, 1_700_000_000).len(), 8);
@@ -144,9 +180,24 @@ fn legacy_seed_and_settings() {
 #[test]
 fn base32_tolerance_spaces_lowercase_missing_padding() {
     let (_d, _p, mut s) = scratch();
-    let a = make(&mut s, "a", &[("otp", "otpauth://totp/a?secret=JBSWY3DPEHPK3PXP", true)]);
-    let b = make(&mut s, "b", &[("otp", "otpauth://totp/a?secret=jbsw%20y3dp%20ehpk%203pxp", true)]);
-    let c = make(&mut s, "c", &[("TOTP Seed", "jbsw y3dp-ehpk 3pxp==", true), ("TOTP Settings", "30;6", false)]);
+    let a = make(
+        &mut s,
+        "a",
+        &[("otp", "otpauth://totp/a?secret=JBSWY3DPEHPK3PXP", true)],
+    );
+    let b = make(
+        &mut s,
+        "b",
+        &[("otp", "otpauth://totp/a?secret=jbsw%20y3dp%20ehpk%203pxp", true)],
+    );
+    let c = make(
+        &mut s,
+        "c",
+        &[
+            ("TOTP Seed", "jbsw y3dp-ehpk 3pxp==", true),
+            ("TOTP Settings", "30;6", false),
+        ],
+    );
     let d = make(&mut s, "d", &[("otp", "otpauth://totp/a?secret=MFRGG", true)]); // unpadded, 5 chars
     let e = make(&mut s, "e", &[("otp", "otpauth://totp/a?secret=MFRGG%3D%3D%3D", true)]);
     for t in [59u64, 1_700_000_000] {
@@ -161,7 +212,15 @@ fn base32_tolerance_spaces_lowercase_missing_padding() {
 fn keepass2_attributes() {
     let (_d, _p, mut s) = scratch();
     let secret = "JBSWY3DPEHPK3PXP";
-    let url = make(&mut s, "ref", &[("otp", &format!("otpauth://totp/a?secret={secret}&digits=8&algorithm=SHA256"), true)]);
+    let url = make(
+        &mut s,
+        "ref",
+        &[(
+            "otp",
+            &format!("otpauth://totp/a?secret={secret}&digits=8&algorithm=SHA256"),
+            true,
+        )],
+    );
     let kp2 = make(
         &mut s,
         "kp2",
@@ -183,8 +242,20 @@ fn keepass2_attributes() {
     let hexe = make(&mut s, "kp2hex", &[("TimeOtp-Secret-Hex", &hex, true)]);
     let b64e = make(&mut s, "kp2b64", &[("TimeOtp-Secret-Base64", &b64, true)]);
     let plain = make(&mut s, "kp2plain", &[("TimeOtp-Secret", "12345678901234567890", true)]);
-    let base = make(&mut s, "base", &[("otp", &format!("otpauth://totp/a?secret={secret}"), true)]);
-    let rfc = make(&mut s, "rfc", &[("otp", &format!("otpauth://totp/a?secret={}", BASE32.encode(b"12345678901234567890")), true)]);
+    let base = make(
+        &mut s,
+        "base",
+        &[("otp", &format!("otpauth://totp/a?secret={secret}"), true)],
+    );
+    let rfc = make(
+        &mut s,
+        "rfc",
+        &[(
+            "otp",
+            &format!("otpauth://totp/a?secret={}", BASE32.encode(b"12345678901234567890")),
+            true,
+        )],
+    );
     assert_eq!(code(&mut s, hexe, 59), code(&mut s, base, 59));
     assert_eq!(code(&mut s, b64e, 59), code(&mut s, base, 59));
     assert_eq!(code(&mut s, plain, 59), code(&mut s, rfc, 59));
@@ -195,8 +266,20 @@ fn keepass2_attributes() {
 fn steam_formats_use_the_steam_alphabet() {
     let (_d, _p, mut s) = scratch();
     let secret = "JBSWY3DPEHPK3PXP";
-    let a = make(&mut s, "steam-url", &[("otp", &format!("otpauth://totp/a?secret={secret}&digits=5&encoder=steam"), true)]);
-    let b = make(&mut s, "steam-legacy", &[("TOTP Seed", secret, true), ("TOTP Settings", "30;S", false)]);
+    let a = make(
+        &mut s,
+        "steam-url",
+        &[(
+            "otp",
+            &format!("otpauth://totp/a?secret={secret}&digits=5&encoder=steam"),
+            true,
+        )],
+    );
+    let b = make(
+        &mut s,
+        "steam-legacy",
+        &[("TOTP Seed", secret, true), ("TOTP Settings", "30;S", false)],
+    );
     assert_eq!(detail(&mut s, a).totp.unwrap().format, TotpFormat::Steam);
     assert_eq!(detail(&mut s, b).totp.unwrap().digits, 5);
     for t in [0u64, 59, 1_700_000_000, 1_800_000_000] {
@@ -217,27 +300,68 @@ fn precedence_settings_then_otp_then_keepass2() {
         &[
             ("TOTP Seed", &sec("legacy-seed-bytes!"), true),
             ("TOTP Settings", "30;6", false),
-            ("otp", &format!("otpauth://totp/a?secret={}", sec("otp-url-seed-bytes")), true),
+            (
+                "otp",
+                &format!("otpauth://totp/a?secret={}", sec("otp-url-seed-bytes")),
+                true,
+            ),
             ("TimeOtp-Secret-Base32", &sec("kp2-seed-bytes!!"), true),
         ],
     );
-    let only_legacy = make(&mut s, "ol", &[("TOTP Seed", &sec("legacy-seed-bytes!"), true), ("TOTP Settings", "30;6", false)]);
-    let only_otp = make(&mut s, "oo", &[("otp", &format!("otpauth://totp/a?secret={}", sec("otp-url-seed-bytes")), true)]);
-    let only_kp2 = make(&mut s, "ok", &[("TimeOtp-Secret-Base32", &sec("kp2-seed-bytes!!"), true)]);
-    assert_eq!(code(&mut s, all, 1_700_000_000), code(&mut s, only_legacy, 1_700_000_000));
+    let only_legacy = make(
+        &mut s,
+        "ol",
+        &[
+            ("TOTP Seed", &sec("legacy-seed-bytes!"), true),
+            ("TOTP Settings", "30;6", false),
+        ],
+    );
+    let only_otp = make(
+        &mut s,
+        "oo",
+        &[(
+            "otp",
+            &format!("otpauth://totp/a?secret={}", sec("otp-url-seed-bytes")),
+            true,
+        )],
+    );
+    let only_kp2 = make(
+        &mut s,
+        "ok",
+        &[("TimeOtp-Secret-Base32", &sec("kp2-seed-bytes!!"), true)],
+    );
+    assert_eq!(
+        code(&mut s, all, 1_700_000_000),
+        code(&mut s, only_legacy, 1_700_000_000)
+    );
     s.execute(Command::RemoveTotp(all)).unwrap();
     // KeePassXC's remove leaves TimeOtp-*, which then takes over; the otp URL took precedence before.
     assert_eq!(code(&mut s, all, 1_700_000_000), code(&mut s, only_kp2, 1_700_000_000));
-    assert_ne!(code(&mut s, only_otp, 1_700_000_000), code(&mut s, only_kp2, 1_700_000_000));
+    assert_ne!(
+        code(&mut s, only_otp, 1_700_000_000),
+        code(&mut s, only_kp2, 1_700_000_000)
+    );
 }
 
 #[test]
 fn defaults_and_clamping() {
     let (_d, _p, mut s) = scratch();
-    let a = make(&mut s, "a", &[("otp", "otpauth://totp/a?secret=JBSWY3DPEHPK3PXP", true)]);
+    let a = make(
+        &mut s,
+        "a",
+        &[("otp", "otpauth://totp/a?secret=JBSWY3DPEHPK3PXP", true)],
+    );
     let i = detail(&mut s, a).totp.unwrap();
     assert_eq!((i.digits, i.period), (6, 30));
-    let b = make(&mut s, "b", &[("otp", "otpauth://totp/a?secret=JBSWY3DPEHPK3PXP&digits=99&period=0", true)]);
+    let b = make(
+        &mut s,
+        "b",
+        &[(
+            "otp",
+            "otpauth://totp/a?secret=JBSWY3DPEHPK3PXP&digits=99&period=0",
+            true,
+        )],
+    );
     let i = detail(&mut s, b).totp.unwrap();
     assert_eq!((i.digits, i.period), (10, 1));
 }
@@ -251,19 +375,36 @@ fn no_totp_and_unparseable() {
     assert!(matches!(err, VaultError::InvalidOperation(_)), "{err:?}");
     let bad = make(&mut s, "bad", &[("otp", "otpauth://totp/a?secret=!!!", true)]);
     assert!(detail(&mut s, bad).totp.is_none());
-    assert!(matches!(s.execute(Command::Totp { id: bad, at_unix: 0 }), Err(VaultError::InvalidOperation(_))));
+    assert!(matches!(
+        s.execute(Command::Totp { id: bad, at_unix: 0 }),
+        Err(VaultError::InvalidOperation(_))
+    ));
 }
 
 #[test]
 fn set_writes_protected_otp_url_like_keepassxc_and_replaces_legacy() {
     let (_d, _p, mut s) = scratch();
-    let id = make(&mut s, "My Site", &[("TOTP Seed", "JBSWY3DPEHPK3PXP", true), ("TOTP Settings", "30;6", false)]);
+    let id = make(
+        &mut s,
+        "My Site",
+        &[
+            ("TOTP Seed", "JBSWY3DPEHPK3PXP", true),
+            ("TOTP Settings", "30;6", false),
+        ],
+    );
     let changed = s
-        .execute(Command::SetTotp { id, otpauth_or_secret: password("jbsw y3dp ehpk 3pxp") })
+        .execute(Command::SetTotp {
+            id,
+            otpauth_or_secret: password("jbsw y3dp ehpk 3pxp"),
+        })
         .unwrap();
     assert!(matches!(changed, Outcome::Changed(true)));
     let d = detail(&mut s, id);
-    assert!(d.custom_fields.iter().all(|f| f.name != "TOTP Seed" && f.name != "TOTP Settings"));
+    assert!(
+        d.custom_fields
+            .iter()
+            .all(|f| f.name != "TOTP Seed" && f.name != "TOTP Settings")
+    );
     let otp = d.custom_fields.iter().find(|f| f.name == "otp").expect("otp");
     assert!(otp.protected);
     assert_eq!(
@@ -272,13 +413,19 @@ fn set_writes_protected_otp_url_like_keepassxc_and_replaces_legacy() {
     );
     // Same input again is a no-op.
     assert!(matches!(
-        s.execute(Command::SetTotp { id, otpauth_or_secret: password("JBSWY3DPEHPK3PXP") }).unwrap(),
+        s.execute(Command::SetTotp {
+            id,
+            otpauth_or_secret: password("JBSWY3DPEHPK3PXP")
+        })
+        .unwrap(),
         Outcome::Changed(false)
     ));
     // A full URL is rewritten in KeePassXC's form, keeping its settings.
     s.execute(Command::SetTotp {
         id,
-        otpauth_or_secret: password("otpauth://totp/Other:me?secret=JBSWY3DPEHPK3PXP&digits=8&period=60&algorithm=SHA512&issuer=Other"),
+        otpauth_or_secret: password(
+            "otpauth://totp/Other:me?secret=JBSWY3DPEHPK3PXP&digits=8&period=60&algorithm=SHA512&issuer=Other",
+        ),
     })
     .unwrap();
     assert_eq!(
@@ -300,7 +447,12 @@ fn set_rejects_garbage_without_echoing_it() {
     let (_d, _p, mut s) = scratch();
     let id = make(&mut s, "x", &[]);
     for bad in ["", "!!!", "ABC", "otpauth://totp/x?secret=", "otpauth://totp/x"] {
-        let err = s.execute(Command::SetTotp { id, otpauth_or_secret: password(bad) }).unwrap_err();
+        let err = s
+            .execute(Command::SetTotp {
+                id,
+                otpauth_or_secret: password(bad),
+            })
+            .unwrap_err();
         assert!(matches!(err, VaultError::InvalidOperation(_)), "{bad}: {err:?}");
         if !bad.is_empty() {
             assert!(!format!("{err} {err:?}").contains(bad));
@@ -311,11 +463,26 @@ fn set_rejects_garbage_without_echoing_it() {
 #[test]
 fn remove_deletes_the_three_keepassxc_attributes() {
     let (_d, _p, mut s) = scratch();
-    let id = make(&mut s, "r", &[("otp", "otpauth://totp/a?secret=JBSWY3DPEHPK3PXP", true), ("TOTP Seed", "JBSWY3DPEHPK3PXP", true), ("TOTP Settings", "30;6", false), ("keep", "me", false)]);
-    assert!(matches!(s.execute(Command::RemoveTotp(id)).unwrap(), Outcome::Changed(true)));
+    let id = make(
+        &mut s,
+        "r",
+        &[
+            ("otp", "otpauth://totp/a?secret=JBSWY3DPEHPK3PXP", true),
+            ("TOTP Seed", "JBSWY3DPEHPK3PXP", true),
+            ("TOTP Settings", "30;6", false),
+            ("keep", "me", false),
+        ],
+    );
+    assert!(matches!(
+        s.execute(Command::RemoveTotp(id)).unwrap(),
+        Outcome::Changed(true)
+    ));
     let names: Vec<String> = detail(&mut s, id).custom_fields.into_iter().map(|f| f.name).collect();
     assert_eq!(names, vec!["keep".to_string()]);
-    assert!(matches!(s.execute(Command::RemoveTotp(id)).unwrap(), Outcome::Changed(false)));
+    assert!(matches!(
+        s.execute(Command::RemoveTotp(id)).unwrap(),
+        Outcome::Changed(false)
+    ));
 }
 
 #[test]
@@ -324,7 +491,11 @@ fn set_and_remove_are_edits_that_save_and_reopen() {
     let id = make(&mut s, "Persist", &[]);
     s.execute(Command::Save).unwrap();
     let hist_before = detail(&mut s, id).history_len;
-    s.execute(Command::SetTotp { id, otpauth_or_secret: password("JBSWY3DPEHPK3PXP") }).unwrap();
+    s.execute(Command::SetTotp {
+        id,
+        otpauth_or_secret: password("JBSWY3DPEHPK3PXP"),
+    })
+    .unwrap();
     assert!(s.is_dirty());
     assert_eq!(detail(&mut s, id).history_len, hist_before + 1);
     s.execute(Command::Save).unwrap();
@@ -346,13 +517,22 @@ fn set_and_remove_are_edits_that_save_and_reopen() {
 #[test]
 fn secrets_and_codes_stay_out_of_debug_and_errors() {
     let (_d, _p, mut s) = scratch();
-    let id = make(&mut s, "dbg", &[("otp", "otpauth://totp/a?secret=JBSWY3DPEHPK3PXP", true)]);
+    let id = make(
+        &mut s,
+        "dbg",
+        &[("otp", "otpauth://totp/a?secret=JBSWY3DPEHPK3PXP", true)],
+    );
     let out = s.execute(Command::Totp { id, at_unix: 59 }).unwrap();
     let c = code(&mut s, id, 59);
     let dbg = format!("{out:?} {:?}", detail(&mut s, id));
     assert!(!dbg.contains(&c) || c.len() < 4, "{dbg}");
     assert!(!dbg.contains("JBSWY3DPEHPK3PXP"));
-    let err = s.execute(Command::SetTotp { id, otpauth_or_secret: password("otpauth://totp/x?secret=SECRET!!") }).unwrap_err();
+    let err = s
+        .execute(Command::SetTotp {
+            id,
+            otpauth_or_secret: password("otpauth://totp/x?secret=SECRET!!"),
+        })
+        .unwrap_err();
     assert!(!format!("{err} {err:?}").contains("SECRET"));
 }
 
@@ -366,24 +546,107 @@ fn matches_keepassxc_cli() {
     use std::process::{Command as Proc, Stdio};
     let (_d, path, mut s) = scratch();
     let sec = "JBSWY3DPEHPK3PXP";
-    make(&mut s, "f-url", &[("otp", &format!("otpauth://totp/a:b?secret={sec}&period=30&digits=6"), true)]);
-    make(&mut s, "f-url8-sha256", &[("otp", &format!("otpauth://totp/a:b?secret={sec}&period=45&digits=8&algorithm=SHA256"), true)]);
-    make(&mut s, "f-url-sha512", &[("otp", &format!("otpauth://totp/a:b?secret={sec}&algorithm=SHA512"), true)]);
-    make(&mut s, "f-url-messy", &[("otp", "otpauth://totp/a:b?secret=jbsw%20y3dp%20ehpk%203pxp", true)]);
-    make(&mut s, "f-legacy", &[("TOTP Seed", "jbsw y3dp ehpk 3pxp", true), ("TOTP Settings", "30;7", false)]);
-    make(&mut s, "f-legacy-steam", &[("TOTP Seed", sec, true), ("TOTP Settings", "30;S", false)]);
-    make(&mut s, "f-kp2", &[("TimeOtp-Secret-Base32", sec, true), ("TimeOtp-Length", "8", false), ("TimeOtp-Period", "60", false), ("TimeOtp-Algorithm", "HMAC-SHA-512", false)]);
-    make(&mut s, "f-steam-url", &[("otp", &format!("otpauth://totp/a:b?secret={sec}&digits=5&encoder=steam"), true)]);
-    make(&mut s, "f-both", &[("otp", &format!("otpauth://totp/a?secret={sec}&digits=8"), true), ("TOTP Seed", "MFRGGZDFMZTWQ2LK", true), ("TOTP Settings", "30;6", false)]);
-    let set = make(&mut s, "f-set", &[("TOTP Seed", sec, true), ("TOTP Settings", "30;6", false)]);
-    s.execute(Command::SetTotp { id: set, otpauth_or_secret: password("otpauth://totp/z?secret=jbsw y3dp ehpk 3pxp&digits=8&algorithm=SHA256&period=30") }).unwrap();
+    make(
+        &mut s,
+        "f-url",
+        &[(
+            "otp",
+            &format!("otpauth://totp/a:b?secret={sec}&period=30&digits=6"),
+            true,
+        )],
+    );
+    make(
+        &mut s,
+        "f-url8-sha256",
+        &[(
+            "otp",
+            &format!("otpauth://totp/a:b?secret={sec}&period=45&digits=8&algorithm=SHA256"),
+            true,
+        )],
+    );
+    make(
+        &mut s,
+        "f-url-sha512",
+        &[(
+            "otp",
+            &format!("otpauth://totp/a:b?secret={sec}&algorithm=SHA512"),
+            true,
+        )],
+    );
+    make(
+        &mut s,
+        "f-url-messy",
+        &[("otp", "otpauth://totp/a:b?secret=jbsw%20y3dp%20ehpk%203pxp", true)],
+    );
+    make(
+        &mut s,
+        "f-legacy",
+        &[
+            ("TOTP Seed", "jbsw y3dp ehpk 3pxp", true),
+            ("TOTP Settings", "30;7", false),
+        ],
+    );
+    make(
+        &mut s,
+        "f-legacy-steam",
+        &[("TOTP Seed", sec, true), ("TOTP Settings", "30;S", false)],
+    );
+    make(
+        &mut s,
+        "f-kp2",
+        &[
+            ("TimeOtp-Secret-Base32", sec, true),
+            ("TimeOtp-Length", "8", false),
+            ("TimeOtp-Period", "60", false),
+            ("TimeOtp-Algorithm", "HMAC-SHA-512", false),
+        ],
+    );
+    make(
+        &mut s,
+        "f-steam-url",
+        &[(
+            "otp",
+            &format!("otpauth://totp/a:b?secret={sec}&digits=5&encoder=steam"),
+            true,
+        )],
+    );
+    make(
+        &mut s,
+        "f-both",
+        &[
+            ("otp", &format!("otpauth://totp/a?secret={sec}&digits=8"), true),
+            ("TOTP Seed", "MFRGGZDFMZTWQ2LK", true),
+            ("TOTP Settings", "30;6", false),
+        ],
+    );
+    let set = make(
+        &mut s,
+        "f-set",
+        &[("TOTP Seed", sec, true), ("TOTP Settings", "30;6", false)],
+    );
+    s.execute(Command::SetTotp {
+        id: set,
+        otpauth_or_secret: password("otpauth://totp/z?secret=jbsw y3dp ehpk 3pxp&digits=8&algorithm=SHA256&period=30"),
+    })
+    .unwrap();
     s.execute(Command::Save).unwrap();
 
     let titles = [
-        "f-url", "f-url8-sha256", "f-url-sha512", "f-url-messy", "f-legacy", "f-legacy-steam", "f-kp2",
-        "f-steam-url", "f-both", "f-set",
+        "f-url",
+        "f-url8-sha256",
+        "f-url-sha512",
+        "f-url-messy",
+        "f-legacy",
+        "f-legacy-steam",
+        "f-kp2",
+        "f-steam-url",
+        "f-both",
+        "f-set",
     ];
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
     let step_of = |t: u64| t / 30; // all entries use steps dividing evenly; compare within the same 30 s window
     let mut ok = true;
     for title in titles {
@@ -396,14 +659,25 @@ fn matches_keepassxc_cli() {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        child.stdin.take().unwrap().write_all(format!("{FIXTURE_PASSWORD}\n").as_bytes()).unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(format!("{FIXTURE_PASSWORD}\n").as_bytes())
+            .unwrap();
         let out = child.wait_with_output().unwrap();
         let cli = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        let t2 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let t2 = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
         let id = find(&mut s, title);
         let mine = code(&mut s, id, t2);
         let same = cli == mine;
-        println!("{title:16} cli={cli:10} ours={mine:10} t={t2} {}", if same { "OK" } else { "DIFF" });
+        println!(
+            "{title:16} cli={cli:10} ours={mine:10} t={t2} {}",
+            if same { "OK" } else { "DIFF" }
+        );
         let _ = (now, step_of(t2));
         ok &= same;
     }
@@ -418,10 +692,30 @@ fn codes_pinned_from_keepassxc_cli() {
     let sec = "JBSWY3DPEHPK3PXP";
     let t = 1_796_428_529;
     let cases: [(&str, Vec<(&str, String, bool)>, &str); 5] = [
-        ("p-url", vec![("otp", format!("otpauth://totp/a:b?secret={sec}"), true)], "021722"),
-        ("p-sha512", vec![("otp", format!("otpauth://totp/a:b?secret={sec}&algorithm=SHA512"), true)], "365165"),
-        ("p-steam", vec![("otp", format!("otpauth://totp/a:b?secret={sec}&digits=5&encoder=steam"), true)], "B3XTK"),
-        ("p-legacy7", vec![("TOTP Seed", sec.into(), true), ("TOTP Settings", "30;7".into(), false)], "1021722"),
+        (
+            "p-url",
+            vec![("otp", format!("otpauth://totp/a:b?secret={sec}"), true)],
+            "021722",
+        ),
+        (
+            "p-sha512",
+            vec![("otp", format!("otpauth://totp/a:b?secret={sec}&algorithm=SHA512"), true)],
+            "365165",
+        ),
+        (
+            "p-steam",
+            vec![(
+                "otp",
+                format!("otpauth://totp/a:b?secret={sec}&digits=5&encoder=steam"),
+                true,
+            )],
+            "B3XTK",
+        ),
+        (
+            "p-legacy7",
+            vec![("TOTP Seed", sec.into(), true), ("TOTP Settings", "30;7".into(), false)],
+            "1021722",
+        ),
         (
             "p-kp2",
             vec![
@@ -438,6 +732,14 @@ fn codes_pinned_from_keepassxc_cli() {
         let id = make(&mut s, title, &f);
         assert_eq!(code(&mut s, id, t), want, "{title}");
     }
-    let sha256 = make(&mut s, "p-256", &[("otp", &format!("otpauth://totp/a:b?secret={sec}&period=45&digits=8&algorithm=SHA256"), true)]);
+    let sha256 = make(
+        &mut s,
+        "p-256",
+        &[(
+            "otp",
+            &format!("otpauth://totp/a:b?secret={sec}&period=45&digits=8&algorithm=SHA256"),
+            true,
+        )],
+    );
     assert_eq!(code(&mut s, sha256, t), "05293784");
 }

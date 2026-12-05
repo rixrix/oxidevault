@@ -96,15 +96,17 @@ pub(crate) fn check(original: &[u8], key: &dyn Fn() -> DatabaseKey, db: &Databas
     match probe(original, key, db) {
         Ok(p) => p,
         Err(reason) => Preservation::ReadOnly {
-            issues: vec![PreservationIssue { kind: PreservationIssueKind::ProbeFailed, location: reason }],
+            issues: vec![PreservationIssue {
+                kind: PreservationIssueKind::ProbeFailed,
+                location: reason,
+            }],
         },
     }
 }
 
 fn probe(original: &[u8], key: &dyn Fn() -> DatabaseKey, db: &Database) -> Result<Preservation, String> {
-    let original_xml = Zeroizing::new(
-        Database::get_xml(&mut &original[..], key()).map_err(|e| format!("decrypt: {e}"))?,
-    );
+    let original_xml =
+        Zeroizing::new(Database::get_xml(&mut &original[..], key()).map_err(|e| format!("decrypt: {e}"))?);
 
     let mut probe_db = db.clone();
     probe_db.config.kdf_config = KdfConfig::Aes { rounds: 1 };
@@ -112,9 +114,8 @@ fn probe(original: &[u8], key: &dyn Fn() -> DatabaseKey, db: &Database) -> Resul
     probe_db
         .save(&mut *written, key())
         .map_err(|e| format!("serialise: {e}"))?;
-    let rewritten_xml = Zeroizing::new(
-        Database::get_xml(&mut &written[..], key()).map_err(|e| format!("re-read: {e}"))?,
-    );
+    let rewritten_xml =
+        Zeroizing::new(Database::get_xml(&mut &written[..], key()).map_err(|e| format!("re-read: {e}"))?);
     let reloaded = Database::parse(&written, key()).map_err(|e| format!("re-parse: {e}"))?;
 
     let mut issues = compare_xml(&original_xml, &rewritten_xml)?;
@@ -125,8 +126,7 @@ fn probe(original: &[u8], key: &dyn Fn() -> DatabaseKey, db: &Database) -> Resul
         });
     }
 
-    let (added, blocking): (Vec<_>, Vec<_>) =
-        issues.into_iter().partition(|i| i.kind == PreservationIssueKind::Added);
+    let (added, blocking): (Vec<_>, Vec<_>) = issues.into_iter().partition(|i| i.kind == PreservationIssueKind::Added);
     Ok(if blocking.is_empty() {
         Preservation::Writable { added }
     } else {
@@ -152,14 +152,15 @@ pub(crate) fn compare_xml(original: &[u8], rewritten: &[u8]) -> Result<Vec<Prese
     let a = canonicalize(original)?;
     let b = canonicalize(rewritten)?;
     let mut issues = Vec::new();
-    let issue = |kind, location: &str| PreservationIssue { kind, location: location.to_string() };
+    let issue = |kind, location: &str| PreservationIssue {
+        kind,
+        location: location.to_string(),
+    };
 
     for (path, value) in &a.leaves {
         match b.leaves.get(path) {
             None => issues.push(issue(PreservationIssueKind::Missing, path)),
-            Some(other) if !values_equal(value, other) => {
-                issues.push(issue(PreservationIssueKind::Changed, path))
-            }
+            Some(other) if !values_equal(value, other) => issues.push(issue(PreservationIssueKind::Changed, path)),
             Some(_) => {}
         }
     }
@@ -222,7 +223,11 @@ fn segment(node: roxmltree::Node<'_, '_>, parent: roxmltree::Node<'_, '_>) -> St
                 .children()
                 .filter(|s| s.is_element() && s.tag_name().name() == name)
                 .count();
-            if total > 1 { format!("{name}#{}", same_name_index()) } else { name.to_string() }
+            if total > 1 {
+                format!("{name}#{}", same_name_index())
+            } else {
+                name.to_string()
+            }
         }
     }
 }
@@ -231,7 +236,9 @@ fn walk(node: roxmltree::Node<'_, '_>, path: String, canon: &mut Canon) {
     if IGNORED.contains(&path.as_str()) {
         return;
     }
-    let protected = node.attribute("Protected").is_some_and(|v| v.eq_ignore_ascii_case("true"));
+    let protected = node
+        .attribute("Protected")
+        .is_some_and(|v| v.eq_ignore_ascii_case("true"));
     for attr in node.attributes() {
         let value = match attr.name() {
             // Inner-header binary pool index; content is compared through the model.
@@ -244,7 +251,11 @@ fn walk(node: roxmltree::Node<'_, '_>, path: String, canon: &mut Canon) {
     let children: Vec<_> = node.children().filter(|c| c.is_element()).collect();
     if children.is_empty() {
         let text = node.text().unwrap_or("");
-        let text = if node.tag_name().name() == "Tags" { normalize_tags(text) } else { text.to_string() };
+        let text = if node.tag_name().name() == "Tags" {
+            normalize_tags(text)
+        } else {
+            text.to_string()
+        };
         if protected {
             // Stream-encrypted with a per-save key: compare presence only.
             canon.leaves.insert(path, "<protected>".into());
@@ -311,7 +322,8 @@ mod tests {
 
     #[test]
     fn generator_and_protected_ciphertext_are_ignored() {
-        let b = BASE.replace("<Generator>A</Generator>", "<Generator>B</Generator>")
+        let b = BASE
+            .replace("<Generator>A</Generator>", "<Generator>B</Generator>")
             .replace(">xx<", ">yy<");
         assert!(kinds(BASE, &b).is_empty());
     }
@@ -364,7 +376,10 @@ mod tests {
         let b = r#"<KeePassFile><Root><Group><UUID>g</UUID><IsExpanded>true</IsExpanded><UsageCount>0</UsageCount></Group></Root></KeePassFile>"#;
         assert_eq!(
             kinds(a, b),
-            vec![(PreservationIssueKind::Added, "KeePassFile/Root/Group[g]/UsageCount".to_string())]
+            vec![(
+                PreservationIssueKind::Added,
+                "KeePassFile/Root/Group[g]/UsageCount".to_string()
+            )]
         );
     }
 }

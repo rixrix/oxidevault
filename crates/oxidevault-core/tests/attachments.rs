@@ -12,7 +12,13 @@ fn unlock(path: &std::path::Path) -> VaultService {
 }
 
 fn find(service: &mut VaultService, query: &str) -> EntryId {
-    match service.execute(Command::List { scope: SearchScope::All, query: query.into() }).expect("list") {
+    match service
+        .execute(Command::List {
+            scope: SearchScope::All,
+            query: query.into(),
+        })
+        .expect("list")
+    {
         Outcome::Entries(e) => e[0].id,
         other => panic!("unexpected {other:?}"),
     }
@@ -33,7 +39,11 @@ fn read(service: &mut VaultService, id: EntryId, name: &str) -> Result<Vec<u8>, 
 }
 
 fn add(service: &mut VaultService, id: EntryId, name: &str, data: &[u8]) -> Result<bool, VaultError> {
-    match service.execute(Command::AddAttachment { id, name: name.into(), data: data.to_vec() })? {
+    match service.execute(Command::AddAttachment {
+        id,
+        name: name.into(),
+        data: data.to_vec(),
+    })? {
         Outcome::Changed(c) => Ok(c),
         other => panic!("unexpected {other:?}"),
     }
@@ -81,7 +91,11 @@ fn add_attachment_survives_save_and_reopen() {
     assert!(service.is_dirty());
     let mid = detail(&mut service, id);
     assert_eq!(mid.attachments.len(), before.attachments.len() + 1);
-    assert_eq!(mid.history_len, before.history_len + 1, "an attachment change is an edit and goes into history");
+    assert_eq!(
+        mid.history_len,
+        before.history_len + 1,
+        "an attachment change is an edit and goes into history"
+    );
     assert!(mid.modified > before.modified, "modification time is updated");
     save(&mut service);
     service.lock();
@@ -89,7 +103,10 @@ fn add_attachment_survives_save_and_reopen() {
     let mut service = unlock(&path);
     assert!(service.is_writable(), "{:?}", service.preservation());
     let after = detail(&mut service, id);
-    assert_eq!(after.attachments.iter().find(|a| a.name == "blob.bin").map(|a| a.size), Some(blob.len()));
+    assert_eq!(
+        after.attachments.iter().find(|a| a.name == "blob.bin").map(|a| a.size),
+        Some(blob.len())
+    );
     assert_eq!(read(&mut service, id, "blob.bin").expect("read"), blob);
     assert_eq!(after.history_len, before.history_len + 1);
     // Untouched attachments of other entries are intact.
@@ -143,13 +160,21 @@ fn remove_attachment_keeps_history_versions_working() {
     assert_eq!(items.len(), after.history_len);
     let with_attachment = items
         .iter()
-        .map(|item| match service.execute(Command::HistoryVersion { id, index: item.index }).expect("version") {
-            Outcome::Entry(d) => *d,
-            other => panic!("unexpected {other:?}"),
+        .map(|item| {
+            match service
+                .execute(Command::HistoryVersion { id, index: item.index })
+                .expect("version")
+            {
+                Outcome::Entry(d) => *d,
+                other => panic!("unexpected {other:?}"),
+            }
         })
         .filter(|d| d.attachments.iter().any(|a| a.name == name && a.size == bytes.len()))
         .count();
-    assert_eq!(with_attachment, 1, "exactly the pre-removal version keeps the attachment");
+    assert_eq!(
+        with_attachment, 1,
+        "exactly the pre-removal version keeps the attachment"
+    );
 }
 
 #[test]
@@ -166,9 +191,14 @@ fn restoring_a_version_brings_a_removed_attachment_back() {
     };
     let index = items
         .iter()
-        .find(|item| match service.execute(Command::HistoryVersion { id, index: item.index }).expect("v") {
-            Outcome::Entry(d) => d.attachments.iter().any(|a| a.name == name),
-            _ => false,
+        .find(|item| {
+            match service
+                .execute(Command::HistoryVersion { id, index: item.index })
+                .expect("v")
+            {
+                Outcome::Entry(d) => d.attachments.iter().any(|a| a.name == name),
+                _ => false,
+            }
         })
         .expect("a version with the attachment")
         .index;
@@ -189,9 +219,16 @@ fn restoring_a_version_brings_a_removed_attachment_back() {
 fn attachment_bytes_do_not_show_in_errors_or_debug_output() {
     let mut service = unlock(&fixture("interop-sample.kdbx"));
     let id = find(&mut service, "Untouched Entry");
-    let command = Command::AddAttachment { id, name: "n".into(), data: b"TOPSECRETBYTES".to_vec() };
+    let command = Command::AddAttachment {
+        id,
+        name: "n".into(),
+        data: b"TOPSECRETBYTES".to_vec(),
+    };
     let text = format!("{command:?}");
-    assert!(!text.contains("TOPSECRETBYTES") && !text.contains("84, 79, 80"), "{text}");
+    assert!(
+        !text.contains("TOPSECRETBYTES") && !text.contains("84, 79, 80"),
+        "{text}"
+    );
     let name = detail(&mut service, id).attachments[0].name.clone();
     let err = add(&mut service, id, &name, b"TOPSECRETBYTES").expect_err("dup");
     assert!(!format!("{err} {err:?}").contains("TOPSECRETBYTES"));

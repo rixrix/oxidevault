@@ -13,10 +13,22 @@ use crate::totp;
 use crate::vault::Vault;
 
 /// Attribute names KeePassXC uses for TOTP and passkeys.
-const OTP_FIELDS: &[&str] = &["otp", "TOTP Seed", "TimeOtp-Secret", "TimeOtp-Secret-Base32", "TimeOtp-Secret-Hex", "TimeOtp-Secret-Base64"];
+const OTP_FIELDS: &[&str] = &[
+    "otp",
+    "TOTP Seed",
+    "TimeOtp-Secret",
+    "TimeOtp-Secret-Base32",
+    "TimeOtp-Secret-Hex",
+    "TimeOtp-Secret-Base64",
+];
 const PASSKEY_FIELD: &str = "KPEX_PASSKEY_PRIVATE_KEY_PEM";
-pub(crate) const STANDARD_FIELDS: &[&str] =
-    &[fields::TITLE, fields::USERNAME, fields::PASSWORD, fields::URL, fields::NOTES];
+pub(crate) const STANDARD_FIELDS: &[&str] = &[
+    fields::TITLE,
+    fields::USERNAME,
+    fields::PASSWORD,
+    fields::URL,
+    fields::NOTES,
+];
 
 pub(crate) fn to_timestamp(t: NaiveDateTime) -> Timestamp {
     t.and_utc().timestamp()
@@ -52,12 +64,19 @@ pub(crate) fn detail(vault: &Vault, id: EntryId) -> Option<EntryDetail> {
         .fields
         .iter()
         .filter(|(k, _)| !STANDARD_FIELDS.contains(&k.as_str()))
-        .map(|(k, v)| CustomField { name: k.clone(), value: Zeroizing::new(v.get().clone()), protected: v.is_protected() })
+        .map(|(k, v)| CustomField {
+            name: k.clone(),
+            value: Zeroizing::new(v.get().clone()),
+            protected: v.is_protected(),
+        })
         .collect();
     custom_fields.sort_by(|a, b| a.name.cmp(&b.name));
     let mut attachments: Vec<AttachmentInfo> = entry
         .attachments_named()
-        .map(|(name, a)| AttachmentInfo { name: name.to_string(), size: a.data.get().len() })
+        .map(|(name, a)| AttachmentInfo {
+            name: name.to_string(),
+            size: a.data.get().len(),
+        })
         .collect();
     attachments.sort_by(|a, b| a.name.cmp(&b.name));
     Some(EntryDetail {
@@ -83,7 +102,9 @@ fn validate(edit: &EntryEdit) -> Result<(), VaultError> {
             return Err(VaultError::InvalidOperation("A custom field needs a name.".into()));
         }
         if STANDARD_FIELDS.contains(&name) || !seen.insert(name) {
-            return Err(VaultError::InvalidOperation(format!("There is already a field named \"{name}\".")));
+            return Err(VaultError::InvalidOperation(format!(
+                "There is already a field named \"{name}\"."
+            )));
         }
     }
     Ok(())
@@ -140,7 +161,11 @@ pub(crate) fn update(vault: &mut Vault, id: EntryId, edit: &EntryEdit) -> Result
     let mut entry = vault.db.entry_mut(id).ok_or(VaultError::EntryNotFound)?;
     entry.track_changes().edit(|e| {
         for (name, value, protect) in sets {
-            let value = if protect { Value::protected(value) } else { Value::unprotected(value) };
+            let value = if protect {
+                Value::protected(value)
+            } else {
+                Value::unprotected(value)
+            };
             e.set(name, value);
         }
         let mut e = e.as_mut();
@@ -205,12 +230,20 @@ pub(crate) fn create(vault: &mut Vault, group: GroupId, edit: &EntryEdit) -> Res
         (fields::NOTES, &edit.notes),
     ];
     for (name, value) in standard {
-        let value = if name == fields::PASSWORD { Value::protected(value) } else { Value::unprotected(value) };
+        let value = if name == fields::PASSWORD {
+            Value::protected(value)
+        } else {
+            Value::unprotected(value)
+        };
         entry.set(name, value);
     }
     for field in &edit.custom_fields {
         let value = field.value.as_str();
-        let value = if field.protected { Value::protected(value) } else { Value::unprotected(value) };
+        let value = if field.protected {
+            Value::protected(value)
+        } else {
+            Value::unprotected(value)
+        };
         entry.set(field.name.clone(), value);
     }
     entry.tags = edit.tags.clone();
@@ -231,8 +264,11 @@ pub(crate) fn create(vault: &mut Vault, group: GroupId, edit: &EntryEdit) -> Res
 pub(crate) fn duplicate(vault: &mut Vault, id: EntryId) -> Result<EntryId, VaultError> {
     let src = vault.db.entry(id).ok_or(VaultError::EntryNotFound)?;
     let parent = src.parent().id();
-    let mut copied: Vec<(String, String, bool)> =
-        src.fields.iter().map(|(k, v)| (k.clone(), v.get().clone(), v.is_protected())).collect();
+    let mut copied: Vec<(String, String, bool)> = src
+        .fields
+        .iter()
+        .map(|(k, v)| (k.clone(), v.get().clone(), v.is_protected()))
+        .collect();
     copied.sort();
     let attachments: Vec<(String, Vec<u8>, bool)> = src
         .attachments_named()
@@ -251,14 +287,32 @@ pub(crate) fn duplicate(vault: &mut Vault, id: EntryId) -> Result<EntryId, Vault
     let mut entry = group.add_entry();
     let new_id = entry.id();
     for (name, value, protect) in copied {
-        let value = if name == fields::TITLE { format!("{value} - Clone") } else { value };
-        entry.set(name, if protect { Value::protected(value) } else { Value::unprotected(value) });
+        let value = if name == fields::TITLE {
+            format!("{value} - Clone")
+        } else {
+            value
+        };
+        entry.set(
+            name,
+            if protect {
+                Value::protected(value)
+            } else {
+                Value::unprotected(value)
+            },
+        );
     }
     if entry.get(fields::TITLE).is_none() {
         entry.set(fields::TITLE, Value::unprotected(" - Clone"));
     }
     for (name, data, protect) in attachments {
-        entry.add_attachment(name, if protect { Value::protected(data) } else { Value::unprotected(data) });
+        entry.add_attachment(
+            name,
+            if protect {
+                Value::protected(data)
+            } else {
+                Value::unprotected(data)
+            },
+        );
     }
     entry.autotype = autotype;
     entry.tags = tags;

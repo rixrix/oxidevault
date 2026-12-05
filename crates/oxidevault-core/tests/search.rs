@@ -46,8 +46,11 @@ fn fresh_vault() -> Option<(tempfile::TempDir, PathBuf)> {
 }
 
 fn raw_db(path: &Path) -> Database {
-    Database::open(&mut fs::File::open(path).expect("open"), DatabaseKey::new().with_password(FIXTURE_PASSWORD))
-        .expect("parse")
+    Database::open(
+        &mut fs::File::open(path).expect("open"),
+        DatabaseKey::new().with_password(FIXTURE_PASSWORD),
+    )
+    .expect("parse")
 }
 
 fn tree(service: &mut VaultService) -> GroupNode {
@@ -69,7 +72,13 @@ fn group(service: &mut VaultService, name: &str) -> GroupId {
 }
 
 fn list_in(service: &mut VaultService, scope: SearchScope, query: &str) -> Vec<EntrySummary> {
-    match service.execute(Command::List { scope, query: query.into() }).expect("list") {
+    match service
+        .execute(Command::List {
+            scope,
+            query: query.into(),
+        })
+        .expect("list")
+    {
         Outcome::Entries(e) => e,
         other => panic!("unexpected {other:?}"),
     }
@@ -80,7 +89,11 @@ fn titles(entries: &[EntrySummary]) -> Vec<String> {
 }
 
 fn entry_id(service: &mut VaultService, title: &str) -> EntryId {
-    list_in(service, SearchScope::All, title).into_iter().find(|e| e.title == title).expect(title).id
+    list_in(service, SearchScope::All, title)
+        .into_iter()
+        .find(|e| e.title == title)
+        .expect(title)
+        .id
 }
 
 fn detail(service: &mut VaultService, id: EntryId) -> EntryDetail {
@@ -91,7 +104,11 @@ fn detail(service: &mut VaultService, id: EntryId) -> EntryDetail {
 }
 
 fn new_entry(service: &mut VaultService, group: GroupId, title: &str) -> EntryId {
-    let edit = EntryEdit { title: title.into(), password: password("pw-secret"), ..EntryEdit::default() };
+    let edit = EntryEdit {
+        title: title.into(),
+        password: password("pw-secret"),
+        ..EntryEdit::default()
+    };
     match service.execute(Command::CreateEntry { group, edit }).expect("create") {
         Outcome::Created(id) => id,
         other => panic!("unexpected {other:?}"),
@@ -99,7 +116,13 @@ fn new_entry(service: &mut VaultService, group: GroupId, title: &str) -> EntryId
 }
 
 fn new_group(service: &mut VaultService, parent: GroupId, name: &str) -> GroupId {
-    match service.execute(Command::CreateGroup { parent, name: name.into() }).expect("create group") {
+    match service
+        .execute(Command::CreateGroup {
+            parent,
+            name: name.into(),
+        })
+        .expect("create group")
+    {
         Outcome::GroupCreated(id) => id,
         other => panic!("unexpected {other:?}"),
     }
@@ -124,7 +147,11 @@ fn add(service: &mut VaultService, group: GroupId, edit: EntryEdit) -> EntryId {
 }
 
 fn entry(title: &str) -> EntryEdit {
-    EntryEdit { title: title.into(), password: password("pw-for-search-SECRETWORD"), ..EntryEdit::default() }
+    EntryEdit {
+        title: title.into(),
+        password: password("pw-for-search-SECRETWORD"),
+        ..EntryEdit::default()
+    }
 }
 
 /// Fixture with extra entries: Email/Work/{Deep}, tags, notes and custom fields.
@@ -142,8 +169,16 @@ fn populated() -> (tempfile::TempDir, VaultService) {
             notes: "remember the zebra crossing".into(),
             tags: vec!["travel".into(), "Fun".into()],
             custom_fields: vec![
-                CustomField { name: "Loyalty Number".into(), value: password("plainvalue123"), protected: false },
-                CustomField { name: "Vault Code".into(), value: password("protectedvalue456"), protected: true },
+                CustomField {
+                    name: "Loyalty Number".into(),
+                    value: password("plainvalue123"),
+                    protected: false,
+                },
+                CustomField {
+                    name: "Vault Code".into(),
+                    value: password("protectedvalue456"),
+                    protected: true,
+                },
             ],
             ..entry("Trip")
         },
@@ -154,7 +189,10 @@ fn populated() -> (tempfile::TempDir, VaultService) {
 struct EntryDetailBuilder;
 impl EntryDetailBuilder {
     fn deep() -> EntryEdit {
-        EntryEdit { tags: vec!["travel".into()], ..entry("Deep") }
+        EntryEdit {
+            tags: vec!["travel".into()],
+            ..entry("Deep")
+        }
     }
 }
 
@@ -167,7 +205,10 @@ fn group_scope_covers_the_group_and_its_subgroups() {
     in_email.sort();
     assert_eq!(in_email, ["Deep", "Mail Account", "Passkey Storage Sample"]);
     assert_eq!(titles(&list_in(&mut service, SearchScope::Group(work), "")), ["Deep"]);
-    assert_eq!(titles(&list_in(&mut service, SearchScope::Group(email), "deep")), ["Deep"]);
+    assert_eq!(
+        titles(&list_in(&mut service, SearchScope::Group(email), "deep")),
+        ["Deep"]
+    );
     assert!(list_in(&mut service, SearchScope::Group(work), "Passkey").is_empty());
     let root = tree(&mut service).id;
     assert_eq!(
@@ -175,7 +216,10 @@ fn group_scope_covers_the_group_and_its_subgroups() {
         list_in(&mut service, SearchScope::All, "").len()
     );
     assert!(matches!(
-        service.execute(Command::List { scope: SearchScope::Group(GroupId::new()), query: String::new() }),
+        service.execute(Command::List {
+            scope: SearchScope::Group(GroupId::new()),
+            query: String::new()
+        }),
         Err(VaultError::GroupNotFound)
     ));
 }
@@ -186,8 +230,15 @@ fn tag_scope_filters_by_tag_and_combines_with_the_query() {
     let mut travel = titles(&list_in(&mut service, SearchScope::Tag("travel".into()), ""));
     travel.sort();
     assert_eq!(travel, ["Deep", "Trip"]);
-    assert_eq!(titles(&list_in(&mut service, SearchScope::Tag("travel".into()), "trip")), ["Trip"]);
-    assert_eq!(titles(&list_in(&mut service, SearchScope::Tag("fun".into()), "")), ["Trip"], "tags match ignoring case");
+    assert_eq!(
+        titles(&list_in(&mut service, SearchScope::Tag("travel".into()), "trip")),
+        ["Trip"]
+    );
+    assert_eq!(
+        titles(&list_in(&mut service, SearchScope::Tag("fun".into()), "")),
+        ["Trip"],
+        "tags match ignoring case"
+    );
     assert!(list_in(&mut service, SearchScope::Tag("nothing".into()), "").is_empty());
 }
 
@@ -197,21 +248,39 @@ fn notes_and_custom_field_names_are_searched_but_values_and_passwords_are_not() 
     assert_eq!(titles(&list_in(&mut service, SearchScope::All, "zebra")), ["Trip"]);
     assert_eq!(titles(&list_in(&mut service, SearchScope::All, "loyalty")), ["Trip"]);
     assert_eq!(titles(&list_in(&mut service, SearchScope::All, "vault code")), ["Trip"]);
-    assert!(list_in(&mut service, SearchScope::All, "plainvalue123").is_empty(), "custom field values are not searched");
+    assert!(
+        list_in(&mut service, SearchScope::All, "plainvalue123").is_empty(),
+        "custom field values are not searched"
+    );
     assert!(list_in(&mut service, SearchScope::All, "protectedvalue456").is_empty());
-    assert!(list_in(&mut service, SearchScope::All, "SECRETWORD").is_empty(), "passwords are never searched");
+    assert!(
+        list_in(&mut service, SearchScope::All, "SECRETWORD").is_empty(),
+        "passwords are never searched"
+    );
 }
 
 #[test]
 fn recycle_bin_scope_lists_only_binned_entries_and_the_other_scopes_skip_them() {
-    let Some((_dir, path)) = fresh_vault() else { return eprintln!("fixture setup failed") };
+    let Some((_dir, path)) = fresh_vault() else {
+        return eprintln!("fixture setup failed");
+    };
     let mut service = unlock(&path);
     let root = tree(&mut service).id;
     let work = new_group(&mut service, root, "Work");
-    let a = add(&mut service, work, EntryEdit { tags: vec!["t".into()], ..entry("Binned One") });
+    let a = add(
+        &mut service,
+        work,
+        EntryEdit {
+            tags: vec!["t".into()],
+            ..entry("Binned One")
+        },
+    );
     let _b = add(&mut service, root, entry("Binned Two"));
     let _c = add(&mut service, root, entry("Alive"));
-    assert!(list_in(&mut service, SearchScope::RecycleBin, "").is_empty(), "no bin yet");
+    assert!(
+        list_in(&mut service, SearchScope::RecycleBin, "").is_empty(),
+        "no bin yet"
+    );
     let _ = a;
     assert!(changed(&mut service, Command::DeleteGroup(work)));
     let bin_entry = entry_id(&mut service, "Binned Two");
@@ -222,15 +291,25 @@ fn recycle_bin_scope_lists_only_binned_entries_and_the_other_scopes_skip_them() 
     let mut binned = titles(&list_in(&mut service, SearchScope::RecycleBin, ""));
     binned.sort();
     assert_eq!(binned, ["Binned One", "Binned Two"]);
-    assert_eq!(titles(&list_in(&mut service, SearchScope::RecycleBin, "two")), ["Binned Two"]);
+    assert_eq!(
+        titles(&list_in(&mut service, SearchScope::RecycleBin, "two")),
+        ["Binned Two"]
+    );
     assert!(list_in(&mut service, SearchScope::All, "Binned").is_empty());
     assert!(list_in(&mut service, SearchScope::Tag("t".into()), "").is_empty());
-    assert!(!titles(&list_in(&mut service, SearchScope::Group(root), "")).iter().any(|t| t.starts_with("Binned")));
+    assert!(
+        !titles(&list_in(&mut service, SearchScope::Group(root), ""))
+            .iter()
+            .any(|t| t.starts_with("Binned"))
+    );
     match service.execute(Command::Tags).expect("tags") {
         Outcome::Tags(tags) => assert!(!tags.contains(&"t".to_string()), "binned tags are not offered"),
         other => panic!("unexpected {other:?}"),
     }
     // A group inside the bin shows its entries when selected.
     let in_bin = group(&mut service, "Work");
-    assert_eq!(titles(&list_in(&mut service, SearchScope::Group(in_bin), "")), ["Binned One"]);
+    assert_eq!(
+        titles(&list_in(&mut service, SearchScope::Group(in_bin), "")),
+        ["Binned One"]
+    );
 }

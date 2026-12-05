@@ -46,7 +46,13 @@ fn browse_and_search() {
     let titles: Vec<_> = vault.entries().into_iter().map(|e| e.title).collect();
     assert_eq!(
         titles,
-        ["Example Login", "Untouched Entry", "CLI Added Entry", "Mail Account", "Passkey Storage Sample"]
+        [
+            "Example Login",
+            "Untouched Entry",
+            "CLI Added Entry",
+            "Mail Account",
+            "Passkey Storage Sample"
+        ]
     );
     let hits = |q: &str| vault.search(q).into_iter().map(|e| e.title).collect::<Vec<_>>();
     assert_eq!(hits("MAIL"), ["Mail Account", "Passkey Storage Sample"]); // title or group "Email"
@@ -59,10 +65,18 @@ fn browse_and_search() {
     let names: Vec<_> = detail.attachments.iter().map(|a| a.name.as_str()).collect();
     assert_eq!(names, ["added-by-cli.txt", "readme.txt"]);
     assert!(detail.has_totp);
-    assert!(detail.custom_fields.iter().any(|f| f.name == "Custom Plain" && !f.protected));
+    assert!(
+        detail
+            .custom_fields
+            .iter()
+            .any(|f| f.name == "Custom Plain" && !f.protected)
+    );
     let passkey = vault.entry(find(&vault, "Passkey Storage Sample")).expect("detail");
     assert!(passkey.has_passkey);
-    assert!(!format!("{detail:?}").contains("untouched-fixture-secret"), "Debug must redact");
+    assert!(
+        !format!("{detail:?}").contains("untouched-fixture-secret"),
+        "Debug must redact"
+    );
 }
 
 #[test]
@@ -98,8 +112,17 @@ fn edit_save_lock_reopen_preserves_everything_else() {
     assert_eq!(detail.password.as_str(), "edited-in-oxidevault");
     assert!(detail.notes.ends_with("Edited by OxideVault."));
     assert_eq!(detail.history_len, 2, "previous version kept in history");
-    assert!(detail.custom_fields.iter().any(|f| f.name == "Recovery Code" && f.protected));
-    assert!(reopened.is_writable(), "a vault we saved must stay writable: {:?}", reopened.preservation());
+    assert!(
+        detail
+            .custom_fields
+            .iter()
+            .any(|f| f.name == "Recovery Code" && f.protected)
+    );
+    assert!(
+        reopened.is_writable(),
+        "a vault we saved must stay writable: {:?}",
+        reopened.preservation()
+    );
 
     // Everything except the edited entry is identical at the model level, including
     // attachment bytes, custom data, deleted objects, groups and the edited entry's custom fields.
@@ -159,7 +182,10 @@ fn kdbx3_vault_opens_read_only_and_refuses_to_save() {
     let mut vault = open(&path);
     assert!(matches!(vault.preservation(), Preservation::ReadOnly { .. }));
     let id = find(&vault, "Minimal Login");
-    let mut edit = LoginEdit { title: "changed".into(), ..LoginEdit::default() };
+    let mut edit = LoginEdit {
+        title: "changed".into(),
+        ..LoginEdit::default()
+    };
     edit.password = password("x");
     vault.update_login(id, &edit).expect("edits are allowed in memory");
     let err = vault.save().expect_err("must refuse");
@@ -175,7 +201,10 @@ fn save_refuses_when_file_changed_on_disk() {
     let other = fs::read(fixture("kdbx31-minimal.kdbx")).expect("read");
     fs::write(&path, &other).expect("write");
     let id = find(&vault, "Example Login");
-    let edit = LoginEdit { title: "x".into(), ..LoginEdit::default() };
+    let edit = LoginEdit {
+        title: "x".into(),
+        ..LoginEdit::default()
+    };
     vault.update_login(id, &edit).expect("edit");
     let err = vault.save().expect_err("must refuse");
     assert!(matches!(err, SaveError::ChangedOnDisk), "{err:?}");
@@ -190,7 +219,10 @@ fn failed_save_in_read_only_directory_leaves_original_intact() {
     let original = fs::read(&path).expect("read");
     let mut vault = open(&path);
     let id = find(&vault, "Example Login");
-    let edit = LoginEdit { title: "x".into(), ..LoginEdit::default() };
+    let edit = LoginEdit {
+        title: "x".into(),
+        ..LoginEdit::default()
+    };
     vault.update_login(id, &edit).expect("edit");
 
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).expect("chmod");
@@ -199,7 +231,11 @@ fn failed_save_in_read_only_directory_leaves_original_intact() {
 
     assert!(matches!(result, Err(SaveError::Io(_))), "{result:?}");
     assert_eq!(fs::read(&path).expect("read"), original, "original intact");
-    assert_eq!(fs::read_dir(dir.path()).expect("ls").count(), 1, "no temp files left behind");
+    assert_eq!(
+        fs::read_dir(dir.path()).expect("ls").count(),
+        1,
+        "no temp files left behind"
+    );
     assert!(vault.is_dirty(), "edit is kept so the user can retry");
     let _ = raw_db(&path); // still opens
 }

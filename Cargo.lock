@@ -3509,34 +3509,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oxidevault-app"
-version = "0.1.0"
-dependencies = [
- "gpui-component",
- "gpui-pre",
- "gpui-pre-platform",
- "oxidevault-core",
- "rand 0.9.5",
- "tempfile",
-]
-
-[[package]]
-name = "oxidevault-core"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "data-encoding",
- "hmac 0.12.1",
- "keepass",
- "roxmltree 0.20.0",
- "sha1",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 2.0.21",
- "zeroize",
-]
-
-[[package]]
 name = "khronos-egl"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4647,6 +4619,34 @@ checksum = "9aa2b01e1d916879f73a53d01d1d6cee68adbb31d6d9177a8cfce093cced1d50"
 dependencies = [
  "futures-core",
  "pin-project-lite",
+]
+
+[[package]]
+name = "oxidevault-app"
+version = "0.1.0"
+dependencies = [
+ "gpui-component",
+ "gpui-pre",
+ "gpui-pre-platform",
+ "oxidevault-core",
+ "rand 0.9.5",
+ "tempfile",
+]
+
+[[package]]
+name = "oxidevault-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "data-encoding",
+ "hmac 0.12.1",
+ "keepass",
+ "roxmltree 0.20.0",
+ "sha1",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "zeroize",
 ]
 
 [[package]]

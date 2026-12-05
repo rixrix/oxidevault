@@ -7,7 +7,9 @@ use oxidevault_core::SecretString;
 pub const FIXTURE_PASSWORD: &str = "ov-fixture-password";
 
 pub fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kdbx").join(name)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/kdbx")
+        .join(name)
 }
 
 pub fn password(p: &str) -> SecretString {

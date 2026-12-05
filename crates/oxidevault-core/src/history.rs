@@ -17,8 +17,14 @@ use crate::model::*;
 use crate::vault::Vault;
 
 /// Attribute names that mark a TOTP secret (same set as `entries.rs`).
-const OTP_FIELDS: &[&str] =
-    &["otp", "TOTP Seed", "TimeOtp-Secret", "TimeOtp-Secret-Base32", "TimeOtp-Secret-Hex", "TimeOtp-Secret-Base64"];
+const OTP_FIELDS: &[&str] = &[
+    "otp",
+    "TOTP Seed",
+    "TimeOtp-Secret",
+    "TimeOtp-Secret-Base32",
+    "TimeOtp-Secret-Hex",
+    "TimeOtp-Secret-Base64",
+];
 const PASSKEY_FIELD: &str = "KPEX_PASSKEY_PRIVATE_KEY_PEM";
 
 fn not_found() -> VaultError {
@@ -47,12 +53,19 @@ pub(crate) fn version(vault: &Vault, id: EntryId, index: usize) -> Result<EntryD
         .fields
         .iter()
         .filter(|(k, _)| !STANDARD_FIELDS.contains(&k.as_str()))
-        .map(|(k, val)| CustomField { name: k.clone(), value: Zeroizing::new(val.get().clone()), protected: val.is_protected() })
+        .map(|(k, val)| CustomField {
+            name: k.clone(),
+            value: Zeroizing::new(val.get().clone()),
+            protected: val.is_protected(),
+        })
         .collect();
     custom_fields.sort_by(|a, b| a.name.cmp(&b.name));
     let mut attachments: Vec<AttachmentInfo> = v
         .attachments_named()
-        .map(|(name, a)| AttachmentInfo { name: name.to_string(), size: a.data.get().len() })
+        .map(|(name, a)| AttachmentInfo {
+            name: name.to_string(),
+            size: a.data.get().len(),
+        })
         .collect();
     attachments.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(EntryDetail {
@@ -93,7 +106,10 @@ fn snapshot(e: &EntryRef<'_>) -> Snapshot {
         tags: e.tags.clone(),
         expires: e.times.expires,
         expiry: e.times.expiry,
-        attachments: e.attachments_named().map(|(n, a)| (n.to_string(), Zeroizing::new(a.data.get().clone()))).collect(),
+        attachments: e
+            .attachments_named()
+            .map(|(n, a)| (n.to_string(), Zeroizing::new(a.data.get().clone())))
+            .collect(),
         autotype: e.autotype.clone(),
         custom_data: e.custom_data.clone(),
         icon: e.icon().cloned(),
@@ -154,7 +170,9 @@ pub(crate) fn restore(vault: &mut Vault, id: EntryId, index: usize) -> Result<bo
         // Attachments: drop what the version doesn't have or has differently, add the rest.
         let names: Vec<String> = e.as_ref().attachments_named().map(|(n, _)| n.to_string()).collect();
         for name in names {
-            if current.attachments.get(&name) != target.attachments.get(&name) || !target.attachments.contains_key(&name) {
+            if current.attachments.get(&name) != target.attachments.get(&name)
+                || !target.attachments.contains_key(&name)
+            {
                 e.remove_attachment_by_name(&name);
             }
         }

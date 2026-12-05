@@ -6,30 +6,38 @@
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-10] [FR-11] [NFR-5] [DES-UI]
 
 use gpui::prelude::FluentBuilder as _;
-use gpui_component::Disableable as _;
 use gpui::{
     AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement, KeyDownEvent,
     ParentElement as _, Render, ScrollStrategy, StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle,
     Window, div, px, uniform_list,
 };
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::Disableable as _;
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use oxidevault_core::SearchScope;
 
 use crate::dialogs::Prompt;
 use crate::icons::Ph;
-use crate::theme::{icon_sm, icon_tile};
 use crate::session::{EditorRequest, Session};
+use crate::theme::{icon_sm, icon_tile};
 
 const ROW_HEIGHT: f32 = 56.;
 
 /// Context menu of an entry row.
-fn entry_menu(menu: gpui_component::menu::PopupMenu, session: &Entity<Session>, id: oxidevault_core::EntryId, in_bin: bool, writable: bool) -> gpui_component::menu::PopupMenu {
+fn entry_menu(
+    menu: gpui_component::menu::PopupMenu,
+    session: &Entity<Session>,
+    id: oxidevault_core::EntryId,
+    in_bin: bool,
+    writable: bool,
+) -> gpui_component::menu::PopupMenu {
     let item = |label: &'static str, f: fn(&mut Session, oxidevault_core::EntryId, &mut Context<Session>)| {
         let session = session.clone();
-        PopupMenuItem::new(label).disabled(!writable).on_click(move |_, _, cx| session.update(cx, |s, cx| f(s, id, cx)))
+        PopupMenuItem::new(label)
+            .disabled(!writable)
+            .on_click(move |_, _, cx| session.update(cx, |s, cx| f(s, id, cx)))
     };
     if in_bin {
         return menu
@@ -42,7 +50,9 @@ fn entry_menu(menu: gpui_component::menu::PopupMenu, session: &Entity<Session>, 
         s.request_editor(EditorRequest::Edit, cx);
     }))
     .item(item("Duplicate", |s, id, cx| s.duplicate_entry(id, cx)))
-    .item(item("Move to group…", |s, id, cx| s.set_prompt(Some(Prompt::MoveEntry { id }), cx)))
+    .item(item("Move to group…", |s, id, cx| {
+        s.set_prompt(Some(Prompt::MoveEntry { id }), cx)
+    }))
     .separator()
     .item(item("Delete", |s, id, cx| s.delete_entry(id, cx)).danger())
 }
@@ -64,7 +74,11 @@ impl EntryList {
         })
         .detach();
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
-        Self { session, search, scroll: UniformListScrollHandle::new() }
+        Self {
+            session,
+            search,
+            scroll: UniformListScrollHandle::new(),
+        }
     }
 
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -75,7 +89,10 @@ impl EntryList {
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
         let (len, current) = {
             let s = self.session.read(cx);
-            (s.results.len(), s.selected.and_then(|id| s.results.iter().position(|e| e.id == id)))
+            (
+                s.results.len(),
+                s.selected.and_then(|id| s.results.iter().position(|e| e.id == id)),
+            )
         };
         if len == 0 {
             return;
@@ -106,8 +123,14 @@ impl Render for EntryList {
         let count = self.session.read(cx).results.len();
         let writable = self.session.read(cx).is_writable();
         let theme = cx.theme();
-        let (muted_fg, accent, accent_fg, hover, border, primary) =
-            (theme.muted_foreground, theme.accent, theme.accent_foreground, theme.muted, theme.border, theme.primary);
+        let (muted_fg, accent, accent_fg, hover, border, primary) = (
+            theme.muted_foreground,
+            theme.accent,
+            theme.accent_foreground,
+            theme.muted,
+            theme.border,
+            theme.primary,
+        );
 
         let body = if count == 0 {
             let searching = !self.session.read(cx).query.is_empty();
@@ -119,7 +142,11 @@ impl Render for EntryList {
                 .px_4()
                 .text_sm()
                 .text_color(muted_fg)
-                .child(icon_tile(if searching { Ph::MagnifyingGlass } else { Ph::Key }, 44., cx))
+                .child(icon_tile(
+                    if searching { Ph::MagnifyingGlass } else { Ph::Key },
+                    44.,
+                    cx,
+                ))
                 .child(self.empty_message(cx))
                 .into_any_element()
         } else {
@@ -133,7 +160,11 @@ impl Render for EntryList {
                     .map(|(i, e)| {
                         let id = e.id;
                         let is_sel = selected == Some(id);
-                        let title = if e.title.is_empty() { "(untitled)".to_string() } else { e.title.clone() };
+                        let title = if e.title.is_empty() {
+                            "(untitled)".to_string()
+                        } else {
+                            e.title.clone()
+                        };
                         let group = e.group_path.join(" / ");
                         let sub = match (e.username.is_empty(), group.is_empty()) {
                             (false, false) => format!("{} · {}", e.username, group),
@@ -199,18 +230,24 @@ impl Render for EntryList {
         v_flex()
             .id("entry-list")
             .size_full()
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| match event.keystroke.key.as_str() {
-                "down" => {
-                    this.step(1, cx);
-                    cx.stop_propagation();
-                }
-                "up" => {
-                    this.step(-1, cx);
-                    cx.stop_propagation();
-                }
-                _ => {}
-            }))
-            .child(div().p_2().child(Input::new(&self.search).prefix(icon_sm(Ph::MagnifyingGlass, muted_fg))))
+            .on_key_down(
+                cx.listener(|this, event: &KeyDownEvent, _, cx| match event.keystroke.key.as_str() {
+                    "down" => {
+                        this.step(1, cx);
+                        cx.stop_propagation();
+                    }
+                    "up" => {
+                        this.step(-1, cx);
+                        cx.stop_propagation();
+                    }
+                    _ => {}
+                }),
+            )
+            .child(
+                div()
+                    .p_2()
+                    .child(Input::new(&self.search).prefix(icon_sm(Ph::MagnifyingGlass, muted_fg))),
+            )
             .child(div().px_3().pb_1().text_xs().text_color(muted_fg).child(match count {
                 1 => "1 entry".to_string(),
                 n => format!("{n} entries"),
@@ -218,10 +255,16 @@ impl Render for EntryList {
             .child(body)
             .child(
                 h_flex().p_2().border_t_1().border_color(border).items_center().child(
-                    Button::new("new-entry").ghost().small().icon(crate::icons::icon(Ph::Plus)).label("New entry  ⌘N").disabled(!writable).on_click({
-                        let session = self.session.clone();
-                        move |_, _, cx| session.update(cx, |s, cx| s.request_editor(EditorRequest::New, cx))
-                    }),
+                    Button::new("new-entry")
+                        .ghost()
+                        .small()
+                        .icon(crate::icons::icon(Ph::Plus))
+                        .label("New entry  ⌘N")
+                        .disabled(!writable)
+                        .on_click({
+                            let session = self.session.clone();
+                            move |_, _, cx| session.update(cx, |s, cx| s.request_editor(EditorRequest::New, cx))
+                        }),
                 ),
             )
     }

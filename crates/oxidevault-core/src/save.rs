@@ -28,7 +28,9 @@ pub(crate) fn replace_atomically(
     bytes: &[u8],
     #[cfg(test)] fault: Option<Fault>,
 ) -> Result<(), SaveError> {
-    let dir = target.parent().ok_or_else(|| SaveError::Missing(target.to_path_buf()))?;
+    let dir = target
+        .parent()
+        .ok_or_else(|| SaveError::Missing(target.to_path_buf()))?;
     let file_name = target
         .file_name()
         .ok_or_else(|| SaveError::Missing(target.to_path_buf()))?

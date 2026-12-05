@@ -9,7 +9,19 @@ use gpui::{App, KeyBinding, Menu, MenuItem, actions};
 
 actions!(
     oxidevault,
-    [OpenVault, Save, Lock, Find, NewEntry, EditEntry, DeleteEntry, CopyUsername, CopyPassword, CopyTotp, Quit]
+    [
+        OpenVault,
+        Save,
+        Lock,
+        Find,
+        NewEntry,
+        EditEntry,
+        DeleteEntry,
+        CopyUsername,
+        CopyPassword,
+        CopyTotp,
+        Quit
+    ]
 );
 
 pub fn init(cx: &mut App) {
@@ -28,7 +40,11 @@ pub fn init(cx: &mut App) {
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.set_menus(vec![
-        Menu { name: "OxideVault".into(), items: vec![MenuItem::action("Quit OxideVault", Quit)], disabled: false },
+        Menu {
+            name: "OxideVault".into(),
+            items: vec![MenuItem::action("Quit OxideVault", Quit)],
+            disabled: false,
+        },
         Menu {
             name: "File".into(),
             items: vec![

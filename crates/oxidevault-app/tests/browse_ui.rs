@@ -10,7 +10,6 @@ use oxidevault_app::entry_detail::EntryDetailView;
 use oxidevault_app::session::Session;
 use oxidevault_app::{actions, prefs};
 
-
 const FIXTURE_PASSWORD: &str = "ov-fixture-password";
 
 fn scratch_vault() -> (tempfile::TempDir, PathBuf) {
@@ -45,7 +44,6 @@ fn unlock(app: &Entity<OxideVault>, password: &str, cx: &mut VisualTestContext) 
     cx.run_until_parked();
     app.read_with(cx, |app, _| app.session())
 }
-
 
 #[gpui::test]
 async fn list_shows_entries_and_search_filters(cx: &mut TestAppContext) {
@@ -108,7 +106,10 @@ async fn edit_toggle_makes_changes_and_commit_pushes_them(cx: &mut TestAppContex
     let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
     cx.run_until_parked();
 
-    assert!(!view.read_with(cx, |v, cx| v.has_unsaved(cx)), "read-only view has no edits");
+    assert!(
+        !view.read_with(cx, |v, cx| v.has_unsaved(cx)),
+        "read-only view has no edits"
+    );
     view.update(cx, |v, cx| v.begin_edit(cx));
     assert!(view.read_with(cx, |v, _| v.is_editing()));
     assert!(!view.read_with(cx, |v, cx| v.has_unsaved(cx)));
@@ -121,6 +122,11 @@ async fn edit_toggle_makes_changes_and_commit_pushes_them(cx: &mut TestAppContex
     view.update(cx, |v, cx| v.commit(cx)).expect("commit");
     cx.run_until_parked();
     assert!(session.read_with(cx, |s, _| s.is_dirty()));
-    assert_eq!(session.read_with(cx, |s, _| s.detail.as_ref().map(|d| d.summary.title.clone())).as_deref(), Some("Renamed Entry"));
+    assert_eq!(
+        session
+            .read_with(cx, |s, _| s.detail.as_ref().map(|d| d.summary.title.clone()))
+            .as_deref(),
+        Some("Renamed Entry")
+    );
     assert!(!view.read_with(cx, |v, cx| v.has_unsaved(cx)));
 }

@@ -22,7 +22,10 @@ pub struct Credentials {
 
 impl Credentials {
     pub fn password(password: SecretString) -> Self {
-        Self { password: Some(password), key_file: None }
+        Self {
+            password: Some(password),
+            key_file: None,
+        }
     }
 }
 
@@ -176,7 +179,9 @@ impl From<&EntryDetail> for EntryEdit {
 
 impl fmt::Debug for EntryEdit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("EntryEdit").field("title", &self.title).finish_non_exhaustive()
+        f.debug_struct("EntryEdit")
+            .field("title", &self.title)
+            .finish_non_exhaustive()
     }
 }
 
@@ -192,7 +197,9 @@ pub struct LoginEdit {
 
 impl fmt::Debug for LoginEdit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("LoginEdit").field("title", &self.title).finish_non_exhaustive()
+        f.debug_struct("LoginEdit")
+            .field("title", &self.title)
+            .finish_non_exhaustive()
     }
 }
 

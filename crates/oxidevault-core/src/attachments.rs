@@ -31,7 +31,9 @@ pub(crate) fn add(vault: &mut Vault, id: EntryId, name: &str, data: Vec<u8>) -> 
     }
     let entry = vault.db.entry(id).ok_or(VaultError::EntryNotFound)?;
     if entry.attachment_by_name(name).is_some() {
-        return Err(VaultError::InvalidOperation(format!("There is already an attachment named \"{name}\".")));
+        return Err(VaultError::InvalidOperation(format!(
+            "There is already an attachment named \"{name}\"."
+        )));
     }
     let mut entry = vault.db.entry_mut(id).ok_or(VaultError::EntryNotFound)?;
     entry.track_changes().add_attachment(name, Value::unprotected(data));

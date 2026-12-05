@@ -12,20 +12,25 @@ use oxidevault_app::{actions, app::OxideVault, theme};
 fn main() {
     let initial_path = std::env::args_os().nth(1).map(PathBuf::from);
 
-    gpui_platform::application().with_assets(oxidevault_app::icons::Assets).run(move |cx: &mut App| {
-        gpui_component::init(cx);
-        actions::init(cx);
-        let bounds = Bounds::centered(None, size(px(1120.), px(720.)), cx);
-        let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() };
-        let opened = cx.open_window(options, |window, cx| {
-            theme::init(window, cx);
-            let view = cx.new(|cx| OxideVault::new(initial_path.clone(), window, cx));
-            cx.new(|cx| gpui_component::Root::new(view, window, cx))
+    gpui_platform::application()
+        .with_assets(oxidevault_app::icons::Assets)
+        .run(move |cx: &mut App| {
+            gpui_component::init(cx);
+            actions::init(cx);
+            let bounds = Bounds::centered(None, size(px(1120.), px(720.)), cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            };
+            let opened = cx.open_window(options, |window, cx| {
+                theme::init(window, cx);
+                let view = cx.new(|cx| OxideVault::new(initial_path.clone(), window, cx));
+                cx.new(|cx| gpui_component::Root::new(view, window, cx))
+            });
+            if let Err(err) = opened {
+                eprintln!("OxideVault: couldn't open a window: {err}");
+                cx.quit();
+            }
+            cx.activate(true);
         });
-        if let Err(err) = opened {
-            eprintln!("OxideVault: couldn't open a window: {err}");
-            cx.quit();
-        }
-        cx.activate(true);
-    });
 }

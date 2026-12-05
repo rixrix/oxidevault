@@ -25,8 +25,8 @@ use crate::actions::{CopyPassword, CopyTotp, CopyUsername, EditEntry};
 use crate::dialogs::Prompt;
 use crate::entry_editor::{EditorEvent, EntryEditor};
 use crate::icons::{Ph, icon};
-use crate::theme::{divided, icon_button, icon_sm, icon_tile, section_title};
 use crate::session::{EditorRequest, Session};
+use crate::theme::{divided, icon_button, icon_sm, icon_tile, section_title};
 
 /// What to open the editor for once a window is at hand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,7 +47,10 @@ pub struct EntryDetailView {
 }
 
 fn now_unix() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// "2 Dec 2026" (UTC) from Unix seconds.
@@ -62,7 +65,9 @@ pub fn format_date(ts: i64) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    const NAMES: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const NAMES: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
     format!("{day} {} {year}", NAMES[(month - 1) as usize])
 }
 
@@ -78,12 +83,17 @@ pub fn format_size(bytes: usize) -> String {
 
 /// "492 133" style grouping for readability.
 fn spaced(code: &str) -> String {
-    if code.len() == 6 { format!("{} {}", &code[..3], &code[3..]) } else { code.to_string() }
+    if code.len() == 6 {
+        format!("{} {}", &code[..3], &code[3..])
+    } else {
+        code.to_string()
+    }
 }
 
 impl EntryDetailView {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe_in(&session, window, |this, _, window, cx| this.sync(window, cx)).detach();
+        cx.observe_in(&session, window, |this, _, window, cx| this.sync(window, cx))
+            .detach();
         let mut this = Self {
             session,
             detail: None,
@@ -140,7 +150,9 @@ impl EntryDetailView {
         let session = self.session.clone();
         let editor = match plan {
             Plan::New(group) => {
-                let Some(group) = group.or_else(|| self.session.read(cx).target_group()) else { return };
+                let Some(group) = group.or_else(|| self.session.read(cx).target_group()) else {
+                    return;
+                };
                 cx.new(|cx| EntryEditor::new_entry(session, group, window, cx))
             }
             Plan::Edit => {
@@ -168,7 +180,10 @@ impl EntryDetailView {
             }
             return;
         };
-        let command = Command::Totp { id: d.summary.id, at_unix: now_unix() };
+        let command = Command::Totp {
+            id: d.summary.id,
+            at_unix: now_unix(),
+        };
         let code = match self.session.update(cx, |s, cx| s.execute(command, cx)) {
             Ok(Outcome::Totp(code)) => Some(code),
             _ => None,
@@ -253,7 +268,9 @@ impl EntryDetailView {
     /// Push an open editor's changes into the session (in memory; saving is separate). The
     /// editor stays open.
     pub fn commit(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        let Some(editor) = self.editor.clone() else { return Ok(()) };
+        let Some(editor) = self.editor.clone() else {
+            return Ok(());
+        };
         if !editor.read(cx).has_changes(cx) {
             return Ok(());
         }
@@ -263,23 +280,32 @@ impl EntryDetailView {
     /// Copy the username (`false`) or password (`true`) of the shown entry.
     pub fn copy(&mut self, password: bool, cx: &mut Context<Self>) {
         let Some(d) = &self.detail else { return };
-        let (value, label) =
-            if password { (d.password.to_string(), "Password") } else { (d.summary.username.clone(), "Username") };
+        let (value, label) = if password {
+            (d.password.to_string(), "Password")
+        } else {
+            (d.summary.username.clone(), "Username")
+        };
         self.copy_value(value, label, cx);
     }
 
     /// Open the entry's URL in the default browser (http and https only).
     pub fn open_url(&mut self, cx: &mut Context<Self>) {
-        let Some(url) = self.detail.as_ref().map(|d| d.summary.url.trim().to_string()) else { return };
+        let Some(url) = self.detail.as_ref().map(|d| d.summary.url.trim().to_string()) else {
+            return;
+        };
         match browser_url(&url) {
             Some(url) => cx.open_url(&url),
-            None => self.session.update(cx, |s, cx| s.set_status("Only http and https links can be opened.", cx)),
+            None => self
+                .session
+                .update(cx, |s, cx| s.set_status("Only http and https links can be opened.", cx)),
         }
     }
 
     /// Save an attachment to a file the user picks. Nothing is written elsewhere.
     pub fn save_attachment(&mut self, id: EntryId, name: String, cx: &mut Context<Self>) {
-        let bytes = match self.session.update(cx, |s, cx| s.execute(Command::ReadAttachment { id, name: name.clone() }, cx)) {
+        let bytes = match self.session.update(cx, |s, cx| {
+            s.execute(Command::ReadAttachment { id, name: name.clone() }, cx)
+        }) {
             Ok(Outcome::Bytes(bytes)) => bytes,
             Ok(_) => return,
             Err(err) => {
@@ -294,7 +320,10 @@ impl EntryDetailView {
         let target = cx.prompt_for_new_path(&dir, Some(&name));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = target.await else { return };
-            let result = cx.background_executor().spawn(async move { std::fs::write(path, bytes) }).await;
+            let result = cx
+                .background_executor()
+                .spawn(async move { std::fs::write(path, bytes) })
+                .await;
             this.update(cx, |this, cx| {
                 let message = match result {
                     Ok(()) => "Attachment saved.".to_string(),
@@ -361,12 +390,18 @@ impl EntryDetailView {
     }
 
     fn render_read(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let Some(d) = self.detail.clone() else { return div().into_any_element() };
+        let Some(d) = self.detail.clone() else {
+            return div().into_any_element();
+        };
         let theme = cx.theme();
         let (muted, mono, border) = (theme.muted_foreground, theme.mono_font_family.clone(), theme.border);
         let tool = |id: ElementId, ph: Ph, tip: &'static str| icon_button(id, ph, tip);
 
-        let title = if d.summary.title.is_empty() { "(untitled)".to_string() } else { d.summary.title.clone() };
+        let title = if d.summary.title.is_empty() {
+            "(untitled)".to_string()
+        } else {
+            d.summary.title.clone()
+        };
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
 
         // Username
@@ -390,18 +425,25 @@ impl EntryDetailView {
             "Password",
             Ph::Key,
             if shown {
-                div().font_family(mono.clone()).child(password.clone()).into_any_element()
+                div()
+                    .font_family(mono.clone())
+                    .child(password.clone())
+                    .into_any_element()
             } else {
                 div().child("••••••••••").into_any_element()
             },
             vec![
-                tool("reveal-pass".into(), if shown { Ph::EyeSlash } else { Ph::Eye }, if shown { "Hide password" } else { "Show password" })
+                    tool(
+                        "reveal-pass".into(),
+                        if shown { Ph::EyeSlash } else { Ph::Eye },
+                        if shown { "Hide password" } else { "Show password" },
+                    )
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_reveal("password".into(), cx)))
                     .into_any_element(),
-                tool("copy-pass".into(), Ph::Copy, "Copy password")
-                    .on_click(cx.listener(move |this, _, _, cx| this.copy_value(password.clone(), "Password", cx)))
-                    .into_any_element(),
-            ],
+                    tool("copy-pass".into(), Ph::Copy, "Copy password")
+                        .on_click(cx.listener(move |this, _, _, cx| this.copy_value(password.clone(), "Password", cx)))
+                        .into_any_element(),
+                ],
             cx,
         ));
 
@@ -430,34 +472,36 @@ impl EntryDetailView {
                 Some(t) => {
                     let period = d.totp.as_ref().map(|i| i.period).filter(|p| *p > 0).unwrap_or(30);
                     let fraction = (t.seconds_left.min(period) as f32 / period as f32) * 100.;
-                    rows.push(self.field_row(
-                        "One-time code",
-                        Ph::Clock,
-                        h_flex()
-                            .gap_3()
-                            .items_center()
-                            .child(
-                                div()
-                                    .font_family(mono.clone())
-                                    .text_2xl()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child(spaced(&t.code)),
-                            )
-                            .child(
-                                h_flex()
-                                    .gap_2()
-                                    .items_center()
-                                    .child(Progress::new("totp-left").w(gpui::px(56.)).value(fraction))
-                                    .child(div().text_xs().text_color(muted).child(format!("{}s", t.seconds_left))),
-                            )
-                            .into_any_element(),
-                        vec![
-                            tool("copy-totp".into(), Ph::Copy, "Copy one-time code")
-                                .on_click(cx.listener(|this, _, _, cx| this.copy_totp(cx)))
+                    rows.push(
+                        self.field_row(
+                            "One-time code",
+                            Ph::Clock,
+                            h_flex()
+                                .gap_3()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .font_family(mono.clone())
+                                        .text_2xl()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .child(spaced(&t.code)),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(Progress::new("totp-left").w(gpui::px(56.)).value(fraction))
+                                        .child(div().text_xs().text_color(muted).child(format!("{}s", t.seconds_left))),
+                                )
                                 .into_any_element(),
-                        ],
-                        cx,
-                    ));
+                            vec![
+                                tool("copy-totp".into(), Ph::Copy, "Copy one-time code")
+                                    .on_click(cx.listener(|this, _, _, cx| this.copy_totp(cx)))
+                                    .into_any_element(),
+                            ],
+                            cx,
+                        ),
+                    );
                 }
                 None => rows.push(self.field_row(
                     "One-time code",
@@ -471,14 +515,25 @@ impl EntryDetailView {
 
         // Notes
         if !d.notes.is_empty() {
-            rows.push(self.field_row("Notes", Ph::Note, div().child(d.notes.clone()).into_any_element(), vec![], cx));
+            rows.push(self.field_row(
+                "Notes",
+                Ph::Note,
+                div().child(d.notes.clone()).into_any_element(),
+                vec![],
+                cx,
+            ));
         }
 
         // Custom fields
         let mut custom: Vec<gpui::AnyElement> = Vec::new();
         // TOTP has its own row above; don't repeat its raw storage attributes here.
         const TOTP_ATTRIBUTES: &[&str] = &["otp", "TOTP Seed", "TOTP Settings"];
-        for (i, f) in d.custom_fields.iter().enumerate().filter(|(_, f)| !TOTP_ATTRIBUTES.contains(&f.name.as_str())) {
+        for (i, f) in d
+            .custom_fields
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| !TOTP_ATTRIBUTES.contains(&f.name.as_str()))
+        {
             let key = format!("field:{}", f.name);
             let visible = !f.protected || self.revealed.contains(&key);
             let value = f.value.to_string();
@@ -497,11 +552,19 @@ impl EntryDetailView {
             }
             let (copy_value, copy_label) = (value.clone(), f.name.clone());
             buttons.push(
-                tool(ElementId::NamedInteger("copy-field".into(), i as u64), Ph::Copy, "Copy value")
-                    .on_click(cx.listener(move |this, _, _, cx| this.copy_value(copy_value.clone(), &copy_label, cx)))
-                    .into_any_element(),
+                tool(
+                    ElementId::NamedInteger("copy-field".into(), i as u64),
+                    Ph::Copy,
+                    "Copy value",
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.copy_value(copy_value.clone(), &copy_label, cx)))
+                .into_any_element(),
             );
-            let shown = if visible { value } else { "••••••••".to_string() };
+            let shown = if visible {
+                value
+            } else {
+                "••••••••".to_string()
+            };
             let value_el = if f.protected && visible {
                 div().font_family(mono.clone()).child(shown).into_any_element()
             } else {
@@ -633,7 +696,9 @@ impl EntryDetailView {
                                     Ph::DownloadSimple,
                                     "Save attachment as…",
                                 )
-                                .on_click(cx.listener(move |this, _, _, cx| this.save_attachment(id, name.clone(), cx))),
+                                .on_click(
+                                    cx.listener(move |this, _, _, cx| this.save_attachment(id, name.clone(), cx)),
+                                ),
                             )
                             .into_any_element()
                     })
@@ -696,7 +761,8 @@ impl EntryDetailView {
                                 .icon(icon(Ph::ClockCounterClockwise))
                                 .label("History")
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.session.update(cx, |s, cx| s.set_prompt(Some(Prompt::History(entry_id)), cx));
+                                    this.session
+                                        .update(cx, |s, cx| s.set_prompt(Some(Prompt::History(entry_id)), cx));
                                 })),
                         )
                     }),

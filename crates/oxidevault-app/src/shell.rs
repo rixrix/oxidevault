@@ -48,7 +48,14 @@ impl Shell {
             }),
         ];
         list.update(cx, |list, cx| list.focus_search(window, cx));
-        Self { session, sidebar, list, detail, dialogs, _subscriptions: subscriptions }
+        Self {
+            session,
+            sidebar,
+            list,
+            detail,
+            dialogs,
+            _subscriptions: subscriptions,
+        }
     }
 
     /// True if the vault or any pane has changes that aren't saved to disk.
@@ -71,7 +78,8 @@ impl Shell {
             return;
         }
         if self.has_unsaved(cx) {
-            self.session.update(cx, |s, cx| s.set_prompt(Some(Prompt::UnsavedOnLock), cx));
+            self.session
+                .update(cx, |s, cx| s.set_prompt(Some(Prompt::UnsavedOnLock), cx));
             return;
         }
         self.session.update(cx, |s, cx| s.lock(cx));
@@ -129,74 +137,81 @@ impl Render for Shell {
 
         let theme = cx.theme();
         let (border, warning, muted) = (theme.border, theme.warning, theme.muted_foreground);
-        let top = h_flex()
-            .px_4()
-            .h(px(52.))
-            .flex_none()
-            .gap_3()
-            .items_center()
-            .border_b_1()
-            .border_color(border)
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_2p5()
-                    .items_center()
-                    .child(icon_tile(Ph::Vault, 30., cx))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_base()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(name),
-                    ),
-            )
-            .when_some(read_only, |el, reason| {
-                el.child(
+        let top =
+            h_flex()
+                .px_4()
+                .h(px(52.))
+                .flex_none()
+                .gap_3()
+                .items_center()
+                .border_b_1()
+                .border_color(border)
+                .child(
                     h_flex()
-                        .gap_1p5()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_2p5()
                         .items_center()
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(warning)
-                        .text_xs()
-                        .text_color(warning)
-                        .child(icon_sm(Ph::Warning, warning).size(px(14.)))
-                        .child(reason),
+                        .child(icon_tile(Ph::Vault, 30., cx))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_base()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(name),
+                        ),
                 )
-            })
-            .child({
-                let session = self.session.clone();
-                div().text_color(muted).child(
-                    Switch::new("auto-save")
-                        .checked(auto_save)
-                        .label("Auto-save")
-                        .on_click(move |on, _, cx| {
-                            let on = *on;
-                            session.update(cx, |s, cx| s.set_auto_save(on, cx));
-                        }),
+                .when_some(read_only, |el, reason| {
+                    el.child(
+                        h_flex()
+                            .gap_1p5()
+                            .items_center()
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(warning)
+                            .text_xs()
+                            .text_color(warning)
+                            .child(icon_sm(Ph::Warning, warning).size(px(14.)))
+                            .child(reason),
+                    )
+                })
+                .child({
+                    let session = self.session.clone();
+                    div().text_color(muted).child(
+                        Switch::new("auto-save")
+                            .checked(auto_save)
+                            .label("Auto-save")
+                            .on_click(move |on, _, cx| {
+                                let on = *on;
+                                session.update(cx, |s, cx| s.set_auto_save(on, cx));
+                            }),
+                    )
+                })
+                .child(
+                    Button::new("save")
+                        .primary()
+                        .icon(icon(Ph::FloppyDisk))
+                        .label(if saving {
+                            "Saving…"
+                        } else if dirty {
+                            "Save •"
+                        } else {
+                            "Save"
+                        })
+                        .disabled(saving || !writable)
+                        .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                 )
-            })
-            .child(
-                Button::new("save")
-                    .primary()
-                    .icon(icon(Ph::FloppyDisk))
-                    .label(if saving { "Saving…" } else if dirty { "Save •" } else { "Save" })
-                    .disabled(saving || !writable)
-                    .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
-            )
-            .child(
-                Button::new("lock")
-                    .icon(icon(Ph::Lock))
-                    .label("Lock")
-                    .disabled(saving)
-                    .on_click(cx.listener(|this, _, _, cx| this.lock(cx))),
-            );
+                .child(
+                    Button::new("lock")
+                        .icon(icon(Ph::Lock))
+                        .label("Lock")
+                        .disabled(saving)
+                        .on_click(cx.listener(|this, _, _, cx| this.lock(cx))),
+                );
 
         v_flex()
             .size_full()

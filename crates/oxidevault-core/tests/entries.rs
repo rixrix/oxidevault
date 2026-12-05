@@ -46,8 +46,11 @@ fn fresh_vault() -> Option<(tempfile::TempDir, PathBuf)> {
 }
 
 fn raw_db(path: &Path) -> Database {
-    Database::open(&mut fs::File::open(path).expect("open"), DatabaseKey::new().with_password(FIXTURE_PASSWORD))
-        .expect("parse")
+    Database::open(
+        &mut fs::File::open(path).expect("open"),
+        DatabaseKey::new().with_password(FIXTURE_PASSWORD),
+    )
+    .expect("parse")
 }
 
 fn tree(service: &mut VaultService) -> GroupNode {
@@ -69,7 +72,13 @@ fn group(service: &mut VaultService, name: &str) -> GroupId {
 }
 
 fn list_in(service: &mut VaultService, scope: SearchScope, query: &str) -> Vec<EntrySummary> {
-    match service.execute(Command::List { scope, query: query.into() }).expect("list") {
+    match service
+        .execute(Command::List {
+            scope,
+            query: query.into(),
+        })
+        .expect("list")
+    {
         Outcome::Entries(e) => e,
         other => panic!("unexpected {other:?}"),
     }
@@ -80,7 +89,11 @@ fn titles(entries: &[EntrySummary]) -> Vec<String> {
 }
 
 fn entry_id(service: &mut VaultService, title: &str) -> EntryId {
-    list_in(service, SearchScope::All, title).into_iter().find(|e| e.title == title).expect(title).id
+    list_in(service, SearchScope::All, title)
+        .into_iter()
+        .find(|e| e.title == title)
+        .expect(title)
+        .id
 }
 
 fn detail(service: &mut VaultService, id: EntryId) -> EntryDetail {
@@ -91,7 +104,11 @@ fn detail(service: &mut VaultService, id: EntryId) -> EntryDetail {
 }
 
 fn new_entry(service: &mut VaultService, group: GroupId, title: &str) -> EntryId {
-    let edit = EntryEdit { title: title.into(), password: password("pw-secret"), ..EntryEdit::default() };
+    let edit = EntryEdit {
+        title: title.into(),
+        password: password("pw-secret"),
+        ..EntryEdit::default()
+    };
     match service.execute(Command::CreateEntry { group, edit }).expect("create") {
         Outcome::Created(id) => id,
         other => panic!("unexpected {other:?}"),
@@ -99,7 +116,13 @@ fn new_entry(service: &mut VaultService, group: GroupId, title: &str) -> EntryId
 }
 
 fn new_group(service: &mut VaultService, parent: GroupId, name: &str) -> GroupId {
-    match service.execute(Command::CreateGroup { parent, name: name.into() }).expect("create group") {
+    match service
+        .execute(Command::CreateGroup {
+            parent,
+            name: name.into(),
+        })
+        .expect("create group")
+    {
         Outcome::GroupCreated(id) => id,
         other => panic!("unexpected {other:?}"),
     }
@@ -136,14 +159,28 @@ fn create_entry_round_trips_with_fresh_id_and_times() {
         url: "https://new.example".into(),
         notes: "some notes".into(),
         custom_fields: vec![
-            CustomField { name: "PIN".into(), value: password("9876"), protected: true },
-            CustomField { name: "Plain".into(), value: password("visible"), protected: false },
+            CustomField {
+                name: "PIN".into(),
+                value: password("9876"),
+                protected: true,
+            },
+            CustomField {
+                name: "Plain".into(),
+                value: password("visible"),
+                protected: false,
+            },
         ],
         tags: vec!["fresh".into()],
         expires: Some(1_900_000_000),
     };
-    let before: Vec<_> = list_in(&mut service, SearchScope::All, "").into_iter().map(|e| e.id).collect();
-    let id = match service.execute(Command::CreateEntry { group: email, edit }).expect("create") {
+    let before: Vec<_> = list_in(&mut service, SearchScope::All, "")
+        .into_iter()
+        .map(|e| e.id)
+        .collect();
+    let id = match service
+        .execute(Command::CreateEntry { group: email, edit })
+        .expect("create")
+    {
         Outcome::Created(id) => id,
         other => panic!("unexpected {other:?}"),
     };
@@ -162,22 +199,40 @@ fn create_entry_round_trips_with_fresh_id_and_times() {
     assert_eq!(d.history_len, 0);
     let pin = d.custom_fields.iter().find(|f| f.name == "PIN").expect("PIN");
     assert!(pin.protected && pin.value.as_str() == "9876");
-    assert!(!d.custom_fields.iter().find(|f| f.name == "Plain").expect("Plain").protected);
+    assert!(
+        !d.custom_fields
+            .iter()
+            .find(|f| f.name == "Plain")
+            .expect("Plain")
+            .protected
+    );
 
     let raw = raw_db(&path);
     let times = &raw.entry(id).expect("raw entry").times;
-    assert!(close_to_now(times.creation) && close_to_now(times.last_modification) && close_to_now(times.location_changed));
+    assert!(
+        close_to_now(times.creation) && close_to_now(times.last_modification) && close_to_now(times.location_changed)
+    );
 }
 
 #[test]
 fn create_entry_refuses_unknown_group_and_bad_fields() {
     let mut service = unlock(&fixture("interop-sample.kdbx"));
     let missing = oxidevault_core::GroupId::new();
-    let e = err(&mut service, Command::CreateEntry { group: missing, edit: EntryEdit::default() });
+    let e = err(
+        &mut service,
+        Command::CreateEntry {
+            group: missing,
+            edit: EntryEdit::default(),
+        },
+    );
     assert!(matches!(e, VaultError::GroupNotFound), "{e:?}");
     let root = tree(&mut service).id;
     let edit = EntryEdit {
-        custom_fields: vec![CustomField { name: "Title".into(), value: password("x"), protected: false }],
+        custom_fields: vec![CustomField {
+            name: "Title".into(),
+            value: password("x"),
+            protected: false,
+        }],
         ..EntryEdit::default()
     };
     let e = err(&mut service, Command::CreateEntry { group: root, edit });
@@ -229,7 +284,10 @@ fn move_entry_updates_location_and_previous_parent() {
     let mut service = reopen(service);
     let modified_before = detail(&mut service, id).modified;
 
-    assert!(!changed(&mut service, Command::MoveEntry { id, to: email }), "already there");
+    assert!(
+        !changed(&mut service, Command::MoveEntry { id, to: email }),
+        "already there"
+    );
     assert!(!service.is_dirty());
     assert!(changed(&mut service, Command::MoveEntry { id, to: root }));
     assert!(service.is_dirty());
@@ -237,12 +295,20 @@ fn move_entry_updates_location_and_previous_parent() {
     let mut service = reopen(service);
 
     assert!(detail(&mut service, id).summary.group_path.is_empty());
-    assert_eq!(detail(&mut service, id).modified, modified_before, "a move is not an edit");
+    assert_eq!(
+        detail(&mut service, id).modified,
+        modified_before,
+        "a move is not an edit"
+    );
     let raw = raw_db(&path);
     let entry = raw.entry(id).expect("raw");
     assert!(close_to_now(entry.times.location_changed));
     assert_eq!(entry.previous_parent().map(|g| g.id()), Some(email));
-    assert_eq!(entry.history.as_ref().map_or(0, |h| h.get_entries().len()), 0, "no history entry added by a move");
+    assert_eq!(
+        entry.history.as_ref().map_or(0, |h| h.get_entries().len()),
+        0,
+        "no history entry added by a move"
+    );
 }
 
 /// Known limitation (see the phase report): `keepass` 0.18.5 leaves the history versions of a
@@ -250,7 +316,9 @@ fn move_entry_updates_location_and_previous_parent() {
 /// save-time read-back comparison fails and the save is refused (the file stays untouched).
 #[test]
 fn move_and_recycle_entry_with_history_can_be_saved() {
-    let Some((_dir, path)) = fresh_vault() else { return eprintln!("fixture setup failed") };
+    let Some((_dir, path)) = fresh_vault() else {
+        return eprintln!("fixture setup failed");
+    };
     let mut service = unlock(&path);
     let email = group(&mut service, "Email");
     let root = tree(&mut service).id;
@@ -274,13 +342,31 @@ fn move_and_recycle_entry_with_history_can_be_saved() {
 fn move_entry_refuses_unknown_ids() {
     let mut service = unlock(&fixture("interop-sample.kdbx"));
     let id = entry_id(&mut service, "Mail Account");
-    let e = err(&mut service, Command::MoveEntry { id, to: oxidevault_core::GroupId::new() });
+    let e = err(
+        &mut service,
+        Command::MoveEntry {
+            id,
+            to: oxidevault_core::GroupId::new(),
+        },
+    );
     assert!(matches!(e, VaultError::GroupNotFound), "{e:?}");
     let root = tree(&mut service).id;
-    let e = err(&mut service, Command::MoveEntry { id: EntryId::new(), to: root });
+    let e = err(
+        &mut service,
+        Command::MoveEntry {
+            id: EntryId::new(),
+            to: root,
+        },
+    );
     assert!(matches!(e, VaultError::EntryNotFound), "{e:?}");
-    assert!(matches!(err(&mut service, Command::DeleteEntry(EntryId::new())), VaultError::EntryNotFound));
-    assert!(matches!(err(&mut service, Command::RestoreEntry(EntryId::new())), VaultError::EntryNotFound));
+    assert!(matches!(
+        err(&mut service, Command::DeleteEntry(EntryId::new())),
+        VaultError::EntryNotFound
+    ));
+    assert!(matches!(
+        err(&mut service, Command::RestoreEntry(EntryId::new())),
+        VaultError::EntryNotFound
+    ));
     assert!(!service.is_dirty());
 }
 
@@ -295,7 +381,10 @@ fn delete_with_recycle_bin_disabled_is_permanent_and_recorded() {
     let mut service = reopen(service);
 
     assert!(list_in(&mut service, SearchScope::All, "Untouched").is_empty());
-    assert!(matches!(service.execute(Command::Entry(id)), Err(VaultError::EntryNotFound)));
+    assert!(matches!(
+        service.execute(Command::Entry(id)),
+        Err(VaultError::EntryNotFound)
+    ));
     let raw = raw_db(&path);
     assert!(raw.deleted_objects.contains_key(&id.uuid()));
     assert!(raw.entry(id).is_none());
@@ -304,7 +393,9 @@ fn delete_with_recycle_bin_disabled_is_permanent_and_recorded() {
 
 #[test]
 fn delete_with_recycle_bin_enabled_recycles_then_deletes_permanently() {
-    let Some((_dir, path)) = fresh_vault() else { return eprintln!("fixture setup failed") };
+    let Some((_dir, path)) = fresh_vault() else {
+        return eprintln!("fixture setup failed");
+    };
     let mut service = unlock(&path);
     assert!(service.is_writable(), "{:?}", service.preservation());
     let root = tree(&mut service).id;
@@ -333,7 +424,10 @@ fn delete_with_recycle_bin_enabled_recycles_then_deletes_permanently() {
         assert_eq!(entry.parent().id(), bin_group.id());
         assert_eq!(entry.previous_parent().map(|g| g.id()), Some(work));
         assert!(close_to_now(entry.times.location_changed));
-        assert!(!raw.deleted_objects.contains_key(&id.uuid()), "recycling is not deletion");
+        assert!(
+            !raw.deleted_objects.contains_key(&id.uuid()),
+            "recycling is not deletion"
+        );
     }
 
     // Deleting from the bin is permanent.
@@ -347,7 +441,9 @@ fn delete_with_recycle_bin_enabled_recycles_then_deletes_permanently() {
 
 #[test]
 fn restore_falls_back_to_root_when_the_previous_group_is_gone() {
-    let Some((_dir, path)) = fresh_vault() else { return eprintln!("fixture setup failed") };
+    let Some((_dir, path)) = fresh_vault() else {
+        return eprintln!("fixture setup failed");
+    };
     let mut service = unlock(&path);
     let root = tree(&mut service).id;
     let work = new_group(&mut service, root, "Work");
@@ -356,9 +452,18 @@ fn restore_falls_back_to_root_when_the_previous_group_is_gone() {
     assert!(!changed(&mut service, Command::RestoreEntry(outside)), "not in the bin");
 
     assert!(changed(&mut service, Command::DeleteEntry(id)));
-    assert!(changed(&mut service, Command::DeleteGroup(work)), "empty group is recycled");
-    assert!(changed(&mut service, Command::DeleteGroup(work)), "then deleted permanently from the bin");
-    assert!(matches!(err(&mut service, Command::DeleteGroup(work)), VaultError::GroupNotFound));
+    assert!(
+        changed(&mut service, Command::DeleteGroup(work)),
+        "empty group is recycled"
+    );
+    assert!(
+        changed(&mut service, Command::DeleteGroup(work)),
+        "then deleted permanently from the bin"
+    );
+    assert!(matches!(
+        err(&mut service, Command::DeleteGroup(work)),
+        VaultError::GroupNotFound
+    ));
     assert!(changed(&mut service, Command::RestoreEntry(id)));
     save(&mut service);
     let mut service = reopen(service);
@@ -368,7 +473,9 @@ fn restore_falls_back_to_root_when_the_previous_group_is_gone() {
 
 #[test]
 fn restore_goes_back_to_the_previous_group_when_it_still_exists() {
-    let Some((_dir, path)) = fresh_vault() else { return eprintln!("fixture setup failed") };
+    let Some((_dir, path)) = fresh_vault() else {
+        return eprintln!("fixture setup failed");
+    };
     let mut service = unlock(&path);
     let root = tree(&mut service).id;
     let work = new_group(&mut service, root, "Work");
@@ -383,7 +490,17 @@ fn restore_goes_back_to_the_previous_group_when_it_still_exists() {
 
 #[test]
 fn debug_output_of_entry_commands_has_no_secrets() {
-    let edit = EntryEdit { title: "t".into(), password: password("hunter2-secret"), ..EntryEdit::default() };
-    let text = format!("{edit:?} {:?}", Command::CreateEntry { group: oxidevault_core::GroupId::new(), edit: edit.clone() });
+    let edit = EntryEdit {
+        title: "t".into(),
+        password: password("hunter2-secret"),
+        ..EntryEdit::default()
+    };
+    let text = format!(
+        "{edit:?} {:?}",
+        Command::CreateEntry {
+            group: oxidevault_core::GroupId::new(),
+            edit: edit.clone()
+        }
+    );
     assert!(!text.contains("hunter2-secret"));
 }

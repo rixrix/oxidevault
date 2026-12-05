@@ -25,16 +25,27 @@ pub struct GeneratorOptions {
 
 impl Default for GeneratorOptions {
     fn default() -> Self {
-        Self { length: 20, lower: true, upper: true, digits: true, symbols: true }
+        Self {
+            length: 20,
+            lower: true,
+            upper: true,
+            digits: true,
+            symbols: true,
+        }
     }
 }
 
 impl GeneratorOptions {
     fn classes(&self) -> Vec<&'static str> {
-        [(self.lower, LOWER), (self.upper, UPPER), (self.digits, DIGITS), (self.symbols, SYMBOLS)]
-            .into_iter()
-            .filter_map(|(on, set)| on.then_some(set))
-            .collect()
+        [
+            (self.lower, LOWER),
+            (self.upper, UPPER),
+            (self.digits, DIGITS),
+            (self.symbols, SYMBOLS),
+        ]
+        .into_iter()
+        .filter_map(|(on, set)| on.then_some(set))
+        .collect()
     }
 }
 
