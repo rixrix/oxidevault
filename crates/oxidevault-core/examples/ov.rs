@@ -16,10 +16,13 @@
 //!   ov attach <vault> <title> <attachment name> <file>
 //!   ov detach <vault> <title> <attachment name>
 //!   ov totp <vault> <title> <unix time>                             (prints the code only)
+//!   ov new <vault> <name>                                           (new KDBX 4 vault, must not exist)
+//!   ov upgrade <vault>                                              (KDBX 3.x to 4, then save)
+//!   ov rekey <vault> [--new-key-file K]                             (new credentials, then save; new password: line 2)
 //!
 //! The master password is read from the first line of stdin. `--key-file <path>` may be given to
-//! any command. Writes print `saved` after a successful save. Secrets are never taken from argv or
-//! printed (the TOTP code of `totp` is the only exception).
+//! any command. Writes print `saved` after a successful save (`new` prints it after creating the
+//! file). Secrets are never taken from argv or printed (the TOTP code of `totp` is the only exception).
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
 use std::io::BufRead;
@@ -61,9 +64,19 @@ fn run(raw: &[String], lines: &mut impl Iterator<Item = std::io::Result<String>>
         key_file,
     };
     match cmd.as_str() {
+        "new" => create_vault(&path, &args, creds),
         "list" | "edit" => legacy(&cmd, &path, &args, creds, lines),
         _ => service_command(&cmd, &path, args, creds, lines),
     }
+}
+
+/// `ov new <vault> <name>`: the vault file must not exist yet; the credentials come from stdin
+/// line 1 and `--key-file`.
+fn create_vault(path: &str, args: &[String], creds: Credentials) -> Result<(), String> {
+    need(args, 3, "new <vault> <name> [--key-file K]")?;
+    VaultService::create(Path::new(path), creds, &args[2]).map_err(|e| e.to_string())?;
+    println!("saved");
+    Ok(())
 }
 
 /// Removes `flag value` from `args` and returns the value.
@@ -309,6 +322,26 @@ fn service_command(
             let name = args[3].clone();
             let ch = write(&mut svc, Command::RemoveAttachment { id, name })?;
             finish(&mut svc, ch)
+        }
+        "upgrade" => {
+            need(&args, 2, "upgrade <vault>")?;
+            svc.upgrade_format().map_err(|e| e.to_string())?;
+            finish(&mut svc, true)
+        }
+        "rekey" => {
+            let new_key_file = take_opt(&mut args, "--new-key-file")?.map(PathBuf::from);
+            need(
+                &args,
+                2,
+                "rekey <vault> [--key-file K] [--new-key-file K] (new password: line 2)",
+            )?;
+            let new_password = read_line(lines);
+            let new = Credentials {
+                password: (!new_password.is_empty()).then_some(new_password),
+                key_file: new_key_file,
+            };
+            svc.change_credentials(new).map_err(|e| e.to_string())?;
+            finish(&mut svc, true)
         }
         "totp" => {
             need(&args, 4, "totp <vault> <title> <unix time>")?;

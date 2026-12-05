@@ -6,6 +6,7 @@ All fixtures are **synthetic**. They contain no real accounts, passwords, keys o
 - `xml/interop-sample.xml` — source for `kdbx/interop-sample.kdbx`; edit this, then run `scripts/make-fixtures.sh`.
 - `kdbx/interop-sample.kdbx` — KDBX 4.1 written by KeePassXC 2.8.0 (`keepassxc-cli import` + `attachment-import` + `add`).
 - `kdbx/kdbx31-minimal.kdbx` — KDBX 3.1 written by `keepassxc-cli db-create`; OxideVault must open it read-only.
+- `kdbx/kdbx31-attachment.kdbx` — KDBX 3.1 written by `keepassxc-cli db-create` + `add` + `attachment-import`: one entry, "Attachment Login", with a 768-byte ASCII attachment `notes.txt` (SHA-256 `d3fc4234…`). Used by the lifecycle upgrade step in the round trip. ASCII only: `attachment-export --stdout` is not byte-exact above 0x7f.
 - `kdbx/keyfile-xml2.kdbx` — KDBX 4.1 from `xml/interop-sample.xml`, written by `keepassxc-cli import --set-key-file keys/xml2.keyx`; key file only, no password.
 - `kdbx/keyfile-xml2-password.kdbx` — as above, password (`ov-fixture-password`) plus `keys/xml2.keyx`.
 - `kdbx/keyfile-xml1.kdbx`, `kdbx/keyfile-binary.kdbx`, `kdbx/keyfile-hex.kdbx`, `kdbx/keyfile-arbitrary.kdbx` — same content, key file only, using `keys/xml1.keyx`, `keys/binary32.key`, `keys/hex64.key`, `keys/arbitrary.txt`.
@@ -17,3 +18,4 @@ All fixtures are **synthetic**. They contain no real accounts, passwords, keys o
 - `scripts/make-fixtures.sh` with no arguments writes only the new fixtures above. `--rebuild-original` also rebuilds `kdbx/interop-sample.kdbx` and `kdbx/kdbx31-minimal.kdbx`; that changes their bytes, which tests depend on, so only do it on purpose.
 
 The TOTP secret `JBSWY3DPEHPK3PXP` is the common documentation example. The other TOTP secrets are invented base32 strings. Passkey attributes hold placeholder text, not a key.
+- `kdbx/kdbx40-sample.kdbx` — KDBX 4.0 as KeePassXC writes it for a vault with Argon2 and no 4.1-only features: created by the `ov` driver (`new`), then an entry added with `keepassxc-cli add`, which rewrites the file as 4.0. OxideVault opens it writable and saves it as 4.1. Regenerate with `scripts/make-fixtures.sh --kdbx40`.

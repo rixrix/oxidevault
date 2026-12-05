@@ -6,6 +6,7 @@
 #   scripts/make-fixtures.sh                     write the new fixtures; existing ones are not touched
 #   scripts/make-fixtures.sh --rebuild-original  also rebuild interop-sample.kdbx and kdbx31-minimal.kdbx
 #                                                (their bytes change; tests depend on the committed files)
+#   scripts/make-fixtures.sh --kdbx40            rebuild kdbx40-sample.kdbx (needs cargo)
 #   scripts/make-fixtures.sh --large             write tmp-vaults/large.kdbx (5,000 entries, git-ignored)
 #
 # Needs keepassxc-cli on PATH.
@@ -91,6 +92,17 @@ make_original() {
   printf '%s\n%s\n' "$PW" "minimal-secret" | keepassxc-cli add -q -p -u "frank" --url "https://minimal.example.com" "$OUT/kdbx31-minimal.kdbx" "Minimal Login"
 }
 
+make_attachment() {
+  # 5. kdbx31-attachment.kdbx: KDBX 3.1 (keepassxc-cli 2.8 default KDF), one entry with an attachment
+  #    for the lifecycle round trip (upgrading must keep its bytes). ASCII only: keepassxc-cli's
+  #    attachment-export --stdout is not byte-exact above 0x7f (see scripts/interop-roundtrip.sh).
+  rm -f "$OUT/kdbx31-attachment.kdbx"
+  printf '%s\n%s\n' "$PW" "$PW" | keepassxc-cli db-create -q -p -t "$KDF_MS" "$OUT/kdbx31-attachment.kdbx"
+  printf '%s\n%s\n' "$PW" "attachment-secret" | keepassxc-cli add -q -p -u "gwen" --url "https://attachment.example.com" "$OUT/kdbx31-attachment.kdbx" "Attachment Login"
+  python3 -I -c 'import sys; sys.stdout.buffer.write((bytes(range(32, 127)) + b"\n") * 8)' > "$WORK/attachment.txt"
+  cli attachment-import "$OUT/kdbx31-attachment.kdbx" "Attachment Login" "notes.txt" "$WORK/attachment.txt"
+}
+
 make_new() {
   # 3. totp-sample.kdbx: one entry per TOTP storage format KeePassXC 2.8 reads
   #    (otp URL, legacy TOTP Seed + Settings "30;6", KeePass 2 TimeOtp-*, Steam "30;S").
@@ -99,7 +111,23 @@ make_new() {
   # 4. recycle-bin-sample.kdbx: interop-sample's structure with the recycle bin enabled.
   rm -f "$OUT/recycle-bin-sample.kdbx"
   printf '%s\n%s\n' "$PW" "$PW" | keepassxc-cli import -q -p -t "$KDF_MS" "$ROOT/fixtures/xml/recycle-bin-sample.xml" "$OUT/recycle-bin-sample.kdbx" >/dev/null
+  make_attachment
 }
+
+# kdbx40-sample.kdbx: KeePassXC writes KDBX 4.0 for an Argon2 vault without 4.1-only features.
+# keepassxc-cli can't create an Argon2 vault itself, so OxideVault's driver creates it and
+# keepassxc-cli then adds an entry, which rewrites the file in KeePassXC's own 4.0 form.
+make_kdbx40() {
+  local dest="$OUT/kdbx40-sample.kdbx"
+  rm -f "$dest"
+  printf '%s\n' "$PW" | cargo run -q --manifest-path "$ROOT/Cargo.toml" -p oxidevault-core --example ov -- new "$dest" "OxideVault KDBX 4.0 Sample" >/dev/null
+  printf '%s\n%s\n' "$PW" "kdbx40-secret" | keepassxc-cli add -q -p -u "grace" --url "https://kdbx40.example.com" "$dest" "KDBX 4.0 Login" >/dev/null
+}
+
+if [ "${1:-}" = "--kdbx40" ]; then
+  make_kdbx40
+  exit 0
+fi
 
 if [ "${1:-}" = "--large" ]; then
   make_large

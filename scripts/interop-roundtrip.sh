@@ -12,6 +12,8 @@
 #      fields (plain, protected), tags, attachment add and detach, duplicate, delete (bin disabled),
 #      recycle bin delete and restore, TOTP codes for every storage format, and a key-file vault.
 #      Each has a "KeePassXC sees it" check and an "everything else identical" check.
+#   15-18. Vault lifecycle: create (password, key file only, both), upgrade KDBX 3.1 to 4 (with and
+#      without an attachment), and re-key. Checked with KeePassXC 2.8 in both directions.
 #
 # Decrypted data is only ever piped between processes or hashed; nothing unencrypted is written
 # to disk. The vault and password are synthetic. Usage: scripts/interop-roundtrip.sh
@@ -145,6 +147,7 @@ print(len(list(ET.parse(sys.stdin).getroot().iter("DeletedObject"))))'
 
 # Hash of an entry (all attributes, attachment list) in any vault.
 hash_in() { kpxc show -s --all --show-attachments "$1" "$2" | shasum -a 256 | cut -c1-16; }
+att_hash_in() { kpxc attachment-export --stdout "$1" "$2" "$3" | shasum -a 256 | cut -c1-16; }   # <vault> <title> <name>
 
 # The same hash for a key-file vault (password plus key file).
 key_hash() {
@@ -379,6 +382,64 @@ else
   ok "KeePassXC refuses the key-file vault without its key file"
 fi
 check "$(key_hash "$KEYV" "Untouched Entry")" "$KEY_UNTOUCHED" "untouched entry identical after the key-file edit"
+
+echo "15. OxideVault creates vaults with a password, a key file, and both; KeePassXC opens each"
+PWV="$RUN/ov-created-password.kdbx"
+KEYV_NEW="$RUN/ov-created-key.kdbx"
+BOTHV="$RUN/ov-created-both.kdbx"
+ov_do "OxideVault creates a password vault" "$PW\n" new "$PWV" "OV Created Password"
+ov_do "OxideVault creates a key-file-only vault" "\n" new "$KEYV_NEW" "OV Created Key" --key-file "$XML2"
+ov_do "OxideVault creates a password and key-file vault" "$PW\n" new "$BOTHV" "OV Created Both" --key-file "$XML2"
+check "$(head -c 12 "$PWV" | xxd -p | cut -c17-24)" "01000400" "created vault is KDBX 4.1"
+check "$(kpxc db-info "$PWV" | grep -c 'OV Created Password')" "1" "KeePassXC opens the password vault with its password"
+check "$(printf '%s\n' "$PW" | keepassxc-cli db-info -q -k "$XML2" "$BOTHV" 2>/dev/null | grep -c 'OV Created Both')" "1" "KeePassXC opens the password and key-file vault with both"
+check "$(keepassxc-cli db-info -q -k "$XML2" --no-password "$KEYV_NEW" 2>/dev/null | grep -c 'OV Created Key')" "1" "KeePassXC opens the key-file vault with the key file alone"
+if printf '%s\n' "$PW" | keepassxc-cli db-info -q "$BOTHV" >/dev/null 2>&1; then bad "KeePassXC opened the key-file vault without its key file"; else ok "KeePassXC refuses the key-file vault without its key file"; fi
+if printf '%s\n' "$PW" | keepassxc-cli db-info -q -k "$XML2" "$KEYV_NEW" >/dev/null 2>&1; then bad "KeePassXC accepted a password for the key-file-only vault"; else ok "KeePassXC refuses a password for the key-file-only vault"; fi
+printf '%s\n%s\n' "$PW" "kpxc-added-secret" | keepassxc-cli add -q -p -u "gina" "$PWV" "KeePassXC Added" >/dev/null
+printf '%s\n' "kpxc-key-secret" | keepassxc-cli add -q -k "$XML2" --no-password -u "gina" "$KEYV_NEW" "KeePassXC Added" >/dev/null
+printf '%s\n%s\n' "$PW" "kpxc-both-secret" | keepassxc-cli add -q -p -k "$XML2" -u "gina" "$BOTHV" "KeePassXC Added" >/dev/null
+check "$(printf '%s\n' "$PW" | "$OV" list "$PWV" | grep -c $'\tKeePassXC Added\tgina')" "1" "OxideVault lists the entry KeePassXC added (password vault)"
+check "$(printf '%s\n' "$PW" | "$OV" list --key-file "$XML2" "$BOTHV" | grep -c $'\tKeePassXC Added\tgina')" "1" "OxideVault lists the entry KeePassXC added (password and key file)"
+check "$(printf '\n' | "$OV" list --key-file "$XML2" "$KEYV_NEW" | grep -c $'\tKeePassXC Added\tgina')" "1" "OxideVault lists the entry KeePassXC added (key file only)"
+
+echo "16. OxideVault upgrades a KDBX 3.1 copy to KDBX 4; KeePassXC shows the same entry"
+UPG="$RUN/upgrade-minimal.kdbx"
+cp "$ROOT/fixtures/kdbx/kdbx31-minimal.kdbx" "$UPG"
+check "$(head -c 12 "$UPG" | xxd -p | cut -c17-24)" "01000300" "copy starts as KDBX 3.1"
+check "$(printf '%s\n' "$PW" | "$OV" list "$UPG" | head -1)" "read-only:" "OxideVault opens the KDBX 3.1 copy read-only"
+ov_do "OxideVault upgrades the copy and saves" "$PW\n" upgrade "$UPG"
+check "$(head -c 12 "$UPG" | xxd -p | cut -c17-24)" "01000400" "upgraded copy is KDBX 4.1"
+check "$(printf '%s\n' "$PW" | "$OV" list "$UPG" | head -1 | cut -c1-8)" "writable" "upgraded copy is writable in OxideVault"
+check "$(printf '%s\n' "$PW" | "$OV" list "$UPG" | grep -c $'\tMinimal Login\tfrank')" "1" "OxideVault lists 'Minimal Login' as frank"
+check "$(count_listed "$UPG" "Minimal Login")" "1" "KeePassXC lists 'Minimal Login' once"
+check "$(attr_in "$UPG" "Minimal Login" UserName)" "frank" "KeePassXC shows the same username"
+check "$(attr_in "$UPG" "Minimal Login" Password)" "minimal-secret" "KeePassXC shows the same password"
+
+echo "17. OxideVault upgrades a KDBX 3.1 vault with an attachment; KeePassXC sees the same bytes"
+ATTV="$RUN/upgrade-attachment.kdbx"
+cp "$ROOT/fixtures/kdbx/kdbx31-attachment.kdbx" "$ATTV"
+ATT_PINNED="d3fc4234240fe52f"   # SHA-256 (first 16 hex) of the fixture's attachment payload, computed at creation
+check "$(head -c 12 "$ATTV" | xxd -p | cut -c17-24)" "01000300" "attachment copy starts as KDBX 3.1"
+check "$(att_hash_in "$ATTV" "Attachment Login" notes.txt)" "$ATT_PINNED" "KeePassXC exports the attachment before the upgrade"
+ov_do "OxideVault upgrades the attachment copy and saves" "$PW\n" upgrade "$ATTV"
+check "$(head -c 12 "$ATTV" | xxd -p | cut -c17-24)" "01000400" "upgraded attachment copy is KDBX 4.1"
+check "$(att_hash_in "$ATTV" "Attachment Login" notes.txt)" "$ATT_PINNED" "attachment bytes identical through KeePassXC after the upgrade"
+check "$(attr_in "$ATTV" "Attachment Login" UserName)" "gwen" "KeePassXC shows the same username after the upgrade"
+
+echo "18. OxideVault changes the master password; the new one opens the vault, the old one fails"
+# A fresh vault that only OxideVault has written. OxideVault reports a vault that KeePassXC has
+# re-saved as read-only (KDBX4.0 serialise refusal), so this step does not use one.
+REKEYV="$RUN/ov-rekey.kdbx"
+REKEY_PW="ov-rekeyed-password"
+ov_do "OxideVault creates a vault for the re-key" "$PW\n" new "$REKEYV" "OV Rekey"
+ov_do "OxideVault adds an entry before the re-key" "$PW\nov-rekey-entry-password\n" create "$REKEYV" / "Rekey Entry" --username "rekey-user"
+ov_do "OxideVault re-keys the vault and saves" "$PW\n$REKEY_PW\n" rekey "$REKEYV"
+if printf '%s\n' "$REKEY_PW" | keepassxc-cli db-info -q "$REKEYV" >/dev/null 2>&1; then ok "KeePassXC opens the re-keyed vault with the new password"; else bad "KeePassXC opens the re-keyed vault with the new password"; fi
+if printf '%s\n' "$PW" | keepassxc-cli db-info -q "$REKEYV" >/dev/null 2>&1; then bad "KeePassXC still accepts the old password"; else ok "KeePassXC refuses the old password"; fi
+check "$(printf '%s\n' "$REKEY_PW" | keepassxc-cli show -q -s -a UserName "$REKEYV" "Rekey Entry" 2>/dev/null)" "rekey-user" "KeePassXC shows the entry after the re-key (new password)"
+check "$(printf '%s\n' "$REKEY_PW" | "$OV" list "$REKEYV" | grep -c $'\tRekey Entry\trekey-user')" "1" "OxideVault lists the entry after re-keying with the new password"
+if printf '%s\n' "$PW" | "$OV" list "$REKEYV" >/dev/null 2>&1; then bad "OxideVault still accepts the old password"; else ok "OxideVault refuses the old password"; fi
 
 echo
 if [ "$skipped" -gt 0 ]; then skip_note=", $skipped skipped"; else skip_note=""; fi
