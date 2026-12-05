@@ -107,3 +107,7 @@ Enabled GPUI's X11 and Wayland backends on Linux, selected the Windows backend o
 ### IS-D009 - Windows save compatibility
 
 Native Windows tests exposed access denied after a successful file replacement. The standard Windows file API cannot open a directory like a normal file. The save path now syncs directory entries on Unix and keeps the existing flushed and verified temporary-file and atomic replacement steps on Windows. Windows does not receive a directory flush from this path, so crash durability of the rename needs platform-specific review.
+
+### IS-D010 - macOS architecture coverage
+
+The maintainer requested macOS builds for Intel and Apple Silicon. Task 6.13 records native build and vault-workflow checks, architecture-labelled release artifacts and checksums. The existing v0.1.0 app artifact targets Apple Silicon.

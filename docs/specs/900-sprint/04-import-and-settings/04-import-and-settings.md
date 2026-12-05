@@ -401,6 +401,12 @@ These are recorded under "Findings left open" in Phase 5. Each needs a decision 
 - [x] For a different target, offer Save and Switch, Discard and Switch, or Cancel when the vault or editor has changes. Reuse guarded save and lock handling. Validation or save failure keeps the source open. Prevent overlapping switches while a save is in flight. [FR-12]
 - [x] After a confirmed switch, release the old session and show the selected vault’s unlock screen. Failed authentication stays on that screen. Cover both entry points with two synthetic vaults, including a draft, an unsaved import, cancellation, save failure and successful save/reopen. Verify old selections, undo state and credentials do not carry across. [FR-12]
 
+#### 6.13 macOS Intel and Apple Silicon releases
+
+- [ ] Build the macOS app for Intel (x86-64) and Apple Silicon (arm64) on native GitHub Actions runners. Check that each executable has the intended architecture.
+- [ ] Run the quality gate and verify launch, vault unlock, edit, save and reopen on each architecture. Check KeePassXC interoperability on both.
+- [ ] Publish architecture-labelled macOS archives and SHA-256 checksums for both builds. Document the supported macOS versions and unsigned, unnotarized status in the README and release notes.
+
 ### Cross-Reference Index
 
 | Task | Spec Requirement | Design Section |
@@ -416,6 +422,7 @@ These are recorded under "Findings left open" in Phase 5. Each needs a decision 
 | 6.10 | [FR-4], [NFR-3] | [DES-UI] |
 | 6.11 | [FR-3], [FR-4], [NFR-1] | [DES-API], [DES-TEST] |
 | 6.12 | [FR-12] | [DES-UI], [DES-TEST] |
+| 6.13 | [FR-10], [NFR-1] | [DES-TEST] |
 
 <!-- SPRINT-SECTION-END: TASKS -->
 
@@ -436,5 +443,7 @@ These are recorded under "Findings left open" in Phase 5. Each needs a decision 
 | 2026-12-05 | 6.8–6.12 | Added Switch Vault, reviewed pinned reference and current base, spot-checked additional URLs and revised pickup order | Sprint brief and journal | ✓ | - |
 | 2026-12-05 | 6.3, 6.8, 6.12 | Completed macOS screen review, fixed dialog focus, verified switch/save behavior and KDF limits, added demo vaults, app branding and build footer. Gate passed with 275/275 KeePassXC checks. | App and core crates, fixtures, bundle scripts, brand assets, README and journal | ✓ | - |
 | 2026-12-05 | 6.1, 6.2, 6.9, 6.10 | Preserve groups, item state and extra URLs. Cache and test the preview by type and group. Document fixtures, features, E2E coverage and roadmap. | Import parsers, service, UI, tests, fixtures, interoperability script, README, security policy and blueprint | ✓ | - |
+
+| 2026-12-05 | 6.13 | Added Intel and Apple Silicon macOS build, testing and release tasks. | Sprint brief | ✓ | - |
 
 <!-- SPRINT-SECTION-END: SESSIONS -->
