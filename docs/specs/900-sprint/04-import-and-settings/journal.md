@@ -103,3 +103,7 @@ Added a portable Apple Silicon app bundle and checksum to v0.1.0. The bundle was
 ### IS-D008 - Linux and Windows build exploration
 
 Enabled GPUI's X11 and Wayland backends on Linux, selected the Windows backend on Windows, adapted shortcuts and preference locations, and added native build-check jobs for both platforms. The Linux desktop compiles and stays running under an Xvfb virtual display for 15 seconds. The Linux core passed 207 tests as an unprivileged user. The macOS quality gate passed, and the Windows vault core cross-compiles. Windows directory sync after an atomic replacement needs native verification and platform-specific handling. Desktop packaging and platform-specific vault-save and UI verification remain before publishing binaries.
+
+### IS-D009 - Windows save compatibility
+
+Native Windows tests exposed access denied after a successful file replacement. The standard Windows file API cannot open a directory like a normal file. The save path now syncs directory entries on Unix and keeps the existing flushed and verified temporary-file and atomic replacement steps on Windows. Windows does not receive a directory flush from this path, so crash durability of the rename needs platform-specific review.

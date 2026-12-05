@@ -99,7 +99,9 @@ pub(crate) fn replace_atomically(
     }
 
     tmp.persist(target).map_err(|e| SaveError::Io(e.error))?;
-    // Make the rename itself durable.
+    // Unix can sync the directory entry after rename. Windows does not allow
+    // opening a directory with the standard File API.
+    #[cfg(unix)]
     File::open(dir)?.sync_all()?;
     Ok(())
 }
@@ -129,6 +131,7 @@ pub(crate) fn create_new(target: &Path, bytes: &[u8]) -> Result<(), SaveError> {
         return Err(SaveError::VerificationFailed);
     }
     tmp.persist_noclobber(target).map_err(|e| SaveError::Io(e.error))?;
+    #[cfg(unix)]
     File::open(dir)?.sync_all()?;
     Ok(())
 }
