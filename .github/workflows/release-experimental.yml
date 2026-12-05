@@ -1,0 +1,80 @@
+name: Build experimental desktop releases
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.event.release.tag_name }}
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install graphics dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-render0-dev libxcb-randr0-dev libxcb-xkb-dev libx11-xcb-dev libfontconfig1-dev libssl-dev
+      - name: Test and build
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          VERSION=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "oxidevault-app"))')
+          test "$RELEASE_TAG" = "v$VERSION"
+          cargo test --locked -p oxidevault-core
+          cargo build --locked --release -p oxidevault-app
+      - name: Package and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/oxidevault-linux"
+          cp target/release/oxidevault LICENSE "$RUNNER_TEMP/oxidevault-linux/"
+          cd "$RUNNER_TEMP"
+          tar -czf "OxideVault-$RELEASE_TAG-linux-x86_64.tar.gz" oxidevault-linux
+          sha256sum "OxideVault-$RELEASE_TAG-linux-x86_64.tar.gz" > "OxideVault-$RELEASE_TAG-linux-x86_64.tar.gz.sha256"
+          gh release upload "$RELEASE_TAG" "OxideVault-$RELEASE_TAG-linux-x86_64.tar.gz" "OxideVault-$RELEASE_TAG-linux-x86_64.tar.gz.sha256" --repo "$GITHUB_REPOSITORY"
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.event.release.tag_name }}
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test and build
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        shell: pwsh
+        run: |
+          $version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq "oxidevault-app" | Select-Object -ExpandProperty version
+          if ($env:RELEASE_TAG -ne "v$version") { throw "Tag and package version differ" }
+          cargo test --locked -p oxidevault-core
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --release -p oxidevault-app
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP "oxidevault-windows"
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          Copy-Item target/release/oxidevault.exe, LICENSE $stage
+          $name = "OxideVault-$env:RELEASE_TAG-windows-x86_64.zip"
+          $archive = Join-Path $env:RUNNER_TEMP $name
+          Compress-Archive -Path "$stage/*" -DestinationPath $archive
+          $hash = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLower()
+          [System.IO.File]::WriteAllText("$archive.sha256", "$hash  $name`n")
+          gh release upload $env:RELEASE_TAG $archive "$archive.sha256" --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -15,7 +15,15 @@ permissions:
 
 jobs:
   macos:
-    runs-on: macos-14-arm64
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Check out release tag
         uses: actions/checkout@v4
@@ -29,7 +37,7 @@ jobs:
         run: |
           VERSION=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "oxidevault-app"))')
           test "$RELEASE_TAG" = "v$VERSION"
-          test "$(uname -m)" = arm64
+          test "$(uname -m)" = "${{ matrix.arch }}"
       - name: Run quality checks
         run: scripts/check.sh
       - name: Build portable bundle
@@ -40,6 +48,8 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
         run: |
           cd "$RUNNER_TEMP/release"
-          ditto -c -k --keepParent OxideVault.app "OxideVault-$RELEASE_TAG-macos-arm64.zip"
-          shasum -a 256 "OxideVault-$RELEASE_TAG-macos-arm64.zip" > "OxideVault-$RELEASE_TAG-macos-arm64.zip.sha256"
-          gh release upload "$RELEASE_TAG" "OxideVault-$RELEASE_TAG-macos-arm64.zip" "OxideVault-$RELEASE_TAG-macos-arm64.zip.sha256" --repo "$GITHUB_REPOSITORY"
+          ARCH="${{ matrix.arch }}"
+          lipo -verify_arch "$ARCH" OxideVault.app/Contents/MacOS/OxideVault
+          ditto -c -k --keepParent OxideVault.app "OxideVault-$RELEASE_TAG-macos-$ARCH.zip"
+          shasum -a 256 "OxideVault-$RELEASE_TAG-macos-$ARCH.zip" > "OxideVault-$RELEASE_TAG-macos-$ARCH.zip.sha256"
+          gh release upload "$RELEASE_TAG" "OxideVault-$RELEASE_TAG-macos-$ARCH.zip" "OxideVault-$RELEASE_TAG-macos-$ARCH.zip.sha256" --repo "$GITHUB_REPOSITORY"
