@@ -24,6 +24,8 @@ pub struct HealthEntry {
 pub struct HealthReport {
     pub reused: Vec<HealthEntry>,
     pub weak: Vec<HealthEntry>,
+    /// Entries with a nonempty password considered for reuse.
+    pub checked: usize,
     /// Candidates beyond the estimator's supported length.
     pub unscored: usize,
 }
@@ -47,6 +49,7 @@ impl HealthScan {
         let mut candidates = Vec::new();
         for entry in &active {
             if let Some(password) = entry.get_password().filter(|value| !value.is_empty()) {
+                report.checked += 1;
                 if password.chars().nth(MAX_SCORED_CHARS).is_some() {
                     report.unscored += 1;
                 } else {
@@ -169,6 +172,7 @@ mod tests {
                 .any(|row| [strong, long, excluded, recycled].contains(&row.id))
         );
         assert_eq!(result.unscored, 1);
+        assert_eq!(result.checked, 7);
         assert!(HealthScan::new(&vault).finish(|| true).is_none());
         assert!(!vault.is_dirty());
 

@@ -1023,7 +1023,10 @@ impl Render for Dialogs {
             .id("dialog")
             .track_focus(&self.focus)
             .w(px(
-                if matches!(prompt, Prompt::ChangeKey | Prompt::Import | Prompt::VaultSettings) {
+                if matches!(
+                    prompt,
+                    Prompt::ChangeKey | Prompt::Import | Prompt::VaultSettings | Prompt::VaultHealth
+                ) {
                     520.
                 } else {
                     440.

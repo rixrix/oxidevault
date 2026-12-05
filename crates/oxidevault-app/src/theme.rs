@@ -383,6 +383,8 @@ pub fn required_pairs(c: &ThemeColor) -> Vec<Pair> {
         text("success text on page", c.success, c.background),
         text("success text on dialog", c.success, c.popover),
         graphic("strength meter segment on dialog", c.success, c.popover),
+        graphic("weak-password chart bar", c.warning, c.muted),
+        graphic("reused-password chart bar", c.primary, c.muted),
         text("success button", c.success_foreground, c.success),
         text("warning button", c.warning_foreground, c.warning),
         text("selected text", c.foreground, selected_text),

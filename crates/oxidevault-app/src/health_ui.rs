@@ -4,14 +4,66 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{
-    AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Styled as _, Task, Window, div, px, uniform_list,
+    App, AppContext as _, Context, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, Styled as _, Task, Window, div, px, relative, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Disableable as _, Selectable as _, h_flex, v_flex};
 use oxidevault_core::{EntryId, HealthReport};
 
 use crate::session::Session;
+
+fn metric(
+    label: &'static str,
+    count: usize,
+    compared: usize,
+    basis: &'static str,
+    color: Hsla,
+    cx: &App,
+) -> impl IntoElement {
+    let theme = cx.theme();
+    let fraction = if compared == 0 {
+        0.
+    } else {
+        count as f32 / compared as f32
+    };
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap_2()
+        .p_3()
+        .border_1()
+        .border_color(theme.border)
+        .rounded_md()
+        .child(div().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(label))
+        .child(
+            h_flex()
+                .items_end()
+                .gap_2()
+                .child(
+                    div()
+                        .text_2xl()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(count.to_string()),
+                )
+                .child(
+                    div()
+                        .pb_1()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(format!("of {compared} {basis}")),
+                ),
+        )
+        .child(
+            div()
+                .h(px(8.))
+                .w_full()
+                .rounded_full()
+                .bg(theme.muted)
+                .overflow_hidden()
+                .child(div().h_full().w(relative(fraction)).rounded_full().bg(color)),
+        )
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Category {
@@ -131,7 +183,7 @@ impl Render for HealthView {
                     .disabled(matches!(self.scan, Scan::Running))
                     .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
             );
-        let mut body = v_flex().gap_2().w_full().child(controls);
+        let mut body = v_flex().gap_3().w_full();
         let Some(report) = report else {
             let status = match self.scan {
                 Scan::Busy => "The vault is busy. Refresh after it finishes.",
@@ -139,8 +191,39 @@ impl Render for HealthView {
                 Scan::Stale => "The vault changed during the scan. Refresh to check again.",
                 Scan::Ready(_) => "",
             };
-            return body.child(div().text_sm().text_color(muted).child(status));
+            return body
+                .child(controls)
+                .child(div().text_sm().text_color(muted).child(status));
         };
+        let theme = cx.theme();
+        body = body
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(metric(
+                        "Weak passwords",
+                        report.weak.len(),
+                        report.checked - report.unscored,
+                        "scored",
+                        theme.warning,
+                        cx,
+                    ))
+                    .child(metric(
+                        "Reused passwords",
+                        report.reused.len(),
+                        report.checked,
+                        "checked",
+                        theme.primary,
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child("An entry can count in both charts."),
+            )
+            .child(controls);
         let category = self.category;
         let rows = |report: &HealthReport| match category {
             Category::Reused => report.reused.len(),

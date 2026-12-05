@@ -218,6 +218,18 @@ impl Render for OxideVault {
                             .whitespace_nowrap()
                             .child(self.status(cx)),
                     )
+                    .when_some(self.shell(), |el, shell| {
+                        el.child(
+                            div().debug_selector(|| "footer-health".into()).child(
+                                Button::new("footer-health")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(icon(Ph::ShieldCheck))
+                                    .label("Health")
+                                    .on_click(move |_, _, cx| shell.update(cx, Shell::vault_health)),
+                            ),
+                        )
+                    })
                     .child(
                         Button::new("about")
                             .ghost()

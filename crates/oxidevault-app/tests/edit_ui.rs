@@ -1114,7 +1114,9 @@ async fn vault_health_opens_a_finding_without_losing_editor_changes(cx: &mut Tes
     let editor = edit_editor_for(editing, &session, &shell, cx);
     cx.update(|window, cx| editor.update(cx, |e, cx| e.set_title("Unsaved draft", window, cx)));
     session.update(cx, |s, cx| s.set_query("no visible results".into(), cx));
-    shell.update(cx, Shell::vault_health);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let footer = cx.debug_bounds("footer-health").expect("footer health shortcut");
+    cx.simulate_click(footer.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     assert_eq!(
         session.read_with(cx, |s, _| s.prompt.clone()),
