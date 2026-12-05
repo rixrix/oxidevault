@@ -9,7 +9,8 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
 publish = false
-# Licence is an open owner decision (see docs/specs/00-blueprint/blueprint.md, open question 1).
+license = "MIT"
+repository = "https://github.com/rixrix/oxidevault"
 
 [workspace.dependencies]
 # KDBX parsing and KDBX 4 writing. MIT. Reviewed in docs/research/res-kdbx-library-review.md.

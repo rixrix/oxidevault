@@ -63,4 +63,4 @@ OxideVault is an independent project. It is not affiliated with, endorsed by, or
 
 ## Licence
 
-To be decided.
+[MIT](LICENSE). Third-party components keep their own licences; the Phosphor icon licence is in `crates/oxidevault-app/assets/icons/LICENSE-phosphor`.

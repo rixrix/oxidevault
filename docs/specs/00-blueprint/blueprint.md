@@ -82,6 +82,6 @@ Each sprint records its start when work begins and its end at handoff; per-sprin
 
 | # | Question | Status |
 | --- | --- | --- |
-| 1 | Which open-source licence should OxideVault use? KeePassXC is GPL, but we copy no code; `keepass` is MIT and GPUI is Apache-2.0. | Open — owner decision |
+| 1 | Which open-source licence should OxideVault use? | Resolved — MIT (owner, 2026-12-05) |
 | 2 | Upstream preservation fixes to `keepass` (unknown XML elements are dropped on read) or maintain a fork? | Open |
 | 3 | Code-signing and notarisation identity for macOS distribution. | Open — not needed for S1 |
