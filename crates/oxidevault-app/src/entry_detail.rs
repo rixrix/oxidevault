@@ -108,7 +108,7 @@ impl EntryDetailView {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
-                if this.update(cx, |this, cx| this.refresh_totp(cx)).is_err() {
+                if this.update(cx, EntryDetailView::refresh_totp).is_err() {
                     break;
                 }
             }
@@ -232,7 +232,7 @@ impl EntryDetailView {
     /// Edit button / ⌘E: open the editor, or finish it (Done) if it is open.
     pub fn toggle_edit(&mut self, cx: &mut Context<Self>) {
         if let Some(editor) = self.editor.clone() {
-            if let Err(message) = editor.update(cx, |e, cx| e.done(cx)) {
+            if let Err(message) = editor.update(cx, super::entry_editor::EntryEditor::done) {
                 self.session.update(cx, |s, cx| s.set_status(message, cx));
             }
             return;
@@ -274,7 +274,7 @@ impl EntryDetailView {
         if !editor.read(cx).has_changes(cx) {
             return Ok(());
         }
-        editor.update(cx, |e, cx| e.apply(cx))
+        editor.update(cx, super::entry_editor::EntryEditor::apply)
     }
 
     /// Copy the username (`false`) or password (`true`) of the shown entry.
@@ -302,9 +302,15 @@ impl EntryDetailView {
     }
 
     /// Save an attachment to a file the user picks. Nothing is written elsewhere.
-    pub fn save_attachment(&mut self, id: EntryId, name: String, cx: &mut Context<Self>) {
+    pub fn save_attachment(&mut self, id: EntryId, name: &str, cx: &mut Context<Self>) {
         let bytes = match self.session.update(cx, |s, cx| {
-            s.execute(Command::ReadAttachment { id, name: name.clone() }, cx)
+            s.execute(
+                Command::ReadAttachment {
+                    id,
+                    name: name.to_string(),
+                },
+                cx,
+            )
         }) {
             Ok(Outcome::Bytes(bytes)) => bytes,
             Ok(_) => return,
@@ -317,7 +323,7 @@ impl EntryDetailView {
             .map(|h| std::path::PathBuf::from(h).join("Downloads"))
             .filter(|p| p.is_dir())
             .unwrap_or_else(std::env::temp_dir);
-        let target = cx.prompt_for_new_path(&dir, Some(&name));
+        let target = cx.prompt_for_new_path(&dir, Some(name));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = target.await else { return };
             let result = cx
@@ -696,9 +702,7 @@ impl EntryDetailView {
                                     Ph::DownloadSimple,
                                     "Save attachment as…",
                                 )
-                                .on_click(
-                                    cx.listener(move |this, _, _, cx| this.save_attachment(id, name.clone(), cx)),
-                                ),
+                                .on_click(cx.listener(move |this, _, _, cx| this.save_attachment(id, &name, cx))),
                             )
                             .into_any_element()
                     })

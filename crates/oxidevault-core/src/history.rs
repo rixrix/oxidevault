@@ -13,7 +13,7 @@ use zeroize::Zeroizing;
 
 use crate::entries::{self, STANDARD_FIELDS};
 use crate::error::VaultError;
-use crate::model::*;
+use crate::model::{AttachmentInfo, CustomField, EntryDetail, EntryId, HistoryItem};
 use crate::vault::Vault;
 
 /// Attribute names that mark a TOTP secret (same set as `entries.rs`).

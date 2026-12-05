@@ -28,7 +28,11 @@ fn main() {
                 cx.new(|cx| gpui_component::Root::new(view, window, cx))
             });
             if let Err(err) = opened {
-                eprintln!("OxideVault: couldn't open a window: {err}");
+                // No window means no UI to report in; stderr is the only channel left.
+                #[allow(clippy::print_stderr)]
+                {
+                    eprintln!("OxideVault: couldn't open a window: {err}");
+                }
                 cx.quit();
             }
             cx.activate(true);

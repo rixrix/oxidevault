@@ -23,7 +23,7 @@ const FIXTURE_PASSWORD: &str = "ov-fixture-password";
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn scratch_vault_from(name: &str) -> (tempfile::TempDir, PathBuf, std::sync::MutexGuard<'static, ()>) {
-    let guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let guard = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("vault.kdbx");
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -63,7 +63,7 @@ fn edit_editor(session: &Entity<Session>, shell: &Entity<Shell>, cx: &mut Visual
     let id = session.read_with(cx, |s, _| s.results[0].id);
     session.update(cx, |s, cx| s.select(Some(id), cx));
     let detail = shell.read_with(cx, |s, _| s.detail());
-    detail.update(cx, |d, cx| d.begin_edit(cx));
+    detail.update(cx, oxidevault_app::entry_detail::EntryDetailView::begin_edit);
     cx.run_until_parked();
     detail.read_with(cx, |d, _| d.editor()).expect("editor open")
 }
@@ -82,7 +82,7 @@ async fn create_entry_through_editor(cx: &mut TestAppContext) {
     let editor = detail.read_with(cx, |d, _| d.editor()).expect("⌘N opens the editor");
     assert!(matches!(editor.read_with(cx, |e, _| e.target()), Target::New { .. }));
     assert!(
-        !detail.read_with(cx, |d, cx| d.has_unsaved(cx)),
+        !detail.read_with(cx, oxidevault_app::entry_detail::EntryDetailView::has_unsaved),
         "an untouched new entry isn't unsaved"
     );
 
@@ -91,10 +91,12 @@ async fn create_entry_through_editor(cx: &mut TestAppContext) {
             e.set_title("Brand New Entry", window, cx);
             e.set_username("zed", window, cx);
             e.set_password("s3cret-value", window, cx);
-        })
+        });
     });
-    assert!(detail.read_with(cx, |d, cx| d.has_unsaved(cx)));
-    editor.update(cx, |e, cx| e.done(cx)).expect("done");
+    assert!(detail.read_with(cx, oxidevault_app::entry_detail::EntryDetailView::has_unsaved));
+    editor
+        .update(cx, oxidevault_app::entry_editor::EntryEditor::done)
+        .expect("done");
     cx.run_until_parked();
 
     assert!(detail.read_with(cx, |d, _| d.editor()).is_none(), "editor closed");
@@ -118,15 +120,17 @@ async fn edit_custom_field_and_tag_survive_save_lock_unlock(cx: &mut TestAppCont
         editor.update(cx, |e, cx| {
             e.add_custom_field("Test Field", "RC-1234", true, window, cx);
             e.add_tag("edited-tag", cx);
-        })
+        });
     });
-    editor.update(cx, |e, cx| e.done(cx)).expect("done");
+    editor
+        .update(cx, oxidevault_app::entry_editor::EntryEditor::done)
+        .expect("done");
     cx.run_until_parked();
 
-    shell.update(cx, |s, cx| s.save(cx));
+    shell.update(cx, oxidevault_app::shell::Shell::save);
     cx.run_until_parked();
     assert!(!session.read_with(cx, |s, _| s.is_dirty()), "saved");
-    shell.update(cx, |s, cx| s.lock(cx));
+    shell.update(cx, oxidevault_app::shell::Shell::lock);
     cx.run_until_parked();
     assert!(app.read_with(cx, |a, _| a.session()).is_none(), "locked");
 
@@ -154,8 +158,8 @@ async fn cancel_discards_changes(cx: &mut TestAppContext) {
     let title_before = session.read_with(cx, |s, _| s.detail.as_ref().map(|d| d.summary.title.clone()));
     cx.update(|window, cx| editor.update(cx, |e, cx| e.set_title("Should not stick", window, cx)));
     let detail = shell.read_with(cx, |s, _| s.detail());
-    assert!(detail.read_with(cx, |d, cx| d.has_unsaved(cx)));
-    editor.update(cx, |e, cx| e.cancel(cx));
+    assert!(detail.read_with(cx, oxidevault_app::entry_detail::EntryDetailView::has_unsaved));
+    editor.update(cx, oxidevault_app::entry_editor::EntryEditor::cancel);
     cx.run_until_parked();
     assert!(detail.read_with(cx, |d, _| d.editor()).is_none());
     assert!(!session.read_with(cx, |s, _| s.is_dirty()));
@@ -176,9 +180,9 @@ async fn duplicate_custom_field_name_is_reported_and_applies_nothing(cx: &mut Te
             e.set_title("Changed title", window, cx);
             e.add_custom_field("Same", "1", false, window, cx);
             e.add_custom_field("Same", "2", false, window, cx);
-        })
+        });
     });
-    let result = editor.update(cx, |e, cx| e.done(cx));
+    let result = editor.update(cx, oxidevault_app::entry_editor::EntryEditor::done);
     assert!(result.is_err());
     cx.run_until_parked();
     assert!(editor.read_with(cx, |e, _| e.error().is_some_and(|m| m.contains("Same"))));
@@ -200,7 +204,7 @@ async fn attachments_and_totp_apply_on_done(cx: &mut TestAppContext) {
     });
     assert!(editor.read_with(cx, |e, _| e.error().is_some()));
     editor.update(cx, |e, cx| e.set_totp("JBSWY3DPEHPK3PXP", cx));
-    let result = editor.update(cx, |e, cx| e.done(cx));
+    let result = editor.update(cx, oxidevault_app::entry_editor::EntryEditor::done);
     cx.run_until_parked();
     // TOTP may still be "not available yet" while the vault side lands; the error must show.
     if result.is_err() {
@@ -292,7 +296,7 @@ async fn group_create_and_rename_through_dialog(cx: &mut TestAppContext) {
         dialogs.update(cx, |d, cx| {
             d.set_input_text("Projects", window, cx);
             d.accept(window, cx);
-        })
+        });
     });
     cx.run_until_parked();
     assert!(session.read_with(cx, |s, _| s.prompt.is_none()));
@@ -312,14 +316,14 @@ async fn group_create_and_rename_through_dialog(cx: &mut TestAppContext) {
                 name: "Projects".into(),
             }),
             cx,
-        )
+        );
     });
     cx.run_until_parked();
     cx.update(|window, cx| {
         dialogs.update(cx, |d, cx| {
             d.set_input_text("", window, cx);
             d.accept(window, cx);
-        })
+        });
     });
     assert!(dialogs.read_with(cx, |d, _| d.error().is_some()));
     assert!(session.read_with(cx, |s, _| s.prompt.is_some()));
@@ -327,7 +331,7 @@ async fn group_create_and_rename_through_dialog(cx: &mut TestAppContext) {
         dialogs.update(cx, |d, cx| {
             d.set_input_text("Work Projects", window, cx);
             d.accept(window, cx);
-        })
+        });
     });
     cx.run_until_parked();
     assert!(session.read_with(cx, |s, _| {
@@ -392,7 +396,7 @@ async fn unsaved_changes_prompt_blocks_lock_until_answered(cx: &mut TestAppConte
     assert!(session.read_with(cx, |s, _| s.is_dirty()));
 
     // Save and lock writes the change, then locks.
-    shell.update(cx, |s, cx| s.lock(cx));
+    shell.update(cx, oxidevault_app::shell::Shell::lock);
     shell.update(cx, |s, cx| s.answer_lock_prompt(LockChoice::SaveAndLock, cx));
     cx.run_until_parked();
     assert!(app.read_with(cx, |a, _| a.session()).is_none(), "locked after saving");
@@ -408,7 +412,7 @@ async fn unsaved_changes_prompt_blocks_lock_until_answered(cx: &mut TestAppConte
         edit.username = "discarded.user".into();
         s.execute(Command::UpdateEntry { id, edit }, cx).expect("update");
     });
-    shell.update(cx, |s, cx| s.lock(cx));
+    shell.update(cx, oxidevault_app::shell::Shell::lock);
     shell.update(cx, |s, cx| s.answer_lock_prompt(LockChoice::DiscardAndLock, cx));
     cx.run_until_parked();
     assert!(app.read_with(cx, |a, _| a.session()).is_none());
@@ -424,11 +428,11 @@ async fn open_editor_with_changes_counts_as_unsaved_and_save_applies_it(cx: &mut
     let (session, shell) = unlock(&app, cx);
     let editor = edit_editor(&session, &shell, cx);
     cx.update(|window, cx| editor.update(cx, |e, cx| e.set_title("Saved from editor", window, cx)));
-    assert!(shell.read_with(cx, |s, cx| s.has_unsaved(cx)));
-    shell.update(cx, |s, cx| s.save(cx));
+    assert!(shell.read_with(cx, oxidevault_app::shell::Shell::has_unsaved));
+    shell.update(cx, oxidevault_app::shell::Shell::save);
     cx.run_until_parked();
     assert!(!session.read_with(cx, |s, _| s.is_dirty()), "applied and saved");
-    assert!(!shell.read_with(cx, |s, cx| s.has_unsaved(cx)));
+    assert!(!shell.read_with(cx, oxidevault_app::shell::Shell::has_unsaved));
 }
 
 #[gpui::test]

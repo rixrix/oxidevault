@@ -98,7 +98,7 @@ impl OxideVault {
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(IDLE_CHECK_EVERY).await;
-                let alive = this.update(cx, |this, cx| this.check_idle(cx)).is_ok();
+                let alive = this.update(cx, OxideVault::check_idle).is_ok();
                 if !alive {
                     break;
                 }
@@ -117,11 +117,11 @@ impl OxideVault {
         if shell.read(cx).has_unsaved(cx) {
             // Don't throw away edits; ask the user to save or lock.
             session.update(cx, |s, cx| {
-                s.set_status("Idle with unsaved changes: save or lock now.", cx)
+                s.set_status("Idle with unsaved changes: save or lock now.", cx);
             });
         } else {
             self.notice = Some("Locked after 5 minutes idle.".into());
-            session.update(cx, |s, cx| s.lock(cx));
+            session.update(cx, super::session::Session::lock);
         }
     }
 
@@ -183,7 +183,7 @@ impl Render for OxideVault {
                                 .icon(icon(Ph::ArrowCounterClockwise))
                                 .label("Undo")
                                 .on_click(move |_, _, cx| {
-                                    session.update(cx, |s, cx| s.undo(cx));
+                                    session.update(cx, super::session::Session::undo);
                                 }),
                         )
                     }),

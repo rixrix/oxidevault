@@ -13,7 +13,9 @@ use std::path::Path;
 
 use crate::error::{UnlockError, VaultError};
 use crate::guard::Preservation;
-use crate::model::*;
+use crate::model::{
+    Credentials, EntryDetail, EntryEdit, EntryId, EntrySummary, GroupId, GroupNode, HistoryItem, SearchScope, TotpCode,
+};
 use crate::vault::Vault;
 use crate::{SecretString, attachments, entries, groups, history, search, totp};
 
@@ -95,7 +97,11 @@ pub enum Command {
 impl Command {
     /// Variant name only; safe to log.
     pub fn name(&self) -> &'static str {
-        use Command::*;
+        use Command::{
+            AddAttachment, CreateEntry, CreateGroup, DeleteEntry, DeleteGroup, DuplicateEntry, EmptyRecycleBin, Entry,
+            History, HistoryVersion, List, MoveEntry, MoveGroup, ReadAttachment, RemoveAttachment, RemoveTotp,
+            RenameGroup, RestoreEntry, RestoreHistory, Save, SetTotp, Tags, Totp, Tree, UpdateEntry,
+        };
         match self {
             Tree => "Tree",
             List { .. } => "List",
@@ -126,7 +132,7 @@ impl Command {
     }
 
     pub fn is_write(&self) -> bool {
-        use Command::*;
+        use Command::{Entry, History, HistoryVersion, List, ReadAttachment, Tags, Totp, Tree};
         !matches!(
             self,
             Tree | List { .. }

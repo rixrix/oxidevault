@@ -12,7 +12,7 @@
 use keepass::db::Value;
 
 use crate::error::VaultError;
-use crate::model::*;
+use crate::model::EntryId;
 use crate::vault::Vault;
 
 pub(crate) fn read(vault: &Vault, id: EntryId, name: &str) -> Result<Vec<u8>, VaultError> {

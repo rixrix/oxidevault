@@ -7,19 +7,19 @@ use keepass::db::{GroupRef, fields};
 use crate::entries;
 use crate::error::VaultError;
 use crate::groups;
-use crate::model::*;
+use crate::model::{EntryId, EntrySummary, GroupId, SearchScope};
 use crate::vault::Vault;
 
-fn collect(group: GroupRef<'_>, skip: Option<GroupId>, out: &mut Vec<EntryId>) {
+fn collect(group: &GroupRef<'_>, skip: Option<GroupId>, out: &mut Vec<EntryId>) {
     out.extend(group.entries().map(|e| e.id()));
     for child in group.groups() {
         if Some(child.id()) != skip {
-            collect(child, skip, out);
+            collect(&child, skip, out);
         }
     }
 }
 
-fn collect_all(group: GroupRef<'_>, out: &mut Vec<EntryId>) {
+fn collect_all(group: &GroupRef<'_>, out: &mut Vec<EntryId>) {
     collect(group, None, out);
 }
 
@@ -43,18 +43,18 @@ pub(crate) fn list(vault: &Vault, scope: &SearchScope, query: &str) -> Result<Ve
     let bin = vault.db.recycle_bin().map(|g| g.id());
     let mut ids = Vec::new();
     match scope {
-        SearchScope::All | SearchScope::Tag(_) => collect(vault.db.root(), bin, &mut ids),
+        SearchScope::All | SearchScope::Tag(_) => collect(&vault.db.root(), bin, &mut ids),
         SearchScope::Group(id) => {
             let group = vault.db.group(*id).ok_or(VaultError::GroupNotFound)?;
             if groups::in_recycle_bin(vault, *id) {
-                collect_all(group, &mut ids);
+                collect_all(&group, &mut ids);
             } else {
-                collect(group, bin, &mut ids);
+                collect(&group, bin, &mut ids);
             }
         }
         SearchScope::RecycleBin => {
             if let Some(bin) = vault.db.recycle_bin() {
-                collect_all(bin, &mut ids);
+                collect_all(&bin, &mut ids);
             }
         }
     }

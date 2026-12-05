@@ -107,19 +107,20 @@ async fn edit_toggle_makes_changes_and_commit_pushes_them(cx: &mut TestAppContex
     cx.run_until_parked();
 
     assert!(
-        !view.read_with(cx, |v, cx| v.has_unsaved(cx)),
+        !view.read_with(cx, oxidevault_app::entry_detail::EntryDetailView::has_unsaved),
         "read-only view has no edits"
     );
-    view.update(cx, |v, cx| v.begin_edit(cx));
+    view.update(cx, oxidevault_app::entry_detail::EntryDetailView::begin_edit);
     assert!(view.read_with(cx, |v, _| v.is_editing()));
-    assert!(!view.read_with(cx, |v, cx| v.has_unsaved(cx)));
+    assert!(!view.read_with(cx, oxidevault_app::entry_detail::EntryDetailView::has_unsaved));
 
     cx.update(|window, cx| view.update(cx, |v, cx| v.set_title_draft("Renamed Entry", window, cx)));
     cx.run_until_parked();
-    assert!(view.read_with(cx, |v, cx| v.has_unsaved(cx)));
+    assert!(view.read_with(cx, oxidevault_app::entry_detail::EntryDetailView::has_unsaved));
     assert!(!session.read_with(cx, |s, _| s.is_dirty()));
 
-    view.update(cx, |v, cx| v.commit(cx)).expect("commit");
+    view.update(cx, oxidevault_app::entry_detail::EntryDetailView::commit)
+        .expect("commit");
     cx.run_until_parked();
     assert!(session.read_with(cx, |s, _| s.is_dirty()));
     assert_eq!(
@@ -128,5 +129,5 @@ async fn edit_toggle_makes_changes_and_commit_pushes_them(cx: &mut TestAppContex
             .as_deref(),
         Some("Renamed Entry")
     );
-    assert!(!view.read_with(cx, |v, cx| v.has_unsaved(cx)));
+    assert!(!view.read_with(cx, oxidevault_app::entry_detail::EntryDetailView::has_unsaved));
 }

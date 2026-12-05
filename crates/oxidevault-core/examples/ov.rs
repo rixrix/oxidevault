@@ -20,7 +20,7 @@
 //! The master password is read from the first line of stdin. `--key-file <path>` may be given to
 //! any command. Writes print `saved` after a successful save. Secrets are never taken from argv or
 //! printed (the TOTP code of `totp` is the only exception).
-#![allow(clippy::print_stdout)]
+#![allow(clippy::print_stdout, clippy::print_stderr)]
 
 use std::io::BufRead;
 use std::path::{Path, PathBuf};

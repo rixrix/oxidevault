@@ -41,20 +41,20 @@ fn entry_menu(
     };
     if in_bin {
         return menu
-            .item(item("Restore", |s, id, cx| s.restore_entry(id, cx)))
+            .item(item("Restore", super::session::Session::restore_entry))
             .separator()
-            .item(item("Delete permanently…", |s, id, cx| s.delete_entry(id, cx)).danger());
+            .item(item("Delete permanently…", super::session::Session::delete_entry).danger());
     }
     menu.item(item("Edit", |s, id, cx| {
         s.select(Some(id), cx);
         s.request_editor(EditorRequest::Edit, cx);
     }))
-    .item(item("Duplicate", |s, id, cx| s.duplicate_entry(id, cx)))
+    .item(item("Duplicate", super::session::Session::duplicate_entry))
     .item(item("Move to group…", |s, id, cx| {
-        s.set_prompt(Some(Prompt::MoveEntry { id }), cx)
+        s.set_prompt(Some(Prompt::MoveEntry { id }), cx);
     }))
     .separator()
-    .item(item("Delete", |s, id, cx| s.delete_entry(id, cx)).danger())
+    .item(item("Delete", super::session::Session::delete_entry).danger())
 }
 
 pub struct EntryList {

@@ -6,7 +6,7 @@ use keepass::db::{GroupRef, Times};
 
 use crate::entries;
 use crate::error::VaultError;
-use crate::model::*;
+use crate::model::{GroupId, GroupNode};
 use crate::vault::Vault;
 
 /// KeePassXC's built-in icon numbers: recycle bin and the default group folder.
@@ -56,20 +56,20 @@ pub(crate) fn ensure_recycle_bin(vault: &mut Vault) -> GroupId {
     id
 }
 
-fn node(group: GroupRef<'_>, bin: Option<GroupId>) -> GroupNode {
+fn node(group: &GroupRef<'_>, bin: Option<GroupId>) -> GroupNode {
     GroupNode {
         id: group.id(),
         name: group.name.clone(),
         entry_count: group.entries().count(),
         is_recycle_bin: Some(group.id()) == bin,
-        children: group.groups().map(|g| node(g, bin)).collect(),
+        children: group.groups().map(|g| node(&g, bin)).collect(),
     }
 }
 
 /// The whole group tree from the root, in stored order.
 pub(crate) fn tree(vault: &Vault) -> Result<GroupNode, VaultError> {
     let bin = vault.db.recycle_bin().map(|g| g.id());
-    Ok(node(vault.db.root(), bin))
+    Ok(node(&vault.db.root(), bin))
 }
 
 fn clean_name(name: &str) -> Result<String, VaultError> {

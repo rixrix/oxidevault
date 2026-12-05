@@ -14,7 +14,7 @@ use sha2::{Sha256, Sha512};
 use zeroize::Zeroizing;
 
 use crate::error::VaultError;
-use crate::model::*;
+use crate::model::{EntryId, TotpCode, TotpFormat, TotpInfo};
 use crate::vault::Vault;
 
 const ATTR_OTP: &str = "otp";
@@ -399,7 +399,7 @@ pub(crate) fn set(vault: &mut Vault, id: EntryId, otpauth_or_secret: &str) -> Re
     let unchanged = entry.get(ATTR_OTP) == Some(url.as_str())
         && !entry.fields.contains_key(ATTR_SEED)
         && !entry.fields.contains_key(ATTR_SETTINGS)
-        && entry.fields.get(ATTR_OTP).is_some_and(|v| v.is_protected());
+        && entry.fields.get(ATTR_OTP).is_some_and(keepass::db::Value::is_protected);
     if unchanged {
         return Ok(false);
     }

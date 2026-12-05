@@ -8,7 +8,7 @@ use zeroize::Zeroizing;
 
 use crate::error::VaultError;
 use crate::groups;
-use crate::model::*;
+use crate::model::{AttachmentInfo, CustomField, EntryDetail, EntryEdit, EntryId, EntrySummary, GroupId, Timestamp};
 use crate::totp;
 use crate::vault::Vault;
 
@@ -141,7 +141,8 @@ pub(crate) fn update(vault: &mut Vault, id: EntryId, edit: &EntryEdit) -> Result
         .into_iter()
         .filter(|(_, old, new)| old != new)
         .map(|(name, _, new)| {
-            let protect = name == fields::PASSWORD || entry.fields.get(name).is_some_and(|v| v.is_protected());
+            let protect =
+                name == fields::PASSWORD || entry.fields.get(name).is_some_and(keepass::db::Value::is_protected);
             (name.to_string(), new.to_string(), protect)
         })
         .collect();

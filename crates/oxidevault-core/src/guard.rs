@@ -69,7 +69,9 @@ pub struct PreservationIssue {
 
 impl fmt::Display for PreservationIssue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        use PreservationIssueKind::*;
+        use PreservationIssueKind::{
+            Added, Changed, Missing, ModelMismatch, ProbeFailed, Reordered, UnsupportedVersion,
+        };
         let what = match self.kind {
             UnsupportedVersion => "file format can't be written",
             Missing => "would be dropped",
@@ -248,7 +250,7 @@ fn walk(node: roxmltree::Node<'_, '_>, path: String, canon: &mut Canon) {
         canon.leaves.insert(format!("{path}@{}", attr.name()), value);
     }
 
-    let children: Vec<_> = node.children().filter(|c| c.is_element()).collect();
+    let children: Vec<_> = node.children().filter(roxmltree::Node::is_element).collect();
     if children.is_empty() {
         let text = node.text().unwrap_or("");
         let text = if node.tag_name().name() == "Tags" {

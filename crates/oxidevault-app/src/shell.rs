@@ -64,11 +64,11 @@ impl Shell {
     }
 
     pub fn save(&mut self, cx: &mut Context<Self>) {
-        if let Err(message) = self.detail.update(cx, |detail, cx| detail.commit(cx)) {
+        if let Err(message) = self.detail.update(cx, super::entry_detail::EntryDetailView::commit) {
             self.session.update(cx, |s, cx| s.set_status(message, cx));
             return;
         }
-        self.session.update(cx, |s, cx| s.save(cx));
+        self.session.update(cx, super::session::Session::save);
     }
 
     /// Lock, unless there are unsaved changes: then ask (Save and lock / Discard and lock /
@@ -82,20 +82,20 @@ impl Shell {
                 .update(cx, |s, cx| s.set_prompt(Some(Prompt::UnsavedOnLock), cx));
             return;
         }
-        self.session.update(cx, |s, cx| s.lock(cx));
+        self.session.update(cx, super::session::Session::lock);
     }
 
     /// The answer to the unsaved-changes prompt (also what its buttons do).
     pub fn answer_lock_prompt(&mut self, choice: LockChoice, cx: &mut Context<Self>) {
         match choice {
             LockChoice::Cancel => {}
-            LockChoice::DiscardAndLock => self.session.update(cx, |s, cx| s.lock(cx)),
+            LockChoice::DiscardAndLock => self.session.update(cx, super::session::Session::lock),
             LockChoice::SaveAndLock => {
-                if let Err(message) = self.detail.update(cx, |detail, cx| detail.commit(cx)) {
+                if let Err(message) = self.detail.update(cx, super::entry_detail::EntryDetailView::commit) {
                     self.session.update(cx, |s, cx| s.set_status(message, cx));
                     return;
                 }
-                self.session.update(cx, |s, cx| s.save_and_lock(cx));
+                self.session.update(cx, super::session::Session::save_and_lock);
             }
         }
     }
@@ -111,7 +111,7 @@ impl Shell {
     }
 
     pub fn new_entry(&mut self, cx: &mut Context<Self>) {
-        self.detail.update(cx, |d, cx| d.begin_new(cx));
+        self.detail.update(cx, super::entry_detail::EntryDetailView::begin_new);
     }
 
     pub fn delete_selected(&mut self, cx: &mut Context<Self>) {
@@ -224,10 +224,15 @@ impl Render for Shell {
             // Entry shortcuts work wherever focus is (usually the search field).
             .on_action(cx.listener(|this, _: &NewEntry, _, cx| this.new_entry(cx)))
             .on_action(cx.listener(|this, _: &DeleteEntry, _, cx| this.delete_selected(cx)))
-            .on_action(cx.listener(|this, _: &EditEntry, _, cx| this.detail.update(cx, |d, cx| d.toggle_edit(cx))))
+            .on_action(cx.listener(|this, _: &EditEntry, _, cx| {
+                this.detail
+                    .update(cx, super::entry_detail::EntryDetailView::toggle_edit);
+            }))
             .on_action(cx.listener(|this, _: &CopyUsername, _, cx| this.detail.update(cx, |d, cx| d.copy(false, cx))))
             .on_action(cx.listener(|this, _: &CopyPassword, _, cx| this.detail.update(cx, |d, cx| d.copy(true, cx))))
-            .on_action(cx.listener(|this, _: &CopyTotp, _, cx| this.detail.update(cx, |d, cx| d.copy_totp(cx))))
+            .on_action(cx.listener(|this, _: &CopyTotp, _, cx| {
+                this.detail.update(cx, super::entry_detail::EntryDetailView::copy_totp);
+            }))
             .child(top)
             .child(
                 h_flex()

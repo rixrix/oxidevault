@@ -31,8 +31,33 @@ opt-level = 3
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+unused_imports = "deny"
+unused_must_use = "deny"
+unreachable_pub = "warn"
 
 [workspace.lints.clippy]
+# Debug leftovers and unfinished code never land.
 dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
 print_stdout = "warn"
+print_stderr = "warn"
+# Errors are handled, not unwrapped (tests may; see clippy.toml).
 unwrap_used = "warn"
+# Imports: explicit names, no globs.
+wildcard_imports = "warn"
+enum_glob_use = "warn"
+# Idiomatic, allocation-aware Rust.
+cloned_instead_of_copied = "warn"
+explicit_iter_loop = "warn"
+implicit_clone = "warn"
+inefficient_to_string = "warn"
+manual_let_else = "warn"
+manual_string_new = "warn"
+match_same_arms = "warn"
+needless_pass_by_value = "warn"
+redundant_closure_for_method_calls = "warn"
+redundant_else = "warn"
+semicolon_if_nothing_returned = "warn"
+uninlined_format_args = "warn"
+unnested_or_patterns = "warn"

@@ -157,7 +157,7 @@ impl UnlockView {
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
-            this.update_in(cx, |this, window, cx| this.finish(result, path, key_file, window, cx))
+            this.update_in(cx, |this, window, cx| this.finish(result, key_file, window, cx))
                 .ok();
         })
         .detach();
@@ -166,7 +166,6 @@ impl UnlockView {
     fn finish(
         &mut self,
         result: Result<VaultService, UnlockError>,
-        path: PathBuf,
         key_file: Option<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -183,7 +182,6 @@ impl UnlockView {
                     ..Prefs::load()
                 }
                 .save();
-                let _ = path;
                 self.service = Some(service);
                 cx.emit(UnlockEvent::Unlocked);
             }
