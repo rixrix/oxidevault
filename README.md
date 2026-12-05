@@ -140,4 +140,4 @@ Development follows the [AgenticFlowX](https://agenticflowx.github.io/) workflow
 
 ## Licence
 
-OxideVault is licensed under the [MIT Licence](LICENSE). Third-party components retain their own licences, including the [Phosphor icons](crates/oxidevault-app/assets/icons/LICENSE-phosphor).
+OxideVault is licensed under the [MIT Licence](LICENSE). Third-party components retain their own licences. See the [third-party notices](THIRD_PARTY_NOTICES.txt), including the Phosphor and Lucide icon licences. Regenerate and review these notices whenever dependencies change.

@@ -12,6 +12,7 @@ OV_BUILD_ID="$BUILD_ID" cargo build --locked --release --manifest-path "$ROOT/Ca
 VERSION="$(cargo metadata --locked --manifest-path "$ROOT/Cargo.toml" --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "oxidevault-app"))')"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$WORK/AppIcon.iconset"
 cp "$ROOT/target/release/oxidevault" "$APP/Contents/MacOS/OxideVault"
+cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.txt" "$APP/Contents/Resources/"
 swift "$ROOT/scripts/render-icon.swift" "$ROOT/docs/assets/oxidevault-icon.svg" "$WORK/base.png"
 for size in 16 32 128 256 512; do
   sips -z "$size" "$size" "$WORK/base.png" --out "$WORK/AppIcon.iconset/icon_${size}x${size}.png" >/dev/null

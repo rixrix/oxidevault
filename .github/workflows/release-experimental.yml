@@ -39,7 +39,7 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
         run: |
           mkdir -p "$RUNNER_TEMP/oxidevault-linux"
-          cp target/release/oxidevault LICENSE "$RUNNER_TEMP/oxidevault-linux/"
+          cp target/release/oxidevault LICENSE THIRD_PARTY_NOTICES.txt "$RUNNER_TEMP/oxidevault-linux/"
           cd "$RUNNER_TEMP"
           tar -czf "OxideVault-$RELEASE_TAG-linux-x86_64.tar.gz" oxidevault-linux
           sha256sum "OxideVault-$RELEASE_TAG-linux-x86_64.tar.gz" > "OxideVault-$RELEASE_TAG-linux-x86_64.tar.gz.sha256"
@@ -70,7 +70,7 @@ jobs:
         run: |
           $stage = Join-Path $env:RUNNER_TEMP "oxidevault-windows"
           New-Item -ItemType Directory -Path $stage | Out-Null
-          Copy-Item target/release/oxidevault.exe, LICENSE $stage
+          Copy-Item target/release/oxidevault.exe, LICENSE, THIRD_PARTY_NOTICES.txt $stage
           $name = "OxideVault-$env:RELEASE_TAG-windows-x86_64.zip"
           $archive = Join-Path $env:RUNNER_TEMP $name
           Compress-Archive -Path "$stage/*" -DestinationPath $archive

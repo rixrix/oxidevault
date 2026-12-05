@@ -3,7 +3,7 @@ afx: true
 type: JOURNAL
 owner: "@richard-sentino"
 created_at: "2026-12-05T01:57:36.000Z"
-updated_at: "2026-12-05T08:10:29.000Z"
+updated_at: "2026-12-05T09:13:47.000Z"
 tags: ["04-import-and-settings", "journal"]
 ---
 
@@ -117,3 +117,11 @@ The maintainer requested macOS builds for Intel and Apple Silicon. Task 6.13 rec
 Linux and Windows passed native vault-core tests and release compilation. Linux also passed an ARM64 virtual-display launch smoke test. Desktop workflow testing remains pending for Linux and Windows, and Windows rename durability after a crash requires review.
 
 The release workflow builds macOS for Apple Silicon and Intel on native runners. Separate experimental Linux x86-64 and Windows x86-64 archives are built on their respective runners. Each archive has a SHA-256 checksum. Releases are unsigned. The README and blueprint describe platform status, and the changelog records version 0.1.1.
+
+### IS-D012 - Third-party attribution review
+
+Reviewed tracked documentation, source comments, fixtures and visual assets. An exact-match scan found no four-line code blocks or 18-word passages matching the local KeePassXC reference. This is a limited similarity check and cannot establish provenance or legal clearance. The project records the passphrase list as created for this project and the screenshots as supplied by the maintainer.
+
+Audited the locked dependency graph for the four release targets with cargo-about 0.9.3. Collected licence texts, package attributions, Phosphor and Lucide icon licences and the cfg_aliases notice in THIRD_PARTY_NOTICES.txt. Some upstream crates did not supply a retrievable licence file, so the notices identify these with standard licence text and declared package authors. Their complete copyright provenance and any licence obligations still require review. Review MPL-2.0 components and regenerate notices when dependencies change.
+
+The v0.1.1 packaging initially omitted third-party notices. The release packaging scripts were amended to include notices. The v0.1.0 Apple Silicon and v0.1.1 Linux, Windows and Apple Silicon archives were repackaged with notices and matching checksums after maintainer approval. Their executable bytes were checked against the original downloads. The Intel archive follows the same process after upload.
