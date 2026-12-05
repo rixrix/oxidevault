@@ -3,9 +3,9 @@ afx: true
 type: SPRINT
 status: Approved
 owner: "@richard-sentino"
-version: "1.0"
+version: "1.1"
 created_at: "2026-12-05T01:57:36.000Z"
-updated_at: "2026-12-05T05:21:39.000Z"
+updated_at: "2026-12-05T06:11:39.000Z"
 tags: ["04-import-and-settings", "sprint"]
 approval:
   spec: Approved
@@ -16,7 +16,7 @@ approval:
 # Import and Settings — Sprint Brief (Sprint 04)
 
 > **Format**: Single-document SDD (spec + design + tasks).
-> **Approval**: Scope (13 items) and the new dependencies approved on 2026-12-05.
+> **Approval**: Original scope (13 items) and the new dependencies approved on 2026-12-05.
 > **Phases**: read `AGENTS.md` first. Each phase owns its files; `scripts/check.sh` must pass before a phase is reported done.
 
 ---
@@ -55,6 +55,7 @@ People arrive from other password managers. OxideVault needs to bring their data
 | FR-9 | Password generator: passphrases from a bundled word list, exclude look-alike characters, and a strength estimate. | Should Have |
 | FR-10 | An app icon in the brand colour, used by the macOS app bundle. | Should Have |
 | FR-11 | A real KDBX 3.x file whose upgrade would lose data is refused (test with a fixture). | Must Have |
+| FR-12 | Switch from an open vault to another local vault, protecting unsaved vault changes and editor drafts. | Must Have |
 
 #### Non-Functional Requirements
 
@@ -81,6 +82,7 @@ People arrive from other password managers. OxideVault needs to bring their data
 - [ ] Generated passphrases use the requested word count and separator. [FR-9]
 - [ ] The app shows the icon. [FR-10]
 - [ ] The lossy-upgrade fixture is refused and stays KDBX 3. [FR-11]
+- [x] Switch between two synthetic vaults through the Vault menu and Cmd-O. A cancelled picker or save prompt preserves the original session, and a failed save prevents the switch. The new vault requires its own credentials. [FR-12]
 
 ### Non-Goals (Out of Scope)
 
@@ -147,9 +149,10 @@ pub enum Command { /* … */ CreateEntryFull { group: GroupId, edit: EntryEdit, 
 - **Export CSV** (File menu): a warning dialog that the file is unencrypted, then a save dialog.
 - **Vault settings** (top-bar menu): one dialog with name, description, recycle bin, history limits, and key derivation as three presets (Standard, Strong, Custom) with an estimate of unlock time measured on this machine.
 - **Upgrade banner**: a checkbox "Also switch to Argon2 key derivation (recommended)", on by default.
+- **Switch Vault** (Vault menu, File → Open Vault, or Cmd-O): choose the next file while the current vault stays open. Once a different file is selected, resolve unsaved edits, lock the current vault and show the unlock screen for the selected file.
 - **Editor**: as FR-7 and FR-8.
 - **Generator**: a Password / Passphrase switch, word count, separator, capitalise, exclude look-alikes; a strength bar with a plain word (Weak, Fair, Strong, Excellent) based on estimated entropy.
-- **Icon**: a rounded-square tile in the brand primary with a simple vault or keyhole mark, as `AppIcon.icns` built by `scripts/make-dev-app.sh` from sources in the repo.
+- **Icon**: the supplied copper shield in `docs/assets/oxidevault-icon.svg` is packaged as `AppIcon.icns`. The unlock screen and vault header use the angular crest in `docs/assets/oxidevault-logo.svg`. The persistent footer shows the package version and the dev bundle’s UTC build number.
 - Follow the theme rules in `AGENTS.md`: colours from `theme.rs` only, new pairs added to the contrast test.
 
 ### [DES-FILES] File Structure
@@ -308,7 +311,10 @@ Carried into Phase 6 (tasks 6.3 and 6.5).
 
 ### Phase 6: Remaining work (pick up here)
 
-> Phases 1 to 5 are built and pass `scripts/check.sh --interop` (KeePassXC round trip 275 of 275). Everything below is independent; take the tasks in any order. Read `AGENTS.md` first. Every task ends with `scripts/check.sh` passing, and `--interop` for any task that changes what is written to a vault.
+The last recorded gate for phases 1–5 passed 275/275 KeePassXC round-trip checks. Phase 5.3 still needs the app-made fixtures tracked in 6.4. The source comparison in [journal IS-D003](journal.md#is-d003---compatibility-review) identified tasks 6.8–6.11 against the original requirements. Task 6.12 adds the maintainer-requested Switch Vault flow.
+
+**Pickup order.** Continue with 6.9–6.11 (import fidelity, preview and CSV). Recheck the import screens after those changes and run the acceptance check in 6.6 last. Documentation (6.1–6.2) can proceed independently. Tasks 6.4–6.5 depend on samples and 6.7 needs maintainer decisions. Run `scripts/check.sh` for each implementation task and add `--interop` for changes that write vault data.
+
 
 #### 6.1 Fixture notes
 
@@ -332,13 +338,13 @@ Keep the README's current structure and tone. KeePass is named in the first para
 
 <!-- files: crates/oxidevault-app/src/* (fixes only) -->
 
-Run `scripts/make-dev-app.sh`, open the sample vault (`ov-fixture-password`), and check each screen in light and dark mode. Fix what is wrong; add a headless UI test for each fix where one can prove it.
+Run `scripts/make-dev-app.sh`, open the Studio sample (`@dminpw`; use `ov-fixture-password` for the version-specific fixtures), and check each screen in light and dark mode. Fix what is wrong; add a headless UI test for each fix where one can prove it.
 
-- [ ] Sprint 03 screens: new-vault form, change master key dialog, KDBX 3 upgrade banner (`fixtures/kdbx/kdbx31-minimal.kdbx`), history viewer
-- [ ] Sprint 04 screens: import preview and discard, CSV export warning, Vault settings (the selected preset is faint and needs a clearer selected state), passphrase generator
-- [ ] Phase 5 screens: KDBX 4.0 notice banner (`fixtures/kdbx/kdbx40-sample.kdbx`), weak key-derivation warning in Vault settings, the "Keep a backup when saving" switch
-- [ ] The "Vault" menu at the bottom of the sidebar opens and every item works; shortcuts still work after closing the editor or a dialog
-- [ ] The app icon shows in the Dock and the app switcher
+- [x] Sprint 03 screens: new-vault form, change master key dialog, KDBX 3 upgrade banner (`fixtures/kdbx/kdbx31-minimal.kdbx`), history viewer
+- [x] Sprint 04 screens: import preview and discard, CSV export warning, Vault settings (check the selected preset and its checkmark), passphrase generator
+- [x] Phase 5 screens: KDBX 4.0 notice banner (`fixtures/kdbx/kdbx40-sample.kdbx`), weak key-derivation warning in Vault settings, the "Keep a backup when saving" switch
+- [x] The "Vault" menu at the bottom of the sidebar opens and every item works; shortcuts still work after closing the editor or a dialog
+- [x] The app icon shows in the Dock and the app switcher
 
 #### 6.4 Fixtures from the KeePassXC app (task 5.3, second item)
 
@@ -368,6 +374,33 @@ These are recorded under "Findings left open" in Phase 5. Each needs a decision 
 - [ ] KDBX 4 trailing bytes: keep ignoring them, or refuse the file
 - [ ] KDBX 3.1 wrong password shown as "damaged": reword the message for 3.x files so it covers both cases
 
+#### 6.8 Settings that can be saved and reopened
+
+- [x] Align the form, benchmark and core write checks with the unlock cost ceiling. Test that an over-budget combination is rejected before measuring or dirtying the vault, using validation alone. Save and reopen an ordinary custom setting through both applications. [FR-5] [NFR-1]
+- [x] Preserve the original KDF when changing only metadata. Test an accepted existing vault with a non-whole-MiB cost and one outside the form’s editable range. A rename must preserve its exact parameters through save and reopen. [FR-5]
+
+#### 6.9 Preserve import structure and meaning
+
+- [ ] Represent declared groups independently of entries. Bitwarden folders and 1PUX account/vault paths currently reach the service only through an entry. Test empty and nested groups, a group-only import into a chosen destination, cancellation, discard and save/reopen. [FR-1] [FR-2] [FR-4]
+- [ ] Store extra Bitwarden and 1PUX URLs using KeePassXC’s numbered additional-URL attributes. Test primary and multiple additional URLs through save/reopen, including a source custom field that collides with a reserved name. Verify both values survive. [FR-1] [FR-2] [NFR-1]
+- [ ] Report unsupported organization collection placement in the Bitwarden preview when a folder cannot be represented. Preserve or explicitly report the archived state for 1PUX items. Test that neither case silently presents the item as an ordinary ungrouped or active login. [FR-4]
+
+#### 6.10 Complete the import preview
+
+- [ ] Carry source item types into the preview and show counts per type alongside group counts. Use a generic entry label for CSV. Test a mixed Bitwarden export containing a skipped type so totals distinguish planned entries from warnings. [FR-4]
+- [ ] Build the summary once per plan and count by structured group path. Today each render rescans entries and searches an expanding list of display labels. Test many distinct groups and two distinct paths that render with the same separator. Check responsiveness with a large synthetic plan. [FR-4] [NFR-3]
+
+#### 6.11 CSV metadata and cross-application verification
+
+- [ ] Export the actual built-in icon number. On KeePassXC CSV import, retain supported icon and timestamp metadata or disclose omissions in the preview. Explain the unsupported fields and attachments in the export dialog so users know what a CSV transfer will keep. Retain the existing recycle-bin exclusion. [FR-3] [FR-4]
+- [ ] Extend the interop checks beyond the existing title comparison. Read a CSV produced by KeePassXC from a synthetic vault with nested groups, a non-default icon and multiline notes. Check the actual supported fields, timestamps and TOTP after OxideVault saves it, and inspect the CSV OxideVault writes back. [FR-3] [NFR-1]
+
+#### 6.12 Switch Vault from an open session
+
+- [x] Wire the existing File → Open Vault action and Cmd-O in the unlocked shell and expose “Switch Vault…” in the Vault menu. Allow clean read-only sessions to switch. Cancelling the picker or selecting the same vault preserves the current selection and editor. [FR-12]
+- [x] For a different target, offer Save and Switch, Discard and Switch, or Cancel when the vault or editor has changes. Reuse guarded save and lock handling. Validation or save failure keeps the source open. Prevent overlapping switches while a save is in flight. [FR-12]
+- [x] After a confirmed switch, release the old session and show the selected vault’s unlock screen. Failed authentication stays on that screen. Cover both entry points with two synthetic vaults, including a draft, an unsaved import, cancellation, save failure and successful save/reopen. Verify old selections, undo state and credentials do not carry across. [FR-12]
+
 ### Cross-Reference Index
 
 | Task | Spec Requirement | Design Section |
@@ -378,6 +411,11 @@ These are recorded under "Findings left open" in Phase 5. Each needs a decision 
 | 2.1 | [FR-3], [FR-4], [FR-5], [FR-6] | [DES-UI] |
 | 2.2 | [FR-7], [FR-8], [FR-9], [FR-10] | [DES-UI] |
 | 3.1 | [NFR-1] | [DES-TEST] |
+| 6.8 | [FR-5], [NFR-1] | [DES-API], [DES-UI] |
+| 6.9 | [FR-1], [FR-2], [FR-4], [NFR-1] | [DES-API] |
+| 6.10 | [FR-4], [NFR-3] | [DES-UI] |
+| 6.11 | [FR-3], [FR-4], [NFR-1] | [DES-API], [DES-TEST] |
+| 6.12 | [FR-12] | [DES-UI], [DES-TEST] |
 
 <!-- SPRINT-SECTION-END: TASKS -->
 
@@ -395,5 +433,7 @@ These are recorded under "Findings left open" in Phase 5. Each needs a decision 
 | 2026-12-05 | 1.1–1.3 | Coded; gate passed | crates/oxidevault-core/**, fixtures/imports/* | ✓ | - |
 | 2026-12-05 | 2.1–2.2 | Coded; gate passed; screen review pending | crates/oxidevault-app/**, scripts/make-dev-app.sh | ✓ | - |
 | 2026-12-05 | 5.1–5.6 | Coded; gate passed with KeePassXC round trip 275/275; app-made cipher fixtures pending | crates/oxidevault-core/**, crates/oxidevault-app/**, fixtures/**, scripts/*, docs/security/* | ✓ | - |
+| 2026-12-05 | 6.8–6.12 | Added Switch Vault, reviewed pinned reference and current base, spot-checked additional URLs and revised pickup order | Sprint brief and journal | ✓ | - |
+| 2026-12-05 | 6.3, 6.8, 6.12 | Completed macOS screen review, fixed dialog focus, verified switch/save behavior and KDF limits, added demo vaults, app branding and build footer. Gate passed with 275/275 KeePassXC checks. | App and core crates, fixtures, bundle scripts, brand assets, README and journal | ✓ | - |
 
 <!-- SPRINT-SECTION-END: SESSIONS -->

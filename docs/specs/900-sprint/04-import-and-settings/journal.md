@@ -3,7 +3,7 @@ afx: true
 type: JOURNAL
 owner: "@richard-sentino"
 created_at: "2026-12-05T01:57:36.000Z"
-updated_at: "2026-12-05T04:31:00.000Z"
+updated_at: "2026-12-05T06:14:32.000Z"
 tags: ["04-import-and-settings", "journal"]
 ---
 
@@ -51,3 +51,37 @@ tags: ["04-import-and-settings", "journal"]
 
 **Related Files**: crates/oxidevault-core/src/kdf_limit.rs, crates/oxidevault-core/src/save.rs, crates/oxidevault-core/tests/{tamper,backup,corpus}.rs, docs/security/threat-model.md, docs/security/crypto-checklist.md
 **Participants**: @richard-sentino
+
+---
+
+### IS-D003 - Compatibility review
+
+Reviewed OxideVault `165c5e8` against the blueprint’s pinned KeePassXC checkout at `2bc4c186808a877226d3ec5bc1ed247d0dccc70e`. The comparison covers import, CSV and vault settings. The new Phase 6 tasks are open implementation work.
+
+| Area | Reference behavior and current evidence |
+| --- | --- |
+| Settings | KeePassXC’s `DatabaseSettingsWidgetEncryption.cpp` uses a bounded benchmark to estimate rounds. OxideVault’s `settings_ui.rs` measures the entered cost and converts existing KiB to whole MiB. Core `settings.rs::write_kdf` checks individual bounds while `kdf_limit.rs` also enforces a total work budget on open. These are source findings. |
+| Structure and item state | KeePassXC’s `BitwardenReader.cpp` creates folders before entries and understands collections. `OPUXReader.cpp` marks archived items. OxideVault’s parsers build entry paths, its import plan has no independent group list, and its 1PUX converter only treats trashed state specially. |
+| Additional URLs | Both reference readers use numbered attributes with the prefix defined in `EntryAttributes.cpp`. In a disposable vault made by the local example driver from `bitwarden-sample.json`, KeePassXC’s XML export showed five entries, one with `URL 2` and none with `KP2A_URL_1`. The parser tests currently assert the generic label. |
+| Preview | FR-4 promises counts by item type. `import_ui.rs::summarize` counts entries, groups, TOTP and attachments. It scans the accumulated group labels for every entry and runs during preview rendering. |
+| CSV | KeePassXC’s `CsvExporter.cpp` writes each entry’s built-in icon number and timestamps. OxideVault’s `transfer.rs::write_rows` writes a constant icon and `import/tabular.rs` skips these three columns. Core tests already cover basic field round trips. Section 20 of the interop script checks counts and titles after OxideVault reads its own CSV. |
+
+The previous 275/275 result remains the historical baseline. The only runtime check in this review was the synthetic additional-URL comparison. Sprint 05 already tracks additional formats and passkey import, and Sprint 06 tracks parser fuzzing.
+
+The maintainer also requested Switch Vault. File → Open Vault and Cmd-O are registered in `actions.rs`, but only the unlock view handles the action. KeePassXC exposes database selection through `DatabaseTabWidget.cpp`. Task 6.12 follows OxideVault’s existing single-session design and reuses the shell’s dirty-editor and save-before-lock handling.
+
+---
+
+### IS-D004 - Vault switching and native screen review
+
+Worked on `main` with disposable vault copies. Studio (eight entries) and Field Notes (six entries) open in both OxideVault and KeePassXC. The fixtures use synthetic identities and the documented demo password.
+
+Switch Vault is available from the Vault menu, File menu and Cmd-O. Tests cover cancellation, opening the current file, pending edits and imports, and saving before switching. A failed save after external replacement keeps the active session and its edits. The settings form and core writer check the same combined KDF ceiling as unlock. A metadata-only edit preserves the original KDF parameters through save and reopen.
+
+Checked the Sprint 03, Sprint 04 and Phase 5 screens on macOS. The KDBX upgrade notice, weak-KDF warning, backup switch and selected preset were readable. The history viewer exposed a focus regression. After closing it, Cmd-N failed to open the editor. A headless regression test reproduced the failure, and the packaged app passed the same shortcut sequence after the fix. The original system appearance and Dock auto-hide setting were restored.
+
+Verified the angular crest in the app, the copper shield in actual Dock and Cmd-Tab captures, and the footer in local build `0.1.0 · 20261205.060353`. Format, Clippy and workspace tests passed. The KeePassXC round trip passed all 275 checks.
+
+### IS-D005 - About and analytics disclosure
+
+The application menu and the footer both open About OxideVault. The panel identifies the author, shows the same build as the footer, and credits AgenticFlowX, Rust, GPUI and the projects acknowledged in the README. A headless UI test opens and dismisses About before and after unlocking a synthetic vault. The README has a dedicated No analytics section linked from its navigation.
