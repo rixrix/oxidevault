@@ -8,34 +8,52 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
+  <a href="#features">Features</a> ·
   <a href="#no-analytics">No analytics</a> ·
   <a href="#privacy-and-security">Privacy and security</a> ·
-  <a href="#vault-compatibility">Vault compatibility</a>
+  <a href="#vault-compatibility">Vault compatibility</a> ·
+  <a href="#end-to-end-checks">End-to-end checks</a> ·
+  <a href="#roadmap">Roadmap</a>
 </p>
 
 OxideVault is an open-source password manager built in [Rust](https://rust-lang.org/) with [GPUI](https://gpui.rs/). Open your existing [KDBX](https://keepass.info/help/kb/kdbx.html) vault, the format used by KeePass and compatible apps, and keep using it elsewhere.
+
+![The Studio demo vault in OxideVault, with groups on the left and the Letterpress calendar login selected.](docs/assets/vault-view.png)
+
+- **Keep your vault intact.** If saving could lose data, OxideVault opens the file read-only.
+- **Keep using other apps.** Our tests save in OxideVault and reopen in KeePassXC, then edit in KeePassXC and reopen in OxideVault.
+- **Work offline.** You can use every vault feature without an account, cloud sync or telemetry.
 
 > [!IMPORTANT]
 > **Early development.** OxideVault has yet to undergo an independent security audit. Start with the sample vault or a copy of your own, and keep a separate backup.
 
 ## Quick start
 
-The desktop build targets macOS. With Rust 1.89 or later and the Xcode Command Line Tools installed, run these commands from the repository root to open a disposable copy of the sample vault.
+On macOS, install the current stable Rust toolchain and the Xcode Command Line Tools, then run these commands to open a disposable copy of the Studio demo vault. The v0.1.0 desktop build was tested with Rust 1.100.1.
 
 ```bash
+git clone --branch v0.1.0 https://github.com/rixrix/oxidevault.git
+cd oxidevault
 oxidevault_demo="$(mktemp -d)"
-cp fixtures/kdbx/interop-sample.kdbx "$oxidevault_demo/demo.kdbx"
-cargo run -p oxidevault-app -- "$oxidevault_demo/demo.kdbx"
+cp fixtures/kdbx/studio.kdbx "$oxidevault_demo/studio.kdbx"
+cargo run --locked -p oxidevault-app -- "$oxidevault_demo/studio.kdbx"
 ```
 
-Unlock the sample with `ov-fixture-password`. To start at the unlock screen and choose a vault, run `cargo run -p oxidevault-app` without a file argument.
+Unlock Studio with `@dminpw`. To start at the unlock screen and choose your own vault, run `cargo run -p oxidevault-app` without a file argument.
+
+<details>
+<summary>See the unlock screen</summary>
+
+![OxideVault unlock screen with a vault picker, master password field, and optional key file.](docs/assets/login-view.png)
+
+</details>
 
 ## Features
 
-- Create a vault and unlock it with a password, a key file, or both.
+- Create and switch vaults, change the master key, and tune key derivation. Unlock with a password, a key file, or both.
 - Search and organise entries with groups and tags. Manage custom fields, attachments, entry history, and the recycle bin.
 - Generate passwords and passphrases, and view time-based one-time passwords (TOTP).
-- Import Bitwarden JSON, 1Password 1PUX, LastPass CSV, KeePassXC CSV, or generic CSV. Export entries to plaintext CSV.
+- Import Bitwarden JSON, 1Password 1PUX, LastPass CSV, KeePassXC CSV, or generic CSV. Preview item counts, groups and warnings before applying an import. Export entries to plaintext CSV.
 - Automatically clear copied secrets from the clipboard and lock the vault after inactivity.
 
 ## No analytics
@@ -53,7 +71,7 @@ OxideVault handles vaults, imports, exports, and app preferences on your device.
 | Verified saves | OxideVault checks for external changes before saving. It writes encrypted bytes to a temporary file beside the vault, flushes and verifies them, then atomically replaces the vault. |
 | Local backup | By default, saving keeps one previous encrypted copy beside the vault as `<name>.old.kdbx`. |
 
-See the [threat model](docs/security/threat-model.md) for the limits of clipboard clearing, memory handling, and backups. Report suspected vulnerabilities privately to the repository maintainer.
+Read about the limits of clipboard clearing, memory handling, and backups in the [threat model](docs/security/threat-model.md). To report a suspected vulnerability privately, see the [security reporting guide](SECURITY.md).
 
 ## Vault compatibility
 
@@ -63,14 +81,28 @@ See the [threat model](docs/security/threat-model.md) for the limits of clipboar
 | KDBX 4.0 | Read. Saving writes KDBX 4.1, with notice in the app. |
 | KDBX 3.x | Read-only, with an explicit upgrade to KDBX 4 available. |
 
-The interoperability suite checks vaults in both directions with KeePassXC. It uses synthetic fixtures to verify edits and check that untouched data is preserved.
+### End-to-end checks
+
+For v0.1.0, **all 285 KeePassXC interoperability checks passed**. The suite edits real KDBX files using the OxideVault core and `keepassxc-cli`. All test data is synthetic. Run `scripts/check.sh --interop` to repeat the checks alongside the 294 standard Rust and headless UI tests.
+
+| Workflow | What the suite verifies |
+| --- | --- |
+| Open, edit and save | Each app reopens the other's edits. Untouched entries retain their contents, and a failed save leaves the original vault intact. |
+| Unlock and upgrade | Passwords, key files and combined credentials work across apps. A KDBX 3.1 upgrade preserves entries and attachment bytes. |
+| Entry data | Groups, protected custom fields, tags, the recycle bin, four TOTP formats, Unicode text and an 8 MiB binary attachment survive the relevant round trips. |
+| Import and export | KeePassXC reads the vaults created from sample exports. Checks cover empty groups, additional URLs, protected custom fields with colliding names and the archive marker. The CSV round trip checks entry titles after export and reimport. |
+
+In a separate macOS app check, the import preview showed five entries across four item types and flagged an unsupported item. After saving and locking the vault, KeePassXC reopened it. The optional core tests also passed for live TOTP comparison, search over 5,000 entries and fixture preservation diagnostics.
 
 ## Roadmap
 
-- Security review and parser fuzzing.
-- Packaged macOS builds, Touch ID unlock, and auto-type.
-- Browser sign-in with passkeys.
-- Windows and Linux support.
+A browser extension, auto-type and a packaged macOS download are **not yet available**. To run the v0.1.0 source release, follow the [Quick start](#quick-start).
+
+| Stage | Focus |
+| --- | --- |
+| Next | Vault health reports, advanced search, more import formats, and reloading a vault after another app changes it. |
+| Security review | Review the vault library's cryptographic code, fuzz file parsers, and harden the macOS build. |
+| Later | Signed macOS downloads, Touch ID, auto-type, browser sign-in with passkeys, and Windows and Linux support. |
 
 See the [project blueprint](docs/specs/00-blueprint/blueprint.md) for the development roadmap.
 

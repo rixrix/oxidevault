@@ -22,10 +22,23 @@ For screen reviews, open **Studio** (`kdbx/studio.kdbx`) or **Field Notes** (`kd
 The TOTP secret `JBSWY3DPEHPK3PXP` is the common documentation example. The other TOTP secrets are invented base32 strings. Passkey attributes hold placeholder text, not a key.
 - `kdbx/kdbx40-sample.kdbx` — KDBX 4.0 as KeePassXC writes it for a vault with Argon2 and no 4.1-only features: created by the `ov` driver (`new`), then an entry added with `keepassxc-cli add`, which rewrites the file as 4.0. OxideVault opens it writable and saves it as 4.1. Regenerate with `scripts/make-fixtures.sh --kdbx40`.
 
+## KDBX 4 compatibility corpus
+
+From the repository root, run `scripts/make-fixtures.sh --corpus` to regenerate these three encrypted vaults. All use the public fixture password `ov-fixture-password`.
+
+| Vault | How it is made |
+| --- | --- |
+| [kdbx4-aes.kdbx](kdbx/kdbx4-aes.kdbx) | `keepassxc-cli import` reads [corpus-aes.xml](xml/corpus-aes.xml) to produce a vault with AES-KDF. |
+| [kdbx4-unicode.kdbx](kdbx/kdbx4-unicode.kdbx) | `keepassxc-cli import` reads [corpus-unicode.xml](xml/corpus-unicode.xml), which exercises emoji, right-to-left text and combining marks. |
+| [kdbx4-argon2id.kdbx](kdbx/kdbx4-argon2id.kdbx) | The OxideVault example driver creates the vault, selects Argon2id and writes tagged entries and a custom field. `keepassxc-cli add` then adds one more login to the same file. |
+
+The [attachment round-trip test](../crates/oxidevault-core/tests/corpus.rs) creates an 8 MiB binary attachment and its vault in a temporary directory at test time. Both stay out of version control.
+
 ## Import samples (`imports/`)
 
 Invented exports for the importer tests; every name, address and secret is made up, and the TOTP secret `JBSWY3DPEHPK3PXP` is the common documentation example. They follow the vendors' published export formats; whether real exports match is an open question of sprint 04.
 
+- `imports/bitwarden-groups.json` — an empty `Projects/Research` folder with no items, for checking that the folder survives import and save.
 - `imports/bitwarden-sample.json` — Bitwarden "Export vault data" JSON (unencrypted): folders `Email` and `Work/Projects` (nested), a login with two URIs, TOTP, and text/hidden/boolean custom fields, a secure note, a card, an identity, and one item of an unknown type (`type` 5) that the importer skips with a warning.
 - `imports/onepassword-sample.1pux` — 1Password 1PUX (a zip): one account with two vaults (`Personal`, `Work`); a login with tags, two URLs, a section with a concealed field, an email, a date and a TOTP; a document item with the attachment `notes.txt` (64 bytes of ASCII); a card item with section fields; a secure note; and one trashed item the importer skips. Built with Python's `zipfile` from the same structure as the format description.
 - `imports/lastpass-sample.csv` — LastPass CSV (`url,username,password,totp,extra,name,grouping,fav`): a login with TOTP, a login in the nested folder `Finance\Banks` with a multi-line note, a secure note (`http://sn`), and a row without a name.
@@ -34,8 +47,8 @@ Invented exports for the importer tests; every name, address and secret is made 
 
 Rich samples (`*-rich.*`): 10 to 12 invented items each, for the import steps 19 to 21 of `scripts/interop-roundtrip.sh`. The existing small samples above are unchanged; the core tests still use them.
 
-- `imports/bitwarden-rich.json` — 10 items: folders `Email`, `Shopping`, `Travel`, `Finance` and nested `Work/Projects/Alpha`, plus three items with no folder. Logins with TOTP as a bare secret and as an `otpauth://` URL, one to three URIs, text/hidden/boolean custom fields, two secure notes, one card (number `9999 0000 1111 2222`, not a real card) and unicode in notes and in a password. No unknown item type, so no warning.
-- `imports/onepassword-rich.1pux` — built by `scripts/make-fixtures.sh --imports` (Python `zipfile`, fixed timestamps). 12 items: accounts `Example Family` (vaults `Personal`, `Shared`) and `Example Work` (vault `Engineering`); logins with TOTP inside a section, one to three URLs, a concealed section field, an email field, a date field and tags; a card (category 002); secure notes with unicode text; one document item whose attachment `notes.txt` is 60 bytes of ASCII; one trashed item (`Retired Login`), which the importer skips with one warning.
+- `imports/bitwarden-rich.json` — 10 items: folders `Email`, `Shopping`, `Travel`, `Finance` and nested `Work/Projects/Alpha`, plus three items with no folder. Logins with TOTP as a bare secret and as an `otpauth://` URL, one to three URIs, text/hidden/boolean custom fields (including a protected field named `KP2A_URL_1` that collides with the first additional URL), two secure notes, one card (number `9999 0000 1111 2222`, not a real card) and unicode in notes and in a password.
+- `imports/onepassword-rich.1pux` — built by `scripts/make-fixtures.sh --imports` (Python `zipfile`, fixed timestamps). 12 items: accounts `Example Family` (vaults `Personal`, `Shared`) and `Example Work` (vault `Engineering`); logins with TOTP inside a section, one to three URLs, a concealed section field, an email field, a date field and tags; a card (category 002); secure notes with unicode text; one document item whose attachment `notes.txt` is 60 bytes of ASCII; one archived note (`Lab Notes`) and one trashed item (`Retired Login`), which the importer skips with a warning.
 - `imports/lastpass-rich.csv` — 10 rows: nested folders with `\` separators (`Shopping\Online`, `Finance\Banks`, `Travel\Trains`, `Work\Projects\Alpha`), secure notes (`url` = `http://sn`), a multi-line `extra`, TOTP as a bare secret, unicode in usernames and notes, and one row with no name (its title comes from the host). LastPass CSV has no card type, custom fields or second URL, so the card and the extra URL appear in `extra` text.
 - `imports/keepassxc-rich.csv` — 10 rows in KeePassXC's CSV layout: root entries and groups `Email`, `Shopping`, `Work/Projects/Alpha`, `Travel`, `Finance`, `Garden`; TOTP as `otpauth://` URLs; multi-line notes with unicode; secure notes as entries with no username or password. Its one URL column and no custom fields mean the second URLs and the card details sit in `Notes`.
 

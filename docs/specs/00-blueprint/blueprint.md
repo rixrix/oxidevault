@@ -3,16 +3,18 @@
 ## What it is
 
 OxideVault is a local-only, open-source desktop password manager for KeePass-compatible vaults, built in Rust with GPUI.
-It opens an existing KDBX vault and keeps it usable in other compatible apps. Vault operations stay on the device: there is no online account, no built-in sync, and no analytics or telemetry.
+It opens an existing KDBX vault and keeps it usable in other compatible apps. Vault operations stay on the device. OxideVault works offline and collects no analytics or telemetry.
 The desktop build targets macOS first.
 
-It is an independent implementation: KeePassXC serves as the reference for interoperability, and no KeePassXC code or assets are copied into this repository.
+OxideVault is an independent implementation. KeePassXC provides the reference for interoperability.
 
 ## Core use cases
 
 1. **Passwords** — unlock a local vault, find a login, copy or edit it, save safely.
 2. **TOTP** — show and copy one-time codes stored in the KeePassXC format.
-3. **Passkeys** — register and sign in to websites with passkeys stored in the vault, compatible with KeePassXC's storage.
+3. **Migration** — inspect an import, see the item types and warnings, choose a destination group, then save or discard the changes.
+4. **Multiple vault files** — switch files in one window and resolve pending edits before unlocking the next vault.
+5. **Passkeys** — preserve stored passkey attributes when editing a vault. Browser registration and sign-in are roadmap goals.
 
 ## Principles
 
@@ -38,35 +40,39 @@ OxideVault's accent is a rust/copper orange: rust is iron oxide, and no well-kno
 
 The values live only in `crates/oxidevault-app/src/theme.rs`, where a unit test holds every text pair to WCAG AA. Warnings stay amber and errors red, so the accent must stay visibly darker and browner than both.
 
-## Phases
+## Product roadmap
 
-| Phase | Goal | Status |
-| --- | --- | --- |
-| 1. [First slice](../900-sprint/01-vault-first-slice/01-vault-first-slice.md) | Unlock, browse, search, edit a login, atomic save, lock. Preservation guard. First KeePassXC round trip. | Done |
-| 2. [Daily driver](../900-sprint/02-daily-driver/02-daily-driver.md) | Entries, groups, recycle bin, key files, attachments, history, one-time codes, three-pane UI. | Done |
-| 3. [Vault lifecycle](../900-sprint/03-vault-lifecycle/03-vault-lifecycle.md) | Create a vault, upgrade KDBX 3.x, change the master key, KDBX 4.0 support, visual identity. | Done |
-| 4. [Import and settings](../900-sprint/04-import-and-settings/04-import-and-settings.md) | Importers (Bitwarden, 1Password, LastPass, CSV), CSV export, vault settings, passphrases, security hardening. | In progress |
-| 5. [Health and reach](../900-sprint/05-health-and-reach/05-health-and-reach.md) | Reports, references, advanced search, reload on change, app settings, more importers. | Planned |
-| 6. [Security review](../900-sprint/06-security-review/06-security-review.md) | Review of the vault library's cryptographic paths, fuzzing, dependency advisories, macOS hardening. | Planned |
-| Later | Browser integration and passkey sign-in, command-line tool, merge, signed app with Touch ID and auto-type, Windows and Linux. | Backlog |
+| Phase | Product scope |
+| --- | --- |
+| [Vault foundation](../900-sprint/01-vault-first-slice/01-vault-first-slice.md) | Unlock, browse, search and edit a local vault. Verify preservation before writing. |
+| [Daily use](../900-sprint/02-daily-driver/02-daily-driver.md) | Manage groups, entries, attachments, history, key files and one-time codes in the desktop app. |
+| [Vault lifecycle](../900-sprint/03-vault-lifecycle/03-vault-lifecycle.md) | Create, upgrade or re-key a vault while keeping it compatible with other KDBX apps. |
+| [Migration and settings](../900-sprint/04-import-and-settings/04-import-and-settings.md) | Preview imports, preserve folders and additional URLs, disclose conversion limits, switch vaults and configure safe saves. |
+| [Health and reach](../900-sprint/05-health-and-reach/05-health-and-reach.md) | Add health reports, field references, advanced search, reload on external changes and more import formats. |
+| [Security review](../900-sprint/06-security-review/06-security-review.md) | Review the vault library, exercise parsers with fuzz tests, monitor dependency advisories and harden the macOS app. |
+| Longer term | Browser integration and passkey sign-in, signed macOS distribution, Touch ID, auto-type, Windows and Linux. |
 
 ## Features
 
 | Area | Have | Next | Later |
 | --- | --- | --- | --- |
-| Vault files | KDBX 4.x read and write, 4.0 saved as 4.1, 3.x read with upgrade, create, re-key, settings | Reload when the file changes | Merge, several vaults at once |
+| Vault files | KDBX 4.x read and write, 4.0 saved as 4.1, 3.x read with upgrade, create, re-key, settings, switch vault | Reload when the file changes | Merge, several vaults at once |
 | Safety | Preservation guard, verified atomic save, backup before save, changed-on-disk refusal, atomic edits | History size limit | File locking |
 | Security | No home-made crypto, zeroised secrets, hostile-import limits, tamper tests, weak-setting warnings, [threat model](../../security/threat-model.md) | Library crypto review, fuzzing, dependency advisories | macOS hardening, independent security audit |
 | Entries | Create, edit, duplicate, move, delete, restore, custom fields, tags, expiry, attachments, history | Field references and placeholders, attachment preview | Templates, favourites, custom icons |
 | Unlock | Password, key file, both | App settings for lock and clipboard timeouts | Touch ID, YubiKey |
 | One-time codes | Four storage formats, live codes, set and remove | QR display | — |
 | Search | Terms, group scope, tags | Advanced syntax | — |
-| Import and export | Bitwarden JSON, 1Password 1PUX, LastPass and KeePassXC CSV, generic CSV, CSV export | Chrome, Firefox and Dashlane CSV | Encrypted exports, passkey import, HTML and XML export |
+| Import and export | Bitwarden JSON, 1Password 1PUX, LastPass and KeePassXC CSV, generic CSV, CSV export, item-type preview, empty groups and compatible additional URLs | Chrome, Firefox and Dashlane CSV | Encrypted exports, passkey import, HTML and XML export |
 | Reports | — | Health check, statistics, passkeys list | Breach check |
 | Passkeys | Storage preserved and marked | — | Browser sign-in |
-| App | Three-pane UI, editor, generator with passphrases, rust accent theme, icon | — | Signed package, auto-type, shortcuts editor |
+| App | Three-pane UI, editor, generator with passphrases, light and dark themes, About, build footer | — | Signed package, auto-type, shortcuts editor |
 
-**Compatibility over parity**: OxideVault matches KeePassXC's data behaviour exactly (file format, fields, history, recycle bin, TOTP, passkey storage) and designs its own, simpler UI. Features without an OxideVault screen are preserved untouched in the vault.
+## Verification
+
+The service tests exercise unlock, edit, save and reopen through the same vault API as the desktop app. Headless GPUI tests exercise user actions on the unlock screen, editor, import preview and settings. The cross-application suite exchanges synthetic vaults with KeePassXC and checks group paths, field values, one-time codes, attachments and history after saving. The test commands and coverage are in the [README](../../../README.md).
+
+OxideVault checks whether it can preserve a vault before allowing edits. Vaults with data the writer cannot safely round-trip open read-only.
 
 Out of scope until explicitly planned: mobile, sync, KDBX 3.x writing.
 

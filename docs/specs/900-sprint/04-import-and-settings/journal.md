@@ -3,7 +3,7 @@ afx: true
 type: JOURNAL
 owner: "@richard-sentino"
 created_at: "2026-12-05T01:57:36.000Z"
-updated_at: "2026-12-05T06:14:32.000Z"
+updated_at: "2026-12-05T06:40:06.000Z"
 tags: ["04-import-and-settings", "journal"]
 ---
 
@@ -85,3 +85,13 @@ Verified the angular crest in the app, the copper shield in actual Dock and Cmd-
 ### IS-D005 - About and analytics disclosure
 
 The application menu and the footer both open About OxideVault. The panel identifies the author, shows the same build as the footer, and credits AgenticFlowX, Rust, GPUI and the projects acknowledged in the README. A headless UI test opens and dismisses About before and after unlocking a synthetic vault. The README has a dedicated No analytics section linked from its navigation.
+
+### IS-D006 - Import compatibility and release qualification
+
+Bitwarden and 1Password imports now retain empty groups and additional URLs. Conflicting source fields keep their value and protection under a distinct name. The preview reports omitted collection memberships. Archived 1Password items carry an Archived tag through save and reopen. The import service validates declared groups and applies groups and entries together under the selected destination with rollback on failure.
+
+The preview prepares counts by source type and structured group path on the parser thread. Tests cover a mixed export with a skipped item, group-only cancel/apply/discard, paths with the same display separator and a 25,000-group CSV preview with destination changes.
+
+A native macOS run opened About, unlocked a disposable Studio vault, previewed five Bitwarden entries across four types and displayed the skipped-item warning. The app saved and locked the vault. KeePassXC then read the imported additional URL from that same file. The cross-application suite passed 285 checks, including the protected additional-URL field collision, archive tag and group-only import. The workspace passed 294 standard tests. Three optional checks also exercised search on a 5,000-entry vault, preservation reports and TOTP comparison against KeePassXC.
+
+Reviewed the import changes against the crypto checklist. No dependency, cipher or KDF changed. Parsing retains the size and count limits, and imports continue through the existing snapshot, preservation check and verified save paths. The README uses the maintainer's two screenshots and documents features, test coverage and the roadmap. The blueprint describes the current migration workflow and planned product phases.

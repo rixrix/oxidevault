@@ -5,7 +5,7 @@ status: Approved
 owner: "@richard-sentino"
 version: "1.1"
 created_at: "2026-12-05T01:57:36.000Z"
-updated_at: "2026-12-05T06:11:39.000Z"
+updated_at: "2026-12-05T06:40:06.000Z"
 tags: ["04-import-and-settings", "sprint"]
 approval:
   spec: Approved
@@ -313,26 +313,26 @@ Carried into Phase 6 (tasks 6.3 and 6.5).
 
 The last recorded gate for phases 1–5 passed 275/275 KeePassXC round-trip checks. Phase 5.3 still needs the app-made fixtures tracked in 6.4. The source comparison in [journal IS-D003](journal.md#is-d003---compatibility-review) identified tasks 6.8–6.11 against the original requirements. Task 6.12 adds the maintainer-requested Switch Vault flow.
 
-**Pickup order.** Continue with 6.9–6.11 (import fidelity, preview and CSV). Recheck the import screens after those changes and run the acceptance check in 6.6 last. Documentation (6.1–6.2) can proceed independently. Tasks 6.4–6.5 depend on samples and 6.7 needs maintainer decisions. Run `scripts/check.sh` for each implementation task and add `--interop` for changes that write vault data.
+**Pickup order.** Continue with 6.11 (CSV metadata and cross-application verification), then recheck the CSV screens. Tasks 6.4–6.5 need sample files and 6.7 needs maintainer decisions. Finish with the acceptance review in 6.6. Run `scripts/check.sh --interop` for changes that write vault data.
 
 
 #### 6.1 Fixture notes
 
 <!-- files: fixtures/README.md -->
 
-- [ ] List `kdbx/kdbx4-argon2id.kdbx`, `kdbx/kdbx4-aes.kdbx` and `kdbx/kdbx4-unicode.kdbx` with how each is made (`scripts/make-fixtures.sh --corpus`, sources `xml/corpus-aes.xml` and `xml/corpus-unicode.xml`), and note that the 8 MiB attachment vault is generated at test time and never committed
+- [x] List `kdbx/kdbx4-argon2id.kdbx`, `kdbx/kdbx4-aes.kdbx` and `kdbx/kdbx4-unicode.kdbx` with how each is made (`scripts/make-fixtures.sh --corpus`, sources `xml/corpus-aes.xml` and `xml/corpus-unicode.xml`), and note that the 8 MiB attachment vault is generated at test time and never committed
 
 #### 6.2 README additions
 
 <!-- files: README.md, SECURITY.md -->
 
-Keep the README's current structure and tone. KeePass is named in the first paragraph only, not in the tagline. Screenshots are added by the maintainer; leave room under the tagline but add no image.
+Keep the README's current structure and tone. KeePass is named in the first paragraph only, not in the tagline. The maintainer supplied the unlock and vault screenshots for the README.
 
-- [ ] Three short "why" lines between the first paragraph and Quick start: keeps the vault intact (read-only if a save could lose data), stays compatible (checked both ways against KeePassXC), stays local (no account, sync or telemetry)
-- [ ] A "Not yet" line beside the Roadmap: no browser extension, no auto-type, no packaged download
-- [ ] Features and Roadmap added to the navigation links under the tagline
-- [ ] Quick start begins with the `git clone` and `cd` lines so the block is complete on its own
-- [ ] `SECURITY.md` at the repository root: how to report a vulnerability privately, and a link to `docs/security/threat-model.md`
+- [x] Three short "why" lines between the first paragraph and Quick start: keeps the vault intact (read-only if a save could lose data), stays compatible (checked both ways against KeePassXC), stays local (no account, sync or telemetry)
+- [x] A "Not yet" line beside the Roadmap: no browser extension, no auto-type, no packaged download
+- [x] Features and Roadmap added to the navigation links under the tagline
+- [x] Quick start begins with the `git clone` and `cd` lines so the block is complete on its own
+- [x] `SECURITY.md` at the repository root: how to report a vulnerability privately, and a link to `docs/security/threat-model.md`
 
 #### 6.3 Screen review
 
@@ -381,14 +381,14 @@ These are recorded under "Findings left open" in Phase 5. Each needs a decision 
 
 #### 6.9 Preserve import structure and meaning
 
-- [ ] Represent declared groups independently of entries. Bitwarden folders and 1PUX account/vault paths currently reach the service only through an entry. Test empty and nested groups, a group-only import into a chosen destination, cancellation, discard and save/reopen. [FR-1] [FR-2] [FR-4]
-- [ ] Store extra Bitwarden and 1PUX URLs using KeePassXC’s numbered additional-URL attributes. Test primary and multiple additional URLs through save/reopen, including a source custom field that collides with a reserved name. Verify both values survive. [FR-1] [FR-2] [NFR-1]
-- [ ] Report unsupported organization collection placement in the Bitwarden preview when a folder cannot be represented. Preserve or explicitly report the archived state for 1PUX items. Test that neither case silently presents the item as an ordinary ungrouped or active login. [FR-4]
+- [x] Represent declared groups independently of entries. Test empty and nested groups, a group-only import into a chosen destination, cancellation, discard and save/reopen. [FR-1] [FR-2] [FR-4]
+- [x] Store extra Bitwarden and 1PUX URLs using KeePassXC’s numbered additional-URL attributes. Test primary and multiple additional URLs through save/reopen, including a source custom field that collides with a reserved name. Verify both values survive. [FR-1] [FR-2] [NFR-1]
+- [x] Report unsupported organization collection placement in the Bitwarden preview when a folder cannot be represented. Preserve or explicitly report the archived state for 1PUX items. Test that neither case silently presents the item as an ordinary ungrouped or active login. [FR-4]
 
 #### 6.10 Complete the import preview
 
-- [ ] Carry source item types into the preview and show counts per type alongside group counts. Use a generic entry label for CSV. Test a mixed Bitwarden export containing a skipped type so totals distinguish planned entries from warnings. [FR-4]
-- [ ] Build the summary once per plan and count by structured group path. Today each render rescans entries and searches an expanding list of display labels. Test many distinct groups and two distinct paths that render with the same separator. Check responsiveness with a large synthetic plan. [FR-4] [NFR-3]
+- [x] Carry source item types into the preview and show counts per type alongside group counts. Use a generic entry label for CSV. Test a mixed Bitwarden export containing a skipped type so totals distinguish planned entries from warnings. [FR-4]
+- [x] Build the summary once per plan and count by structured group path. Test many distinct groups and two distinct paths that render with the same separator. Check responsiveness with a large synthetic plan. [FR-4] [NFR-3]
 
 #### 6.11 CSV metadata and cross-application verification
 
@@ -435,5 +435,6 @@ These are recorded under "Findings left open" in Phase 5. Each needs a decision 
 | 2026-12-05 | 5.1–5.6 | Coded; gate passed with KeePassXC round trip 275/275; app-made cipher fixtures pending | crates/oxidevault-core/**, crates/oxidevault-app/**, fixtures/**, scripts/*, docs/security/* | ✓ | - |
 | 2026-12-05 | 6.8–6.12 | Added Switch Vault, reviewed pinned reference and current base, spot-checked additional URLs and revised pickup order | Sprint brief and journal | ✓ | - |
 | 2026-12-05 | 6.3, 6.8, 6.12 | Completed macOS screen review, fixed dialog focus, verified switch/save behavior and KDF limits, added demo vaults, app branding and build footer. Gate passed with 275/275 KeePassXC checks. | App and core crates, fixtures, bundle scripts, brand assets, README and journal | ✓ | - |
+| 2026-12-05 | 6.1, 6.2, 6.9, 6.10 | Preserve groups, item state and extra URLs. Cache and test the preview by type and group. Document fixtures, features, E2E coverage and roadmap. | Import parsers, service, UI, tests, fixtures, interoperability script, README, security policy and blueprint | ✓ | - |
 
 <!-- SPRINT-SECTION-END: SESSIONS -->
