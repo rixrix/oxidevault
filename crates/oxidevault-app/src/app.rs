@@ -15,7 +15,7 @@ use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 
 use crate::icons::{Ph, icon};
 use crate::idle::{Activity, IDLE_CHECK_EVERY};
-use crate::session::{Session, SessionEvent};
+use crate::session::{Session, SessionEvent, Undo};
 use crate::shell::Shell;
 use crate::unlock::{UnlockEvent, UnlockView};
 
@@ -186,12 +186,13 @@ impl Render for OxideVault {
                             .child(self.status(cx)),
                     )
                     .when_some(self.undo_session(cx), |el, session| {
+                        let label = session.read(cx).undo.as_ref().map_or("Undo", Undo::label);
                         el.child(
                             Button::new("undo")
                                 .ghost()
                                 .xsmall()
                                 .icon(icon(Ph::ArrowCounterClockwise))
-                                .label("Undo")
+                                .label(label)
                                 .on_click(move |_, _, cx| {
                                     session.update(cx, super::session::Session::undo);
                                 }),

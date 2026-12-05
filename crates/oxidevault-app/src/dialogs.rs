@@ -1,5 +1,6 @@
 //! Dialogs: the few modal prompts the design allows (confirm permanent delete / empty bin /
-//! delete group, unsaved changes on Lock or when switching entries), the change-master-key form, plus small input and picker dialogs for group
+//! delete group, unsaved changes on Lock, when switching entries or when duplicating), the change-master-key form, the import,
+//! CSV export and vault settings dialogs, plus small input and picker dialogs for group
 //! names, "move to group" and the entry history viewer.
 //!
 //! Panes open a dialog by setting `Session::prompt` (plain data, see [`Prompt`]); the single
@@ -7,6 +8,7 @@
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-3] [FR-4] [FR-5] [FR-8] [FR-12] [DES-UI] [DES-ERR]
 //! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-3] [FR-5] [DES-UI]
+//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [FR-4] [FR-5] [FR-8] [DES-UI]
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -16,13 +18,15 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::{ActiveTheme as _, Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, h_flex, v_flex};
 use oxidevault_core::{Command, EntryDetail, EntryId, GroupId, GroupNode, HistoryItem, Outcome, SearchScope};
 
 use crate::entry_detail::format_date;
 use crate::icons::{Ph, icon};
+use crate::import_ui::{ImportView, Step};
 use crate::key_form::{KeyForm, KeyFormEvent};
 use crate::session::Session;
+use crate::settings_ui::{SettingsForm, SettingsFormEvent};
 use crate::theme::{hint, icon_button, icon_sm, icon_tile, scrim};
 
 /// A dialog the session wants shown. Plain data, so any pane can request one.
@@ -54,6 +58,16 @@ pub enum Prompt {
     },
     /// The change-master-key form.
     ChangeKey,
+    /// Duplicate was requested while the editor holds changes.
+    UnsavedOnDuplicate {
+        id: EntryId,
+    },
+    /// Import an export file from another password manager.
+    Import,
+    /// The plaintext warning before exporting CSV.
+    ExportCsv,
+    /// Vault name, recycle bin, history and key derivation.
+    VaultSettings,
 }
 
 /// The answer to the unsaved-changes prompt.
@@ -77,7 +91,15 @@ pub enum SwitchChoice {
 
 pub enum DialogEvent {
     Lock(LockChoice),
-    Switch { choice: SwitchChoice, to: EntryId },
+    Switch {
+        choice: SwitchChoice,
+        to: EntryId,
+    },
+    /// The answer to "the editor has changes" when duplicating an entry.
+    Duplicate {
+        choice: SwitchChoice,
+        id: EntryId,
+    },
 }
 
 /// A group that can be picked as a target.
@@ -138,6 +160,11 @@ pub struct Dialogs {
     /// The new-key form while the change-master-key dialog is open.
     key_form: Option<Entity<KeyForm>>,
     _key_form_subscription: Option<Subscription>,
+    /// The import flow while the import dialog is open.
+    import_view: Option<Entity<ImportView>>,
+    /// The settings form while the vault settings dialog is open.
+    settings_form: Option<Entity<SettingsForm>>,
+    _settings_subscription: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -169,6 +196,9 @@ impl Dialogs {
             history: None,
             key_form: None,
             _key_form_subscription: None,
+            import_view: None,
+            settings_form: None,
+            _settings_subscription: None,
             _subscriptions: subscriptions,
         }
     }
@@ -186,6 +216,9 @@ impl Dialogs {
         // Leaving the key dialog drops the form, and with it the typed passwords.
         self.key_form = None;
         self._key_form_subscription = None;
+        self.import_view = None;
+        self.settings_form = None;
+        self._settings_subscription = None;
         let text = match &prompt {
             Some(Prompt::RenameGroup { name, .. }) => name.clone(),
             _ => String::new(),
@@ -208,10 +241,96 @@ impl Dialogs {
                 form.update(cx, |form, cx| form.focus(window, cx));
                 self.key_form = Some(form);
             }
+            Some(Prompt::Import) => {
+                let session = self.session.clone();
+                self.import_view = Some(cx.new(|cx| ImportView::new(session, cx)));
+                window.focus(&self.focus, cx);
+            }
+            Some(Prompt::VaultSettings) => self.open_settings(window, cx),
             Some(_) => window.focus(&self.focus, cx),
             None => {}
         }
         cx.notify();
+    }
+
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(settings) = self.session.read(cx).settings() else {
+            window.focus(&self.focus, cx);
+            return;
+        };
+        let form = cx.new(|cx| SettingsForm::new(settings, window, cx));
+        self._settings_subscription =
+            Some(
+                cx.subscribe_in(&form, window, |this, _, _: &SettingsFormEvent, window, cx| {
+                    this.accept(window, cx);
+                }),
+            );
+        form.update(cx, |form, cx| form.focus(window, cx));
+        self.settings_form = Some(form);
+    }
+
+    /// The import flow of the open import dialog. Used by headless tests.
+    #[doc(hidden)]
+    pub fn import_view(&self) -> Option<Entity<ImportView>> {
+        self.import_view.clone()
+    }
+
+    /// The form of the open vault settings dialog. Used by headless tests.
+    #[doc(hidden)]
+    pub fn settings_form(&self) -> Option<Entity<SettingsForm>> {
+        self.settings_form.clone()
+    }
+
+    /// Validate the settings form and hand the result to the session; errors stay in the dialog.
+    fn apply_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.settings_form.clone() else { return };
+        let settings = match form.read(cx).settings(cx) {
+            Ok(settings) => settings,
+            Err(message) => {
+                self.error = Some(message);
+                cx.notify();
+                return;
+            }
+        };
+        match self.session.update(cx, |s, cx| s.apply_settings(&settings, cx)) {
+            Ok(changed) => self.session.update(cx, |s, cx| {
+                s.prompt = None;
+                if !changed {
+                    s.set_status("Vault settings unchanged.", cx);
+                }
+            }),
+            Err(err) => {
+                self.error = Some(err.to_string());
+                cx.notify();
+            }
+        }
+    }
+
+    /// Ask where to write the CSV, then export there.
+    fn choose_export_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dir = std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .map(|home| home.join("Documents"))
+            .filter(|p| p.is_dir())
+            .unwrap_or_else(std::env::temp_dir);
+        let target = cx.prompt_for_new_path(&dir, Some("oxidevault-export.csv"));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = target.await else { return };
+            this.update(cx, |this, cx| this.export_to(&path, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// Write the plaintext CSV to `path` (which must not exist) and close the dialog; an error
+    /// stays in the dialog.
+    pub fn export_to(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        match self.session.update(cx, |s, cx| s.export_csv(path, cx)) {
+            Ok(_) => self.session.update(cx, |s, cx| s.set_prompt(None, cx)),
+            Err(err) => {
+                self.error = Some(err.to_string());
+                cx.notify();
+            }
+        }
     }
 
     fn load_history(&mut self, id: EntryId, cx: &mut Context<Self>) {
@@ -336,11 +455,21 @@ impl Dialogs {
                 s.empty_recycle_bin(cx);
             }),
             Prompt::ChangeKey => self.change_key(window, cx),
+            Prompt::Import => {
+                if let Some(view) = self.import_view.clone()
+                    && view.update(cx, |view, cx| view.proceed(window, cx))
+                {
+                    self.session.update(cx, |s, cx| s.set_prompt(None, cx));
+                }
+            }
+            Prompt::VaultSettings => self.apply_settings(cx),
+            Prompt::ExportCsv => self.choose_export_file(window, cx),
             Prompt::MoveGroup { .. }
             | Prompt::MoveEntry { .. }
             | Prompt::History(_)
             | Prompt::UnsavedOnLock
-            | Prompt::UnsavedOnSwitch { .. } => {}
+            | Prompt::UnsavedOnSwitch { .. }
+            | Prompt::UnsavedOnDuplicate { .. } => {}
         }
     }
 
@@ -372,6 +501,11 @@ impl Dialogs {
         cx.emit(DialogEvent::Switch { choice, to });
     }
 
+    fn duplicate_choice(&mut self, choice: SwitchChoice, id: EntryId, cx: &mut Context<Self>) {
+        self.session.update(cx, |s, cx| s.set_prompt(None, cx));
+        cx.emit(DialogEvent::Duplicate { choice, id });
+    }
+
     fn lock_choice(&mut self, choice: LockChoice, cx: &mut Context<Self>) {
         self.session.update(cx, |s, cx| s.set_prompt(None, cx));
         cx.emit(DialogEvent::Lock(choice));
@@ -400,8 +534,11 @@ fn title_of(prompt: &Prompt) -> &'static str {
         Prompt::ConfirmEmptyBin => "Empty the recycle bin?",
         Prompt::History(_) => "Earlier versions",
         Prompt::UnsavedOnLock => "Unsaved changes",
-        Prompt::UnsavedOnSwitch { .. } => "Unsaved changes in the editor",
+        Prompt::UnsavedOnSwitch { .. } | Prompt::UnsavedOnDuplicate { .. } => "Unsaved changes in the editor",
         Prompt::ChangeKey => "Change master key",
+        Prompt::Import => "Import",
+        Prompt::ExportCsv => "Export as CSV",
+        Prompt::VaultSettings => "Vault settings",
     }
 }
 
@@ -608,6 +745,105 @@ impl Render for Dialogs {
                             ),
                     );
             }
+            Prompt::UnsavedOnDuplicate { id } => {
+                let id = *id;
+                body = body.child(div().text_sm().text_color(muted).child(
+                    "The editor has changes that aren't in the vault yet. Apply them first so the copy includes \
+                     them, or discard them?",
+                ));
+                buttons = buttons
+                    .child(
+                        Button::new("stay")
+                            .icon(icon(Ph::PencilSimple))
+                            .label("Keep editing")
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.duplicate_choice(SwitchChoice::Stay, id, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("discard-duplicate")
+                            .danger()
+                            .outline()
+                            .icon(icon(Ph::Trash))
+                            .label("Discard")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.duplicate_choice(SwitchChoice::Discard, id, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("apply-duplicate")
+                            .primary()
+                            .icon(icon(Ph::Check))
+                            .label("Apply")
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.duplicate_choice(SwitchChoice::Apply, id, cx)),
+                            ),
+                    );
+            }
+            Prompt::Import => {
+                if let Some(view) = &self.import_view {
+                    body = body.child(view.clone());
+                    let (label, enabled, step) = {
+                        let v = view.read(cx);
+                        (v.primary_label(), v.can_proceed(), v.step())
+                    };
+                    buttons = buttons
+                        .child(
+                            Button::new("cancel")
+                                .icon(icon(Ph::X))
+                                .label("Cancel")
+                                .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                        )
+                        .child(
+                            Button::new("ok")
+                                .primary()
+                                .icon(icon(if step == Step::Preview { Ph::Check } else { Ph::File }))
+                                .label(label)
+                                .disabled(!enabled)
+                                .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx))),
+                        );
+                }
+            }
+            Prompt::ExportCsv => {
+                body = body.child(div().text_sm().text_color(muted).child(
+                    "The CSV file is not encrypted: every password, note and one-time-password secret in this vault will \
+                     be readable by anyone who gets the file. Save it somewhere private, use it, then delete it and \
+                     empty the Trash. It is written only where you choose.",
+                ));
+                buttons = buttons
+                    .child(
+                        Button::new("cancel")
+                            .icon(icon(Ph::X))
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                    )
+                    .child(
+                        Button::new("ok")
+                            .danger()
+                            .icon(icon(Ph::ArrowSquareOut))
+                            .label("Export unencrypted…")
+                            .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx))),
+                    );
+            }
+            Prompt::VaultSettings => {
+                if let Some(form) = &self.settings_form {
+                    body = body.child(form.clone());
+                }
+                buttons = buttons
+                    .child(
+                        Button::new("cancel")
+                            .icon(icon(Ph::X))
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                    )
+                    .child(
+                        Button::new("ok")
+                            .primary()
+                            .icon(icon(Ph::Check))
+                            .label("Apply")
+                            .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx))),
+                    );
+            }
             Prompt::ChangeKey => {
                 body = body.child(hint(
                     "Choose a new master password and/or key file. It applies when you save; until then the file on \
@@ -733,12 +969,15 @@ impl Render for Dialogs {
         let card = v_flex()
             .id("dialog")
             .track_focus(&self.focus)
-            .w(px(if matches!(prompt, Prompt::ChangeKey) {
-                520.
-            } else {
-                440.
-            }))
+            .w(px(
+                if matches!(prompt, Prompt::ChangeKey | Prompt::Import | Prompt::VaultSettings) {
+                    520.
+                } else {
+                    440.
+                },
+            ))
             .max_h_full()
+            .overflow_y_scroll()
             .p_4()
             .gap_3()
             .rounded_lg()
@@ -814,6 +1053,10 @@ fn dialog_icon(prompt: &Prompt) -> Ph {
         Prompt::History(_) => Ph::ClockCounterClockwise,
         Prompt::UnsavedOnLock => Ph::Lock,
         Prompt::ChangeKey => Ph::Key,
+        Prompt::UnsavedOnDuplicate { .. } => Ph::Copy,
+        Prompt::Import => Ph::DownloadSimple,
+        Prompt::ExportCsv => Ph::ArrowSquareOut,
+        Prompt::VaultSettings => Ph::SlidersHorizontal,
     }
 }
 

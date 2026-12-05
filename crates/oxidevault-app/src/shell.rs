@@ -8,6 +8,7 @@
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-11] [FR-12] [DES-UI]
 //! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-2] [FR-3] [FR-5] [FR-7] [DES-UI]
+//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [FR-4] [FR-5] [FR-6] [FR-8] [DES-UI]
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -15,14 +16,15 @@ use gpui::{
     Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::checkbox::Checkbox;
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
 use oxidevault_core::EntryId;
 
 use crate::actions::{
-    ChangeMasterKey, CopyPassword, CopyTotp, CopyUsername, DeleteEntry, EditEntry, Find, Lock, NewEntry, Save,
-    UpgradeFormat,
+    ChangeMasterKey, CopyPassword, CopyTotp, CopyUsername, DeleteEntry, EditEntry, ExportCsv, Find, ImportVault, Lock,
+    NewEntry, Save, UpgradeFormat, VaultSettings,
 };
 use crate::dialogs::{DialogEvent, Dialogs, LockChoice, Prompt, SwitchChoice};
 use crate::entry_detail::EntryDetailView;
@@ -38,6 +40,8 @@ pub struct Shell {
     list: Entity<EntryList>,
     detail: Entity<EntryDetailView>,
     dialogs: Entity<Dialogs>,
+    /// The banner's "Also switch to Argon2" checkbox (on by default).
+    upgrade_argon2: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -52,6 +56,7 @@ impl Shell {
             cx.subscribe(&dialogs, |this, _, event: &DialogEvent, cx| match event {
                 DialogEvent::Lock(choice) => this.answer_lock_prompt(*choice, cx),
                 DialogEvent::Switch { choice, to } => this.answer_switch_prompt(*choice, *to, cx),
+                DialogEvent::Duplicate { choice, id } => this.answer_duplicate_prompt(*choice, *id, cx),
             }),
         ];
         list.update(cx, |list, cx| list.focus_search(window, cx));
@@ -61,6 +66,7 @@ impl Shell {
             list,
             detail,
             dialogs,
+            upgrade_argon2: true,
             _subscriptions: subscriptions,
         }
     }
@@ -130,6 +136,68 @@ impl Shell {
         }
     }
 
+    /// The answer to "the editor has changes" when duplicating an entry. Apply keeps the editor
+    /// open, with its error, if the vault refuses the changes.
+    pub fn answer_duplicate_prompt(&mut self, choice: SwitchChoice, id: EntryId, cx: &mut Context<Self>) {
+        match choice {
+            SwitchChoice::Stay => return,
+            SwitchChoice::Discard => {}
+            SwitchChoice::Apply => {
+                if let Err(message) = self.detail.update(cx, super::entry_detail::EntryDetailView::commit) {
+                    self.session.update(cx, |s, cx| s.set_status(message, cx));
+                    return;
+                }
+            }
+        }
+        self.detail
+            .update(cx, super::entry_detail::EntryDetailView::close_editor);
+        self.session.update(cx, |s, cx| s.duplicate_entry(id, cx));
+    }
+
+    /// Open a dialog that changes the vault (import, settings): a writable, idle vault only.
+    fn open_editing_prompt(&mut self, prompt: Prompt, what: &str, cx: &mut Context<Self>) {
+        let (writable, busy) = {
+            let s = self.session.read(cx);
+            (s.is_writable(), s.is_busy())
+        };
+        if !writable || busy {
+            let message = format!("{what} after the vault is writable.");
+            self.session.update(cx, |s, cx| s.set_status(message, cx));
+            return;
+        }
+        self.session.update(cx, |s, cx| s.set_prompt(Some(prompt), cx));
+    }
+
+    /// Open the import dialog.
+    pub fn import(&mut self, cx: &mut Context<Self>) {
+        self.open_editing_prompt(Prompt::Import, "Import", cx);
+    }
+
+    /// Open the vault settings dialog.
+    pub fn vault_settings(&mut self, cx: &mut Context<Self>) {
+        self.open_editing_prompt(Prompt::VaultSettings, "Change the settings", cx);
+    }
+
+    /// Open the CSV export warning (reading works on a read-only vault too).
+    pub fn export_csv(&mut self, cx: &mut Context<Self>) {
+        if self.session.read(cx).is_busy() {
+            return;
+        }
+        self.session
+            .update(cx, |s, cx| s.set_prompt(Some(Prompt::ExportCsv), cx));
+    }
+
+    /// Whether the banner's "Also switch to Argon2" box is ticked.
+    pub fn upgrade_argon2(&self) -> bool {
+        self.upgrade_argon2
+    }
+
+    /// Tick or untick the banner's Argon2 box.
+    pub fn set_upgrade_argon2(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.upgrade_argon2 = on;
+        cx.notify();
+    }
+
     /// Open the change-master-key dialog (a writable vault only).
     pub fn change_master_key(&mut self, cx: &mut Context<Self>) {
         let (writable, busy) = {
@@ -148,7 +216,8 @@ impl Shell {
 
     /// Upgrade a KDBX 3 vault (nothing is written until Save).
     pub fn upgrade_format(&mut self, cx: &mut Context<Self>) {
-        self.session.update(cx, super::session::Session::upgrade_format);
+        let argon2 = self.upgrade_argon2;
+        self.session.update(cx, |s, cx| s.upgrade_format(argon2, cx));
     }
 
     /// The detail pane (and its editor). Used by tests.
@@ -183,6 +252,7 @@ impl Render for Shell {
         let busy = session.is_busy();
         let writable = session.is_writable();
         let can_upgrade = session.can_upgrade();
+        let upgrade_argon2 = self.upgrade_argon2;
         let name = session.name.clone();
         let read_only = session.read_only_reason.clone();
         let auto_save = session.auto_save;
@@ -284,11 +354,29 @@ impl Render for Shell {
                         .tooltip("Vault")
                         .dropdown_menu(move |menu, _, _| {
                             let (key, upgrade) = (me.clone(), me.clone());
-                            let menu = menu.item(
-                                PopupMenuItem::new("Change master key…")
-                                    .disabled(!writable || busy)
-                                    .on_click(move |_, _, cx| key.update(cx, Shell::change_master_key)),
-                            );
+                            let (settings, import, export) = (me.clone(), me.clone(), me.clone());
+                            let menu = menu
+                                .item(
+                                    PopupMenuItem::new("Vault settings…")
+                                        .disabled(!writable || busy)
+                                        .on_click(move |_, _, cx| settings.update(cx, Shell::vault_settings)),
+                                )
+                                .item(
+                                    PopupMenuItem::new("Change master key…")
+                                        .disabled(!writable || busy)
+                                        .on_click(move |_, _, cx| key.update(cx, Shell::change_master_key)),
+                                )
+                                .separator()
+                                .item(
+                                    PopupMenuItem::new("Import…")
+                                        .disabled(!writable || busy)
+                                        .on_click(move |_, _, cx| import.update(cx, Shell::import)),
+                                )
+                                .item(
+                                    PopupMenuItem::new("Export as CSV…")
+                                        .disabled(busy)
+                                        .on_click(move |_, _, cx| export.update(cx, Shell::export_csv)),
+                                );
                             if can_upgrade {
                                 menu.item(
                                     PopupMenuItem::new("Upgrade to KDBX 4")
@@ -334,7 +422,16 @@ impl Render for Shell {
                         .child(div().text_xs().child(
                             "Upgrading to KDBX 4 lets you edit it. Other apps need KDBX 4 support to open it \
                              afterwards, and nothing on disk changes until you save.",
-                        )),
+                        ))
+                        .child(
+                            Checkbox::new("upgrade-argon2")
+                                .label("Also switch to Argon2 key derivation (recommended)")
+                                .checked(upgrade_argon2)
+                                .disabled(busy)
+                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                    this.set_upgrade_argon2(*checked, cx);
+                                })),
+                        ),
                 )
                 .child(
                     Button::new("upgrade")
@@ -353,6 +450,9 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &Lock, _, cx| this.lock(cx)))
             .on_action(cx.listener(|this, _: &ChangeMasterKey, _, cx| this.change_master_key(cx)))
             .on_action(cx.listener(|this, _: &UpgradeFormat, _, cx| this.upgrade_format(cx)))
+            .on_action(cx.listener(|this, _: &ImportVault, _, cx| this.import(cx)))
+            .on_action(cx.listener(|this, _: &ExportCsv, _, cx| this.export_csv(cx)))
+            .on_action(cx.listener(|this, _: &VaultSettings, _, cx| this.vault_settings(cx)))
             .on_action(cx.listener(|this, _: &Find, window, cx| {
                 this.list.update(cx, |list, cx| list.focus_search(window, cx));
             }))

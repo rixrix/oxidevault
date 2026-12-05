@@ -5,6 +5,7 @@
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-11] [DES-UI]
 //! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-2] [FR-3] [DES-UI]
+//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [FR-5] [DES-UI]
 
 use gpui::{App, KeyBinding, Menu, MenuItem, actions};
 
@@ -23,6 +24,9 @@ actions!(
         CopyTotp,
         ChangeMasterKey,
         UpgradeFormat,
+        ImportVault,
+        ExportCsv,
+        VaultSettings,
         Quit
     ]
 );
@@ -57,7 +61,11 @@ pub fn init(cx: &mut App) {
                 MenuItem::action("Save", Save),
                 MenuItem::separator(),
                 MenuItem::action("Change Master Key…", ChangeMasterKey),
+                MenuItem::action("Vault Settings…", VaultSettings),
                 MenuItem::action("Upgrade to KDBX 4", UpgradeFormat),
+                MenuItem::separator(),
+                MenuItem::action("Import…", ImportVault),
+                MenuItem::action("Export as CSV…", ExportCsv),
                 MenuItem::separator(),
                 MenuItem::action("Lock", Lock),
             ],

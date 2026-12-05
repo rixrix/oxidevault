@@ -11,10 +11,11 @@ use oxidevault_app::app::OxideVault;
 use oxidevault_app::dialogs::Prompt;
 use oxidevault_app::key_form::validate_new_key;
 use oxidevault_app::session::Session;
+use oxidevault_app::settings_ui::STANDARD_ARGON2;
 use oxidevault_app::shell::Shell;
 use oxidevault_app::unlock::{UnlockView, plan_new_vault};
 use oxidevault_app::{actions, prefs};
-use oxidevault_core::{Command, Credentials, EntryEdit, Outcome, SecretString, UnlockError, VaultService};
+use oxidevault_core::{Command, Credentials, EntryEdit, KdfSettings, Outcome, SecretString, UnlockError, VaultService};
 
 const FIXTURE_PASSWORD: &str = "ov-fixture-password";
 const NEW_PASSWORD: &str = "ov-test-new-password";
@@ -306,6 +307,63 @@ async fn kdbx3_vault_offers_an_upgrade_that_makes_it_writable(cx: &mut TestAppCo
     assert!(!session.read_with(cx, |s, _| s.can_upgrade()), "now KDBX 4");
     assert!(session.read_with(cx, |s, _| s.is_writable()));
     assert_eq!(titles(&session, cx), before);
+}
+
+#[gpui::test]
+async fn upgrade_with_argon2_ticked_saves_as_kdbx4_with_argon2(cx: &mut TestAppContext) {
+    let s = scratch();
+    let path = copy_fixture(&s, "kdbx31-minimal.kdbx");
+    let (app, cx) = open_app(Some(path), cx);
+    let session = unlock(&app, FIXTURE_PASSWORD, cx).expect("unlocked");
+    let shell = app.read_with(cx, |a, _| a.shell()).expect("shell");
+    assert!(shell.read_with(cx, |s, _| s.upgrade_argon2()), "ticked by default");
+    assert!(
+        matches!(
+            session.read_with(cx, |s, _| s.settings()).expect("settings").kdf,
+            KdfSettings::AesKdf { .. }
+        ),
+        "KDBX 3 starts on AES-KDF"
+    );
+
+    shell.update(cx, Shell::upgrade_format);
+    cx.run_until_parked();
+    let status = session
+        .read_with(cx, |s, _| s.status.clone())
+        .map(|t| t.to_string())
+        .unwrap_or_default();
+    assert!(session.read_with(cx, |s, _| s.is_writable()), "{status}");
+    assert_eq!(
+        session.read_with(cx, |s, _| s.settings()).expect("settings").kdf,
+        STANDARD_ARGON2,
+        "{status}"
+    );
+    shell.update(cx, Shell::save);
+    cx.run_until_parked();
+    shell.update(cx, Shell::lock);
+    cx.run_until_parked();
+    let session = unlock(&app, FIXTURE_PASSWORD, cx).expect("reopened");
+    assert!(!session.read_with(cx, |s, _| s.can_upgrade()), "KDBX 4");
+    assert_eq!(
+        session.read_with(cx, |s, _| s.settings()).expect("settings").kdf,
+        STANDARD_ARGON2
+    );
+}
+
+#[gpui::test]
+async fn upgrade_with_argon2_unticked_keeps_the_key_derivation(cx: &mut TestAppContext) {
+    let s = scratch();
+    let path = copy_fixture(&s, "kdbx31-minimal.kdbx");
+    let (app, cx) = open_app(Some(path), cx);
+    let session = unlock(&app, FIXTURE_PASSWORD, cx).expect("unlocked");
+    let shell = app.read_with(cx, |a, _| a.shell()).expect("shell");
+    shell.update(cx, |s, cx| s.set_upgrade_argon2(false, cx));
+    shell.update(cx, Shell::upgrade_format);
+    cx.run_until_parked();
+    assert!(session.read_with(cx, |s, _| s.is_writable()));
+    assert!(matches!(
+        session.read_with(cx, |s, _| s.settings()).expect("settings").kdf,
+        KdfSettings::AesKdf { .. }
+    ));
 }
 
 #[gpui::test]

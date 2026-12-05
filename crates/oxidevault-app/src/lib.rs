@@ -5,6 +5,7 @@
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [DES-ARCH] [DES-UI]
 //! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [DES-UI]
+//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [DES-UI]
 
 pub mod actions;
 pub mod app;
@@ -15,9 +16,11 @@ pub mod entry_list;
 pub mod generator;
 pub mod icons;
 pub mod idle;
+pub mod import_ui;
 pub mod key_form;
 pub mod prefs;
 pub mod session;
+pub mod settings_ui;
 pub mod shell;
 pub mod sidebar;
 pub mod theme;

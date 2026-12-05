@@ -24,7 +24,7 @@ use oxidevault_core::{Command, EntryDetail, EntryId, GroupId, Outcome, TotpCode}
 
 use crate::actions::{CopyPassword, CopyTotp, CopyUsername, EditEntry};
 use crate::dialogs::Prompt;
-use crate::entry_editor::{EditorEvent, EntryEditor, is_totp_attribute};
+use crate::entry_editor::{EditorEvent, EntryEditor, is_managed_attribute};
 use crate::icons::{Ph, icon};
 use crate::session::{EditorRequest, Session};
 use crate::theme::{divided, hint, icon_button, icon_sm, icon_tile, section_title};
@@ -125,6 +125,9 @@ impl EntryDetailView {
         if let Some(to) = self.session.update(cx, |s, _| s.select_request.take()) {
             self.switch_to(to, cx);
         }
+        if let Some(id) = self.session.update(cx, |s, _| s.duplicate_request.take()) {
+            self.duplicate(id, cx);
+        }
         let (detail, request) = {
             let s = self.session.read(cx);
             (s.detail.clone(), s.editor_request)
@@ -156,6 +159,17 @@ impl EntryDetailView {
         }
         self.close_editor(cx);
         self.session.update(cx, |s, cx| s.select(Some(to), cx));
+    }
+
+    /// Duplicate an entry, asking "apply or discard?" first if the open editor has changes.
+    fn duplicate(&mut self, id: EntryId, cx: &mut Context<Self>) {
+        if self.has_unsaved(cx) {
+            self.session
+                .update(cx, |s, cx| s.set_prompt(Some(Prompt::UnsavedOnDuplicate { id }), cx));
+            return;
+        }
+        self.close_editor(cx);
+        self.session.update(cx, |s, cx| s.duplicate_entry(id, cx));
     }
 
     /// Close the editor without applying anything it holds.
@@ -567,12 +581,12 @@ impl EntryDetailView {
 
         // Custom fields
         let mut custom: Vec<gpui::AnyElement> = Vec::new();
-        // TOTP has its own row above; don't repeat its raw storage attributes here.
+        // TOTP has its own row above and passkeys are only marked; don't show their raw attributes.
         for (i, f) in d
             .custom_fields
             .iter()
             .enumerate()
-            .filter(|(_, f)| !is_totp_attribute(&f.name))
+            .filter(|(_, f)| !is_managed_attribute(&f.name))
         {
             let key = format!("field:{}", f.name);
             let visible = !f.protected || self.revealed.contains(&key);

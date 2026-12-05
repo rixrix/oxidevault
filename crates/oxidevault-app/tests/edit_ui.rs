@@ -11,12 +11,12 @@ use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use oxidevault_app::app::OxideVault;
 use oxidevault_app::dialogs::{LockChoice, Prompt, SwitchChoice};
 use oxidevault_app::entry_detail::browser_url;
-use oxidevault_app::entry_editor::{EntryEditor, Target, iso_date, parse_iso_date};
-use oxidevault_app::generator::{self, GeneratorOptions};
+use oxidevault_app::entry_editor::{EntryEditor, GeneratorMode, Target, iso_date, parse_iso_date};
+use oxidevault_app::generator::{self, GeneratorOptions, PassphraseOptions, Strength};
 use oxidevault_app::session::Session;
 use oxidevault_app::shell::Shell;
 use oxidevault_app::{actions, prefs};
-use oxidevault_core::{Command, EntryEdit, EntryId, Outcome, SearchScope};
+use oxidevault_core::{Command, CustomField, EntryEdit, EntryId, Outcome, SearchScope, SecretString};
 
 const FIXTURE_PASSWORD: &str = "ov-fixture-password";
 
@@ -484,6 +484,7 @@ fn generator_honours_length_and_classes() {
             upper: false,
             digits: true,
             symbols: false,
+            exclude_lookalikes: false,
         };
         let p = generator::generate(&o).expect("password");
         assert_eq!(p.chars().count(), length);
@@ -499,6 +500,7 @@ fn generator_honours_length_and_classes() {
         upper: false,
         digits: false,
         symbols: true,
+        exclude_lookalikes: false,
     };
     assert!(
         generator::generate(&only_symbols)
@@ -512,6 +514,7 @@ fn generator_honours_length_and_classes() {
         upper: false,
         digits: false,
         symbols: false,
+        exclude_lookalikes: false,
     };
     assert!(generator::generate(&none).is_none());
     let a = generator::generate(&GeneratorOptions::default());
@@ -844,4 +847,342 @@ async fn list_rows_mark_totp_and_passkey_entries(cx: &mut TestAppContext) {
             assert!(flags.iter().any(|f| f.0), "the fixture has TOTP entries");
         }
     }
+}
+
+// ---- generator ----
+
+#[test]
+fn passphrases_use_the_requested_word_count_separator_and_capitals() {
+    let words: std::collections::HashSet<&str> = generator::word_list().iter().copied().collect();
+    assert!(words.len() >= 1024, "at least 1,024 distinct words");
+    assert_eq!(words.len(), generator::word_list().len(), "no duplicates in the list");
+    for count in [3, 5, 8, 12] {
+        for separator in ["-", " ", "", "::"] {
+            let options = PassphraseOptions {
+                words: count,
+                separator: separator.into(),
+                capitalise: false,
+            };
+            let phrase = generator::generate_passphrase(&options);
+            let parts: Vec<&str> = if separator.is_empty() {
+                // Without a separator the words can't be split back; check the total instead.
+                assert!(phrase.chars().all(|c| c.is_ascii_lowercase()));
+                continue;
+            } else {
+                phrase.split(separator).collect()
+            };
+            assert_eq!(parts.len(), count, "{phrase}");
+            assert!(parts.iter().all(|w| words.contains(w)), "every word is from the list");
+        }
+    }
+    let capitalised = generator::generate_passphrase(&PassphraseOptions {
+        words: 4,
+        separator: "-".into(),
+        capitalise: true,
+    });
+    assert!(
+        capitalised
+            .split('-')
+            .all(|w| w.chars().next().is_some_and(char::is_uppercase))
+    );
+    // Out-of-range counts are clamped.
+    let clamped = generator::generate_passphrase(&PassphraseOptions {
+        words: 99,
+        separator: "-".into(),
+        capitalise: false,
+    });
+    assert_eq!(clamped.split('-').count(), generator::MAX_WORDS);
+}
+
+#[test]
+fn lookalikes_are_left_out_and_strength_words_follow_entropy() {
+    let options = GeneratorOptions {
+        length: 128,
+        exclude_lookalikes: true,
+        ..GeneratorOptions::default()
+    };
+    for _ in 0..20 {
+        let password = generator::generate(&options).expect("password");
+        assert!(
+            !password.chars().any(|c| generator::LOOKALIKES.contains(c)),
+            "{password}"
+        );
+    }
+    let plain = GeneratorOptions::default().entropy_bits().expect("bits");
+    let reduced = GeneratorOptions {
+        exclude_lookalikes: true,
+        ..GeneratorOptions::default()
+    }
+    .entropy_bits()
+    .expect("bits");
+    assert!(reduced < plain, "a smaller pool carries fewer bits");
+    let words = PassphraseOptions {
+        words: 6,
+        ..PassphraseOptions::default()
+    };
+    assert!((words.entropy_bits() - 6.0 * generator::bits_per_word()).abs() < 1e-9);
+    assert_eq!(Strength::from_bits(20.0), Strength::Weak);
+    assert_eq!(Strength::from_bits(45.0), Strength::Fair);
+    assert_eq!(Strength::from_bits(70.0), Strength::Strong);
+    assert_eq!(Strength::from_bits(120.0), Strength::Excellent);
+    let none = GeneratorOptions {
+        lower: false,
+        upper: false,
+        digits: false,
+        symbols: false,
+        ..GeneratorOptions::default()
+    };
+    assert_eq!(none.entropy_bits(), None);
+}
+
+#[gpui::test]
+async fn editor_generates_a_passphrase_from_its_fields(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (app, cx) = open_app(path, cx);
+    let (session, shell) = unlock(&app, cx);
+    let editor = edit_editor(&session, &shell, cx);
+    cx.update(|window, cx| {
+        editor.update(cx, |e, cx| {
+            e.set_generator_mode(GeneratorMode::Passphrase, cx);
+            e.set_passphrase_options(4, "+", true, window, cx);
+            e.generate_password(window, cx);
+        });
+    });
+    let password = cx.update(|_, cx| editor.read(cx).password_text(cx));
+    let parts: Vec<&str> = password.split('+').collect();
+    assert_eq!(parts.len(), 4, "{password}");
+    assert!(parts.iter().all(|w| w.chars().next().is_some_and(char::is_uppercase)));
+}
+
+// ---- one-step new entry ----
+
+#[gpui::test]
+async fn new_entry_with_totp_and_attachment_is_created_in_one_step(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (app, cx) = open_app(path, cx);
+    let (session, shell) = unlock(&app, cx);
+    cx.simulate_keystrokes("cmd-n");
+    cx.run_until_parked();
+    let detail = shell.read_with(cx, |s, _| s.detail());
+    let editor = detail.read_with(cx, |d, _| d.editor()).expect("editor");
+    cx.update(|window, cx| {
+        editor.update(cx, |e, cx| {
+            e.set_title("One Step", window, cx);
+            e.set_totp("JBSWY3DPEHPK3PXP", cx);
+            e.add_attachment_bytes("note.txt".into(), b"attached".to_vec(), cx);
+        });
+    });
+    editor.update(cx, EntryEditor::done).expect("done");
+    cx.run_until_parked();
+    let id = session.read_with(cx, |s, _| s.selected).expect("new entry selected");
+    let d = entry_detail(&session, id, cx);
+    assert_eq!(d.summary.title, "One Step");
+    assert!(d.has_totp);
+    assert_eq!(d.attachments.len(), 1);
+}
+
+#[gpui::test]
+async fn new_entry_with_an_invalid_totp_creates_nothing(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (app, cx) = open_app(path, cx);
+    let (session, shell) = unlock(&app, cx);
+    let before = session.read_with(cx, |s, _| s.results.len());
+    cx.simulate_keystrokes("cmd-n");
+    cx.run_until_parked();
+    let detail = shell.read_with(cx, |s, _| s.detail());
+    let editor = detail.read_with(cx, |d, _| d.editor()).expect("editor");
+    cx.update(|window, cx| {
+        editor.update(cx, |e, cx| {
+            e.set_title("Half Made", window, cx);
+            e.set_totp("otpauth://totp/Broken?issuer=none", cx);
+            e.add_attachment_bytes("note.txt".into(), b"attached".to_vec(), cx);
+        });
+    });
+    assert!(
+        editor.update(cx, EntryEditor::done).is_err(),
+        "Done reports the TOTP problem"
+    );
+    cx.run_until_parked();
+    assert!(
+        cx.update(|_, cx| editor.read(cx).error().is_some()),
+        "the error stays in the editor"
+    );
+    assert!(
+        matches!(editor.read_with(cx, |e, _| e.target()), Target::New { .. }),
+        "still a new entry"
+    );
+    assert_eq!(
+        session.read_with(cx, |s, _| s.results.len()),
+        before,
+        "nothing was created"
+    );
+    assert!(
+        !session.read_with(cx, |s, _| s.is_dirty()),
+        "and the vault is not dirty"
+    );
+}
+
+// ---- passkey attributes ----
+
+const PASSKEY_FIELDS: [&str; 3] = [
+    "KPEX_PASSKEY_CREDENTIAL_ID",
+    "KPEX_PASSKEY_PRIVATE_KEY_PEM",
+    "KPXC_PASSKEY_USERNAME",
+];
+
+#[gpui::test]
+async fn passkey_attributes_are_hidden_in_the_editor_but_kept_on_done_and_save(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (app, cx) = open_app(path, cx);
+    let (session, shell) = unlock(&app, cx);
+    let id = session.read_with(cx, |s, _| s.results[0].id);
+    session.update(cx, |s, cx| {
+        s.select(Some(id), cx);
+        let mut edit = EntryEdit::from(s.detail.as_ref().expect("detail"));
+        for name in PASSKEY_FIELDS {
+            edit.custom_fields.push(CustomField {
+                name: name.into(),
+                value: SecretString::new(format!("value-of-{name}")),
+                protected: true,
+            });
+        }
+        s.execute(Command::UpdateEntry { id, edit }, cx).expect("update");
+    });
+    assert!(
+        entry_detail(&session, id, cx).has_passkey,
+        "the entry now has a passkey"
+    );
+
+    let editor = edit_editor_for(id, &session, &shell, cx);
+    let names = cx.update(|_, cx| editor.read(cx).custom_field_names(cx));
+    assert!(
+        names
+            .iter()
+            .all(|n| !oxidevault_app::entry_editor::is_passkey_attribute(n)),
+        "passkey attributes listed as custom fields: {names:?}"
+    );
+    assert!(
+        !cx.update(|_, cx| editor.read(cx).has_changes(cx)),
+        "hiding them is not a change"
+    );
+    cx.update(|window, cx| editor.update(cx, |e, cx| e.set_title("With passkey", window, cx)));
+    editor.update(cx, EntryEditor::done).expect("done");
+    cx.run_until_parked();
+    shell.update(cx, Shell::save);
+    cx.run_until_parked();
+    shell.update(cx, Shell::lock);
+    cx.run_until_parked();
+    let (session, _shell) = unlock(&app, cx);
+    let d = entry_detail(&session, id, cx);
+    assert!(d.has_passkey, "the passkey survived Done and Save");
+    for name in PASSKEY_FIELDS {
+        let field = d.custom_fields.iter().find(|f| f.name == name).expect(name);
+        assert_eq!(field.value.as_str(), format!("value-of-{name}"));
+    }
+}
+
+#[gpui::test]
+async fn a_custom_field_may_not_take_a_passkey_name(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (app, cx) = open_app(path, cx);
+    let (session, shell) = unlock(&app, cx);
+    let editor = edit_editor(&session, &shell, cx);
+    cx.update(|window, cx| {
+        editor.update(cx, |e, cx| {
+            e.add_custom_field("KPEX_PASSKEY_PRIVATE_KEY_PEM", "x", false, window, cx);
+        });
+    });
+    assert!(editor.update(cx, EntryEditor::done).is_err());
+}
+
+// ---- duplicate with an open editor ----
+
+#[gpui::test]
+async fn duplicating_with_editor_changes_asks_to_apply_or_discard(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (app, cx) = open_app(path, cx);
+    let (session, shell) = unlock(&app, cx);
+    let editor = edit_editor(&session, &shell, cx);
+    let first = session.read_with(cx, |s, _| s.selected.expect("first"));
+    let count = session.read_with(cx, |s, _| s.results.len());
+    cx.update(|window, cx| editor.update(cx, |e, cx| e.set_title("Edited then duplicated", window, cx)));
+
+    session.update(cx, |s, cx| s.request_duplicate(first, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        session.read_with(cx, |s, _| s.prompt.clone()),
+        Some(Prompt::UnsavedOnDuplicate { id: first })
+    );
+    assert_eq!(
+        session.read_with(cx, |s, _| s.results.len()),
+        count,
+        "nothing duplicated yet"
+    );
+
+    // Keep editing: nothing changes.
+    shell.update(cx, |s, cx| s.answer_duplicate_prompt(SwitchChoice::Stay, first, cx));
+    session.update(cx, |s, cx| s.set_prompt(None, cx));
+    assert_eq!(session.read_with(cx, |s, _| s.results.len()), count);
+    assert!(
+        shell
+            .read_with(cx, |s, _| s.detail())
+            .read_with(cx, |d, _| d.editor())
+            .is_some()
+    );
+
+    // Apply: the edit is in the vault and the copy carries it.
+    shell.update(cx, |s, cx| s.answer_duplicate_prompt(SwitchChoice::Apply, first, cx));
+    session.update(cx, |s, cx| s.set_prompt(None, cx));
+    cx.run_until_parked();
+    assert_eq!(session.read_with(cx, |s, _| s.results.len()), count + 1);
+    assert_eq!(
+        entry_detail(&session, first, cx).summary.title,
+        "Edited then duplicated"
+    );
+    let copy = session.read_with(cx, |s, _| s.selected.expect("copy selected"));
+    assert_ne!(copy, first);
+    assert!(
+        entry_detail(&session, copy, cx)
+            .summary
+            .title
+            .starts_with("Edited then duplicated")
+    );
+}
+
+#[gpui::test]
+async fn duplicating_and_discarding_leaves_the_original_unchanged(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (app, cx) = open_app(path, cx);
+    let (session, shell) = unlock(&app, cx);
+    let editor = edit_editor(&session, &shell, cx);
+    let first = session.read_with(cx, |s, _| s.selected.expect("first"));
+    let original = entry_detail(&session, first, cx).summary.title;
+    let count = session.read_with(cx, |s, _| s.results.len());
+    cx.update(|window, cx| editor.update(cx, |e, cx| e.set_title("Thrown away", window, cx)));
+    session.update(cx, |s, cx| s.request_duplicate(first, cx));
+    cx.run_until_parked();
+    shell.update(cx, |s, cx| s.answer_duplicate_prompt(SwitchChoice::Discard, first, cx));
+    session.update(cx, |s, cx| s.set_prompt(None, cx));
+    cx.run_until_parked();
+    assert_eq!(session.read_with(cx, |s, _| s.results.len()), count + 1);
+    assert_eq!(entry_detail(&session, first, cx).summary.title, original);
+    assert!(
+        shell
+            .read_with(cx, |s, _| s.detail())
+            .read_with(cx, |d, _| d.editor())
+            .is_none()
+    );
+}
+
+#[gpui::test]
+async fn duplicating_without_editor_changes_does_not_ask(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (app, cx) = open_app(path, cx);
+    let (session, _shell) = unlock(&app, cx);
+    let id = session.read_with(cx, |s, _| s.results[0].id);
+    let count = session.read_with(cx, |s, _| s.results.len());
+    session.update(cx, |s, cx| s.request_duplicate(id, cx));
+    cx.run_until_parked();
+    assert!(session.read_with(cx, |s, _| s.prompt.is_none()));
+    assert_eq!(session.read_with(cx, |s, _| s.results.len()), count + 1);
 }

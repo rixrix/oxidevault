@@ -5,18 +5,21 @@
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-13] [DES-ARCH]
 //! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-2] [FR-3] [FR-4] [FR-5] [DES-API]
+//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [FR-4] [FR-5] [FR-6] [FR-8] [DES-UI]
 
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, ClipboardItem, Context, EventEmitter, SharedString};
 use oxidevault_core::{
-    Command, Credentials, EntryDetail, EntryId, EntrySummary, GroupId, GroupNode, Outcome, Preservation, SearchScope,
-    SecretString, VaultError, VaultService,
+    Command, Credentials, EntryDetail, EntryId, EntrySummary, GroupId, GroupNode, ImportPlan, Outcome, Preservation,
+    SearchScope, SecretString, VaultError, VaultService, VaultSettings,
 };
 
 use crate::dialogs::Prompt;
 use crate::prefs::Prefs;
+use crate::settings_ui::STANDARD_ARGON2;
 
 pub const CLIPBOARD_CLEAR_AFTER: Duration = Duration::from_secs(30);
 
@@ -27,11 +30,32 @@ pub enum EditorRequest {
     Edit,
 }
 
+/// What an import added, so it can be taken out again while it is still unsaved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedItems {
+    /// Every entry the import created.
+    entries: Vec<EntryId>,
+    /// The topmost groups the import created (their subgroups and entries go with them).
+    groups: Vec<GroupId>,
+}
+
 /// The last destructive action, offered as "Undo" in the status bar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Undo {
     /// An entry was moved to the recycle bin; undo restores it.
     RestoreEntry(EntryId),
+    /// An import is in memory and not saved; undo removes what it added.
+    DiscardImport(ImportedItems),
+}
+
+impl Undo {
+    /// The button label.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::RestoreEntry(_) => "Undo",
+            Self::DiscardImport(_) => "Discard import",
+        }
+    }
 }
 
 pub enum SessionEvent {
@@ -63,6 +87,9 @@ pub struct Session {
     /// Pending request to show another entry; the detail pane answers it, because it may have to
     /// ask about an open editor first.
     pub select_request: Option<EntryId>,
+    /// Pending request to duplicate an entry; the detail pane answers it, because it may have
+    /// to ask about an open editor first.
+    pub duplicate_request: Option<EntryId>,
     /// Save to disk after every change (preference; off by default).
     pub auto_save: bool,
     saving: bool,
@@ -99,6 +126,7 @@ impl Session {
             undo: None,
             editor_request: None,
             select_request: None,
+            duplicate_request: None,
             auto_save: Prefs::load().auto_save,
             saving: false,
             upgrading: false,
@@ -266,6 +294,10 @@ impl Session {
                 this.saving = false;
                 let lock = std::mem::take(&mut this.lock_after_save) && result.is_ok();
                 let key_changed = result.is_ok() && this.remember_new_key_file();
+                if result.is_ok() && matches!(this.undo, Some(Undo::DiscardImport(_))) {
+                    // Saved: the import is part of the file now and can't be discarded.
+                    this.undo = None;
+                }
                 this.set_status(
                     match result {
                         Ok(_) if key_changed => "Saved. The new master key is active.".to_string(),
@@ -297,10 +329,11 @@ impl Session {
         true
     }
 
-    /// Upgrade a KDBX 3.x vault to KDBX 4 in the background (it runs key derivation). Nothing is
-    /// written to disk until the next save; if the core refuses, the vault stays read-only and
-    /// the reason is shown in the status line.
-    pub fn upgrade_format(&mut self, cx: &mut Context<Self>) {
+    /// Upgrade a KDBX 3.x vault to KDBX 4 in the background (it runs key derivation), and with
+    /// `argon2` also switch its key derivation to Argon2. Nothing is written to disk until the
+    /// next save; if the core refuses, the vault stays read-only and the reason is shown in the
+    /// status line.
+    pub fn upgrade_format(&mut self, argon2: bool, cx: &mut Context<Self>) {
         if !self.can_upgrade() {
             return;
         }
@@ -309,10 +342,11 @@ impl Session {
         self.set_status("Upgrading to KDBX 4…", cx);
         let task = cx.background_spawn(async move {
             let result = service.upgrade_format();
-            (service, result)
+            let kdf = (result.is_ok() && argon2).then(|| switch_to_argon2(&mut service));
+            (service, result, kdf)
         });
         cx.spawn(async move |this, cx| {
-            let (service, result) = task.await;
+            let (service, result, kdf) = task.await;
             this.update(cx, |this, cx| {
                 this.read_only_reason = read_only_reason(&service);
                 this.service = Some(service);
@@ -321,7 +355,15 @@ impl Session {
                     Ok(()) => {
                         this.revision += 1;
                         this.reload();
-                        this.set_status("Upgraded to KDBX 4 in memory. Save to write the file.", cx);
+                        let note = match kdf {
+                            Some(Ok(())) => " with Argon2 key derivation".to_string(),
+                            Some(Err(err)) => format!(" (key derivation not changed: {err})"),
+                            None => String::new(),
+                        };
+                        this.set_status(
+                            format!("Upgraded to KDBX 4{note} in memory. Save to write the file."),
+                            cx,
+                        );
                     }
                     Err(err) => this.set_status(format!("Not upgraded: {err}"), cx),
                 }
@@ -329,6 +371,121 @@ impl Session {
             .ok();
         })
         .detach();
+    }
+
+    // ---- settings, import, export ----
+
+    /// The vault's settings, for the settings dialog.
+    pub fn settings(&self) -> Option<VaultSettings> {
+        self.service.as_ref().map(VaultService::settings)
+    }
+
+    /// Apply new vault settings in memory (they reach the file at the next save). Returns
+    /// whether anything changed; the error, if any, is for the dialog to show.
+    pub fn apply_settings(&mut self, new: &VaultSettings, cx: &mut Context<Self>) -> Result<bool, VaultError> {
+        let service = self
+            .service
+            .as_mut()
+            .ok_or(VaultError::InvalidOperation("The vault is busy.".into()))?;
+        let changed = service.set_settings(new)?;
+        if changed {
+            self.name = service.name().into();
+            self.revision += 1;
+            self.undo = None;
+            self.reload();
+            self.set_status("Vault settings changed. Save to apply them.", cx);
+            if self.auto_save {
+                self.schedule_auto_save(cx);
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Apply an import plan under `into`, in memory only. On success the status shows counts
+    /// only and "Discard import" is offered until the next save. All or nothing.
+    pub fn import_plan(
+        &mut self,
+        plan: &ImportPlan,
+        into: GroupId,
+        cx: &mut Context<Self>,
+    ) -> Result<usize, VaultError> {
+        let service = self
+            .service
+            .as_mut()
+            .ok_or(VaultError::InvalidOperation("The vault is busy.".into()))?;
+        let entries_before = entry_ids(service, SearchScope::All);
+        let groups_before = self.tree.as_ref().map(group_ids).unwrap_or_default();
+        let count = service.import(plan, into)?;
+        let entries = entry_ids(service, SearchScope::All)
+            .into_iter()
+            .filter(|id| !entries_before.contains(id))
+            .collect();
+        self.revision += 1;
+        self.reload();
+        let groups = self
+            .tree
+            .as_ref()
+            .map(|tree| new_top_groups(tree, &groups_before))
+            .unwrap_or_default();
+        self.undo = Some(Undo::DiscardImport(ImportedItems { entries, groups }));
+        self.set_status(
+            format!("Imported {count} entries. Not saved yet: save to keep them, or discard the import."),
+            cx,
+        );
+        if self.auto_save {
+            self.schedule_auto_save(cx);
+        }
+        Ok(count)
+    }
+
+    /// Take an unsaved import out again. The entries go to the recycle bin when the vault has
+    /// one (the core has no way to forget a change), otherwise they are deleted.
+    fn discard_import(&mut self, items: &ImportedItems, cx: &mut Context<Self>) {
+        for group in &items.groups {
+            if self.run(Command::DeleteGroup(*group), cx).is_none() {
+                return;
+            }
+        }
+        let binned: HashSet<EntryId> = self
+            .service
+            .as_mut()
+            .map(|s| entry_ids(s, SearchScope::RecycleBin))
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        for id in items.entries.iter().filter(|id| !binned.contains(id)) {
+            if self.run(Command::DeleteEntry(*id), cx).is_none() {
+                return;
+            }
+        }
+        let kept = self.service.as_ref().is_some_and(VaultService::recycle_bin_enabled);
+        self.set_status(
+            if kept {
+                "Import discarded. The imported entries are in the recycle bin."
+            } else {
+                "Import discarded."
+            },
+            cx,
+        );
+    }
+
+    /// Write the vault as plaintext CSV to `path`, which must not exist. The status shows the
+    /// file name and a count, nothing from the vault.
+    pub fn export_csv(&mut self, path: &Path, cx: &mut Context<Self>) -> Result<usize, VaultError> {
+        let service = self
+            .service
+            .as_ref()
+            .ok_or(VaultError::InvalidOperation("The vault is busy.".into()))?;
+        let count = service.export_csv(path)?;
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.set_status(
+            format!("Exported {count} entries to {name}. The file is not encrypted: delete it when you are done."),
+            cx,
+        );
+        Ok(count)
     }
 
     /// Replace the master password and/or key file. It takes effect at the next save; until
@@ -395,6 +552,7 @@ impl Session {
         self.undo = None;
         self.editor_request = None;
         self.select_request = None;
+        self.duplicate_request = None;
         self.pending_key_file = None;
         self.clear_clipboard_now(cx);
         cx.emit(SessionEvent::Locked);
@@ -475,8 +633,16 @@ impl Session {
     pub fn undo(&mut self, cx: &mut Context<Self>) {
         match self.undo.take() {
             Some(Undo::RestoreEntry(id)) => self.restore_entry(id, cx),
+            Some(Undo::DiscardImport(items)) => self.discard_import(&items, cx),
             None => {}
         }
+    }
+
+    /// Ask to duplicate an entry. The detail pane answers it so it can ask "apply or discard?"
+    /// first when its editor holds changes.
+    pub fn request_duplicate(&mut self, id: EntryId, cx: &mut Context<Self>) {
+        self.duplicate_request = Some(id);
+        cx.notify();
     }
 
     pub fn duplicate_entry(&mut self, id: EntryId, cx: &mut Context<Self>) {
@@ -557,6 +723,45 @@ impl Session {
         }
         false
     }
+}
+
+/// Switch a just-upgraded vault to Argon2 key derivation (takes effect at the next save).
+fn switch_to_argon2(service: &mut VaultService) -> Result<(), VaultError> {
+    let mut settings = service.settings();
+    settings.kdf = STANDARD_ARGON2;
+    service.set_settings(&settings).map(|_| ())
+}
+
+fn entry_ids(service: &mut VaultService, scope: SearchScope) -> Vec<EntryId> {
+    match service.execute(Command::List {
+        scope,
+        query: String::new(),
+    }) {
+        Ok(Outcome::Entries(entries)) => entries.into_iter().map(|e| e.id).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn group_ids(tree: &GroupNode) -> Vec<GroupId> {
+    let mut ids = vec![tree.id];
+    for child in &tree.children {
+        ids.extend(group_ids(child));
+    }
+    ids
+}
+
+/// The topmost groups in `tree` that weren't in `before`.
+fn new_top_groups(tree: &GroupNode, before: &[GroupId]) -> Vec<GroupId> {
+    tree.children
+        .iter()
+        .flat_map(|child| {
+            if before.contains(&child.id) {
+                new_top_groups(child, before)
+            } else {
+                vec![child.id]
+            }
+        })
+        .collect()
 }
 
 /// Why the vault can't be edited, if it can't, as one line for the top bar.

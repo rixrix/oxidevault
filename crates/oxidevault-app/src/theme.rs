@@ -14,6 +14,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _, Theme, ThemeColor, h_flex, v_flex};
 
+use crate::generator::Strength;
 use crate::icons::{Ph, icon};
 
 /// Every colour the app overrides, as 0xRRGGBB. One set per mode; the accent hue is a copper
@@ -380,6 +381,8 @@ pub fn required_pairs(c: &ThemeColor) -> Vec<Pair> {
         text("warning strip text", c.foreground, warning_strip),
         text("warning strip label", c.warning, warning_strip),
         text("success text on page", c.success, c.background),
+        text("success text on dialog", c.success, c.popover),
+        graphic("strength meter segment on dialog", c.success, c.popover),
         text("success button", c.success_foreground, c.success),
         text("warning button", c.warning_foreground, c.warning),
         text("selected text", c.foreground, selected_text),
@@ -470,6 +473,29 @@ fn tile(size: f32, fill: Hsla) -> Div {
         .justify_center()
         .rounded_lg()
         .bg(fill)
+}
+
+/// A four-segment strength bar with a caption. Weak is red, Fair amber, Strong and Excellent
+/// green; unfilled segments use the control outline colour. All of these are in the contrast
+/// test against the dialog fill.
+pub fn strength_meter(strength: Strength, caption: &str, cx: &App) -> Div {
+    let theme = cx.theme();
+    let fill = match strength {
+        Strength::Weak => theme.danger,
+        Strength::Fair => theme.warning,
+        Strength::Strong | Strength::Excellent => theme.success,
+    };
+    let (empty, filled) = (theme.input, strength.segments());
+    v_flex()
+        .gap_1()
+        .child(h_flex().gap_1().children((0..4).map(|i| {
+            div()
+                .h(px(6.))
+                .flex_1()
+                .rounded_sm()
+                .bg(if i < filled { fill } else { empty })
+        })))
+        .child(div().text_xs().text_color(fill).child(caption.to_string()))
 }
 
 /// A one-line explanation under a heading: muted, small, centred by the caller.

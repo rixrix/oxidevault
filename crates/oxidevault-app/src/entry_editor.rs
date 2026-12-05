@@ -3,14 +3,16 @@
 //! Everything is held in the form until "Done": that applies the data to the session in memory
 //! as one `Command::Batch` (the entry update, TOTP, attachments and the group move), so a failing
 //! step leaves the vault exactly as it was. "Cancel" drops the form. Errors from the core stay in
-//! the editor so nothing is lost. A new entry is created by a first batch, because the later
-//! steps need its id; if one of those fails the entry exists and Done retries only them.
+//! the editor so nothing is lost. A new entry, with its TOTP and attachments, is created by one
+//! `Command::CreateEntryFull`, so a bad TOTP secret creates nothing.
 //!
-//! The raw TOTP attributes are not shown as custom fields (the TOTP row owns them) but travel
-//! with every update untouched. Expiry is picked from a calendar.
+//! The raw TOTP and passkey attributes are not shown as custom fields (the TOTP row owns the
+//! first; passkeys are only marked) but travel with every update untouched. Expiry is picked
+//! from a calendar.
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-4] [FR-6] [FR-7] [FR-9] [FR-14] [DES-UI] [DES-ERR]
 //! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-4] [FR-5] [DES-UI]
+//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-7] [FR-8] [FR-9] [DES-UI]
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -32,12 +34,19 @@ use oxidevault_core::{
 
 use crate::dialogs::group_options;
 use crate::entry_detail::format_size;
-use crate::generator::{self, GeneratorOptions};
+use crate::generator::{self, GeneratorOptions, PassphraseOptions, Strength};
 use crate::icons::{Ph, icon};
 use crate::session::Session;
-use crate::theme::{divided, icon_button, icon_sm, icon_tile};
+use crate::theme::{divided, icon_button, icon_sm, icon_tile, strength_meter};
 
 const LABEL_WIDTH: f32 = 96.;
+
+/// What the generator makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GeneratorMode {
+    Password,
+    Passphrase,
+}
 
 /// What the editor works on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,8 +105,12 @@ pub struct EntryEditor {
     group: Option<GroupId>,
     group_path: Vec<String>,
     gen_options: GeneratorOptions,
+    gen_mode: GeneratorMode,
+    passphrase: PassphraseOptions,
     gen_open: bool,
     gen_length: Entity<InputState>,
+    gen_words: Entity<InputState>,
+    gen_separator: Entity<InputState>,
     error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -147,8 +160,19 @@ pub fn is_totp_attribute(name: &str) -> bool {
     matches!(name, "otp" | "TOTP Seed" | "TOTP Settings") || name.starts_with("TimeOtp-")
 }
 
+/// True for the attributes that store a passkey (`KPEX_PASSKEY_*`, `KPXC_PASSKEY_USERNAME`).
+/// They are never shown or edited, and travel with every update untouched.
+pub fn is_passkey_attribute(name: &str) -> bool {
+    name.starts_with("KPEX_PASSKEY_") || name == "KPXC_PASSKEY_USERNAME"
+}
+
+/// True for attributes the editor owns or hides: TOTP (edited in the TOTP row) and passkeys.
+pub fn is_managed_attribute(name: &str) -> bool {
+    is_totp_attribute(name) || is_passkey_attribute(name)
+}
+
 fn visible_fields(edit: &EntryEdit) -> impl Iterator<Item = &CustomField> {
-    edit.custom_fields.iter().filter(|f| !is_totp_attribute(&f.name))
+    edit.custom_fields.iter().filter(|f| !is_managed_attribute(&f.name))
 }
 
 /// The calendar date of a Unix timestamp, for the date picker.
@@ -253,10 +277,13 @@ impl EntryEditor {
         let hidden_fields = base
             .custom_fields
             .iter()
-            .filter(|f| is_totp_attribute(&f.name))
+            .filter(|f| is_managed_attribute(&f.name))
             .cloned()
             .collect();
         let gen_length = field("20", window, cx);
+        let passphrase = PassphraseOptions::default();
+        let gen_words = field(&passphrase.words.to_string(), window, cx);
+        let gen_separator = field(&passphrase.separator, window, cx);
 
         let mut this = Self {
             session,
@@ -284,8 +311,12 @@ impl EntryEditor {
             group: None,
             group_path,
             gen_options: GeneratorOptions::default(),
+            gen_mode: GeneratorMode::Password,
+            passphrase,
             gen_open: false,
             gen_length,
+            gen_words,
+            gen_separator,
             error: None,
             _subscriptions: Vec::new(),
         };
@@ -348,6 +379,9 @@ impl EntryEditor {
             if is_totp_attribute(&name) {
                 return Err(format!("\"{name}\" is used for TOTP; use the TOTP row instead."));
             }
+            if is_passkey_attribute(&name) {
+                return Err(format!("\"{name}\" is reserved for passkeys."));
+            }
             if custom_fields.iter().any(|f| f.name == name) {
                 return Err(format!("There is already a field named \"{name}\"."));
             }
@@ -357,7 +391,7 @@ impl EntryEditor {
                 protected: row.protected,
             });
         }
-        // The TOTP attributes go back exactly as they were; changing TOTP is a separate step.
+        // The TOTP and passkey attributes go back exactly as they were; changing TOTP is a separate step.
         custom_fields.extend(self.hidden_fields.iter().cloned());
         let expires = if self.expiry_on {
             let ts = self
@@ -453,8 +487,38 @@ impl EntryEditor {
         }
     }
 
-    /// Push the form into the session as one batch, keeping the editor open. If any step fails,
-    /// nothing of this apply is kept (for a new entry: nothing but the entry itself).
+    /// Create the entry with its TOTP and attachments as one atomic step: a TOTP secret that
+    /// can't be read leaves nothing behind.
+    fn create_in_one_step(
+        &mut self,
+        group: GroupId,
+        edit: EntryEdit,
+        cx: &mut Context<Self>,
+    ) -> Result<EntryId, String> {
+        let totp = match &self.totp_action {
+            Some(TotpAction::Set(secret)) => Some(secret.clone()),
+            _ => None,
+        };
+        let command = Command::CreateEntryFull {
+            group,
+            edit,
+            totp,
+            attachments: self.pending_adds.clone(),
+        };
+        match self.session.update(cx, |s, cx| s.execute(command, cx)) {
+            Ok(Outcome::Created(id)) => {
+                self.target = Target::Existing(id);
+                self.session.update(cx, |s, cx| s.select(Some(id), cx));
+                Ok(id)
+            }
+            Ok(_) => Err("The entry couldn't be created.".into()),
+            Err(err) => Err(err.to_string()),
+        }
+    }
+
+    /// Push the form into the session, keeping the editor open. A new entry is created in one
+    /// atomic step; changes to an existing one go in one batch. If a step fails, nothing of
+    /// this apply is kept.
     pub fn apply(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         self.error = None;
         let edit = match self.build_edit(cx) {
@@ -462,40 +526,20 @@ impl EntryEditor {
             Err(message) => return self.fail(message),
         };
         let moved_to = self.group;
-        let (id, created_now) = match self.target {
-            Target::New { group } => {
-                let to = moved_to.unwrap_or(group);
-                let outcomes = match self.run_batch(
-                    vec![Command::CreateEntry {
-                        group: to,
-                        edit: edit.clone(),
-                    }],
-                    cx,
-                ) {
-                    Ok(outcomes) => outcomes,
-                    Err(message) => return self.fail(message),
-                };
-                let Some(Outcome::Created(id)) = outcomes.into_iter().next() else {
-                    return self.fail("The entry couldn't be created.".into());
-                };
-                self.target = Target::Existing(id);
-                self.group = None;
-                self.session.update(cx, |s, cx| s.select(Some(id), cx));
-                (id, true)
+        let id = match self.target {
+            Target::New { group } => match self.create_in_one_step(moved_to.unwrap_or(group), edit.clone(), cx) {
+                Ok(id) => id,
+                Err(message) => return self.fail(message),
+            },
+            Target::Existing(id) => {
+                let mut commands = vec![Command::UpdateEntry { id, edit: edit.clone() }];
+                commands.extend(self.follow_up_commands(id, moved_to));
+                if let Err(message) = self.run_batch(commands, cx) {
+                    return self.fail(message);
+                }
+                id
             }
-            Target::Existing(id) => (id, false),
         };
-
-        let mut commands = Vec::new();
-        if !created_now {
-            commands.push(Command::UpdateEntry { id, edit: edit.clone() });
-        }
-        commands.extend(self.follow_up_commands(id, moved_to.filter(|_| !created_now)));
-        if !commands.is_empty()
-            && let Err(message) = self.run_batch(commands, cx)
-        {
-            return self.fail(message);
-        }
 
         self.base = edit;
         self.totp_action = None;
@@ -516,7 +560,7 @@ impl EntryEditor {
         self.hidden_fields = detail
             .custom_fields
             .iter()
-            .filter(|f| is_totp_attribute(&f.name))
+            .filter(|f| is_managed_attribute(&f.name))
             .cloned()
             .collect();
         self.has_totp = detail.has_totp;
@@ -651,14 +695,58 @@ impl EntryEditor {
         cx.notify();
     }
 
-    /// Fill the password field from the generator options.
+    /// Read the generator inputs into the options (a number that doesn't parse keeps the last
+    /// good value; out-of-range values are clamped).
+    fn read_generator_inputs(&mut self, cx: &App) {
+        let number = |input: &Entity<InputState>, fallback: usize| {
+            Self::text(input, cx).trim().parse::<usize>().unwrap_or(fallback)
+        };
+        self.gen_options.length =
+            number(&self.gen_length, self.gen_options.length).clamp(generator::MIN_LENGTH, generator::MAX_LENGTH);
+        self.passphrase.words =
+            number(&self.gen_words, self.passphrase.words).clamp(generator::MIN_WORDS, generator::MAX_WORDS);
+        self.passphrase.separator = Self::text(&self.gen_separator, cx);
+    }
+
+    /// Pick password or passphrase for the generator.
+    pub fn set_generator_mode(&mut self, mode: GeneratorMode, cx: &mut Context<Self>) {
+        self.gen_mode = mode;
+        cx.notify();
+    }
+
+    /// The generator's current settings, for tests and the strength bar.
+    #[doc(hidden)]
+    pub fn generator_settings(&mut self, cx: &App) -> (GeneratorOptions, PassphraseOptions) {
+        self.read_generator_inputs(cx);
+        (self.gen_options, self.passphrase.clone())
+    }
+
+    /// Set the passphrase options, as typing in the fields would. Used by headless tests.
+    #[doc(hidden)]
+    pub fn set_passphrase_options(
+        &mut self,
+        words: usize,
+        separator: &str,
+        capitalise: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.gen_words
+            .update(cx, |i, cx| i.set_value(words.to_string(), window, cx));
+        let separator = separator.to_string();
+        self.gen_separator
+            .update(cx, |i, cx| i.set_value(separator, window, cx));
+        self.passphrase.capitalise = capitalise;
+    }
+
+    /// Fill the password field from the generator options (a password or a passphrase).
     pub fn generate_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let length = Self::text(&self.gen_length, cx)
-            .trim()
-            .parse::<usize>()
-            .unwrap_or(self.gen_options.length);
-        self.gen_options.length = length.clamp(generator::MIN_LENGTH, generator::MAX_LENGTH);
-        match generator::generate(&self.gen_options) {
+        self.read_generator_inputs(cx);
+        let generated = match self.gen_mode {
+            GeneratorMode::Password => generator::generate(&self.gen_options),
+            GeneratorMode::Passphrase => Some(generator::generate_passphrase(&self.passphrase)),
+        };
+        match generated {
             Some(password) => {
                 self.password.update(cx, |i, cx| {
                     i.set_value(password, window, cx);
@@ -802,9 +890,10 @@ impl EntryEditor {
     }
 
     fn render_generator(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        self.read_generator_inputs(cx);
         let me = cx.entity();
         let opts = self.gen_options;
-        let class = |id: &'static str, label: &'static str, on: bool, set: fn(&mut GeneratorOptions, bool)| {
+        let check = |id: &'static str, label: &'static str, on: bool, set: fn(&mut EntryEditor, bool)| {
             let me = me.clone();
             Checkbox::new(id)
                 .label(label)
@@ -812,21 +901,90 @@ impl EntryEditor {
                 .on_click(move |checked, _, cx| {
                     let checked = *checked;
                     me.update(cx, |this, cx| {
-                        set(&mut this.gen_options, checked);
+                        set(this, checked);
                         cx.notify();
                     });
                 })
         };
-        h_flex()
-            .gap_3()
-            .flex_wrap()
-            .items_center()
-            .child(div().text_sm().child("Length"))
-            .child(div().w(px(64.)).child(Input::new(&self.gen_length)))
-            .child(class("gen-lower", "a-z", opts.lower, |o, v| o.lower = v))
-            .child(class("gen-upper", "A-Z", opts.upper, |o, v| o.upper = v))
-            .child(class("gen-digits", "0-9", opts.digits, |o, v| o.digits = v))
-            .child(class("gen-symbols", "!@#", opts.symbols, |o, v| o.symbols = v))
+        let mode = |id: &'static str, label: &'static str, which: GeneratorMode| {
+            Button::new(id)
+                .small()
+                .label(label)
+                .selected(self.gen_mode == which)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_generator_mode(which, cx)))
+        };
+        let lookalikes = check(
+            "gen-lookalikes",
+            "No look-alikes (I l 1 | O 0)",
+            opts.exclude_lookalikes,
+            |t, v| {
+                t.gen_options.exclude_lookalikes = v;
+            },
+        );
+        let (bits, detail) = match self.gen_mode {
+            GeneratorMode::Password => (opts.entropy_bits(), format!("{} characters", opts.length)),
+            GeneratorMode::Passphrase => (
+                Some(self.passphrase.entropy_bits()),
+                format!(
+                    "{} words, {:.1} bits per word from {} words",
+                    self.passphrase.words.clamp(generator::MIN_WORDS, generator::MAX_WORDS),
+                    generator::bits_per_word(),
+                    generator::word_list().len()
+                ),
+            ),
+        };
+        let options = match self.gen_mode {
+            GeneratorMode::Password => h_flex()
+                .gap_3()
+                .flex_wrap()
+                .items_center()
+                .child(div().text_sm().child("Length"))
+                .child(div().w(px(64.)).child(Input::new(&self.gen_length)))
+                .child(check("gen-lower", "a-z", opts.lower, |t, v| t.gen_options.lower = v))
+                .child(check("gen-upper", "A-Z", opts.upper, |t, v| t.gen_options.upper = v))
+                .child(check("gen-digits", "0-9", opts.digits, |t, v| t.gen_options.digits = v))
+                .child(check("gen-symbols", "!@#", opts.symbols, |t, v| {
+                    t.gen_options.symbols = v;
+                }))
+                .child(lookalikes),
+            GeneratorMode::Passphrase => h_flex()
+                .gap_3()
+                .flex_wrap()
+                .items_center()
+                .child(div().text_sm().child("Words"))
+                .child(div().w(px(64.)).child(Input::new(&self.gen_words)))
+                .child(div().text_sm().child("Separator"))
+                .child(div().w(px(64.)).child(Input::new(&self.gen_separator)))
+                .child(check(
+                    "gen-capitalise",
+                    "Capitalise",
+                    self.passphrase.capitalise,
+                    |t, v| {
+                        t.passphrase.capitalise = v;
+                    },
+                )),
+        };
+        v_flex()
+            .gap_2()
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(mode("gen-mode-password", "Password", GeneratorMode::Password))
+                    .child(mode("gen-mode-passphrase", "Passphrase", GeneratorMode::Passphrase)),
+            )
+            .child(options)
+            .child(match bits {
+                Some(bits) => {
+                    let strength = Strength::from_bits(bits);
+                    strength_meter(
+                        strength,
+                        &format!("{} · about {bits:.0} bits · {detail}", strength.label()),
+                        cx,
+                    )
+                    .into_any_element()
+                }
+                None => div().into_any_element(),
+            })
             .into_any_element()
     }
 

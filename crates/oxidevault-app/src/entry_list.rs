@@ -51,7 +51,7 @@ fn entry_menu(
         s.request_select(id, cx);
         s.request_editor(EditorRequest::Edit, cx);
     }))
-    .item(item("Duplicate", super::session::Session::duplicate_entry))
+    .item(item("Duplicate", super::session::Session::request_duplicate))
     .item(item("Move to group…", |s, id, cx| {
         s.set_prompt(Some(Prompt::MoveEntry { id }), cx);
     }))
