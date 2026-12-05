@@ -403,7 +403,7 @@ These are recorded under "Findings left open" in Phase 5. Each needs a decision 
 
 #### 6.13 macOS Intel and Apple Silicon releases
 
-- [ ] Build the macOS app for Intel (x86-64) and Apple Silicon (arm64) on native GitHub Actions runners. Check that each executable has the intended architecture.
+- [x] Build the macOS app for Intel (x86-64) and Apple Silicon (arm64) on native GitHub Actions runners. Check that each executable has the intended architecture.
 - [ ] Run the quality gate and verify launch, vault unlock, edit, save and reopen on each architecture. Check KeePassXC interoperability on both.
 - [ ] Publish architecture-labelled macOS archives and SHA-256 checksums for both builds. Document the supported macOS versions and unsigned, unnotarized status in the README and release notes.
 
