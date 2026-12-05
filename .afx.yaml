@@ -21,6 +21,8 @@ features:
   - 900-sprint/02-daily-driver
   - 900-sprint/03-vault-lifecycle
   - 900-sprint/04-import-and-settings
+  - 900-sprint/05-health-and-reach
+  - 900-sprint/06-security-review
   # - my-feature                         # Example: uncomment and rename
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -42,6 +44,8 @@ prefixes:
   02-daily-driver: DD
   03-vault-lifecycle: VL
   04-import-and-settings: IS
+  05-health-and-reach: HR
+  06-security-review: SR
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Packs & Skills — Managed by afx-cli, do not edit manually

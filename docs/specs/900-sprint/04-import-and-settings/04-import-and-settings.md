@@ -5,7 +5,7 @@ status: Approved
 owner: "@richard-sentino"
 version: "1.0"
 created_at: "2026-12-05T01:57:36.000Z"
-updated_at: "2026-12-05T01:57:36.000Z"
+updated_at: "2026-12-05T04:04:02.000Z"
 tags: ["04-import-and-settings", "sprint"]
 approval:
   spec: Approved
@@ -226,6 +226,81 @@ Parser unit tests per format against synthetic exports, including hostile inputs
 <!-- @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [NFR-1] [DES-TEST] -->
 
 - [ ] Richer synthetic exports per format; driver subcommands `import`, `export-csv`, `set`; round-trip steps verified with `keepassxc-cli`
+
+### Phase 4: Finish (after the usage reset)
+
+> Model: lead for 4.2 and 4.4; Sonnet 5.5 for 4.3; Haiku 5.5 for Phase 3
+
+#### 4.1 Run Phase 3
+
+- [ ] Launch the samples and interop sub-agent (task 3.1)
+
+#### 4.2 TOTP secret validation
+
+<!-- files: crates/oxidevault-core/src/totp.rs, crates/oxidevault-core/tests/totp.rs -->
+<!-- @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-7] -->
+
+- [ ] Reject text that is not a plausible base32 secret (today "this is !!! not a secret" is accepted)
+
+#### 4.3 True discard for an import
+
+<!-- files: crates/oxidevault-core/src/service.rs, crates/oxidevault-app/src/import_ui.rs, crates/oxidevault-app/src/session.rs -->
+<!-- @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-4] -->
+
+- [ ] A vault snapshot taken before an import that "Discard import" restores exactly (today the imported items go to the recycle bin and the vault stays dirty)
+
+#### 4.4 Screen review and real exports
+
+- [ ] Lead reviews Sprint 03 and 04 screens, dark mode and the app icon on screen (owner types the fixture password once)
+- [ ] Run `scripts/make-dev-app.sh` end to end with the icon
+- [ ] Owner tries real exports from throwaway accounts (kept in the git-ignored `real-exports/`); fix what differs from the synthetic samples
+
+### Phase 5: Security hardening (doable now)
+
+> Taken from a security-review brief the owner supplied on 2026-12-05. Items here need no new tooling and no decisions beyond this list. Deeper items are in the [06-security-review](../06-security-review/06-security-review.md) draft.
+> Model: Sonnet 5.5 for 5.1 to 5.4; lead for 5.5 and 5.6.
+
+#### 5.1 Tampered and damaged vault files
+
+<!-- files: crates/oxidevault-core/tests/tamper.rs -->
+
+- [ ] Bit flips in the header, the header HMAC, an HMAC block and the payload; truncation at several offsets; a wrong-length file: each gives an error, never a panic, and never an unlocked vault
+- [ ] Error messages for these cases contain no field values and distinguish "wrong password or key file" from "file is damaged" only as far as the format allows
+
+#### 5.2 Backup before save
+
+<!-- files: crates/oxidevault-core/src/save.rs, crates/oxidevault-core/src/vault.rs, crates/oxidevault-core/tests/roundtrip.rs, crates/oxidevault-app/src/prefs.rs, crates/oxidevault-app/src/settings_ui.rs -->
+
+- [ ] Optional backup of the previous file before it is replaced (one encrypted copy beside the vault, same permissions), on by default, with an app preference to turn it off; a failed backup stops the save
+- [ ] Tests: the backup equals the previous file byte for byte and opens with the old state
+
+#### 5.3 Wider compatibility corpus
+
+<!-- files: fixtures/kdbx/*, scripts/make-fixtures.sh, scripts/interop-roundtrip.sh, crates/oxidevault-core/tests/corpus.rs -->
+
+- [ ] Vaults with Argon2id, with AES-KDF on KDBX 4, with a large (8 MiB) binary attachment, and with emoji, right-to-left and multi-line values: written by OxideVault, verified by `keepassxc-cli`, and the other way round where the tool can produce them
+- [ ] Owner-supplied fixtures from the KeePassXC app for what its command-line tool can't create: ChaCha20 cipher, Twofish, Argon2id
+
+#### 5.4 Visible warnings
+
+<!-- files: crates/oxidevault-app/src/shell.rs, crates/oxidevault-app/src/settings_ui.rs, crates/oxidevault-core/src/settings.rs -->
+
+- [ ] A one-time notice when a KDBX 4.0 vault will be saved as 4.1 (today this is silent)
+- [ ] A warning in Vault settings for weak key derivation (AES-KDF, or Argon2 below KeePassXC's defaults) and for KDBX 3.x
+
+#### 5.5 Threat model and security notes
+
+<!-- files: docs/security/threat-model.md, README.md -->
+
+- [ ] A short threat model: what OxideVault protects against (a stolen vault file, a crash during save, a hostile import file) and what it does not (malware or another user on an unlocked machine, memory inspection)
+- [ ] An honest note on secrets in memory: what is zeroised, and the limits (text fields, clipboard, third-party buffers)
+- [ ] README: a Security section stating that the project has not had a professional audit
+
+#### 5.6 Checklist for cryptographic code paths
+
+<!-- files: docs/security/crypto-checklist.md -->
+
+- [ ] A checklist reviewers apply to any change that touches keys, saving or parsing; linked from `AGENTS.md`
 
 ### Cross-Reference Index
 
