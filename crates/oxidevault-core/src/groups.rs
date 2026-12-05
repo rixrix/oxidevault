@@ -72,6 +72,18 @@ pub(crate) fn tree(vault: &Vault) -> Result<GroupNode, VaultError> {
     Ok(node(&vault.db.root(), bin))
 }
 
+/// Count folders beneath the root, excluding the recycle bin and its descendants.
+pub(crate) fn active_group_count(vault: &Vault) -> usize {
+    fn below(group: &GroupRef<'_>, bin: Option<GroupId>) -> usize {
+        group
+            .groups()
+            .filter(|child| Some(child.id()) != bin)
+            .map(|child| 1 + below(&child, bin))
+            .sum()
+    }
+    below(&vault.db.root(), vault.db.recycle_bin().map(|g| g.id()))
+}
+
 fn clean_name(name: &str) -> Result<String, VaultError> {
     let name = name.trim();
     if name.is_empty() {

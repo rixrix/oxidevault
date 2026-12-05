@@ -13,6 +13,7 @@
 //!   ov set-field <vault> <title> <name> [--protected]               (value: line 2)
 //!   ov remove-field <vault> <title> <name>
 //!   ov set-tags <vault> <title> <comma-separated tags>
+//!   ov health-exclusion <vault> <title> <on|off>
 //!   ov attach <vault> <title> <attachment name> <file>
 //!   ov detach <vault> <title> <attachment name>
 //!   ov totp <vault> <title> <unix time>                             (prints the code only)
@@ -204,6 +205,20 @@ fn service_command(
 ) -> Result<(), String> {
     let mut svc = VaultService::unlock(Path::new(path), creds).map_err(|e| e.to_string())?;
     match cmd {
+        "health-exclusion" => {
+            need(&args, 4, "health-exclusion <vault> <title> <on|off>")?;
+            let id = entry_id(&mut svc, &args[2], SearchScope::All)?;
+            let excluded = match args[3].as_str() {
+                "on" => true,
+                "off" => false,
+                _ => return Err("choose on or off".into()),
+            };
+            let changed = edit_entry(&mut svc, id, |edit| {
+                edit.exclude_from_health = excluded;
+                Ok(())
+            })?;
+            finish(&mut svc, changed)
+        }
         "create" => {
             let username = take_opt(&mut args, "--username")?.unwrap_or_default();
             need(&args, 4, "create <vault> <group path or /> <title> [--username U]")?;

@@ -172,6 +172,7 @@ fn create_entry_round_trips_with_fresh_id_and_times() {
         ],
         tags: vec!["fresh".into()],
         expires: Some(1_900_000_000),
+        exclude_from_health: false,
     };
     let before: Vec<_> = list_in(&mut service, SearchScope::All, "")
         .into_iter()

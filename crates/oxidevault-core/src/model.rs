@@ -131,6 +131,8 @@ pub struct EntryDetail {
     /// Sorted by name.
     pub custom_fields: Vec<CustomField>,
     pub expires: Option<Timestamp>,
+    /// KeePassXC's QualityCheck is disabled for this entry.
+    pub exclude_from_health: bool,
     /// Sorted by name.
     pub attachments: Vec<AttachmentInfo>,
     pub history_len: usize,
@@ -164,6 +166,7 @@ pub struct EntryEdit {
     pub custom_fields: Vec<CustomField>,
     pub tags: Vec<String>,
     pub expires: Option<Timestamp>,
+    pub exclude_from_health: bool,
 }
 
 impl From<&EntryDetail> for EntryEdit {
@@ -177,6 +180,7 @@ impl From<&EntryDetail> for EntryEdit {
             custom_fields: d.custom_fields.clone(),
             tags: d.summary.tags.clone(),
             expires: d.expires,
+            exclude_from_health: d.exclude_from_health,
         }
     }
 }

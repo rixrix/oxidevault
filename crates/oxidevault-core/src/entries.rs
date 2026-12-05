@@ -40,6 +40,14 @@ pub(crate) fn from_timestamp(t: Timestamp) -> Option<NaiveDateTime> {
     chrono::DateTime::from_timestamp(t, 0).map(|d| d.naive_utc())
 }
 
+pub(crate) fn has_passkey(entry: &EntryRef<'_>) -> bool {
+    entry.fields.contains_key(PASSKEY_FIELD)
+}
+
+pub(crate) fn expiry(entry: &EntryRef<'_>) -> Option<Timestamp> {
+    (entry.times.expires == Some(true)).then(|| to_timestamp(entry.times.expiry))
+}
+
 pub(crate) fn summary(entry: &EntryRef<'_>) -> EntrySummary {
     let mut group_path = Vec::new();
     let db = entry.database();
@@ -58,7 +66,7 @@ pub(crate) fn summary(entry: &EntryRef<'_>) -> EntrySummary {
         group_path,
         tags: entry.tags.clone(),
         has_totp: OTP_FIELDS.iter().any(|f| entry.fields.contains_key(*f)),
-        has_passkey: entry.fields.contains_key(PASSKEY_FIELD),
+        has_passkey: has_passkey(entry),
     }
 }
 
@@ -87,11 +95,12 @@ pub(crate) fn detail(vault: &Vault, id: EntryId) -> Option<EntryDetail> {
         summary: summary(&entry),
         password: Zeroizing::new(entry.get_password().unwrap_or_default().to_string()),
         notes: entry.get(fields::NOTES).unwrap_or_default().to_string(),
-        expires: (entry.times.expires == Some(true)).then(|| to_timestamp(entry.times.expiry)),
+        expires: expiry(&entry),
+        exclude_from_health: !entry.quality_check,
         history_len: entry.history.as_ref().map_or(0, |h| h.get_entries().len()),
         has_totp: OTP_FIELDS.iter().any(|f| entry.fields.contains_key(*f)),
         totp: totp::info(vault, id),
-        has_passkey: entry.fields.contains_key(PASSKEY_FIELD),
+        has_passkey: has_passkey(&entry),
         modified: entry.times.last_modification.map(to_timestamp),
         custom_fields,
         attachments,
@@ -127,7 +136,8 @@ pub(crate) fn update(vault: &mut Vault, id: EntryId, edit: &EntryEdit) -> Result
         && before.notes == edit.notes
         && before.custom_fields == edit.custom_fields
         && before.tags == edit.tags
-        && before.expires == edit.expires;
+        && before.expires == edit.expires
+        && before.exclude_from_health == edit.exclude_from_health;
     if same {
         return Ok(false);
     }
@@ -179,6 +189,9 @@ pub(crate) fn update(vault: &mut Vault, id: EntryId, edit: &EntryEdit) -> Result
         }
         if before.tags != edit.tags {
             e.tags = edit.tags.clone();
+        }
+        if before.exclude_from_health != edit.exclude_from_health {
+            e.quality_check = !edit.exclude_from_health;
         }
         if before.expires != edit.expires {
             match expiry {
@@ -252,6 +265,7 @@ pub(crate) fn create(vault: &mut Vault, group: GroupId, edit: &EntryEdit) -> Res
         entry.set(field.name.clone(), value);
     }
     entry.tags = edit.tags.clone();
+    entry.quality_check = !edit.exclude_from_health;
     if let Some(when) = expiry {
         entry.times.expires = Some(true);
         entry.times.expiry = when;

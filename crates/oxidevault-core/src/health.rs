@@ -7,7 +7,8 @@ use zxcvbn::Score;
 
 use crate::SecretString;
 use crate::entries;
-use crate::model::EntryId;
+use crate::groups;
+use crate::model::{EntryId, Timestamp};
 use crate::search;
 use crate::vault::Vault;
 
@@ -17,6 +18,7 @@ pub struct HealthEntry {
     pub id: EntryId,
     pub title: String,
     pub group_path: Vec<String>,
+    pub expires: Option<Timestamp>,
 }
 
 /// Password findings. An entry can appear in both lists.
@@ -24,10 +26,25 @@ pub struct HealthEntry {
 pub struct HealthReport {
     pub reused: Vec<HealthEntry>,
     pub weak: Vec<HealthEntry>,
+    pub expired: Vec<HealthEntry>,
+    /// Entries with an enabled expiry and included in health checks.
+    pub dated: usize,
+    pub statistics: VaultStatistics,
     /// Entries with a nonempty password considered for reuse.
     pub checked: usize,
     /// Candidates beyond the estimator's supported length.
     pub unscored: usize,
+}
+
+/// Aggregate counts for the current vault, outside the recycle bin.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct VaultStatistics {
+    pub entries: usize,
+    /// Groups below the root, including empty groups.
+    pub groups: usize,
+    /// Exact distinct nonempty passwords among entries included in password health.
+    pub distinct_passwords: usize,
+    pub entries_with_passkeys: usize,
 }
 
 /// An opaque input for running the strength analysis off the UI thread.
@@ -40,14 +57,27 @@ pub struct HealthScan {
 const MAX_SCORED_CHARS: usize = 100;
 
 impl HealthScan {
-    pub(crate) fn new(vault: &Vault) -> Self {
-        let active = eligible_entries(vault);
+    pub(crate) fn new(vault: &Vault, as_of: Timestamp) -> Self {
+        let active = active_entries(vault);
+        let (reused, distinct_passwords) = password_reuse(&active);
         let mut report = HealthReport {
-            reused: reused_passwords(&active),
+            reused,
+            statistics: VaultStatistics {
+                entries: active.len(),
+                groups: groups::active_group_count(vault),
+                distinct_passwords,
+                entries_with_passkeys: active.iter().filter(|entry| entries::has_passkey(entry)).count(),
+            },
             ..HealthReport::default()
         };
         let mut candidates = Vec::new();
-        for entry in &active {
+        for entry in active.iter().filter(|entry| entry.quality_check) {
+            if let Some(expiry) = entries::expiry(entry) {
+                report.dated += 1;
+                if expiry <= as_of {
+                    report.expired.push(finding(entry));
+                }
+            }
             if let Some(password) = entry.get_password().filter(|value| !value.is_empty()) {
                 report.checked += 1;
                 if password.chars().nth(MAX_SCORED_CHARS).is_some() {
@@ -57,6 +87,7 @@ impl HealthScan {
                 }
             }
         }
+        report.expired.sort_by_key(|entry| entry.expires);
         Self { report, candidates }
     }
 
@@ -78,11 +109,10 @@ impl HealthScan {
     }
 }
 
-fn eligible_entries(vault: &Vault) -> Vec<EntryRef<'_>> {
+fn active_entries(vault: &Vault) -> Vec<EntryRef<'_>> {
     search::active_ids(vault)
         .into_iter()
         .filter_map(|id| vault.db.entry(id))
-        .filter(|entry| entry.quality_check)
         .collect()
 }
 
@@ -92,12 +122,13 @@ fn finding(entry: &EntryRef<'_>) -> HealthEntry {
         id: summary.id,
         title: summary.title,
         group_path: summary.group_path,
+        expires: entries::expiry(entry),
     }
 }
 
-/// Find entries that share an exact, nonempty password with another eligible entry.
-fn reused_passwords(active: &[EntryRef<'_>]) -> Vec<HealthEntry> {
-    let passwords = active.iter().filter_map(|entry| {
+/// Find reused passwords and count distinct passwords using the same scope and comparison.
+fn password_reuse(active: &[EntryRef<'_>]) -> (Vec<HealthEntry>, usize) {
+    let passwords = active.iter().filter(|entry| entry.quality_check).filter_map(|entry| {
         let password = entry.get_password().filter(|value| !value.is_empty())?;
         Some((entry, password))
     });
@@ -105,10 +136,11 @@ fn reused_passwords(active: &[EntryRef<'_>]) -> Vec<HealthEntry> {
     for (_, password) in passwords.clone() {
         *counts.entry(password).or_insert(0) += 1;
     }
-    passwords
+    let reused = passwords
         .filter(|(_, password)| counts.get(password).is_some_and(|&count| count > 1))
         .map(|(entry, _)| finding(entry))
-        .collect()
+        .collect();
+    (reused, counts.len())
 }
 
 #[cfg(test)]
@@ -125,6 +157,7 @@ mod tests {
         let mut vault = Vault::create(&path, credentials(), "Vault health").expect("create");
         let root = vault.db.root().id();
         let work = groups::create(&mut vault, root, "Work").expect("group");
+        groups::create(&mut vault, work, "Empty group").expect("nested group");
         let mut add = |group, title: &str, password: &str| {
             entries::create(
                 &mut vault,
@@ -149,7 +182,15 @@ mod tests {
         let excluded = add(root, "Excluded", "shared");
         let recycled = add(work, "Recycled", "shared");
         vault.db.entry_mut(excluded).expect("entry").quality_check = false;
+        for id in [excluded, recycled] {
+            vault.db.entry_mut(id).expect("entry").set(
+                "KPEX_PASSKEY_PRIVATE_KEY_PEM",
+                keepass::db::Value::protected("synthetic-passkey-marker"),
+            );
+        }
         entries::delete(&mut vault, recycled).expect("recycle");
+        let recycle_bin = vault.db.recycle_bin().expect("bin").id();
+        groups::create(&mut vault, recycle_bin, "Recycled group").expect("recycled group");
         assert!(groups::in_recycle_bin(
             &vault,
             vault.db.entry(recycled).expect("entry").parent().id()
@@ -157,7 +198,7 @@ mod tests {
         vault.save().expect("save");
 
         let mut vault = Vault::unlock_with(&path, credentials()).expect("unlock");
-        let result = HealthScan::new(&vault).finish(|| false).expect("report");
+        let result = HealthScan::new(&vault, 0).finish(|| false).expect("report");
         let report = result.reused;
         assert_eq!(report.len(), 2);
         assert_eq!(report[0].id, first);
@@ -173,16 +214,84 @@ mod tests {
         );
         assert_eq!(result.unscored, 1);
         assert_eq!(result.checked, 7);
-        assert!(HealthScan::new(&vault).finish(|| true).is_none());
+        assert_eq!(
+            result.statistics,
+            VaultStatistics {
+                entries: 10,
+                groups: 2,
+                distinct_passwords: 6,
+                entries_with_passkeys: 1,
+            }
+        );
+        assert!(HealthScan::new(&vault, 0).finish(|| true).is_none());
         assert!(!vault.is_dirty());
 
         let mut edit = EntryEdit::from(&entries::detail(&vault, second).expect("detail"));
         edit.password = SecretString::new("changed-password".into());
         entries::update(&mut vault, second, &edit).expect("update");
         assert!(
-            reused_passwords(&eligible_entries(&vault)).is_empty(),
+            password_reuse(&active_entries(&vault)).0.is_empty(),
             "entry history is excluded"
         );
         assert!(vault.is_dirty(), "the report did not clear unsaved changes");
+    }
+
+    #[test]
+    fn expiry_checks_enabled_dates_and_persists_exclusions_across_reopen() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("expiry.kdbx");
+        let credentials = || Credentials::password(SecretString::new("synthetic-master-password".into()));
+        let mut vault = Vault::create(&path, credentials(), "Expiry").expect("create");
+        let root = vault.db.root().id();
+        let now = 1_800_000_000;
+        let mut add = |title, expires, exclude_from_health| {
+            entries::create(
+                &mut vault,
+                root,
+                &EntryEdit {
+                    title: String::from(title),
+                    expires,
+                    exclude_from_health,
+                    ..EntryEdit::default()
+                },
+            )
+            .expect("create entry")
+        };
+        let boundary = add("At the cutoff", Some(now), false);
+        let old = add("Already expired", Some(now - 60), false);
+        add("Still valid", Some(now + 1), false);
+        add("Excluded", Some(now - 120), true);
+        let disabled = add("Disabled expiry", Some(now - 180), false);
+        let recycled = add("Recycled", Some(now - 240), false);
+        vault.db.entry_mut(disabled).expect("entry").times.expires = Some(false);
+        entries::delete(&mut vault, recycled).expect("recycle");
+        let scan = |vault: &Vault| HealthScan::new(vault, now).finish(|| false).expect("report");
+        let report = scan(&vault);
+        assert_eq!(report.dated, 3);
+        assert_eq!(
+            report.expired.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            [old, boundary]
+        );
+        assert_eq!(report.expired[0].expires, Some(now - 60));
+
+        let mut edit = EntryEdit::from(&entries::detail(&vault, old).expect("entry"));
+        edit.exclude_from_health = true;
+        assert!(entries::update(&mut vault, old, &edit).expect("exclude entry"));
+        assert!(!entries::update(&mut vault, old, &edit).expect("no-op"));
+        vault.save().expect("save");
+        let mut reopened = Vault::unlock_with(&path, credentials()).expect("unlock");
+        assert!(!reopened.is_dirty());
+        assert!(entries::detail(&reopened, old).expect("entry").exclude_from_health);
+        assert_eq!(
+            scan(&reopened).expired.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            [boundary]
+        );
+
+        edit.exclude_from_health = false;
+        assert!(entries::update(&mut reopened, old, &edit).expect("include entry"));
+        assert_eq!(
+            scan(&reopened).expired.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            [old, boundary]
+        );
     }
 }

@@ -66,7 +66,7 @@ Unlock Studio with `@dminpw`. To start at the unlock screen and choose your own 
 - Create and switch vaults, change the master key, and tune key derivation. Unlock with a password, a key file, or both.
 - Search and organise entries with groups and tags. Manage custom fields, attachments, entry history, and the recycle bin.
 - Generate passwords and passphrases, and view time-based one-time passwords (TOTP).
-- Open Vault Health to find weak or reused passwords and jump to affected entries. The report runs locally and leaves the vault unchanged.
+- Open Vault Health to find weak or reused passwords, review expired entries, and see vault statistics. Open a finding to edit it or exclude it from health checks.
 - Import Bitwarden JSON, 1Password 1PUX, LastPass CSV, KeePassXC CSV, or generic CSV. Preview item counts, groups and warnings before applying an import. Export entries to plaintext CSV.
 - Automatically clear copied secrets from the clipboard and lock the vault after inactivity.
 

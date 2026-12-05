@@ -146,7 +146,9 @@ impl Session {
     }
 
     pub(crate) fn health_scan(&self) -> Option<oxidevault_core::HealthScan> {
-        self.service.as_ref().map(VaultService::health_scan)
+        self.service
+            .as_ref()
+            .map(|service| service.health_scan(jiff::Timestamp::now().as_second()))
     }
 
     pub fn is_saving(&self) -> bool {

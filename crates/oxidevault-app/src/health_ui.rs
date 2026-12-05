@@ -1,32 +1,27 @@
-//! A read-only report of weak and reused passwords.
+//! Read-only password findings and vault statistics.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, AppContext as _, Context, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, Styled as _, Task, Window, div, px, relative, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Disableable as _, Selectable as _, h_flex, v_flex};
-use oxidevault_core::{EntryId, HealthReport};
+use oxidevault_core::{EntryId, HealthEntry, HealthReport};
 
+use crate::entry_detail::format_date;
 use crate::session::Session;
 
 fn metric(
     label: &'static str,
     count: usize,
-    compared: usize,
-    basis: &'static str,
-    color: Hsla,
+    comparison: Option<(usize, &'static str, Hsla)>,
     cx: &App,
 ) -> impl IntoElement {
     let theme = cx.theme();
-    let fraction = if compared == 0 {
-        0.
-    } else {
-        count as f32 / compared as f32
-    };
     v_flex()
         .flex_1()
         .min_w_0()
@@ -46,22 +41,63 @@ fn metric(
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(count.to_string()),
                 )
-                .child(
-                    div()
-                        .pb_1()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(format!("of {compared} {basis}")),
-                ),
+                .when_some(comparison, |row, (total, basis, _)| {
+                    row.child(
+                        div()
+                            .pb_1()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(format!("of {total} {basis}")),
+                    )
+                }),
+        )
+        .when_some(comparison, |card, (total, _, color)| {
+            let fraction = if total == 0 { 0. } else { count as f32 / total as f32 };
+            card.child(
+                div()
+                    .h(px(8.))
+                    .w_full()
+                    .rounded_full()
+                    .bg(theme.muted)
+                    .overflow_hidden()
+                    .child(div().h_full().w(relative(fraction)).rounded_full().bg(color)),
+            )
+        })
+}
+
+fn statistics(report: &HealthReport, cx: &App) -> impl IntoElement {
+    let stats = &report.statistics;
+    let theme = cx.theme();
+    v_flex()
+        .debug_selector(|| "health-statistics".into())
+        .gap_3()
+        .child(
+            h_flex()
+                .gap_3()
+                .child(metric("Entries", stats.entries, None, cx))
+                .child(metric("Groups", stats.groups, None, cx)),
+        )
+        .child(
+            h_flex()
+                .gap_3()
+                .child(metric(
+                    "Distinct passwords",
+                    stats.distinct_passwords,
+                    Some((report.checked, "checked", theme.warning)),
+                    cx,
+                ))
+                .child(metric(
+                    "Entries with passkeys",
+                    stats.entries_with_passkeys,
+                    Some((stats.entries, "entries", theme.primary)),
+                    cx,
+                )),
         )
         .child(
             div()
-                .h(px(8.))
-                .w_full()
-                .rounded_full()
-                .bg(theme.muted)
-                .overflow_hidden()
-                .child(div().h_full().w(relative(fraction)).rounded_full().bg(color)),
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child("Counts exclude the recycle bin. Password counts respect report exclusions."),
         )
 }
 
@@ -69,6 +105,19 @@ fn metric(
 enum Category {
     Reused,
     Weak,
+    Expired,
+    Statistics,
+}
+
+impl Category {
+    fn findings(self, report: &HealthReport) -> Option<&[HealthEntry]> {
+        match self {
+            Self::Reused => Some(&report.reused),
+            Self::Weak => Some(&report.weak),
+            Self::Expired => Some(&report.expired),
+            Self::Statistics => None,
+        }
+    }
 }
 
 enum Scan {
@@ -161,6 +210,12 @@ impl Render for HealthView {
                             report.as_ref().map(|report| report.reused.len()),
                         ),
                         (Category::Weak, "Weak", report.as_ref().map(|report| report.weak.len())),
+                        (
+                            Category::Expired,
+                            "Expired",
+                            report.as_ref().map(|report| report.expired.len()),
+                        ),
+                        (Category::Statistics, "Statistics", None),
                     ]
                     .map(|(category, title, count)| {
                         div().debug_selector(move || format!("health-category-{title}")).child(
@@ -183,18 +238,21 @@ impl Render for HealthView {
                     .disabled(matches!(self.scan, Scan::Running))
                     .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
             );
-        let mut body = v_flex().gap_3().w_full();
+        let mut body = v_flex().gap_3().w_full().child(controls);
         let Some(report) = report else {
             let status = match self.scan {
                 Scan::Busy => "The vault is busy. Refresh after it finishes.",
-                Scan::Running => "Checking passwords…",
+                Scan::Running => "Checking vault health…",
                 Scan::Stale => "The vault changed during the scan. Refresh to check again.",
                 Scan::Ready(_) => "",
             };
-            return body
-                .child(controls)
-                .child(div().text_sm().text_color(muted).child(status));
+            return body.child(div().text_sm().text_color(muted).child(status));
         };
+        let category = self.category;
+        let Some(rows) = category.findings(&report) else {
+            return body.child(statistics(&report, cx));
+        };
+        let count = rows.len();
         let theme = cx.theme();
         body = body
             .child(
@@ -203,17 +261,19 @@ impl Render for HealthView {
                     .child(metric(
                         "Weak passwords",
                         report.weak.len(),
-                        report.checked - report.unscored,
-                        "scored",
-                        theme.warning,
+                        Some((report.checked - report.unscored, "scored", theme.warning)),
                         cx,
                     ))
                     .child(metric(
                         "Reused passwords",
                         report.reused.len(),
-                        report.checked,
-                        "checked",
-                        theme.primary,
+                        Some((report.checked, "checked", theme.primary)),
+                        cx,
+                    ))
+                    .child(metric(
+                        "Expired entries",
+                        report.expired.len(),
+                        Some((report.dated, "with expiry", theme.warning)),
                         cx,
                     )),
             )
@@ -221,15 +281,8 @@ impl Render for HealthView {
                 div()
                     .text_xs()
                     .text_color(muted)
-                    .child("An entry can count in both charts."),
-            )
-            .child(controls);
-        let category = self.category;
-        let rows = |report: &HealthReport| match category {
-            Category::Reused => report.reused.len(),
-            Category::Weak => report.weak.len(),
-        };
-        let count = rows(&report);
+                    .child("An entry can count in more than one chart."),
+            );
         if category == Category::Weak && report.unscored != 0 {
             body = body.child(div().text_sm().text_color(muted).child(format!(
                 "{} password(s) exceeded the 100-character scoring limit.",
@@ -240,26 +293,33 @@ impl Render for HealthView {
             let status = match category {
                 Category::Reused => "No reused passwords found.",
                 Category::Weak => "No weak passwords flagged by the estimate.",
+                Category::Expired => "No expired entries found.",
+                Category::Statistics => "",
             };
             return body.child(div().text_sm().text_color(muted).child(status));
         }
         let view = cx.entity().downgrade();
         body.child(
             uniform_list("health-findings", count, move |range, _, _| {
+                let Some(rows) = category.findings(&report) else {
+                    return Vec::new();
+                };
                 range
                     .map(|index| {
-                        let row = match category {
-                            Category::Reused => &report.reused[index],
-                            Category::Weak => &report.weak[index],
-                        };
+                        let row = &rows[index];
                         let id = row.id;
                         let view = view.clone();
                         let title = if row.title.is_empty() { "Untitled" } else { &row.title };
-                        let group = if row.group_path.is_empty() {
+                        let mut group = if row.group_path.is_empty() {
                             "Root".to_string()
                         } else {
                             row.group_path.join(" / ")
                         };
+                        if category == Category::Expired
+                            && let Some(expiry) = row.expires
+                        {
+                            group = format!("Expired {} · {group}", format_date(expiry));
+                        }
                         h_flex()
                             .h(px(48.))
                             .w_full()

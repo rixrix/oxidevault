@@ -318,8 +318,8 @@ impl VaultService {
     }
 
     /// Prepare password health analysis without modifying the vault.
-    pub fn health_scan(&self) -> HealthScan {
-        HealthScan::new(&self.vault)
+    pub fn health_scan(&self, as_of: crate::Timestamp) -> HealthScan {
+        HealthScan::new(&self.vault, as_of)
     }
 
     /// Create a new, empty KDBX 4 vault at `path` and open it. Refuses to overwrite an existing

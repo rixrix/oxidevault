@@ -1107,6 +1107,9 @@ async fn vault_health_opens_a_finding_without_losing_editor_changes(cx: &mut Tes
     for id in [first, second] {
         let mut edit = EntryEdit::from(&entry_detail(&session, id, cx));
         edit.password = SecretString::new("password123".into());
+        if id == first {
+            edit.expires = Some(0);
+        }
         session
             .update(cx, |s, cx| s.execute(Command::UpdateEntry { id, edit }, cx))
             .expect("update");
@@ -1124,10 +1127,14 @@ async fn vault_health_opens_a_finding_without_losing_editor_changes(cx: &mut Tes
     );
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(cx.debug_bounds("health-open-0").is_some(), "reuse finding");
-    let weak_tab = cx.debug_bounds("health-category-Weak").expect("weak category");
-    cx.simulate_click(weak_tab.center(), gpui::Modifiers::none());
+    let statistics_tab = cx.debug_bounds("health-category-Statistics").expect("statistics tab");
+    cx.simulate_click(statistics_tab.center(), gpui::Modifiers::none());
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    let button = cx.debug_bounds("health-open-0").expect("first weak finding");
+    assert!(cx.debug_bounds("health-statistics").is_some(), "statistics cards");
+    let expired_tab = cx.debug_bounds("health-category-Expired").expect("expired category");
+    cx.simulate_click(expired_tab.center(), gpui::Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let button = cx.debug_bounds("health-open-0").expect("expired finding");
     cx.simulate_click(button.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     assert_eq!(
@@ -1136,9 +1143,20 @@ async fn vault_health_opens_a_finding_without_losing_editor_changes(cx: &mut Tes
     );
     assert_eq!(session.read_with(cx, |s, _| s.selected), Some(editing));
     shell.update(cx, |s, cx| s.answer_switch_prompt(SwitchChoice::Apply, first, cx));
+    session.update(cx, |s, cx| s.set_prompt(None, cx));
     cx.run_until_parked();
     assert_eq!(session.read_with(cx, |s, _| s.selected), Some(first));
     assert_eq!(entry_detail(&session, editing, cx).summary.title, "Unsaved draft");
+
+    let editor = edit_editor_for(first, &session, &shell, cx);
+    cx.simulate_resize(gpui::size(gpui::px(1120.), gpui::px(1500.)));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let toggle = cx.debug_bounds("exclude-from-health").expect("exclusion switch");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    assert!(editor.read_with(cx, EntryEditor::has_changes));
+    editor.update(cx, EntryEditor::done).expect("apply health exclusion");
+    assert!(entry_detail(&session, first, cx).exclude_from_health);
 }
 
 // ---- duplicate with an open editor ----

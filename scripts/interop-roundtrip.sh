@@ -811,6 +811,28 @@ check "$(shasum -a 256 "$RUN/big-out2.bin" 2>/dev/null | cut -d' ' -f1)" "$BIG_S
 rm -f "$RUN/big-out2.bin"
 rm -f "$BIG"
 
+echo "24. Password health exclusions survive saves in both applications"
+Q="$RUN/quality-check.kdbx"
+cp "$ROOT/fixtures/kdbx/interop-sample.kdbx" "$Q"
+quality_check() {
+  kpxc export -f xml "$1" | python3 -I -c '
+import sys, xml.etree.ElementTree as ET
+root = ET.parse(sys.stdin).getroot()
+for entry in root.findall(".//Group/Entry"):
+    if any(s.findtext("Key") == "Title" and s.findtext("Value") == sys.argv[1] for s in entry.findall("String")):
+        print(entry.findtext("QualityCheck", "true").lower())
+        break
+' "$2"
+}
+ov_do "OxideVault excludes an entry from health checks" "$PW\n" health-exclusion "$Q" "Example Login" on
+check "$(quality_check "$Q" "Example Login")" "false" "KeePassXC reads the exclusion set by OxideVault"
+kpxc mkdir "$Q" "KeePassXC save" >/dev/null
+check "$(quality_check "$Q" "Example Login")" "false" "KeePassXC keeps the exclusion on save"
+ov_do "OxideVault saves after the KeePassXC rewrite" "$PW\n" set "$Q" --name "Health exclusions round trip"
+check "$(quality_check "$Q" "Example Login")" "false" "OxideVault preserves the exclusion after KeePassXC writes the vault"
+ov_do "OxideVault includes the entry again" "$PW\n" health-exclusion "$Q" "Example Login" off
+check "$(quality_check "$Q" "Example Login")" "true" "KeePassXC sees the entry included again"
+
 echo
 if [ "$skipped" -gt 0 ]; then skip_note=", $skipped skipped"; else skip_note=""; fi
 echo "Result: $pass passed, $fail failed${skip_note}. Vault kept at $VAULT"

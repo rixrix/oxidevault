@@ -73,6 +73,7 @@ pub(crate) fn version(vault: &Vault, id: EntryId, index: usize) -> Result<EntryD
         password: Zeroizing::new(v.get_password().unwrap_or_default().to_string()),
         notes: v.get(fields::NOTES).unwrap_or_default().to_string(),
         expires: (v.times.expires == Some(true)).then(|| entries::to_timestamp(v.times.expiry)),
+        exclude_from_health: !v.quality_check,
         history_len: 0,
         has_totp: OTP_FIELDS.iter().any(|f| v.fields.contains_key(*f)),
         totp: None,

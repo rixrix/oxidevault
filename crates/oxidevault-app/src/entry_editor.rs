@@ -95,6 +95,7 @@ pub struct EntryEditor {
     tag_input: Entity<InputState>,
     expiry_on: bool,
     expiry: Entity<DatePickerState>,
+    exclude_from_health: bool,
     /// The entry's raw TOTP attributes: not editable here, sent back unchanged with every update.
     hidden_fields: Vec<CustomField>,
     /// Attachments stored on the entry (as of the last refresh).
@@ -201,6 +202,7 @@ fn edit_differs(a: &EntryEdit, b: &EntryEdit) -> bool {
         || !visible_fields(a).eq(visible_fields(b))
         || a.tags != b.tags
         || a.expires != b.expires
+        || a.exclude_from_health != b.exclude_from_health
 }
 
 impl EntryEditor {
@@ -290,6 +292,7 @@ impl EntryEditor {
             target,
             tags: base.tags.clone(),
             expiry_on: base.expires.is_some(),
+            exclude_from_health: base.exclude_from_health,
             base,
             title,
             username,
@@ -418,6 +421,7 @@ impl EntryEditor {
             custom_fields,
             tags: self.tags.clone(),
             expires,
+            exclude_from_health: self.exclude_from_health,
         })
     }
 
@@ -1257,6 +1261,13 @@ impl Render for EntryEditor {
             });
 
         let totp = self.render_totp(cx);
+        let health = Switch::new("exclude-from-health")
+            .checked(self.exclude_from_health)
+            .label("Exclude from password health")
+            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                this.exclude_from_health = *checked;
+                cx.notify();
+            }));
         let custom = self.render_custom(cx);
         let tags = self.render_tags(cx);
         let attachments = self.render_attachments(cx);
@@ -1334,6 +1345,12 @@ impl Render for EntryEditor {
                     self.row("Custom fields", custom, cx).into_any_element(),
                     self.row("Tags", tags, cx).into_any_element(),
                     self.row("Expiry", expiry, cx).into_any_element(),
+                    self.row(
+                        "Health",
+                        h_flex().child(div().debug_selector(|| "exclude-from-health".into()).child(health)),
+                        cx,
+                    )
+                    .into_any_element(),
                     self.row("Attachments", attachments, cx).into_any_element(),
                     self.row("Group", h_flex().child(group), cx).into_any_element(),
                 ],
