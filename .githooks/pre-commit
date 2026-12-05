@@ -1,0 +1,4 @@
+#!/bin/sh
+# Format and lint must be clean before a commit. Enable once with:
+#   git config core.hooksPath .githooks
+exec scripts/check.sh --quick
