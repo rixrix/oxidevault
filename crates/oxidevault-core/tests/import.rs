@@ -356,6 +356,25 @@ fn keepassxc_sample_becomes_the_expected_entries() {
 }
 
 #[test]
+fn keepassxc_csv_warns_when_metadata_cannot_be_imported() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = write(
+        dir.path(),
+        "metadata.csv",
+        b"Group,Title,Username,Password,URL,Notes,Icon,Last Modified,Created\nRoot,Entry,,,,,invalid-icon,invalid-time,\n",
+    );
+    let plan = read_export(&path, ImportFormat::KeePassXcCsv, None).expect("parse");
+    assert_eq!(plan.entries.len(), 1);
+    assert_eq!(
+        plan.warnings,
+        [
+            "CSV line 2: icon could not be imported.",
+            "CSV line 2: last modified could not be imported.",
+        ]
+    );
+}
+
+#[test]
 fn generic_csv_uses_the_column_mapping() {
     let mapping = CsvMapping {
         title: Some(0),

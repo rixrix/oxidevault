@@ -10,6 +10,8 @@ use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::path::Path;
 
+use keepass::db::Icon;
+
 use crate::entries;
 use crate::error::VaultError;
 use crate::groups;
@@ -98,13 +100,24 @@ pub(crate) fn apply(vault: &mut Vault, plan: &ImportPlan, into: GroupId) -> Resu
         for entry in &plan.entries {
             let path = clean_group_path(&entry.group_path);
             let group = index.resolve(vault, &path)?;
-            entries::create_full(
+            let id = entries::create_full(
                 vault,
                 group,
                 &entry.edit,
                 entry.totp.as_deref().map(String::as_str),
                 &entry.attachments,
             )?;
+            let mut created = vault.db.entry_mut(id).ok_or(VaultError::EntryNotFound)?;
+            let metadata = &entry.csv_metadata;
+            if let Some(icon) = metadata.icon {
+                created.set_icon_builtin(icon);
+            }
+            if let Some(time) = metadata.created {
+                created.times.creation = Some(time);
+            }
+            if let Some(time) = metadata.modified {
+                created.times.last_modification = Some(time);
+            }
         }
         Ok(())
     })();
@@ -176,11 +189,11 @@ fn write_rows(vault: &Vault, file: fs::File) -> Result<usize, VaultError> {
     let summaries = search::list(vault, &SearchScope::All, "")?;
     for summary in &summaries {
         let detail = entries::detail(vault, summary.id).ok_or(VaultError::EntryNotFound)?;
-        let times = vault
-            .db
-            .entry(summary.id)
-            .map(|e| (e.times.last_modification, e.times.creation));
-        let (modified, created) = times.unwrap_or((None, None));
+        let entry = vault.db.entry(summary.id).ok_or(VaultError::EntryNotFound)?;
+        let icon = match entry.icon() {
+            Some(Icon::BuiltIn(id)) => *id,
+            _ => 0,
+        };
         let group = std::iter::once(root.as_str())
             .chain(summary.group_path.iter().map(String::as_str))
             .collect::<Vec<_>>()
@@ -195,9 +208,9 @@ fn write_rows(vault: &Vault, file: fs::File) -> Result<usize, VaultError> {
                 summary.url.as_str(),
                 detail.notes.as_str(),
                 otp.as_deref().map_or("", String::as_str),
-                "0",
-                iso(modified).as_str(),
-                iso(created).as_str(),
+                icon.to_string().as_str(),
+                iso(entry.times.last_modification).as_str(),
+                iso(entry.times.creation).as_str(),
             ])
             .map_err(|e| write_failed(&e.into()))?;
     }

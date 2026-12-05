@@ -5,9 +5,8 @@
 //! Group columns are split into nested groups: on `\` for LastPass, on `/` for KeePassXC and
 //! generic files. KeePassXC writes the root group's name first, which is dropped.
 //!
-//! Not imported, silently, because the format has nowhere to keep them or they aren't data:
-//! LastPass `fav`, KeePassXC `Icon`, `Last Modified` and `Created`. A LastPass secure note
-//! (URL `http://sn`) imports with an empty URL.
+//! KeePassXC icon and timestamp columns are optional. Unusable values produce preview warnings.
+//! LastPass `fav` is ignored, and a LastPass secure note (URL `http://sn`) imports with an empty URL.
 //!
 //! The `csv` reader keeps each record in its own buffers, which are not wiped when dropped.
 //!
@@ -15,11 +14,12 @@
 
 use std::path::Path;
 
+use chrono::{DateTime, Datelike, NaiveDateTime, Timelike};
 use csv::{ErrorKind, ReaderBuilder, StringRecord};
 use zeroize::Zeroizing;
 
 use super::common::{Fields, MAX_ITEMS, Warnings, clean_group_path, take_totp};
-use super::{CsvMapping, ImportEntry, ImportError, ImportFormat, Parsed};
+use super::{CsvMapping, CsvMetadata, ImportEntry, ImportError, ImportFormat, Parsed};
 use crate::model::EntryEdit;
 
 /// How far into the file `detect` looks to decide whether it is text.
@@ -155,6 +155,30 @@ fn host(url: &str) -> &str {
     rest.split(['/', '?', '#']).next().unwrap_or("")
 }
 
+fn metadata_value<T>(
+    value: &str,
+    parse: impl FnOnce(&str) -> Option<T>,
+    field: &str,
+    row: u64,
+    warnings: &mut Warnings,
+) -> Option<T> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    let parsed = parse(value);
+    if parsed.is_none() {
+        warnings.push(format!("CSV line {row}: {field} could not be imported."));
+    }
+    parsed
+}
+
+fn timestamp(value: &str) -> Option<NaiveDateTime> {
+    let time = DateTime::parse_from_rfc3339(value).ok()?.naive_utc();
+    // KDBX stores whole seconds, starting at year 1.
+    ((1..=9999).contains(&time.year()) && time.nanosecond() == 0).then_some(time)
+}
+
 pub(super) fn read(format: ImportFormat, text: &[u8], mapping: Option<&CsvMapping>) -> Result<Parsed, ImportError> {
     let mut reader = records(text);
     let mut record = StringRecord::new();
@@ -164,6 +188,15 @@ pub(super) fn read(format: ImportFormat, text: &[u8], mapping: Option<&CsvMappin
     let header: Vec<String> = record.iter().map(|h| h.trim().to_string()).collect();
     let layout = layout(format, &header, mapping)?;
     let map = &layout.mapping;
+    let lower = lowered(&header);
+    let metadata_column = |name| {
+        (format == ImportFormat::KeePassXcCsv)
+            .then(|| position(&lower, name))
+            .flatten()
+    };
+    let icon = metadata_column("icon");
+    let modified = metadata_column("last modified");
+    let created = metadata_column("created");
 
     let mut entries = Vec::new();
     let mut warnings = Warnings::default();
@@ -200,6 +233,18 @@ pub(super) fn read(format: ImportFormat, text: &[u8], mapping: Option<&CsvMappin
             title,
             &mut warnings,
         );
+        let row = record.position().map_or(0, csv::Position::line);
+        let csv_metadata = CsvMetadata {
+            icon: metadata_value(
+                cell(icon),
+                |v| v.parse::<u32>().ok().map(|n| n as usize),
+                "icon",
+                row,
+                &mut warnings,
+            ),
+            modified: metadata_value(cell(modified), timestamp, "last modified", row, &mut warnings),
+            created: metadata_value(cell(created), timestamp, "creation time", row, &mut warnings),
+        };
         entries.push(ImportEntry {
             item_type: "Entry",
             group_path,
@@ -214,6 +259,7 @@ pub(super) fn read(format: ImportFormat, text: &[u8], mapping: Option<&CsvMappin
             },
             totp,
             attachments: Vec::new(),
+            csv_metadata,
         });
     }
     Ok(Parsed {

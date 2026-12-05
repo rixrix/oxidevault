@@ -339,6 +339,7 @@ fn convert(item: Item, group_path: Vec<String>, warnings: &mut Warnings) -> Opti
         edit,
         totp,
         attachments: Vec::new(),
+        csv_metadata: Default::default(),
     })
 }
 

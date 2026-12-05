@@ -839,7 +839,8 @@ impl Render for Dialogs {
                 body = body.child(div().text_sm().text_color(muted).child(
                     "The CSV file is not encrypted: every password, note and one-time-password secret in this vault will \
                      be readable by anyone who gets the file. Save it somewhere private, use it, then delete it and \
-                     empty the Trash. It is written only where you choose.",
+                     empty the Trash. It is written only where you choose. CSV omits attachments, custom fields, \
+                     custom icons, tags, password history and entries in the recycle bin.",
                 ));
                 buttons = buttons
                     .child(

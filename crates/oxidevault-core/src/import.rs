@@ -58,6 +58,15 @@ pub struct ImportEntry {
     /// An `otpauth://` URL or a bare secret.
     pub totp: Option<SecretString>,
     pub attachments: Vec<(String, Vec<u8>)>,
+    pub(crate) csv_metadata: CsvMetadata,
+}
+
+/// Metadata carried by the KeePassXC CSV format.
+#[derive(Clone, Default)]
+pub(crate) struct CsvMetadata {
+    pub(crate) icon: Option<usize>,
+    pub(crate) modified: Option<chrono::NaiveDateTime>,
+    pub(crate) created: Option<chrono::NaiveDateTime>,
 }
 
 impl fmt::Debug for ImportEntry {

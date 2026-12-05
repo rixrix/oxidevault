@@ -520,6 +520,7 @@ impl<R: Read + Seek> Reader<R> {
             edit,
             totp,
             attachments,
+            csv_metadata: Default::default(),
         }))
     }
 
