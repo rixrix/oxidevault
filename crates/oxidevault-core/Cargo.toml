@@ -23,7 +23,7 @@ tempfile.workspace = true
 thiserror.workspace = true
 zeroize.workspace = true
 zip.workspace = true
-zxcvbn = "=3.1.1"
+zxcvbn = "=3.1.2"
 
 [lints]
 workspace = true
