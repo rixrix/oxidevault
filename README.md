@@ -27,14 +27,25 @@ OxideVault is an open-source password manager built in [Rust](https://rust-lang.
 > [!IMPORTANT]
 > **Early development.** OxideVault has yet to undergo an independent security audit. Start with the sample vault or a copy of your own, and keep a separate backup.
 
+## Platform status
+
+| Platform | Build | Desktop testing |
+| --- | --- | --- |
+| macOS, Apple Silicon | Release archive | Tested with the Studio fixture and KeePassXC |
+| macOS, Intel | Release archive | Native desktop testing pending |
+| Linux, x86-64 | Experimental release archive | Desktop testing pending |
+| Windows, x86-64 | Experimental release archive | Desktop testing pending |
+
+Linux and Windows have passed native vault-core tests and release compilation. Their desktop workflows and packaging need further testing. Windows directory-entry durability after a crash needs review. All release builds are unsigned. Linux requires a compatible X11 or Wayland desktop and Vulkan graphics support.
+
 ## Quick start
 
-Download the Apple Silicon macOS app from the [latest release](https://github.com/rixrix/oxidevault/releases/latest), unzip it, and move OxideVault to Applications. The app is **unsigned and not notarized**. macOS may block the first launch. Open System Settings → Privacy & Security and choose **Open Anyway** after attempting to open it.
+Download the macOS app for Apple Silicon or Intel from the [latest release](https://github.com/rixrix/oxidevault/releases/latest), unzip it, and move OxideVault to Applications. The app is **unsigned and not notarized**. macOS may block the first launch. Open System Settings → Privacy & Security and choose **Open Anyway** after attempting to open it.
 
-To build from source on macOS, install the current stable Rust toolchain and the Xcode Command Line Tools, then run these commands to open a disposable copy of the Studio demo vault. The v0.1.0 desktop build was tested with Rust 1.100.1.
+To build from source on macOS, install the current stable Rust toolchain and the Xcode Command Line Tools, then run these commands to open a disposable copy of the Studio demo vault. The desktop build has been tested with Rust 1.100.1.
 
 ```bash
-git clone --branch v0.1.0 https://github.com/rixrix/oxidevault.git
+git clone --branch v0.1.1 https://github.com/rixrix/oxidevault.git
 cd oxidevault
 oxidevault_demo="$(mktemp -d)"
 cp fixtures/kdbx/studio.kdbx "$oxidevault_demo/studio.kdbx"
@@ -98,13 +109,13 @@ In a separate macOS app check, the import preview showed five entries across fou
 
 ## Roadmap
 
-A browser extension and auto-type are planned. The macOS download is currently unsigned.
+A browser extension and auto-type are planned. Release builds are currently unsigned.
 
 | Stage | Focus |
 | --- | --- |
 | Next | Vault health reports, advanced search, more import formats, and reloading a vault after another app changes it. |
 | Security review | Review the vault library's cryptographic code, fuzz file parsers, and harden the macOS build. |
-| Later | Signed macOS downloads, Touch ID, auto-type, browser sign-in with passkeys, and Windows and Linux support. |
+| Later | Signed macOS downloads, Touch ID, auto-type, and browser sign-in with passkeys. |
 
 See the [project blueprint](docs/specs/00-blueprint/blueprint.md) for the development roadmap.
 

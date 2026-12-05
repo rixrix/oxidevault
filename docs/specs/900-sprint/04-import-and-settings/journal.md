@@ -3,7 +3,7 @@ afx: true
 type: JOURNAL
 owner: "@richard-sentino"
 created_at: "2026-12-05T01:57:36.000Z"
-updated_at: "2026-12-05T06:40:06.000Z"
+updated_at: "2026-12-05T08:10:29.000Z"
 tags: ["04-import-and-settings", "journal"]
 ---
 
@@ -111,3 +111,9 @@ Native Windows tests exposed access denied after a successful file replacement. 
 ### IS-D010 - macOS architecture coverage
 
 The maintainer requested macOS builds for Intel and Apple Silicon. Task 6.13 records native build and vault-workflow checks, architecture-labelled release artifacts and checksums. The existing v0.1.0 app artifact targets Apple Silicon.
+
+### IS-D011 - Version 0.1.1 release preparation
+
+Linux and Windows passed native vault-core tests and release compilation. Linux also passed an ARM64 virtual-display launch smoke test. Desktop workflow testing remains pending for Linux and Windows, and Windows rename durability after a crash requires review.
+
+The release workflow builds macOS for Apple Silicon and Intel on native runners. Separate experimental Linux x86-64 and Windows x86-64 archives are built on their respective runners. Each archive has a SHA-256 checksum. Releases are unsigned. The README and blueprint describe platform status, and the changelog records version 0.1.1.

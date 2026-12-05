@@ -5,7 +5,7 @@ status: Approved
 owner: "@richard-sentino"
 version: "1.1"
 created_at: "2026-12-05T01:57:36.000Z"
-updated_at: "2026-12-05T06:40:06.000Z"
+updated_at: "2026-12-05T08:10:29.000Z"
 tags: ["04-import-and-settings", "sprint"]
 approval:
   spec: Approved
@@ -443,7 +443,7 @@ These are recorded under "Findings left open" in Phase 5. Each needs a decision 
 | 2026-12-05 | 6.8–6.12 | Added Switch Vault, reviewed pinned reference and current base, spot-checked additional URLs and revised pickup order | Sprint brief and journal | ✓ | - |
 | 2026-12-05 | 6.3, 6.8, 6.12 | Completed macOS screen review, fixed dialog focus, verified switch/save behavior and KDF limits, added demo vaults, app branding and build footer. Gate passed with 275/275 KeePassXC checks. | App and core crates, fixtures, bundle scripts, brand assets, README and journal | ✓ | - |
 | 2026-12-05 | 6.1, 6.2, 6.9, 6.10 | Preserve groups, item state and extra URLs. Cache and test the preview by type and group. Document fixtures, features, E2E coverage and roadmap. | Import parsers, service, UI, tests, fixtures, interoperability script, README, security policy and blueprint | ✓ | - |
-
 | 2026-12-05 | 6.13 | Added Intel and Apple Silicon macOS build, testing and release tasks. | Sprint brief | ✓ | - |
+| 2026-12-05 | 6.13 | Prepared native Intel and Apple Silicon release automation; desktop testing remains pending on Intel. | Release workflows, README, changelog and journal | ✓ | - |
 
 <!-- SPRINT-SECTION-END: SESSIONS -->
