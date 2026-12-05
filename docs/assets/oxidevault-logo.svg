@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" aria-labelledby="oxidevault-logo-title oxidevault-logo-description" viewBox="0 0 100 112" role="img">
+  <title id="oxidevault-logo-title">OxideVault Angular Crest</title>
+  <desc id="oxidevault-logo-description">A copper crab claw inside a faceted steel shield.</desc>
+  <defs>
+    <linearGradient id="silver" x1="0" y1="0" x2=".8" y2="1">
+      <stop offset="0" stop-color="#A5B5B8" />
+      <stop offset="1" stop-color="#627377" />
+    </linearGradient>
+    <linearGradient id="bright-copper" x1="0" y1="0" x2=".8" y2="1">
+      <stop offset="0" stop-color="#F6BB97" />
+      <stop offset="0.48" stop-color="#E58A5C" />
+      <stop offset="1" stop-color="#BE5D36" />
+    </linearGradient>
+    <clipPath id="angular-facets">
+      <path d="M50 12 85.2 26.2 82.5 56.3 73.5 75.7 50 97.5 26.5 75.7 17.5 56.3 14.8 26.2Z" fill="#FFF" />
+    </clipPath>
+  </defs>
+  <path d="M50 5 92 22 89 58 79 80 50 107 21 80 11 58 8 22Z" fill="url(#silver)" />
+  <path d="M50 12 85.2 26.2 82.5 56.3 73.5 75.7 50 97.5 26.5 75.7 17.5 56.3 14.8 26.2Z" fill="#263035" />
+  <g clip-path="url(#angular-facets)">
+    <path d="M50 10H89V67L50 102Z" fill="#232D31" />
+    <path d="M10 25 50 10V102L12 66Z" fill="#37464C" />
+  </g>
+  <g transform="translate(1.5 .5) rotate(-17 50 55)">
+    <path d="M26.5 72.1C31.6 68.6 36 64.1 39.3 58.8C34.8 53.2 34.2 45.6 37.7 39.1C44.7 26.4 58.8 21.8 72.1 25.8C63.2 27.4 57.4 31.7 54.4 37.6L56.4 40.1L53.1 42.3C52.8 45.6 54.1 48.4 56.2 50.5C62.5 50 67.5 46 69.3 40.2C74.5 44.6 76.4 51.1 73.6 57.3C70.4 64.5 62.1 69.4 52.6 69.5C47.4 71.5 42.6 76.2 39.5 81.8C34.6 79.4 30.3 76.1 26.5 72.1Z" fill="url(#bright-copper)" />
+  </g>
+</svg>

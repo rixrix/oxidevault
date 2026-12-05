@@ -1,73 +1,93 @@
-# OxideVault
-
-<p>
-  <img src="https://img.shields.io/badge/Rust-2024_edition-A9441A?style=flat&logo=rust&logoColor=white" alt="Rust"/>
-  <img src="https://img.shields.io/badge/UI-GPUI-A9441A?style=flat" alt="GPUI"/>
-  <img src="https://img.shields.io/badge/vaults-KDBX_4.x-A9441A?style=flat" alt="KDBX 4.x"/>
-  <a href="https://agenticflowx.github.io/"><img src="https://img.shields.io/badge/Built_with-AgenticFlowX-A9441A?style=flat" alt="Built with AgenticFlowX"/></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-A9441A?style=flat" alt="MIT"/></a>
+<p align="center">
+  <img src="docs/assets/oxidevault-logo.svg" width="112" height="125" alt="">
 </p>
 
-OxideVault is an independent, open-source password manager written in Rust.
+<h1 align="center">OxideVault</h1>
 
-OxideVault supports KeePass 2.x `.kdbx` databases (KDBX 4.x read and write, KDBX 3.x read-only), so you can keep using an existing vault and open it in other KeePass-compatible apps.
+<p align="center">A local-only desktop password manager. Nothing leaves your device, and nothing gets lost on save.</p>
 
-Built with [Rust](https://www.rust-lang.org), [GPUI](https://www.gpui.rs) and [AgenticFlowX](https://github.com/AgenticFlowX/afx).
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#privacy-and-security">Privacy and security</a> ·
+  <a href="#vault-compatibility">Vault compatibility</a>
+</p>
 
-> Early development. Try it on a copy of your vault.
+OxideVault is an open-source password manager built in [Rust](https://rust-lang.org/) with [GPUI](https://gpui.rs/). Open your existing [KDBX](https://keepass.info/help/kb/kdbx.html) vault, the format used by KeePass and compatible apps, and keep using it elsewhere. Vault operations stay on your device, and the app collects no analytics or telemetry.
+
+> [!IMPORTANT]
+> **Early development.** OxideVault has yet to undergo an independent security audit. Start with the sample vault or a copy of your own, and keep a separate backup.
+
+## Quick start
+
+The desktop build targets macOS. With Rust 1.89 or later and the Xcode Command Line Tools installed, run these commands from the repository root to open a disposable copy of the sample vault.
+
+```bash
+oxidevault_demo="$(mktemp -d)"
+cp fixtures/kdbx/interop-sample.kdbx "$oxidevault_demo/demo.kdbx"
+cargo run -p oxidevault-app -- "$oxidevault_demo/demo.kdbx"
+```
+
+Unlock the sample with `ov-fixture-password`. To start at the unlock screen and choose a vault, run `cargo run -p oxidevault-app` without a file argument.
 
 ## Features
 
-- Unlock with a password, a key file, or both
-- Browse, search, create and edit entries; groups, tags, recycle bin, attachments, history
-- TOTP codes, password generator
-- Clipboard auto-clear and idle auto-lock
+- Create a vault and unlock it with a password, a key file, or both.
+- Search and organise entries with groups and tags. Manage custom fields, attachments, entry history, and the recycle bin.
+- Generate passwords and passphrases, and view time-based one-time passwords (TOTP).
+- Import Bitwarden JSON, 1Password 1PUX, LastPass CSV, KeePassXC CSV, or generic CSV. Export entries to plaintext CSV.
+- Automatically clear copied secrets from the clipboard and lock the vault after inactivity.
+
+## Privacy and security
+
+OxideVault handles vaults, imports, exports, and app preferences on your device. It works offline and has no online account or built-in cloud sync.
+
+| Safeguard | Behaviour |
+| --- | --- |
+| Vault encryption | The pinned `keepass` crate handles KDBX encryption, key derivation, and integrity checks. |
+| Data preservation | OxideVault checks whether it can round-trip the vault before allowing edits. If the check fails, the vault opens read-only. |
+| Verified saves | OxideVault checks for external changes before saving. It writes encrypted bytes to a temporary file beside the vault, flushes and verifies them, then atomically replaces the vault. |
+| Local backup | By default, saving keeps one previous encrypted copy beside the vault as `<name>.old.kdbx`. |
+
+See the [threat model](docs/security/threat-model.md) for the limits of clipboard clearing, memory handling, and backups. Report suspected vulnerabilities privately to the repository maintainer.
+
+## Vault compatibility
+
+| Format | Support |
+| --- | --- |
+| KDBX 4.1 | Read and write. |
+| KDBX 4.0 | Read. Saving writes KDBX 4.1, with notice in the app. |
+| KDBX 3.x | Read-only, with an explicit upgrade to KDBX 4 available. |
+
+The interoperability suite checks vaults in both directions with KeePassXC. It uses synthetic fixtures to verify edits and check that untouched data is preserved.
 
 ## Roadmap
 
-- [ ] Passkeys for browser sign-in
-- [ ] Touch ID unlock, auto-type
-- [ ] Packaged macOS app
-- [ ] Windows and Linux
+- Security review and parser fuzzing.
+- Packaged macOS builds, Touch ID unlock, and auto-type.
+- Browser sign-in with passkeys.
+- Windows and Linux support.
 
-## Safety
+See the [project blueprint](docs/specs/00-blueprint/blueprint.md) for the development roadmap.
 
-- Before allowing any save, OxideVault checks that re-writing your vault keeps everything. If not, the vault opens read-only.
-- Saves are atomic and verified; a failed save leaves the original file untouched.
-- It won't overwrite a vault that changed on disk since you opened it.
+## Development
 
-## Build and run
-
-Needs Rust 1.89+ and the Xcode Command Line Tools on macOS (full Xcode isn't required).
+[`oxidevault-core`](crates/oxidevault-core) handles vault access without a UI dependency. [`oxidevault-app`](crates/oxidevault-app) provides the GPUI desktop interface.
 
 ```bash
-cargo run -p oxidevault-app -- fixtures/kdbx/interop-sample.kdbx   # password: ov-fixture-password
-scripts/check.sh                                                   # format, lint, tests
-scripts/check.sh --interop                                         # plus the KeePassXC round trip (needs keepassxc-cli)
-scripts/make-dev-app.sh                                            # temporary OxideVault.app on the Desktop
+scripts/check.sh           # Format, lint, and test
+scripts/check.sh --interop # Also run the KeePassXC round trip (requires keepassxc-cli)
 ```
 
-## Layout
+Run `scripts/make-dev-app.sh` to build a temporary, unsigned `OxideVault.app` for local use.
 
-- `crates/oxidevault-core` — vault core (no UI): unlock, search, edit, safe save, one command interface
-- `crates/oxidevault-app` — GPUI desktop app
-- `fixtures/`, `scripts/` — synthetic test vaults, quality gate, KeePassXC round-trip script
-- `docs/` — blueprint, sprint specs, research
+## Acknowledgements
 
-## Compatibility and acknowledgements
+Thanks to Dominik Reichl and [KeePass](https://keepass.info) for the KDBX format, and to the [KeePassXC](https://keepassxc.org) contributors for their open-source work, which serves as a reference for interoperability.
 
-OxideVault is written from scratch in Rust. It contains no code or assets from KeePass, KeePassXC or KeePassX.
+OxideVault uses the [`keepass` Rust crate](https://github.com/sseemayer/keepass-rs) for vault parsing and encryption. The desktop UI uses [GPUI](https://www.gpui.rs), gpui-component, and [Phosphor icons](https://phosphoricons.com).
 
-- The KDBX file format comes from [KeePass](https://keepass.info) by Dominik Reichl.
-- [KeePassXC](https://keepassxc.org) is used as the reference for interoperability: OxideVault's test suite checks that vaults it writes open correctly in KeePassXC, and the other way round. Thank you to the KeePassXC team for a well-documented, open implementation.
-- Vault parsing and encryption use the [`keepass`](https://github.com/sseemayer/keepass-rs) crate (MIT). The UI uses GPUI and gpui-component (Apache-2.0) and Phosphor icons (MIT).
-
-OxideVault is an independent project. It is not affiliated with, endorsed by, or sponsored by the KeePass, KeePassXC or KeePassX projects. Those names belong to their respective owners and are used here only to describe compatibility.
+Development follows the [AgenticFlowX](https://agenticflowx.github.io/) workflow and uses AI-assisted tooling under maintainer direction.
 
 ## Licence
 
-[MIT](LICENSE). Third-party components keep their own licences; the Phosphor icon licence is in `crates/oxidevault-app/assets/icons/LICENSE-phosphor`.
-
-## AI assistance
-
-OxideVault is built with AI assistance, initially with Anthropic's Claude, under the maintainer's direction. Work follows the spec-first [AgenticFlowX](https://github.com/AgenticFlowX/afx) workflow, and every change, whoever or whatever wrote it, has to pass the same tests, lint gate and KeePassXC round-trip checks.
+OxideVault is licensed under the [MIT Licence](LICENSE). Third-party components retain their own licences, including the [Phosphor icons](crates/oxidevault-app/assets/icons/LICENSE-phosphor).
