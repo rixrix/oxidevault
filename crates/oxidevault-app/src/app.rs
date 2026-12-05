@@ -13,6 +13,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 
+use crate::icons::{Ph, icon};
 use crate::idle::{Activity, IDLE_CHECK_EVERY};
 use crate::session::{Session, SessionEvent};
 use crate::shell::Shell;
@@ -151,11 +152,13 @@ impl Render for OxideVault {
                     .py_1()
                     .border_t_1()
                     .border_color(cx.theme().border)
-                    .text_sm()
+                    .items_center()
+                    .gap_2()
+                    .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child(div().flex_1().child(self.status(cx)))
+                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(self.status(cx)))
                     .when_some(self.undo_session(cx), |el, session| {
-                        el.child(Button::new("undo").ghost().small().label("Undo").on_click(move |_, _, cx| {
+                        el.child(Button::new("undo").ghost().xsmall().icon(icon(Ph::ArrowCounterClockwise)).label("Undo").on_click(move |_, _, cx| {
                             session.update(cx, |s, cx| s.undo(cx));
                         }))
                     }),

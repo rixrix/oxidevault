@@ -21,6 +21,8 @@ use oxidevault_core::{
 };
 
 use crate::entry_detail::format_date;
+use crate::icons::{Ph, icon};
+use crate::theme::{icon_button, icon_sm, icon_tile};
 use crate::session::Session;
 
 /// A dialog the session wants shown. Plain data, so any pane can request one.
@@ -296,7 +298,7 @@ impl Render for Dialogs {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(prompt) = self.shown.clone() else { return div().into_any_element() };
         let theme = cx.theme();
-        let (muted, popover, border, overlay) = (theme.muted_foreground, theme.popover, theme.border, theme.overlay);
+        let (muted, popover, border, overlay) = (theme.muted_foreground, theme.popover, theme.border, theme.foreground.opacity(0.28));
         let tree = self.session.read(cx).tree.clone();
 
         let mut body = v_flex().gap_2();
@@ -306,10 +308,11 @@ impl Render for Dialogs {
             Prompt::NewGroup { .. } | Prompt::RenameGroup { .. } => {
                 body = body.child(Input::new(&self.input));
                 buttons = buttons
-                    .child(Button::new("cancel").label("Cancel").on_click(cx.listener(|this, _, _, cx| this.close(cx))))
+                    .child(Button::new("cancel").icon(icon(Ph::X)).label("Cancel").on_click(cx.listener(|this, _, _, cx| this.close(cx))))
                     .child(
                         Button::new("ok")
                             .primary()
+                            .icon(icon(if matches!(prompt, Prompt::NewGroup { .. }) { Ph::FolderPlus } else { Ph::PencilSimple }))
                             .label(if matches!(prompt, Prompt::NewGroup { .. }) { "Create" } else { "Rename" })
                             .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx))),
                     );
@@ -323,6 +326,7 @@ impl Render for Dialogs {
                         Button::new(gpui::ElementId::NamedInteger("target".into(), i as u64))
                             .ghost()
                             .small()
+                            .icon(icon(Ph::Folder))
                             .label(option.label.clone())
                             .on_click(cx.listener(move |this, _, _, cx| this.pick_target(&p, target, cx))),
                     )
@@ -331,17 +335,18 @@ impl Render for Dialogs {
                     v_flex().id("targets").max_h(px(280.)).overflow_y_scroll().gap_px().children(rows),
                 );
                 buttons = buttons
-                    .child(Button::new("cancel").label("Cancel").on_click(cx.listener(|this, _, _, cx| this.close(cx))));
+                    .child(Button::new("cancel").icon(icon(Ph::X)).label("Cancel").on_click(cx.listener(|this, _, _, cx| this.close(cx))));
             }
             Prompt::ConfirmDeleteEntry(_) => {
                 body = body.child(div().text_sm().text_color(muted).child(
                     "This entry will be deleted for good and can't be restored. It is recorded as deleted in the vault.",
                 ));
                 buttons = buttons
-                    .child(Button::new("cancel").label("Cancel").on_click(cx.listener(|this, _, _, cx| this.close(cx))))
+                    .child(Button::new("cancel").icon(icon(Ph::X)).label("Cancel").on_click(cx.listener(|this, _, _, cx| this.close(cx))))
                     .child(
                         Button::new("ok")
                             .danger()
+                            .icon(icon(Ph::Trash))
                             .label("Delete permanently")
                             .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx))),
                     );
@@ -357,10 +362,11 @@ impl Render for Dialogs {
                      It goes to the recycle bin when the vault uses one, otherwise it is deleted for good."
                 )));
                 buttons = buttons
-                    .child(Button::new("cancel").label("Cancel").on_click(cx.listener(|this, _, _, cx| this.close(cx))))
+                    .child(Button::new("cancel").icon(icon(Ph::X)).label("Cancel").on_click(cx.listener(|this, _, _, cx| this.close(cx))))
                     .child(
                         Button::new("ok")
                             .danger()
+                            .icon(icon(Ph::Trash))
                             .label("Delete group")
                             .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx))),
                     );
@@ -370,10 +376,11 @@ impl Render for Dialogs {
                     div().text_sm().text_color(muted).child("Everything in the recycle bin is deleted for good."),
                 );
                 buttons = buttons
-                    .child(Button::new("cancel").label("Cancel").on_click(cx.listener(|this, _, _, cx| this.close(cx))))
+                    .child(Button::new("cancel").icon(icon(Ph::X)).label("Cancel").on_click(cx.listener(|this, _, _, cx| this.close(cx))))
                     .child(
                         Button::new("ok")
                             .danger()
+                            .icon(icon(Ph::Recycle))
                             .label("Empty recycle bin")
                             .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx))),
                     );
@@ -383,18 +390,21 @@ impl Render for Dialogs {
                 buttons = buttons
                     .child(
                         Button::new("cancel")
+                            .icon(icon(Ph::X))
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| this.lock_choice(LockChoice::Cancel, cx))),
                     )
                     .child(
                         Button::new("discard")
                             .danger()
+                            .icon(icon(Ph::Trash))
                             .label("Discard and lock")
                             .on_click(cx.listener(|this, _, _, cx| this.lock_choice(LockChoice::DiscardAndLock, cx))),
                     )
                     .child(
                         Button::new("save-lock")
                             .primary()
+                            .icon(icon(Ph::FloppyDisk))
                             .label("Save and lock")
                             .on_click(cx.listener(|this, _, _, cx| this.lock_choice(LockChoice::SaveAndLock, cx))),
                     );
@@ -411,6 +421,7 @@ impl Render for Dialogs {
                             .ghost()
                             .small()
                             .selected(selected)
+                            .icon(icon(Ph::ClockCounterClockwise))
                             .label(format!("{when} · {title}"))
                             .on_click(cx.listener(move |this, _, _, cx| this.view_version(id, index, cx)))
                     });
@@ -442,10 +453,11 @@ impl Render for Dialogs {
                                         .gap_2()
                                         .child(div().flex_1().child(field("Password", password)))
                                         .child(
-                                            Button::new("history-reveal")
-                                                .ghost()
-                                                .small()
-                                                .label(if h.reveal { "Hide" } else { "Show" })
+                                            icon_button(
+                                                "history-reveal",
+                                                if h.reveal { Ph::EyeSlash } else { Ph::Eye },
+                                                if h.reveal { "Hide password" } else { "Show password" },
+                                            )
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     if let Some(h) = &mut this.history {
                                                         h.reveal = !h.reveal;
@@ -460,13 +472,14 @@ impl Render for Dialogs {
                         buttons = buttons.child(
                             Button::new("restore-version")
                                 .primary()
+                                .icon(icon(Ph::ArrowCounterClockwise))
                                 .label("Restore this version")
                                 .on_click(cx.listener(move |this, _, _, cx| this.restore_version(id, index, cx))),
                         );
                     }
                 }
                 buttons = buttons
-                    .child(Button::new("close").label("Close").on_click(cx.listener(|this, _, _, cx| this.close(cx))));
+                    .child(Button::new("close").icon(icon(Ph::X)).label("Close").on_click(cx.listener(|this, _, _, cx| this.close(cx))));
             }
         }
 
@@ -497,10 +510,24 @@ impl Render for Dialogs {
                 }
                 _ => {}
             }))
-            .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(title_of(&prompt)))
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(icon_tile(dialog_icon(&prompt), 32., cx))
+                    .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(title_of(&prompt))),
+            )
             .child(body)
             .when_some(self.error.clone(), |el, error| {
-                el.child(div().text_sm().text_color(cx.theme().danger).child(error))
+                el.child(
+                    h_flex()
+                        .gap_2()
+                        .items_start()
+                        .text_sm()
+                        .text_color(cx.theme().danger)
+                        .child(icon_sm(Ph::Warning, cx.theme().danger))
+                        .child(div().flex_1().min_w_0().child(error)),
+                )
             })
             .child(buttons);
 
@@ -515,6 +542,19 @@ impl Render for Dialogs {
             .justify_center()
             .child(card)
             .into_any_element()
+    }
+}
+
+/// The icon shown in a dialog's header tile.
+fn dialog_icon(prompt: &Prompt) -> Ph {
+    match prompt {
+        Prompt::NewGroup { .. } => Ph::FolderPlus,
+        Prompt::RenameGroup { .. } => Ph::PencilSimple,
+        Prompt::MoveGroup { .. } | Prompt::MoveEntry { .. } => Ph::Folder,
+        Prompt::ConfirmDeleteEntry(_) | Prompt::ConfirmDeleteGroup(_) => Ph::Trash,
+        Prompt::ConfirmEmptyBin => Ph::Recycle,
+        Prompt::History(_) => Ph::ClockCounterClockwise,
+        Prompt::UnsavedOnLock => Ph::Lock,
     }
 }
 

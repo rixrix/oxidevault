@@ -12,6 +12,7 @@ pub mod entry_detail;
 pub mod entry_editor;
 pub mod entry_list;
 pub mod generator;
+pub mod icons;
 pub mod idle;
 pub mod prefs;
 pub mod session;

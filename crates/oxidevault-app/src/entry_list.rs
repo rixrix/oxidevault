@@ -19,9 +19,11 @@ use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use oxidevault_core::SearchScope;
 
 use crate::dialogs::Prompt;
+use crate::icons::Ph;
+use crate::theme::{icon_sm, icon_tile};
 use crate::session::{EditorRequest, Session};
 
-const ROW_HEIGHT: f32 = 52.;
+const ROW_HEIGHT: f32 = 56.;
 
 /// Context menu of an entry row.
 fn entry_menu(menu: gpui_component::menu::PopupMenu, session: &Entity<Session>, id: oxidevault_core::EntryId, in_bin: bool, writable: bool) -> gpui_component::menu::PopupMenu {
@@ -104,18 +106,20 @@ impl Render for EntryList {
         let count = self.session.read(cx).results.len();
         let writable = self.session.read(cx).is_writable();
         let theme = cx.theme();
-        let (muted_fg, accent, accent_fg, hover, border) =
-            (theme.muted_foreground, theme.accent, theme.accent_foreground, theme.muted, theme.border);
+        let (muted_fg, accent, accent_fg, hover, border, primary) =
+            (theme.muted_foreground, theme.accent, theme.accent_foreground, theme.muted, theme.border, theme.primary);
 
         let body = if count == 0 {
-            div()
+            let searching = !self.session.read(cx).query.is_empty();
+            v_flex()
                 .flex_1()
-                .flex()
                 .items_center()
                 .justify_center()
+                .gap_2()
                 .px_4()
                 .text_sm()
                 .text_color(muted_fg)
+                .child(icon_tile(if searching { Ph::MagnifyingGlass } else { Ph::Key }, 44., cx))
                 .child(self.empty_message(cx))
                 .into_any_element()
         } else {
@@ -140,23 +144,42 @@ impl Render for EntryList {
                         div()
                             .id(ElementId::NamedInteger("entry".into(), i as u64))
                             .h(px(ROW_HEIGHT))
-                            .px_3()
-                            .flex()
-                            .flex_col()
-                            .justify_center()
-                            .border_b_1()
-                            .border_color(border)
-                            .cursor_pointer()
-                            .when(is_sel, move |el| el.bg(accent).text_color(accent_fg))
-                            .when(!is_sel, move |el| el.hover(move |s| s.bg(hover)))
-                            .child(div().text_sm().overflow_hidden().whitespace_nowrap().child(title))
+                            .w_full()
+                            .px_1()
+                            .py_px()
                             .child(
-                                div()
-                                    .text_xs()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .when(!is_sel, move |d| d.text_color(muted_fg))
-                                    .child(sub),
+                                h_flex()
+                                    .size_full()
+                                    .px_2()
+                                    .gap_2p5()
+                                    .items_center()
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .when(is_sel, move |el| el.bg(accent).text_color(accent_fg))
+                                    .when(!is_sel, move |el| el.hover(move |s| s.bg(hover)))
+                                    .child(icon_sm(Ph::Key, if is_sel { primary } else { muted_fg }))
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .gap_px()
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .overflow_hidden()
+                                                    .whitespace_nowrap()
+                                                    .child(title),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .overflow_hidden()
+                                                    .whitespace_nowrap()
+                                                    .text_color(muted_fg)
+                                                    .child(sub),
+                                            ),
+                                    ),
                             )
                             .on_click({
                                 let session = session.clone();
@@ -187,7 +210,7 @@ impl Render for EntryList {
                 }
                 _ => {}
             }))
-            .child(div().p_2().child(Input::new(&self.search)))
+            .child(div().p_2().child(Input::new(&self.search).prefix(icon_sm(Ph::MagnifyingGlass, muted_fg))))
             .child(div().px_3().pb_1().text_xs().text_color(muted_fg).child(match count {
                 1 => "1 entry".to_string(),
                 n => format!("{n} entries"),
@@ -195,7 +218,7 @@ impl Render for EntryList {
             .child(body)
             .child(
                 h_flex().p_2().border_t_1().border_color(border).items_center().child(
-                    Button::new("new-entry").ghost().small().label("+ New entry  ⌘N").disabled(!writable).on_click({
+                    Button::new("new-entry").ghost().small().icon(crate::icons::icon(Ph::Plus)).label("New entry  ⌘N").disabled(!writable).on_click({
                         let session = self.session.clone();
                         move |_, _, cx| session.update(cx, |s, cx| s.request_editor(EditorRequest::New, cx))
                     }),

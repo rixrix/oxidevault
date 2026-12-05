@@ -21,8 +21,10 @@ use crate::actions::{CopyPassword, CopyTotp, CopyUsername, DeleteEntry, EditEntr
 use crate::dialogs::{DialogEvent, Dialogs, LockChoice, Prompt};
 use crate::entry_detail::EntryDetailView;
 use crate::entry_list::EntryList;
+use crate::icons::{Ph, icon};
 use crate::session::Session;
 use crate::sidebar::Sidebar;
+use crate::theme::{icon_sm, icon_tile};
 
 pub struct Shell {
     session: Entity<Session>,
@@ -125,33 +127,72 @@ impl Render for Shell {
         let auto_save = session.auto_save;
         let dirty = self.has_unsaved(cx);
 
+        let theme = cx.theme();
+        let (border, warning, muted) = (theme.border, theme.warning, theme.muted_foreground);
         let top = h_flex()
-            .px_3()
-            .py_2()
-            .gap_2()
+            .px_4()
+            .h(px(52.))
+            .flex_none()
+            .gap_3()
+            .items_center()
             .border_b_1()
-            .border_color(cx.theme().border)
-            .child(div().flex_1().text_lg().child(name))
-            .when_some(read_only, |el, reason| el.child(div().text_sm().text_color(cx.theme().warning).child(reason)))
+            .border_color(border)
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2p5()
+                    .items_center()
+                    .child(icon_tile(Ph::Vault, 30., cx))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_base()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(name),
+                    ),
+            )
+            .when_some(read_only, |el, reason| {
+                el.child(
+                    h_flex()
+                        .gap_1p5()
+                        .items_center()
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(warning)
+                        .text_xs()
+                        .text_color(warning)
+                        .child(icon_sm(Ph::Warning, warning).size(px(14.)))
+                        .child(reason),
+                )
+            })
             .child({
                 let session = self.session.clone();
-                Switch::new("auto-save")
-                    .checked(auto_save)
-                    .label("Auto-save")
-                    .on_click(move |on, _, cx| {
-                        let on = *on;
-                        session.update(cx, |s, cx| s.set_auto_save(on, cx));
-                    })
+                div().text_color(muted).child(
+                    Switch::new("auto-save")
+                        .checked(auto_save)
+                        .label("Auto-save")
+                        .on_click(move |on, _, cx| {
+                            let on = *on;
+                            session.update(cx, |s, cx| s.set_auto_save(on, cx));
+                        }),
+                )
             })
             .child(
                 Button::new("save")
                     .primary()
+                    .icon(icon(Ph::FloppyDisk))
                     .label(if saving { "Saving…" } else if dirty { "Save •" } else { "Save" })
                     .disabled(saving || !writable)
                     .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
             )
             .child(
                 Button::new("lock")
+                    .icon(icon(Ph::Lock))
                     .label("Lock")
                     .disabled(saving)
                     .on_click(cx.listener(|this, _, _, cx| this.lock(cx))),
@@ -183,6 +224,7 @@ impl Render for Shell {
                             .h_full()
                             .border_r_1()
                             .border_color(cx.theme().border)
+                            .bg(cx.theme().sidebar)
                             .child(self.sidebar.clone()),
                     )
                     .child(

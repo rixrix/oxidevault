@@ -12,10 +12,12 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use oxidevault_core::{Credentials, SecretString, UnlockError, VaultService};
 
 use crate::actions::OpenVault;
+use crate::icons::{Ph, icon};
+use crate::theme::{icon_sm, icon_tile};
 use crate::prefs::Prefs;
 
 pub enum UnlockEvent {
@@ -163,7 +165,7 @@ impl UnlockView {
 
 impl Render for UnlockView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let label = |text: &'static str| div().w(px(72.)).text_sm().text_color(cx.theme().muted_foreground).child(text);
+        let label = |text: &'static str| div().w(px(72.)).flex_none().text_sm().text_color(cx.theme().muted_foreground).child(text);
         let key_file_name = self
             .key_file
             .as_ref()
@@ -172,6 +174,8 @@ impl Render for UnlockView {
         let has_key_file = self.key_file.is_some();
         let busy = self.busy;
 
+        let theme = cx.theme();
+        let (border, bg, danger, muted) = (theme.border, theme.popover, theme.danger, theme.muted_foreground);
         v_flex()
             .size_full()
             .items_center()
@@ -179,16 +183,32 @@ impl Render for UnlockView {
             .on_action(cx.listener(|this, _: &OpenVault, window, cx| this.pick(Pick::Vault, window, cx)))
             .child(
                 v_flex()
-                    .w(px(480.))
-                    .gap_3()
-                    .child(div().text_xl().pb_2().child("OxideVault"))
+                    .w(px(520.))
+                    .p_6()
+                    .gap_4()
+                    .rounded_xl()
+                    .border_1()
+                    .border_color(border)
+                    .bg(bg)
+                    .shadow_md()
+                    .child(
+                        v_flex()
+                            .items_center()
+                            .gap_2()
+                            .pb_2()
+                            .child(icon_tile(Ph::Vault, 56., cx))
+                            .child(div().text_xl().font_weight(gpui::FontWeight::SEMIBOLD).child("OxideVault"))
+                            .child(div().text_sm().text_color(muted).child("Unlock your vault")),
+                    )
                     .child(
                         h_flex()
                             .gap_2()
+                            .items_center()
                             .child(label("Vault"))
                             .child(div().flex_1().child(Input::new(&self.path_input)))
                             .child(
                                 Button::new("choose-vault")
+                                    .icon(icon(Ph::FolderOpen))
                                     .label("Choose…")
                                     .disabled(busy)
                                     .on_click(cx.listener(|this, _, window, cx| this.pick(Pick::Vault, window, cx))),
@@ -197,24 +217,42 @@ impl Render for UnlockView {
                     .child(
                         h_flex()
                             .gap_2()
+                            .items_center()
                             .child(label("Password"))
                             .child(div().flex_1().child(Input::new(&self.password_input))),
                     )
                     .child(
                         h_flex()
                             .gap_2()
+                            .items_center()
                             .child(label("Key file"))
-                            .child(div().flex_1().text_sm().child(key_file_name))
+                            .child(
+                                h_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_1p5()
+                                    .items_center()
+                                    .text_sm()
+                                    .text_color(if has_key_file { cx.theme().foreground } else { muted })
+                                    .child(icon_sm(Ph::File, muted))
+                                    .child(div().min_w_0().overflow_hidden().whitespace_nowrap().child(key_file_name)),
+                            )
                             .when(has_key_file, |el| {
-                                el.child(Button::new("clear-key-file").label("Clear").disabled(busy).on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.key_file = None;
-                                        cx.notify();
-                                    }),
-                                ))
+                                el.child(
+                                    Button::new("clear-key-file")
+                                        .ghost()
+                                        .icon(icon(Ph::X))
+                                        .label("Clear")
+                                        .disabled(busy)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.key_file = None;
+                                            cx.notify();
+                                        })),
+                                )
                             })
                             .child(
                                 Button::new("choose-key-file")
+                                    .icon(icon(Ph::File))
                                     .label("Choose…")
                                     .disabled(busy)
                                     .on_click(cx.listener(|this, _, window, cx| this.pick(Pick::KeyFile, window, cx))),
@@ -223,11 +261,23 @@ impl Render for UnlockView {
                     .child(
                         Button::new("unlock")
                             .primary()
+                            .large()
+                            .icon(icon(Ph::LockOpen))
                             .label(if busy { "Unlocking…" } else { "Unlock" })
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, window, cx| this.unlock(window, cx))),
                     )
-                    .when_some(self.error.clone(), |el, e| el.child(div().text_color(cx.theme().danger).child(e))),
+                    .when_some(self.error.clone(), |el, e| {
+                        el.child(
+                            h_flex()
+                                .gap_2()
+                                .items_start()
+                                .text_sm()
+                                .text_color(danger)
+                                .child(icon_sm(Ph::Warning, danger))
+                                .child(div().flex_1().min_w_0().child(e)),
+                        )
+                    }),
             )
     }
 }

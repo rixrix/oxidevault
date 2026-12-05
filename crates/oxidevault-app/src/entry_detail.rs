@@ -16,6 +16,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::progress::Progress;
 use gpui_component::tag::Tag;
 use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use oxidevault_core::{Command, EntryDetail, EntryId, GroupId, Outcome, TotpCode};
@@ -23,6 +24,8 @@ use oxidevault_core::{Command, EntryDetail, EntryId, GroupId, Outcome, TotpCode}
 use crate::actions::{CopyPassword, CopyTotp, CopyUsername, EditEntry};
 use crate::dialogs::Prompt;
 use crate::entry_editor::{EditorEvent, EntryEditor};
+use crate::icons::{Ph, icon};
+use crate::theme::{divided, icon_button, icon_sm, icon_tile, section_title};
 use crate::session::{EditorRequest, Session};
 
 /// What to open the editor for once a window is at hand.
@@ -322,40 +325,58 @@ pub fn browser_url(url: &str) -> Option<String> {
 }
 
 impl EntryDetailView {
-    /// One labelled row: label column, value, then trailing buttons.
+    /// One field of the card: a small label (with icon) above the value; the action icons sit
+    /// right after the value, not at the far edge.
     fn field_row(
         &self,
-        label: &'static str,
+        label: impl Into<gpui::SharedString>,
+        lead: Ph,
         value: gpui::AnyElement,
         buttons: Vec<gpui::AnyElement>,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        h_flex()
-            .gap_3()
-            .items_start()
-            .min_h(gpui::px(28.))
-            .child(div().w(gpui::px(96.)).flex_none().pt_1().text_sm().text_color(cx.theme().muted_foreground).child(label))
-            .child(div().flex_1().min_w_0().pt_1().text_sm().child(value))
-            .child(h_flex().gap_1().flex_none().children(buttons))
+        let muted = cx.theme().muted_foreground;
+        v_flex()
+            .px_4()
+            .py_2p5()
+            .gap_1()
+            .child(
+                h_flex()
+                    .gap_1p5()
+                    .items_center()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(icon_sm(lead, muted).size(gpui::px(14.)))
+                    .child(label.into()),
+            )
+            .child(
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .min_h(gpui::px(28.))
+                    .child(div().min_w_0().overflow_hidden().text_sm().child(value))
+                    .child(h_flex().gap_0p5().flex_none().children(buttons)),
+            )
             .into_any_element()
     }
 
     fn render_read(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let Some(d) = self.detail.clone() else { return div().into_any_element() };
-        let muted = cx.theme().muted_foreground;
-        let mini = |id: ElementId, text: &'static str| Button::new(id).ghost().small().label(text);
+        let theme = cx.theme();
+        let (muted, mono, border) = (theme.muted_foreground, theme.mono_font_family.clone(), theme.border);
+        let tool = |id: ElementId, ph: Ph, tip: &'static str| icon_button(id, ph, tip);
 
         let title = if d.summary.title.is_empty() { "(untitled)".to_string() } else { d.summary.title.clone() };
-        let group = d.summary.group_path.join(" / ");
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
 
         // Username
         let username = d.summary.username.clone();
         rows.push(self.field_row(
             "Username",
+            Ph::User,
             div().child(username.clone()).into_any_element(),
             vec![
-                mini("copy-user".into(), "Copy")
+                tool("copy-user".into(), Ph::Copy, "Copy username")
                     .on_click(cx.listener(move |this, _, _, cx| this.copy_value(username.clone(), "Username", cx)))
                     .into_any_element(),
             ],
@@ -367,12 +388,17 @@ impl EntryDetailView {
         let password = d.password.to_string();
         rows.push(self.field_row(
             "Password",
-            div().child(if shown { password.clone() } else { "••••••••••".to_string() }).into_any_element(),
+            Ph::Key,
+            if shown {
+                div().font_family(mono.clone()).child(password.clone()).into_any_element()
+            } else {
+                div().child("••••••••••").into_any_element()
+            },
             vec![
-                mini("reveal-pass".into(), if shown { "Hide" } else { "Show" })
+                tool("reveal-pass".into(), if shown { Ph::EyeSlash } else { Ph::Eye }, if shown { "Hide password" } else { "Show password" })
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_reveal("password".into(), cx)))
                     .into_any_element(),
-                mini("copy-pass".into(), "Copy")
+                tool("copy-pass".into(), Ph::Copy, "Copy password")
                     .on_click(cx.listener(move |this, _, _, cx| this.copy_value(password.clone(), "Password", cx)))
                     .into_any_element(),
             ],
@@ -384,12 +410,13 @@ impl EntryDetailView {
             let url = d.summary.url.clone();
             rows.push(self.field_row(
                 "URL",
+                Ph::Globe,
                 div().child(url.clone()).into_any_element(),
                 vec![
-                    mini("open-url".into(), "Open")
+                    tool("open-url".into(), Ph::ArrowSquareOut, "Open in browser")
                         .on_click(cx.listener(|this, _, _, cx| this.open_url(cx)))
                         .into_any_element(),
-                    mini("copy-url".into(), "Copy")
+                    tool("copy-url".into(), Ph::Copy, "Copy URL")
                         .on_click(cx.listener(move |this, _, _, cx| this.copy_value(url.clone(), "URL", cx)))
                         .into_any_element(),
                 ],
@@ -400,22 +427,41 @@ impl EntryDetailView {
         // TOTP
         if d.has_totp {
             match &self.totp {
-                Some(t) => rows.push(self.field_row(
-                    "TOTP",
-                    h_flex()
-                        .gap_2()
-                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(spaced(&t.code)))
-                        .child(div().text_xs().text_color(muted).child(format!("{}s", t.seconds_left)))
-                        .into_any_element(),
-                    vec![
-                        mini("copy-totp".into(), "Copy")
-                            .on_click(cx.listener(|this, _, _, cx| this.copy_totp(cx)))
+                Some(t) => {
+                    let period = d.totp.as_ref().map(|i| i.period).filter(|p| *p > 0).unwrap_or(30);
+                    let fraction = (t.seconds_left.min(period) as f32 / period as f32) * 100.;
+                    rows.push(self.field_row(
+                        "One-time code",
+                        Ph::Clock,
+                        h_flex()
+                            .gap_3()
+                            .items_center()
+                            .child(
+                                div()
+                                    .font_family(mono.clone())
+                                    .text_2xl()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(spaced(&t.code)),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(Progress::new("totp-left").w(gpui::px(56.)).value(fraction))
+                                    .child(div().text_xs().text_color(muted).child(format!("{}s", t.seconds_left))),
+                            )
                             .into_any_element(),
-                    ],
-                    cx,
-                )),
+                        vec![
+                            tool("copy-totp".into(), Ph::Copy, "Copy one-time code")
+                                .on_click(cx.listener(|this, _, _, cx| this.copy_totp(cx)))
+                                .into_any_element(),
+                        ],
+                        cx,
+                    ));
+                }
                 None => rows.push(self.field_row(
-                    "TOTP",
+                    "One-time code",
+                    Ph::Clock,
                     div().text_color(muted).child("TOTP configured").into_any_element(),
                     vec![],
                     cx,
@@ -424,17 +470,15 @@ impl EntryDetailView {
         }
 
         // Notes
-        let notes = (!d.notes.is_empty()).then(|| {
-            v_flex()
-                .gap_1()
-                .child(div().text_sm().text_color(muted).child("Notes"))
-                .child(div().text_sm().child(d.notes.clone()))
-                .into_any_element()
-        });
+        if !d.notes.is_empty() {
+            rows.push(self.field_row("Notes", Ph::Note, div().child(d.notes.clone()).into_any_element(), vec![], cx));
+        }
 
         // Custom fields
         let mut custom: Vec<gpui::AnyElement> = Vec::new();
-        for (i, f) in d.custom_fields.iter().enumerate() {
+        // TOTP has its own row above; don't repeat its raw storage attributes here.
+        const TOTP_ATTRIBUTES: &[&str] = &["otp", "TOTP Seed", "TOTP Settings"];
+        for (i, f) in d.custom_fields.iter().enumerate().filter(|(_, f)| !TOTP_ATTRIBUTES.contains(&f.name.as_str())) {
             let key = format!("field:{}", f.name);
             let visible = !f.protected || self.revealed.contains(&key);
             let value = f.value.to_string();
@@ -442,26 +486,28 @@ impl EntryDetailView {
             if f.protected {
                 let key = key.clone();
                 buttons.push(
-                    mini(ElementId::NamedInteger("reveal-field".into(), i as u64), if visible { "Hide" } else { "Show" })
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_reveal(key.clone(), cx)))
-                        .into_any_element(),
+                    tool(
+                        ElementId::NamedInteger("reveal-field".into(), i as u64),
+                        if visible { Ph::EyeSlash } else { Ph::Eye },
+                        if visible { "Hide value" } else { "Show value" },
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_reveal(key.clone(), cx)))
+                    .into_any_element(),
                 );
             }
             let (copy_value, copy_label) = (value.clone(), f.name.clone());
             buttons.push(
-                mini(ElementId::NamedInteger("copy-field".into(), i as u64), "Copy")
+                tool(ElementId::NamedInteger("copy-field".into(), i as u64), Ph::Copy, "Copy value")
                     .on_click(cx.listener(move |this, _, _, cx| this.copy_value(copy_value.clone(), &copy_label, cx)))
                     .into_any_element(),
             );
             let shown = if visible { value } else { "••••••••".to_string() };
-            custom.push(
-                h_flex()
-                    .gap_3()
-                    .child(div().w(gpui::px(96.)).flex_none().text_sm().text_color(muted).child(f.name.clone()))
-                    .child(div().flex_1().min_w_0().text_sm().child(shown))
-                    .child(h_flex().gap_1().flex_none().children(buttons))
-                    .into_any_element(),
-            );
+            let value_el = if f.protected && visible {
+                div().font_family(mono.clone()).child(shown).into_any_element()
+            } else {
+                div().child(shown).into_any_element()
+            };
+            custom.push(self.field_row(f.name.clone(), Ph::SlidersHorizontal, value_el, buttons, cx));
         }
 
         let entry_id = d.summary.id;
@@ -479,89 +525,180 @@ impl EntryDetailView {
             parts.join(" · ")
         };
 
+        // Group path as a breadcrumb: Folder  Email › Work
+        let crumbs = {
+            let mut row = h_flex().gap_1().items_center().text_sm().text_color(muted).flex_wrap();
+            if d.summary.group_path.is_empty() {
+                row = row.child(icon_sm(Ph::Folder, muted)).child("Root");
+            } else {
+                row = row.child(icon_sm(Ph::Folder, muted));
+                for (i, part) in d.summary.group_path.iter().enumerate() {
+                    if i > 0 {
+                        row = row.child(icon_sm(Ph::CaretRight, muted).size(gpui::px(12.)));
+                    }
+                    row = row.child(part.clone());
+                }
+            }
+            row
+        };
+
         v_flex()
             .id("entry-detail-read")
             .size_full()
-            .p_4()
-            .gap_3()
+            .p_5()
+            .gap_4()
             .overflow_y_scroll()
             .child(
                 h_flex()
-                    .items_start()
-                    .gap_2()
+                    .items_center()
+                    .gap_3()
+                    .child(icon_tile(Ph::Key, 48., cx))
                     .child(
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_xl().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-                            .when(!group.is_empty(), |el| el.child(div().text_sm().text_color(muted).child(group))),
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .child(title),
+                            )
+                            .child(crumbs),
                     )
                     .child(
                         Button::new("edit")
+                            .icon(icon(Ph::PencilSimple))
                             .label("Edit")
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_edit(cx))),
                     )
+                    .when(in_bin, |el| {
+                        el.child(
+                            Button::new("restore")
+                                .icon(icon(Ph::ArrowCounterClockwise))
+                                .label("Restore")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.session.update(cx, |s, cx| s.restore_entry(entry_id, cx));
+                                })),
+                        )
+                    })
                     .child(
                         Button::new("delete")
+                            .danger()
+                            .outline()
+                            .icon(icon(Ph::Trash))
                             .label(if in_bin { "Delete…" } else { "Delete" })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.session.update(cx, |s, cx| s.delete_entry(entry_id, cx));
                             })),
-                    )
-                    .when(in_bin, |el| {
-                        el.child(Button::new("restore").label("Restore").on_click(cx.listener(move |this, _, _, cx| {
-                            this.session.update(cx, |s, cx| s.restore_entry(entry_id, cx));
-                        })))
-                    }),
+                    ),
             )
-            .child(v_flex().gap_1().children(rows))
-            .children(notes)
+            .child(divided(rows, cx))
             .when(!custom.is_empty(), |el| {
                 el.child(
                     v_flex()
-                        .gap_1()
-                        .child(div().text_sm().text_color(muted).child("Custom fields"))
-                        .children(custom),
+                        .gap_2()
+                        .child(section_title("Custom fields", Some(Ph::SlidersHorizontal), cx))
+                        .child(divided(custom, cx)),
                 )
             })
             .when(!d.attachments.is_empty(), |el| {
                 let id = d.summary.id;
-                el.child(
-                    v_flex().gap_1().child(div().text_sm().text_color(muted).child("Attachments")).children(
-                        d.attachments.iter().enumerate().map(|(i, a)| {
-                            let name = a.name.clone();
-                            h_flex()
-                                .gap_2()
-                                .child(div().flex_1().min_w_0().text_sm().child(format!("{}  ({})", a.name, format_size(a.size))))
-                                .child(
-                                    mini(ElementId::NamedInteger("save-attachment".into(), i as u64), "Save as…")
-                                        .on_click(cx.listener(move |this, _, _, cx| this.save_attachment(id, name.clone(), cx))),
+                let items: Vec<gpui::AnyElement> = d
+                    .attachments
+                    .iter()
+                    .enumerate()
+                    .map(|(i, a)| {
+                        let name = a.name.clone();
+                        h_flex()
+                            .px_4()
+                            .py_2()
+                            .gap_2()
+                            .items_center()
+                            .child(icon_sm(Ph::Paperclip, muted))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_sm()
+                                    .child(a.name.clone()),
+                            )
+                            .child(div().flex_none().text_xs().text_color(muted).child(format_size(a.size)))
+                            .child(
+                                tool(
+                                    ElementId::NamedInteger("save-attachment".into(), i as u64),
+                                    Ph::DownloadSimple,
+                                    "Save attachment as…",
                                 )
-                        }),
-                    ),
-                )
-            })
-            .when(!d.summary.tags.is_empty(), |el| {
+                                .on_click(cx.listener(move |this, _, _, cx| this.save_attachment(id, name.clone(), cx))),
+                            )
+                            .into_any_element()
+                    })
+                    .collect();
                 el.child(
-                    h_flex()
-                        .gap_1()
-                        .flex_wrap()
-                        .children(d.summary.tags.iter().map(|t| Tag::secondary().child(t.clone()))),
+                    v_flex()
+                        .gap_2()
+                        .child(section_title("Attachments", Some(Ph::Paperclip), cx))
+                        .child(divided(items, cx)),
                 )
             })
-            .when_some(d.expires, |el, ts| {
-                el.child(div().text_sm().child(format!("Expires {}", format_date(ts))))
-            })
-            .when(d.has_passkey, |el| el.child(div().text_sm().text_color(muted).child("Passkey stored")))
+            .when(
+                !d.summary.tags.is_empty() || d.expires.is_some() || d.has_passkey,
+                |el| {
+                    el.child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .flex_wrap()
+                            .children(d.summary.tags.iter().map(|t| Tag::secondary().child(t.clone())))
+                            .when_some(d.expires, |row, ts| {
+                                row.child(
+                                    h_flex()
+                                        .gap_1()
+                                        .items_center()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(icon_sm(Ph::Clock, muted).size(gpui::px(14.)))
+                                        .child(format!("Expires {}", format_date(ts))),
+                                )
+                            })
+                            .when(d.has_passkey, |row| {
+                                row.child(
+                                    h_flex()
+                                        .gap_1()
+                                        .items_center()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(icon_sm(Ph::Fingerprint, muted).size(gpui::px(14.)))
+                                        .child("Passkey stored"),
+                                )
+                            }),
+                    )
+                },
+            )
             .child(
                 h_flex()
                     .gap_2()
                     .items_center()
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(border)
+                    .child(icon_sm(Ph::Clock, muted).size(gpui::px(14.)))
                     .child(div().text_xs().text_color(muted).child(footer))
                     .when(history_len > 0, |el| {
-                        el.child(mini("history".into(), "History").on_click(cx.listener(move |this, _, _, cx| {
-                            this.session.update(cx, |s, cx| s.set_prompt(Some(Prompt::History(entry_id)), cx));
-                        })))
+                        el.child(
+                            Button::new("history")
+                                .ghost()
+                                .small()
+                                .icon(icon(Ph::ClockCounterClockwise))
+                                .label("History")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.session.update(cx, |s, cx| s.set_prompt(Some(Prompt::History(entry_id)), cx));
+                                })),
+                        )
                     }),
             )
             .into_any_element()
@@ -579,7 +716,9 @@ impl Render for EntryDetailView {
                 .size_full()
                 .items_center()
                 .justify_center()
+                .gap_3()
                 .text_color(cx.theme().muted_foreground)
+                .child(icon_tile(Ph::ShieldCheck, 56., cx))
                 .child("Select an entry to see its details")
                 .into_any_element();
         }

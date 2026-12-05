@@ -12,7 +12,7 @@ use oxidevault_app::{actions, app::OxideVault, theme};
 fn main() {
     let initial_path = std::env::args_os().nth(1).map(PathBuf::from);
 
-    gpui_platform::application().run(move |cx: &mut App| {
+    gpui_platform::application().with_assets(oxidevault_app::icons::Assets).run(move |cx: &mut App| {
         gpui_component::init(cx);
         actions::init(cx);
         let bounds = Bounds::centered(None, size(px(1120.), px(720.)), cx);

@@ -27,6 +27,8 @@ use oxidevault_core::{
 use crate::dialogs::group_options;
 use crate::entry_detail::format_size;
 use crate::generator::{self, GeneratorOptions};
+use crate::icons::{Ph, icon};
+use crate::theme::{divided, icon_button, icon_sm, icon_tile};
 use crate::session::Session;
 
 const LABEL_WIDTH: f32 = 96.;
@@ -570,7 +572,7 @@ impl EntryEditor {
     }
 
     fn row(&self, label: &'static str, content: impl IntoElement, cx: &Context<Self>) -> gpui::Div {
-        h_flex().gap_3().items_start().child(self.label(label, cx)).child(div().flex_1().min_w_0().child(content))
+        h_flex().px_4().py_2p5().gap_3().items_start().child(self.label(label, cx)).child(div().flex_1().min_w_0().child(content))
     }
 
     fn group_label(&self, cx: &App) -> String {
@@ -603,6 +605,7 @@ impl EntryEditor {
                 .child(
                     Button::new("totp-set")
                         .small()
+                        .icon(icon(Ph::Clock))
                         .label(if self.has_totp { "Replace" } else { "Set" })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.totp_open = !this.totp_open;
@@ -613,6 +616,7 @@ impl EntryEditor {
                     el.child(
                         Button::new("totp-remove")
                             .small()
+                            .icon(icon(Ph::Trash))
                             .label("Remove")
                             .on_click(cx.listener(|this, _, _, cx| this.remove_totp(cx))),
                     )
@@ -623,7 +627,7 @@ impl EntryEditor {
                 h_flex()
                     .gap_2()
                     .child(div().flex_1().child(Input::new(&self.totp_input)))
-                    .child(Button::new("totp-use").primary().small().label("Use").on_click(cx.listener(
+                    .child(Button::new("totp-use").primary().small().icon(icon(Ph::Check)).label("Use").on_click(cx.listener(
                         |this, _, window, cx| {
                             let text = Self::text(&this.totp_input, cx);
                             this.set_totp(&text, cx);
@@ -685,10 +689,7 @@ impl EntryEditor {
                         }),
                 )
                 .child(
-                    Button::new(ElementId::NamedInteger("field-remove".into(), i as u64))
-                        .ghost()
-                        .small()
-                        .label("✕")
+                    icon_button(ElementId::NamedInteger("field-remove".into(), i as u64), Ph::X, "Remove field")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if i < this.custom.len() {
                                 this.custom.remove(i);
@@ -700,7 +701,7 @@ impl EntryEditor {
         v_flex()
             .gap_2()
             .children(rows)
-            .child(h_flex().child(Button::new("field-add").small().label("+ Add field").on_click(cx.listener(
+            .child(h_flex().child(Button::new("field-add").small().icon(icon(Ph::Plus)).label("Add field").on_click(cx.listener(
                 |this, _, window, cx| this.add_custom_field("", "", false, window, cx),
             ))))
             .into_any_element()
@@ -712,7 +713,8 @@ impl EntryEditor {
                 Button::new(ElementId::NamedInteger("tag-remove".into(), i as u64))
                     .ghost()
                     .xsmall()
-                    .label("✕")
+                    .icon(icon(Ph::X))
+                    .tooltip("Remove tag")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if i < this.tags.len() {
                             this.tags.remove(i);
@@ -728,7 +730,7 @@ impl EntryEditor {
                 h_flex()
                     .gap_2()
                     .child(div().w(px(200.)).child(Input::new(&self.tag_input)))
-                    .child(Button::new("tag-add").small().label("Add").on_click(cx.listener(|this, _, window, cx| this.commit_tag_input(window, cx)))),
+                    .child(Button::new("tag-add").small().icon(icon(Ph::Plus)).label("Add").on_click(cx.listener(|this, _, window, cx| this.commit_tag_input(window, cx)))),
             )
             .into_any_element()
     }
@@ -744,12 +746,11 @@ impl EntryEditor {
         let rows = existing.chain(added).enumerate().map(|(i, (name, text))| {
             h_flex()
                 .gap_2()
+                .items_center()
+                .child(icon_sm(Ph::Paperclip, muted))
                 .child(div().flex_1().min_w_0().text_sm().child(text))
                 .child(
-                    Button::new(ElementId::NamedInteger("attachment-remove".into(), i as u64))
-                        .ghost()
-                        .small()
-                        .label("✕")
+                    icon_button(ElementId::NamedInteger("attachment-remove".into(), i as u64), Ph::X, "Remove attachment")
                         .on_click(cx.listener(move |this, _, _, cx| this.remove_attachment(&name, cx))),
                 )
         });
@@ -760,7 +761,7 @@ impl EntryEditor {
                 el.child(div().text_sm().text_color(muted).child("No attachments"))
             })
             .child(h_flex().child(
-                Button::new("attachment-add").small().label("+ Add file").on_click(cx.listener(|this, _, _, cx| this.add_file(cx))),
+                Button::new("attachment-add").small().icon(icon(Ph::Plus)).label("Add file").on_click(cx.listener(|this, _, _, cx| this.add_file(cx))),
             ))
             .into_any_element()
     }
@@ -802,8 +803,11 @@ impl Render for EntryEditor {
                     .gap_2()
                     .child(div().flex_1().child(Input::new(&self.password)))
                     .child(
-                        Button::new("reveal")
-                            .label(if self.password_visible { "Hide" } else { "Show" })
+                        icon_button(
+                            "reveal",
+                            if self.password_visible { Ph::EyeSlash } else { Ph::Eye },
+                            if self.password_visible { "Hide password" } else { "Show password" },
+                        )
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.password_visible = !this.password_visible;
                                 let masked = !this.password_visible;
@@ -813,12 +817,14 @@ impl Render for EntryEditor {
                     )
                     .child(
                         Button::new("generate")
+                            .icon(icon(Ph::ArrowsClockwise))
                             .label("Generate")
                             .on_click(cx.listener(|this, _, window, cx| this.generate_password(window, cx))),
                     )
                     .child(
                         Button::new("generator-options")
                             .ghost()
+                            .icon(icon(Ph::SlidersHorizontal))
                             .label("Options")
                             .selected(self.gen_open)
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -864,8 +870,8 @@ impl Render for EntryEditor {
             .id("entry-editor")
             .size_full()
             .overflow_y_scroll()
-            .p_4()
-            .gap_3()
+            .p_5()
+            .gap_4()
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     this.cancel(cx);
@@ -878,6 +884,8 @@ impl Render for EntryEditor {
                     .pb_2()
                     .border_b_1()
                     .border_color(border)
+                    .items_center()
+                    .child(icon_tile(if is_new { Ph::Plus } else { Ph::PencilSimple }, 36., cx))
                     .child(
                         div()
                             .flex_1()
@@ -885,22 +893,47 @@ impl Render for EntryEditor {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(if is_new { "New entry" } else { "Edit entry" }),
                     )
-                    .child(Button::new("cancel").label("Cancel").on_click(cx.listener(|this, _, _, cx| this.cancel(cx))))
-                    .child(Button::new("done").primary().label("Done").on_click(cx.listener(|this, _, _, cx| {
+                    .child(
+                        Button::new("cancel")
+                            .icon(icon(Ph::X))
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+                    )
+                    .child(Button::new("done").primary().icon(icon(Ph::Check)).label("Done").on_click(cx.listener(|this, _, _, cx| {
                         this.done(cx).ok();
                     }))),
             )
-            .when_some(self.error.clone(), |el, error| el.child(div().text_sm().text_color(danger).child(error)))
-            .child(self.row("Title", Input::new(&self.title), cx))
-            .child(self.row("Username", Input::new(&self.username), cx))
-            .child(self.row("Password", password_row, cx))
-            .child(self.row("URL", Input::new(&self.url), cx))
-            .child(self.row("Notes", Textarea::new(&self.notes), cx))
-            .child(self.row("TOTP", totp, cx))
-            .child(self.row("Custom fields", custom, cx))
-            .child(self.row("Tags", tags, cx))
-            .child(self.row("Expiry", expiry, cx))
-            .child(self.row("Attachments", attachments, cx))
-            .child(self.row("Group", h_flex().child(group), cx))
+            .when_some(self.error.clone(), |el, error| {
+                el.child(
+                    h_flex()
+                        .gap_2()
+                        .items_start()
+                        .text_sm()
+                        .text_color(danger)
+                        .child(icon_sm(Ph::Warning, danger))
+                        .child(div().flex_1().min_w_0().child(error)),
+                )
+            })
+            .child(divided(
+                vec![
+                    self.row("Title", Input::new(&self.title), cx).into_any_element(),
+                    self.row("Username", Input::new(&self.username), cx).into_any_element(),
+                    self.row("Password", password_row, cx).into_any_element(),
+                    self.row("URL", Input::new(&self.url), cx).into_any_element(),
+                    self.row("Notes", Textarea::new(&self.notes), cx).into_any_element(),
+                ],
+                cx,
+            ))
+            .child(divided(
+                vec![
+                    self.row("TOTP", totp, cx).into_any_element(),
+                    self.row("Custom fields", custom, cx).into_any_element(),
+                    self.row("Tags", tags, cx).into_any_element(),
+                    self.row("Expiry", expiry, cx).into_any_element(),
+                    self.row("Attachments", attachments, cx).into_any_element(),
+                    self.row("Group", h_flex().child(group), cx).into_any_element(),
+                ],
+                cx,
+            ))
     }
 }
