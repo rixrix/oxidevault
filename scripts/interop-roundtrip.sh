@@ -14,6 +14,10 @@
 #      Each has a "KeePassXC sees it" check and an "everything else identical" check.
 #   15-18. Vault lifecycle: create (password, key file only, both), upgrade KDBX 3.1 to 4 (with and
 #      without an attachment), and re-key. Checked with KeePassXC 2.8 in both directions.
+#   19-21. Rich synthetic exports (fixtures/imports/*-rich.*): each imports into a fresh vault and
+#      KeePassXC lists the same groups and titles, one login, TOTP codes and (1PUX) the attachment match;
+#      ov export-csv then imports into another fresh vault with the same titles; ov set --name shows
+#      in keepassxc-cli db-info.
 #
 # Decrypted data is only ever piped between processes or hashed; nothing unencrypted is written
 # to disk. The vault and password are synthetic. Usage: scripts/interop-roundtrip.sh
@@ -440,6 +444,174 @@ if printf '%s\n' "$PW" | keepassxc-cli db-info -q "$REKEYV" >/dev/null 2>&1; the
 check "$(printf '%s\n' "$REKEY_PW" | keepassxc-cli show -q -s -a UserName "$REKEYV" "Rekey Entry" 2>/dev/null)" "rekey-user" "KeePassXC shows the entry after the re-key (new password)"
 check "$(printf '%s\n' "$REKEY_PW" | "$OV" list "$REKEYV" | grep -c $'\tRekey Entry\trekey-user')" "1" "OxideVault lists the entry after re-keying with the new password"
 if printf '%s\n' "$PW" | "$OV" list "$REKEYV" >/dev/null 2>&1; then bad "OxideVault still accepts the old password"; else ok "OxideVault refuses the old password"; fi
+
+echo "19. Rich import samples: each export imports into a fresh vault; KeePassXC sees the same groups and titles"
+RICH="$ROOT/fixtures/imports"
+
+# "group|title" for every entry in KeePassXC's own XML export, root as "/". Titles only, no secrets.
+kpxc_entries() {
+  kpxc export -f xml "$1" | python3 -I -c '
+import sys, xml.etree.ElementTree as ET
+root = ET.parse(sys.stdin).getroot().find("Root")
+def walk(g, path):
+    for e in g.findall("Entry"):
+        title = next((s.findtext("Value") or "" for s in e.findall("String") if s.findtext("Key") == "Title"), "")
+        print("|".join(["/".join(path) or "/", title]))
+    for c in g.findall("Group"):
+        walk(c, path + [c.findtext("Name")])
+walk(root.find("Group"), [])'
+}
+
+# The "group|title" lines each rich sample must produce, written out by hand from the fixtures.
+rich_expect() {
+  case "$1" in
+    bitwarden) cat <<'EOF'
+/|Example Card
+/|Garden Club
+/|Cafe Loyalty
+Email|Example Mail
+Shopping|Example Shop
+Shopping|Shop Library Card
+Work/Projects/Alpha|Alpha Wiki
+Work/Projects/Alpha|Office Wi-Fi
+Travel|Travel Portal
+Finance|Bank Login
+EOF
+    ;;
+    lastpass) cat <<'EOF'
+/|unnamed.example.com
+Shopping/Online|Example Shop
+Finance/Banks|Example Bank
+Travel|Travel Codes
+Travel/Trains|Example Tickets
+Work/Projects/Alpha|Alpha Wiki
+Work/Projects/Alpha|Office Wi-Fi
+Hobbies|Garden Club
+Hobbies|Library Card
+Reading|News Feed
+EOF
+    ;;
+    keepassxc) cat <<'EOF'
+/|Cafe Loyalty
+Email|Example Mail
+Shopping|Example Shop
+Shopping|Shop Library Card
+Work/Projects/Alpha|Alpha Wiki
+Work/Projects/Alpha|Office Wi-Fi
+Travel|Travel Portal
+Finance|Example Card
+Finance|Bank Login
+Garden|Garden Club
+EOF
+    ;;
+    onepux) cat <<'EOF'
+Example Family/Personal|Example Site
+Example Family/Personal|Example Mail
+Example Family/Personal|Example Document
+Example Family/Personal|Example Card
+Example Family/Personal|Garden Club Note
+Example Family/Shared|Office Wi-Fi
+Example Family/Shared|Library Login
+Example Family/Shared|Recipe Box
+Example Work/Engineering|Build Server
+Example Work/Engineering|Status Page
+Example Work/Engineering|Lab Notes
+EOF
+    ;;
+  esac
+}
+
+# rich_import <key> <export file> <count> <warnings>: a fresh vault at $RUN/rich-<key>.kdbx, then
+# the generic checks. Returns 1 (and records a failure) if the vault could not be made or imported.
+rich_import() {
+  local key="$1" file="$2" want="$3" warns="$4" v="$RUN/rich-$1.kdbx" out rc=0
+  if ! printf '%s\n' "$PW" | "$OV" new "$v" "Rich $key" >/dev/null 2>&1; then
+    bad "[$key] OxideVault creates a fresh vault"
+    return 1
+  fi
+  out="$(printf '%s\n' "$PW" | "$OV" import "$v" "$file" 2>&1)" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    bad "[$key] OxideVault imports the export (exited $rc)"
+    return 1
+  fi
+  check "$(tail -n 1 <<< "$out")" "imported $want" "[$key] OxideVault reports $want imported"
+  check "$(grep -c '^warning: ' <<< "$out" || true)" "$warns" "[$key] one warning line per skipped item"
+  check "$(kpxc_entries "$v" | sort)" "$(rich_expect "$key" | sort)" "[$key] KeePassXC lists the expected groups and titles"
+}
+
+echo "  Bitwarden JSON"
+rich_import bitwarden "$RICH/bitwarden-rich.json" 10 0 && {
+  V="$RUN/rich-bitwarden.kdbx"
+  check "$(attr_in "$V" "Example Mail" UserName)" "alice.rich@example.com" "[bitwarden] KeePassXC reads the username"
+  check "$(attr_in "$V" "Example Mail" Password)" "bw-rich-mail-001" "[bitwarden] KeePassXC reads the password"
+  TOTP_VAULT="$V"
+  totp_check "Example Mail"
+  totp_check "Example Shop"
+}
+
+echo "  LastPass CSV"
+rich_import lastpass "$RICH/lastpass-rich.csv" 10 0 && {
+  V="$RUN/rich-lastpass.kdbx"
+  check "$(attr_in "$V" "Example Bank" UserName)" "carol.bank" "[lastpass] KeePassXC reads the username"
+  check "$(attr_in "$V" "Example Bank" Password)" "lp-rich-bank-002" "[lastpass] KeePassXC reads the password"
+  TOTP_VAULT="$V"
+  totp_check "Example Bank"
+}
+
+echo "  KeePassXC CSV"
+rich_import keepassxc "$RICH/keepassxc-rich.csv" 10 0 && {
+  V="$RUN/rich-keepassxc.kdbx"
+  check "$(attr_in "$V" "Alpha Wiki" UserName)" "alice-wiki" "[keepassxc] KeePassXC reads the username"
+  check "$(attr_in "$V" "Alpha Wiki" Password)" "kx-rich-wiki-004" "[keepassxc] KeePassXC reads the password"
+  TOTP_VAULT="$V"
+  totp_check "Alpha Wiki"
+  totp_check "Example Mail"
+}
+
+echo "  1Password 1PUX"
+ONEPUX="$RICH/onepassword-rich.1pux"
+rich_import onepux "$ONEPUX" 11 1 && {
+  V="$RUN/rich-onepux.kdbx"
+  check "$(attr_in "$V" "Example Site" UserName)" "frank.rich" "[onepux] KeePassXC reads the username"
+  check "$(attr_in "$V" "Example Site" Password)" "op-rich-site-001" "[onepux] KeePassXC reads the password"
+  check "$(attr_in "$V" "Recipe Box" Notes | head -1)" "Crème brûlée: six yolks, one vanilla pod, a pinch of salt." "[onepux] unicode notes read back"
+  TOTP_VAULT="$V"
+  totp_check "Example Site"
+  totp_check "Example Mail"
+  if kpxc attachment-export --stdout "$V" "Example Document" "notes.txt" \
+      | cmp -s - <(python3 -I -c 'import sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+sys.stdout.buffer.write(z.read(next(n for n in z.namelist() if n.startswith("files/"))))' "$ONEPUX"); then
+    ok "[onepux] attachment notes.txt is byte-identical to the file in the 1PUX"
+  else
+    bad "[onepux] attachment notes.txt is byte-identical to the file in the 1PUX"
+  fi
+}
+
+echo "20. Rich samples: ov export-csv, then the CSV imports into another fresh vault with the same titles"
+for key in bitwarden lastpass keepassxc onepux; do
+  V="$RUN/rich-$key.kdbx"
+  V2="$RUN/rich-$key-csv.kdbx"
+  CSV="$RUN/rich-$key-export.csv"
+  if ! out="$(printf '%s\n' "$PW" | "$OV" export-csv "$V" "$CSV" 2>&1)" || [ ! -f "$CSV" ]; then
+    bad "[$key] ov export-csv writes the CSV"
+  elif ! printf '%s\n' "$PW" | "$OV" new "$V2" "Rich $key CSV" >/dev/null 2>&1; then
+    bad "[$key] OxideVault creates a fresh vault for the CSV"
+  else
+    ok "[$key] ov export-csv writes the CSV ($(tail -n 1 <<< "$out"))"
+    out="$(printf '%s\n' "$PW" | "$OV" import "$V2" "$CSV" 2>&1)" || out="import failed"
+    check "$(tail -n 1 <<< "$out")" "imported $(kpxc_entries "$V" | wc -l | tr -d ' ')" "[$key] the exported CSV imports every entry"
+    check "$(kpxc_entries "$V2" | cut -d'|' -f2 | sort)" "$(kpxc_entries "$V" | cut -d'|' -f2 | sort)" "[$key] CSV round trip keeps the same entry titles"
+  fi
+  rm -f "$CSV"
+done
+
+echo "21. OxideVault sets the vault name; KeePassXC db-info shows it"
+for key in bitwarden lastpass keepassxc onepux; do
+  V="$RUN/rich-$key.kdbx"
+  ov_do "[$key] OxideVault sets the name" "$PW\n" set "$V" --name "Rich Sample Vault"
+  check "$(kpxc db-info "$V" | grep -cxF "Name: Rich Sample Vault")" "1" "[$key] KeePassXC db-info shows the new name"
+done
 
 echo
 if [ "$skipped" -gt 0 ]; then skip_note=", $skipped skipped"; else skip_note=""; fi

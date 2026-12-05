@@ -1,0 +1,12 @@
+url,username,password,totp,extra,name,grouping,fav
+https://shop.example.com/login,carol.rich,lp-rich-shop-001,KRSXG5CTMVRXEZLU,"Order notes: gift wrap, ünïcödé ✓",Example Shop,Shopping\Online,1
+https://bank.example.com,carol.bank,lp-rich-bank-002,MFRGGZDFMZTWQ2LK,"Branch: Riverside
+Account nickname: Zoë's savings",Example Bank,Finance\Banks,0
+http://sn,,,,"Travel codes: FAKE-GATE-3317 and FAKE-LOCK-0092",Travel Codes,Travel,0
+https://tickets.example.com,carol.trains,lp-rich-trains-003,,"Seat preference: window",Example Tickets,Travel\Trains,0
+https://wiki.example.com/alpha,carol.alpha,lp-rich-wiki-004,ONSWG4TFOQ2TSMBR,"Wiki space: ALPHA-DOCS",Alpha Wiki,Work\Projects\Alpha,0
+http://sn,,,,"Office Wi-Fi: example-office / fake-wifi-phrase-005",Office Wi-Fi,Work\Projects\Alpha,0
+https://garden.example.com,jörg-garden,lp-rich-garden-006,,"Renewal in spring. Mitglieder: Renée, Ñoño",Garden Club,Hobbies,0
+http://sn,,,,"Library card number: FAKE-LIB-7007",Library Card,Hobbies,0
+https://news.example.com,carol.news,lp-rich-news-007,,,News Feed,Reading,0
+https://unnamed.example.com,carol.unnamed,lp-rich-unnamed-008,,,,,0

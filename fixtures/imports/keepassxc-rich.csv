@@ -1,0 +1,17 @@
+"Group","Title","Username","Password","URL","Notes","TOTP","Icon","Last Modified","Created"
+"Root","Cafe Loyalty","alice-cafe","kx-rich-cafe-010","https://cafe.example.com/rewards","Also: https://cafe.example.net
+Member since 2019.","","0","2026-01-02T03:04:05Z","2026-01-01T00:00:00Z"
+"Root/Email","Example Mail","alice.rich@example.com","kx-rich-mail-001","https://mail.example.com","Primary mailbox. Zweite Zeile: Grüße, Ælfred, 東京.
+Also: https://mail.example.org","otpauth://totp/Example%20Mail:alice.rich?secret=KRSXG5CTMVRXEZLU&period=30&digits=6&issuer=Example","0","2026-01-02T03:04:05Z","2026-01-01T00:00:00Z"
+"Root/Shopping","Example Shop","alice-shop","kx-rich-shop-002","https://shop.example.com","Also: https://shop.example.org/account","otpauth://totp/Example%20Shop:alice-shop?secret=MFRGGZDFMZTWQ2LK&period=30&digits=6&issuer=Example%20Shop","0","2026-01-02T03:04:05Z","2026-01-01T00:00:00Z"
+"Root/Shopping","Shop Library Card","","","","Card number: FAKE-0000-1111
+Branch: Riverside, Zoë's desk.","","0","2026-01-02T03:04:05Z","2026-01-01T00:00:00Z"
+"Root/Work/Projects/Alpha","Alpha Wiki","alice-wiki","kx-rich-wiki-004","https://wiki.example.com/alpha","Also: https://wiki.example.net/alpha and https://alpha.example.org
+Ünïcödé check: naïve façade, ✓.","otpauth://totp/Alpha%20Wiki:alice-wiki?secret=ONSWG4TFOQ2TSMBR&period=30&digits=6&issuer=Alpha%20Wiki","0","2026-01-02T03:04:05Z","2026-01-01T00:00:00Z"
+"Root/Work/Projects/Alpha","Office Wi-Fi","","","","SSID: example-office
+Passphrase: fake-wifi-phrase-005
+Router label: café-2.","","0","2026-01-02T03:04:05Z","2026-01-01T00:00:00Z"
+"Root/Travel","Travel Portal","alice.travel","kx-rich-travel-006","https://travel.example.com/book","Booking reference is in the calendar, not here.","","0","2026-01-02T03:04:05Z","2026-01-01T00:00:00Z"
+"Root/Finance","Example Card","Alice Rich-Example","9999 0000 1111 2222","","Card type: Visa. Expires 04/31. Security code 321. Statement goes to the post box.","","0","2026-01-02T03:04:05Z","2026-01-01T00:00:00Z"
+"Root/Finance","Bank Login","alice.bank","kx-rich-bank-008","https://bank.example.com","Ask the branch before changing the phone number. Customer number CUST-FAKE-8080.","otpauth://totp/Example%20Bank:alice.bank?secret=GEZDGNBVGY3TQOJQ&period=30&digits=6&issuer=Example%20Bank","0","2026-01-02T03:04:05Z","2026-01-01T00:00:00Z"
+"Root/Garden","Garden Club","jörg-garden","kx-rich-garden-009","https://garden.example.com","Renewal in spring. Mitglieder: Jörg, Renée, Ñoño.","","0","2026-01-02T03:04:05Z","2026-01-01T00:00:00Z"

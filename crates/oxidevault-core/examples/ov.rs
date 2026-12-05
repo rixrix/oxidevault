@@ -19,6 +19,9 @@
 //!   ov new <vault> <name>                                           (new KDBX 4 vault, must not exist)
 //!   ov upgrade <vault>                                              (KDBX 3.x to 4, then save)
 //!   ov rekey <vault> [--new-key-file K]                             (new credentials, then save; new password: line 2)
+//!   ov import <vault> <export file>                                 (detects the format; warnings, then `imported N`)
+//!   ov export-csv <vault> <out.csv>                                 (plaintext KeePassXC-style CSV; `exported N`)
+//!   ov set <vault> [--name N] [--recycle-bin on|off]                (vault settings, then save)
 //!
 //! The master password is read from the first line of stdin. `--key-file <path>` may be given to
 //! any command. Writes print `saved` after a successful save (`new` prints it after creating the
@@ -31,7 +34,7 @@ use std::process::ExitCode;
 
 use oxidevault_core::{
     Command, Credentials, CustomField, EntryEdit, EntryId, GroupId, LoginEdit, Outcome, Preservation, SearchScope,
-    SecretString, Vault, VaultService,
+    SecretString, Vault, VaultService, detect_format, read_export,
 };
 
 fn read_line(lines: &mut impl Iterator<Item = std::io::Result<String>>) -> SecretString {
@@ -355,8 +358,53 @@ fn service_command(
                 _ => Err(unexpected()),
             }
         }
+        "import" => {
+            need(&args, 3, "import <vault> <export file>")?;
+            import(&mut svc, &args[2])
+        }
+        "export-csv" => {
+            need(&args, 3, "export-csv <vault> <out.csv>")?;
+            let written = svc.export_csv(Path::new(&args[2])).map_err(|e| e.to_string())?;
+            println!("exported {written}");
+            Ok(())
+        }
+        "set" => {
+            let name = take_opt(&mut args, "--name")?;
+            let recycle = take_opt(&mut args, "--recycle-bin")?;
+            need(&args, 2, "set <vault> [--name N] [--recycle-bin on|off]")?;
+            if name.is_none() && recycle.is_none() {
+                return Err("set needs --name or --recycle-bin".into());
+            }
+            let mut settings = svc.settings();
+            if let Some(name) = name {
+                settings.name = name;
+            }
+            if let Some(on_off) = recycle {
+                settings.recycle_bin_enabled = match on_off.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err("--recycle-bin takes on or off".into()),
+                };
+            }
+            let changed = svc.set_settings(&settings).map_err(|e| e.to_string())?;
+            finish(&mut svc, changed)
+        }
         other => Err(format!("unknown command {other}")),
     }
+}
+
+/// Imports an export file into the root group, saves, then prints each warning and the count.
+fn import(svc: &mut VaultService, file: &str) -> Result<(), String> {
+    let format = detect_format(Path::new(file)).map_err(|e| e.to_string())?;
+    let plan = read_export(Path::new(file), format, None).map_err(|e| e.to_string())?;
+    let root = group_id(svc, "/")?;
+    let imported = svc.import(&plan, root).map_err(|e| e.to_string())?;
+    exec(svc, Command::Save)?;
+    for warning in &plan.warnings {
+        println!("warning: {warning}");
+    }
+    println!("imported {imported}");
+    Ok(())
 }
 
 fn unexpected() -> String {

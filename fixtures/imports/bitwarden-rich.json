@@ -1,0 +1,172 @@
+{
+  "encrypted": false,
+  "folders": [
+    { "id": "f1000000-0000-4000-8000-000000000001", "name": "Email" },
+    { "id": "f1000000-0000-4000-8000-000000000002", "name": "Shopping" },
+    { "id": "f1000000-0000-4000-8000-000000000003", "name": "Work/Projects/Alpha" },
+    { "id": "f1000000-0000-4000-8000-000000000004", "name": "Travel" },
+    { "id": "f1000000-0000-4000-8000-000000000005", "name": "Finance" }
+  ],
+  "items": [
+    {
+      "id": "i1000000-0000-4000-8000-000000000001",
+      "folderId": "f1000000-0000-4000-8000-000000000001",
+      "type": 1,
+      "name": "Example Mail",
+      "notes": "Primary mailbox. Zweite Zeile: Grüße, Ælfred, 東京.\nThird line.",
+      "favorite": true,
+      "fields": [
+        { "name": "Recovery code", "value": "RC-FAKE-7781", "type": 1 },
+        { "name": "Account tier", "value": "family", "type": 0 },
+        { "name": "Newsletter", "value": "false", "type": 2 }
+      ],
+      "login": {
+        "uris": [
+          { "match": null, "uri": "https://mail.example.com/login" },
+          { "match": null, "uri": "https://mail.example.org/" }
+        ],
+        "username": "alice.rich@example.com",
+        "password": "bw-rich-mail-001",
+        "totp": "KRSXG5CTMVRXEZLU"
+      }
+    },
+    {
+      "id": "i1000000-0000-4000-8000-000000000002",
+      "folderId": "f1000000-0000-4000-8000-000000000002",
+      "type": 1,
+      "name": "Example Shop",
+      "notes": null,
+      "favorite": false,
+      "login": {
+        "uris": [
+          { "match": null, "uri": "https://shop.example.com" },
+          { "match": null, "uri": "https://shop.example.org/account" }
+        ],
+        "username": "alice-shop",
+        "password": "bw-rich-shop-002",
+        "totp": "otpauth://totp/Example%20Shop:alice-shop?secret=MFRGGZDFMZTWQ2LK&issuer=Example%20Shop"
+      }
+    },
+    {
+      "id": "i1000000-0000-4000-8000-000000000003",
+      "folderId": "f1000000-0000-4000-8000-000000000002",
+      "type": 2,
+      "name": "Shop Library Card",
+      "notes": "Card number: FAKE-0000-1111\nBranch: Riverside, Zoë's desk.",
+      "favorite": false,
+      "secureNote": { "type": 0 }
+    },
+    {
+      "id": "i1000000-0000-4000-8000-000000000004",
+      "folderId": "f1000000-0000-4000-8000-000000000003",
+      "type": 1,
+      "name": "Alpha Wiki",
+      "notes": "Wiki admin account. Ünïcödé check: naïve façade, ✓.",
+      "favorite": false,
+      "fields": [
+        { "name": "Space", "value": "ALPHA-DOCS", "type": 0 },
+        { "name": "API token", "value": "tok-fake-alpha-0042", "type": 1 }
+      ],
+      "login": {
+        "uris": [
+          { "match": null, "uri": "https://wiki.example.com/alpha" },
+          { "match": null, "uri": "https://wiki.example.net/alpha" },
+          { "match": null, "uri": "https://alpha.example.org" }
+        ],
+        "username": "alice-wiki",
+        "password": "bw-rich-wiki-004",
+        "totp": "ONSWG4TFOQ2TSMBR"
+      }
+    },
+    {
+      "id": "i1000000-0000-4000-8000-000000000005",
+      "folderId": "f1000000-0000-4000-8000-000000000003",
+      "type": 2,
+      "name": "Office Wi-Fi",
+      "notes": "SSID: example-office\nPassphrase: fake-wifi-phrase-005\nRouter label: café-2.",
+      "favorite": false,
+      "secureNote": { "type": 0 }
+    },
+    {
+      "id": "i1000000-0000-4000-8000-000000000006",
+      "folderId": "f1000000-0000-4000-8000-000000000004",
+      "type": 1,
+      "name": "Travel Portal",
+      "notes": "Booking reference is in the calendar, not here.",
+      "favorite": false,
+      "login": {
+        "uris": [{ "match": null, "uri": "https://travel.example.com/book" }],
+        "username": "alice.travel",
+        "password": "Pässwörd-rich-travel-006",
+        "totp": null
+      }
+    },
+    {
+      "id": "i1000000-0000-4000-8000-000000000007",
+      "folderId": null,
+      "type": 3,
+      "name": "Example Card",
+      "notes": "Statement goes to the post box.",
+      "favorite": false,
+      "card": {
+        "cardholderName": "Alice Rich-Example",
+        "brand": "Visa",
+        "number": "9999 0000 1111 2222",
+        "expMonth": "04",
+        "expYear": "2031",
+        "code": "321"
+      }
+    },
+    {
+      "id": "i1000000-0000-4000-8000-000000000008",
+      "folderId": "f1000000-0000-4000-8000-000000000005",
+      "type": 1,
+      "name": "Bank Login",
+      "notes": "Ask the branch before changing the phone number.",
+      "favorite": true,
+      "fields": [
+        { "name": "Customer number", "value": "CUST-FAKE-8080", "type": 0 }
+      ],
+      "login": {
+        "uris": [{ "match": null, "uri": "https://bank.example.com" }],
+        "username": "alice.bank",
+        "password": "bw-rich-bank-008",
+        "totp": "GEZDGNBVGY3TQOJQ"
+      }
+    },
+    {
+      "id": "i1000000-0000-4000-8000-000000000009",
+      "folderId": null,
+      "type": 1,
+      "name": "Garden Club",
+      "notes": "Renewal in spring. Mitglieder: Jörg, Renée, Ñoño.",
+      "favorite": false,
+      "login": {
+        "uris": [{ "match": null, "uri": "https://garden.example.com" }],
+        "username": "jörg-garden",
+        "password": "bw-rich-garden-009",
+        "totp": null
+      }
+    },
+    {
+      "id": "i1000000-0000-4000-8000-000000000010",
+      "folderId": null,
+      "type": 1,
+      "name": "Cafe Loyalty",
+      "notes": null,
+      "favorite": false,
+      "fields": [
+        { "name": "Member since", "value": "2019", "type": 0 }
+      ],
+      "login": {
+        "uris": [
+          { "match": null, "uri": "https://cafe.example.com/rewards" },
+          { "match": null, "uri": "https://cafe.example.net" }
+        ],
+        "username": "alice-cafe",
+        "password": "bw-rich-cafe-010",
+        "totp": null
+      }
+    }
+  ]
+}
