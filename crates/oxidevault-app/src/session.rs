@@ -82,6 +82,8 @@ pub struct Session {
     pub duplicate_request: Option<EntryId>,
     /// Save to disk after every change (preference; off by default).
     pub auto_save: bool,
+    /// Show the notice that saving will write KDBX 4.1 for a vault opened as KDBX 4.0.
+    kdbx40_notice: bool,
     saving: bool,
     /// The KDBX 3 to 4 upgrade is running in the background.
     upgrading: bool,
@@ -99,6 +101,8 @@ impl EventEmitter<SessionEvent> for Session {}
 
 impl Session {
     pub fn new(service: VaultService, _cx: &mut Context<Self>) -> Self {
+        let kdbx40_notice =
+            service.opened_as_kdbx40() && Prefs::load().kdbx40_notice_dismissed.as_deref() != Some(service.path());
         let mut this = Self {
             name: service.name().into(),
             read_only_reason: read_only_reason(&service),
@@ -118,6 +122,7 @@ impl Session {
             select_request: None,
             duplicate_request: None,
             auto_save: Prefs::load().auto_save,
+            kdbx40_notice,
             saving: false,
             upgrading: false,
             pending_key_file: None,
@@ -151,6 +156,24 @@ impl Session {
     /// True if the vault is read-only only because it is KDBX 3.x and can be upgraded.
     pub fn can_upgrade(&self) -> bool {
         !self.is_busy() && self.service.as_ref().is_some_and(VaultService::can_upgrade)
+    }
+
+    /// True while the "saving will write KDBX 4.1" notice should be shown.
+    pub fn kdbx40_notice(&self) -> bool {
+        self.kdbx40_notice
+    }
+
+    /// Hide the KDBX 4.1 notice and remember that for this vault.
+    pub fn dismiss_kdbx40_notice(&mut self, cx: &mut Context<Self>) {
+        self.kdbx40_notice = false;
+        if let Some(service) = &self.service {
+            Prefs {
+                kdbx40_notice_dismissed: Some(service.path().to_path_buf()),
+                ..Prefs::load()
+            }
+            .save();
+        }
+        cx.notify();
     }
 
     pub fn set_status(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -273,6 +296,7 @@ impl Session {
         self.saving = true;
         self.lock_after_save = then_lock;
         self.set_status("Saving…", cx);
+        service.set_backup_before_save(Prefs::load().backup_before_save);
         let task = cx.background_spawn(async move {
             let result = service.execute(Command::Save);
             (service, result)
@@ -283,6 +307,10 @@ impl Session {
                 this.service = Some(service);
                 this.saving = false;
                 let lock = std::mem::take(&mut this.lock_after_save) && result.is_ok();
+                if result.is_ok() {
+                    // The file is KDBX 4.1 now; there is nothing left to warn about.
+                    this.kdbx40_notice = false;
+                }
                 let key_changed = result.is_ok() && this.remember_new_key_file();
                 if result.is_ok() && matches!(this.undo, Some(Undo::DiscardImport)) {
                     // Saved: the import is part of the file now and can't be discarded.

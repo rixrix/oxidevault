@@ -18,7 +18,7 @@ use crate::credentials::KeyParts;
 use crate::error::{SaveError, UnlockError, VaultError};
 use crate::guard::{self, Preservation, PreservationIssue};
 use crate::model::{Credentials, EntryDetail, EntryEdit, EntryId, EntrySummary, LoginEdit, SearchScope};
-use crate::{SecretString, entries, search};
+use crate::{SecretString, entries, kdf_limit, search};
 
 /// An unlocked vault. Dropping it (or calling [`Vault::lock`]) wipes the decrypted data and
 /// the credentials from memory, as far as the underlying types allow.
@@ -30,6 +30,10 @@ pub struct Vault {
     disk_hash: [u8; 32],
     preservation: Preservation,
     pub(crate) dirty: bool,
+    /// Keep the previous file as `<stem>.old.kdbx` when saving over it.
+    backup_before_save: bool,
+    /// The file was KDBX 4.0 and was raised to 4.1 in memory when it was unlocked.
+    opened_as_kdbx40: bool,
     #[cfg(test)]
     pub(crate) fault: Option<crate::save::Fault>,
 }
@@ -226,6 +230,8 @@ impl Vault {
         let path = fs::canonicalize(given).map_err(io_err)?;
         let bytes = Zeroizing::new(fs::read(&path).map_err(io_err)?);
 
+        kdf_limit::check(&bytes)?;
+
         let mut db = Database::parse(&bytes, keys.database_key()).map_err(|e| match e {
             DatabaseOpenError::Key(DatabaseKeyError::IncorrectKey) => UnlockError::WrongPassword,
             DatabaseOpenError::Key(other) => keys.key_file_error(other.to_string()),
@@ -244,9 +250,11 @@ impl Vault {
         // read by KeePassXC 2.7 and later, so a 4.0 vault is saved as 4.1 instead of being
         // opened read-only. The guard below still has to prove nothing is lost. If the version
         // can't be raised, the guard reports the vault as read-only.
+        let was_kdbx40 = matches!(db.config.version, DatabaseVersion::KDB4(0));
         if matches!(db.config.version, DatabaseVersion::KDB4(_)) && db.upgrade().is_err() {
             db = Database::parse(&bytes, keys.database_key()).map_err(|e| UnlockError::Corrupt(e.to_string()))?;
         }
+        let opened_as_kdbx40 = was_kdbx40 && !matches!(db.config.version, DatabaseVersion::KDB4(0));
 
         let preservation = guard::check(&bytes, &|| keys.database_key(), &db);
         Ok(Vault {
@@ -256,9 +264,26 @@ impl Vault {
             keys,
             preservation,
             dirty: false,
+            backup_before_save: true,
+            opened_as_kdbx40,
             #[cfg(test)]
             fault: None,
         })
+    }
+
+    /// Turn the backup of the previous file on or off (on by default).
+    pub fn set_backup_before_save(&mut self, on: bool) {
+        self.backup_before_save = on;
+    }
+
+    /// True if the file was KDBX 4.0 when unlocked: saving writes KDBX 4.1.
+    pub fn opened_as_kdbx40(&self) -> bool {
+        self.opened_as_kdbx40
+    }
+
+    /// True if the vault is in KDBX 3.x format (read-only until upgraded).
+    pub(crate) fn is_kdbx3(&self) -> bool {
+        matches!(self.db.config.version, DatabaseVersion::KDB3(_))
     }
 
     pub fn path(&self) -> &Path {
@@ -377,6 +402,8 @@ impl Vault {
     }
 
     /// Save atomically. Refuses read-only vaults and vaults changed on disk since unlock.
+    /// Unless turned off, the file being replaced is first kept as `<stem>.old.kdbx`; if that
+    /// fails nothing is saved.
     /// The encrypted output is decrypted and compared to the in-memory vault before it replaces
     /// the original; on any failure the original file is untouched.
     pub fn save(&mut self) -> Result<(), SaveError> {
@@ -403,6 +430,7 @@ impl Vault {
         crate::save::replace_atomically(
             &self.path,
             &bytes,
+            self.backup_before_save.then_some(on_disk.as_slice()),
             #[cfg(test)]
             self.fault,
         )?;

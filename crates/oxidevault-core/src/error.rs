@@ -23,6 +23,11 @@ pub enum UnlockError {
         #[source]
         source: std::io::Error,
     },
+    #[error(
+        "This vault asks for far more key-derivation work than any app would set, so OxideVault won't try to open it. \
+         The file may be damaged."
+    )]
+    KdfTooCostly,
     #[error("This file isn't a vault OxideVault can open ({0}).")]
     UnsupportedFormat(String),
     #[error("The vault file is damaged or not a KeePass vault ({0}).")]
@@ -42,6 +47,8 @@ pub enum SaveError {
     Serialize(String),
     #[error("Save check failed: the encrypted output didn't read back identically. Nothing was written.")]
     VerificationFailed,
+    #[error("Couldn't back up the previous vault file, so nothing was saved: {0}")]
+    Backup(#[source] std::io::Error),
     #[error("Couldn't write the vault: {0}")]
     Io(#[from] std::io::Error),
 }

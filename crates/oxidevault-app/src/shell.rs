@@ -186,6 +186,11 @@ impl Shell {
         self.open_editing_prompt(Prompt::VaultSettings, "Change the settings", cx);
     }
 
+    /// Dismiss the KDBX 4.1 notice for this vault.
+    pub fn dismiss_kdbx40_notice(&mut self, cx: &mut Context<Self>) {
+        self.session.update(cx, Session::dismiss_kdbx40_notice);
+    }
+
     /// Open the CSV export warning (reading works on a read-only vault too).
     pub fn export_csv(&mut self, cx: &mut Context<Self>) {
         if self.session.read(cx).is_busy() {
@@ -261,6 +266,7 @@ impl Render for Shell {
         let writable = session.is_writable();
         let can_upgrade = session.can_upgrade();
         let upgrade_argon2 = self.upgrade_argon2;
+        let kdbx40_notice = session.kdbx40_notice();
         let name = session.name.clone();
         let read_only = session.read_only_reason.clone();
         let auto_save = session.auto_save;
@@ -452,6 +458,29 @@ impl Render for Shell {
                 )
         });
 
+        let notice = kdbx40_notice.then(|| {
+            h_flex()
+                .flex_none()
+                .px_4()
+                .py_2p5()
+                .gap_3()
+                .items_center()
+                .border_b_1()
+                .border_color(border)
+                .bg(tint(warning, WARNING_TINT, background))
+                .text_color(foreground)
+                .child(icon_sm(Ph::Warning, warning))
+                .child(div().flex_1().min_w_0().text_sm().child(
+                    "This vault is in KDBX 4.0 format. Saving will write KDBX 4.1, which current \
+                     KeePass-compatible apps read.",
+                ))
+                .child(
+                    Button::new("dismiss-kdbx40")
+                        .label("Got it")
+                        .on_click(cx.listener(|this, _, _, cx| this.dismiss_kdbx40_notice(cx))),
+                )
+        });
+
         v_flex()
             .size_full()
             .relative()
@@ -480,6 +509,7 @@ impl Render for Shell {
             }))
             .child(top)
             .children(banner)
+            .children(notice)
             .child(
                 h_flex()
                     .flex_1()

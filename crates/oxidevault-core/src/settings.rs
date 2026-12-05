@@ -38,6 +38,50 @@ pub struct VaultSettings {
     pub kdf: KdfSettings,
 }
 
+/// A weakness in how a vault is protected, for the app to show. Which words to use is the
+/// app's business.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VaultWarning {
+    /// The file is KDBX 3.x, an older format with fewer protections.
+    Kdbx3Format,
+    /// The key derivation is AES-KDF, which is cheap to attack with graphics cards.
+    AesKdf,
+    /// Argon2 with less memory than KeePassXC's default, or fewer than two passes.
+    Argon2BelowDefaults,
+}
+
+/// The floor below which Argon2 is reported as weak: 64 MiB, KeePassXC's default memory for a
+/// new KDBX 4 vault, and two passes. KeePassXC tunes the pass count to the machine, so a low
+/// count with full memory is normal and is not reported.
+const WEAK_ARGON2_ITERATIONS_BELOW: u64 = 2;
+const WEAK_ARGON2_MEMORY_KIB_BELOW: u64 = 64 * 1024;
+
+/// Warnings that follow from a key-derivation choice alone (used live while it is edited).
+pub fn kdf_warnings(kdf: &KdfSettings) -> Vec<VaultWarning> {
+    match *kdf {
+        KdfSettings::AesKdf { .. } => vec![VaultWarning::AesKdf],
+        KdfSettings::Argon2d {
+            iterations, memory_kib, ..
+        }
+        | KdfSettings::Argon2id {
+            iterations, memory_kib, ..
+        } if iterations < WEAK_ARGON2_ITERATIONS_BELOW || memory_kib < WEAK_ARGON2_MEMORY_KIB_BELOW => {
+            vec![VaultWarning::Argon2BelowDefaults]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// All warnings for a vault with this format and key derivation.
+pub fn vault_warnings(kdbx3: bool, kdf: &KdfSettings) -> Vec<VaultWarning> {
+    let mut warnings = Vec::new();
+    if kdbx3 {
+        warnings.push(VaultWarning::Kdbx3Format);
+    }
+    warnings.extend(kdf_warnings(kdf));
+    warnings
+}
+
 /// Argon2 memory limits, in KiB: 8 MiB to 1 GiB.
 const MIN_MEMORY_KIB: u64 = 8 * 1024;
 const MAX_MEMORY_KIB: u64 = 1024 * 1024;
@@ -188,4 +232,59 @@ pub(crate) fn apply(vault: &mut Vault, new: &VaultSettings) -> Result<bool, Vaul
     }
     vault.dirty = true;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIB_KIB: u64 = 1024;
+
+    fn argon2d(iterations: u64, memory_mib: u64) -> KdfSettings {
+        KdfSettings::Argon2d {
+            iterations,
+            memory_kib: memory_mib * MIB_KIB,
+            parallelism: 2,
+        }
+    }
+
+    #[test]
+    fn kdbx3_is_reported() {
+        assert_eq!(vault_warnings(true, &argon2d(10, 64)), vec![VaultWarning::Kdbx3Format]);
+        assert!(vault_warnings(false, &argon2d(10, 64)).is_empty());
+    }
+
+    #[test]
+    fn aes_kdf_is_reported_at_any_round_count() {
+        for rounds in [1, 60_000, 100_000_000] {
+            assert_eq!(
+                kdf_warnings(&KdfSettings::AesKdf { rounds }),
+                vec![VaultWarning::AesKdf]
+            );
+        }
+        assert_eq!(
+            vault_warnings(true, &KdfSettings::AesKdf { rounds: 6000 }),
+            vec![VaultWarning::Kdbx3Format, VaultWarning::AesKdf]
+        );
+    }
+
+    #[test]
+    fn argon2_below_the_defaults_is_reported() {
+        for weak in [argon2d(1, 64), argon2d(10, 63), argon2d(2, 8), argon2d(1, 1024 * 8)] {
+            assert_eq!(kdf_warnings(&weak), vec![VaultWarning::Argon2BelowDefaults], "{weak:?}");
+        }
+        let id = KdfSettings::Argon2id {
+            iterations: 2,
+            memory_kib: 19 * MIB_KIB,
+            parallelism: 1,
+        };
+        assert_eq!(kdf_warnings(&id), vec![VaultWarning::Argon2BelowDefaults]);
+    }
+
+    #[test]
+    fn argon2_at_or_above_the_defaults_is_not_reported() {
+        for ok in [argon2d(2, 64), argon2d(10, 64), argon2d(12, 256), argon2d(40, 1024)] {
+            assert!(kdf_warnings(&ok).is_empty(), "{ok:?}");
+        }
+    }
 }

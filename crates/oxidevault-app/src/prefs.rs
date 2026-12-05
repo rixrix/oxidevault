@@ -1,4 +1,5 @@
-//! App preferences: the last opened vault and key-file *paths*, and the auto-save toggle. Never passwords, key material
+//! App preferences: the last opened vault and key-file *paths*, the auto-save and backup toggles, and
+//! the vault whose KDBX 4.1 notice was dismissed. Never passwords, key material
 //! or entry data.
 //!
 //! Stored as `key=value` lines in `~/Library/Application Support/OxideVault/prefs.conf`
@@ -8,12 +9,29 @@
 
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prefs {
     pub last_vault: Option<PathBuf>,
     pub last_key_file: Option<PathBuf>,
     /// Save to disk after every change (off by default).
     pub auto_save: bool,
+    /// Keep the previous file as `<name>.old.kdbx` beside the vault when saving (on by default).
+    pub backup_before_save: bool,
+    /// The one vault whose "saving will write KDBX 4.1" notice was dismissed: a path, like
+    /// `last_vault`.
+    pub kdbx40_notice_dismissed: Option<PathBuf>,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            last_vault: None,
+            last_key_file: None,
+            auto_save: false,
+            backup_before_save: true,
+            kdbx40_notice_dismissed: None,
+        }
+    }
 }
 
 static FILE_OVERRIDE: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
@@ -47,6 +65,10 @@ impl Prefs {
                 Some(("last_vault", v)) if !v.is_empty() => prefs.last_vault = Some(PathBuf::from(v)),
                 Some(("last_key_file", v)) if !v.is_empty() => prefs.last_key_file = Some(PathBuf::from(v)),
                 Some(("auto_save", v)) => prefs.auto_save = v == "true",
+                Some(("backup_before_save", v)) => prefs.backup_before_save = v != "false",
+                Some(("kdbx40_notice_dismissed", v)) if !v.is_empty() => {
+                    prefs.kdbx40_notice_dismissed = Some(PathBuf::from(v));
+                }
                 _ => {}
             }
         }
@@ -70,7 +92,9 @@ impl Prefs {
         };
         let text = line("last_vault", &self.last_vault)
             + &line("last_key_file", &self.last_key_file)
-            + &format!("auto_save={}\n", self.auto_save);
+            + &format!("auto_save={}\n", self.auto_save)
+            + &format!("backup_before_save={}\n", self.backup_before_save)
+            + &line("kdbx40_notice_dismissed", &self.kdbx40_notice_dismissed);
         let _ = std::fs::write(file, text);
     }
 }

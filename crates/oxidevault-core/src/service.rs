@@ -19,7 +19,7 @@ use crate::import::ImportPlan;
 use crate::model::{
     Credentials, EntryDetail, EntryEdit, EntryId, EntrySummary, GroupId, GroupNode, HistoryItem, SearchScope, TotpCode,
 };
-use crate::settings::{self, VaultSettings};
+use crate::settings::{self, VaultSettings, VaultWarning};
 use crate::vault::Vault;
 use crate::{SecretString, attachments, entries, groups, history, search, totp, transfer};
 
@@ -404,6 +404,22 @@ impl VaultService {
             return Err(VaultError::ReadOnly);
         }
         settings::apply(&mut self.vault, settings)
+    }
+
+    /// Keep the previous file as `<stem>.old.kdbx` when saving over it (on by default). An app
+    /// preference: it is not stored in the vault.
+    pub fn set_backup_before_save(&mut self, on: bool) {
+        self.vault.set_backup_before_save(on);
+    }
+
+    /// Weaknesses in this vault's format and key derivation.
+    pub fn warnings(&self) -> Vec<VaultWarning> {
+        settings::vault_warnings(self.vault.is_kdbx3(), &settings::read(&self.vault).kdf)
+    }
+
+    /// True if the file was KDBX 4.0 when unlocked, so saving writes KDBX 4.1.
+    pub fn opened_as_kdbx40(&self) -> bool {
+        self.vault.opened_as_kdbx40()
     }
 
     /// True if deleting moves items to the recycle bin; false if a delete is permanent.

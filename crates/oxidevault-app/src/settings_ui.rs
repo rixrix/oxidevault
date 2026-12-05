@@ -19,10 +19,11 @@ use gpui_component::button::Button;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, h_flex, v_flex};
-use oxidevault_core::{KdfSettings, VaultSettings};
+use oxidevault_core::{KdfSettings, VaultSettings, VaultWarning, kdf_warnings};
 
 use crate::icons::{Ph, icon};
-use crate::theme::hint;
+use crate::prefs::Prefs;
+use crate::theme::{hint, icon_sm};
 
 const LABEL_WIDTH: f32 = 120.;
 const MIB: u64 = 1024 * 1024;
@@ -68,6 +69,25 @@ pub enum Estimate {
     Done(Duration),
     /// The function can't be timed here (AES-KDF) or the cost is out of range.
     Unavailable,
+}
+
+/// What a key-derivation warning says: a short heading and one sentence of advice.
+pub fn warning_text(warning: VaultWarning) -> (&'static str, &'static str) {
+    match warning {
+        VaultWarning::Kdbx3Format => (
+            "Older KDBX 3 format",
+            "Upgrade the vault to KDBX 4 for stronger protection.",
+        ),
+        VaultWarning::AesKdf => (
+            "Weak key derivation (AES-KDF)",
+            "AES-KDF is cheap to attack with graphics cards. Choose Standard or Strong, which use Argon2.",
+        ),
+        VaultWarning::Argon2BelowDefaults => (
+            "Weak key derivation (low Argon2 cost)",
+            "Less than 64 MiB of memory, or a single pass, makes a stolen file easier to attack. \
+             Choose Standard or Strong.",
+        ),
+    }
 }
 
 /// Emitted when Enter is pressed in a field.
@@ -132,6 +152,8 @@ pub struct SettingsForm {
     memory: Entity<InputState>,
     parallelism: Entity<InputState>,
     estimate: Estimate,
+    /// App preference (not stored in the vault): keep the previous file as a backup on save.
+    backup_before_save: bool,
     /// Bumped on every change to the key derivation, so a late measurement is dropped.
     estimate_generation: u64,
     _subscriptions: Vec<gpui::Subscription>,
@@ -199,6 +221,7 @@ impl SettingsForm {
             memory,
             parallelism,
             estimate: Estimate::None,
+            backup_before_save: Prefs::load().backup_before_save,
             estimate_generation: 0,
             _subscriptions: subscriptions,
         }
@@ -402,6 +425,26 @@ impl SettingsForm {
         .detach();
     }
 
+    /// The warnings for the key derivation as currently entered (none while it is invalid).
+    pub fn warnings(&self, cx: &App) -> Vec<VaultWarning> {
+        self.kdf(cx).map(|kdf| kdf_warnings(&kdf)).unwrap_or_default()
+    }
+
+    pub fn backup_before_save(&self) -> bool {
+        self.backup_before_save
+    }
+
+    /// Turn the backup before saving on or off. It is an app preference, remembered at once.
+    pub fn set_backup_before_save(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.backup_before_save = on;
+        Prefs {
+            backup_before_save: on,
+            ..Prefs::load()
+        }
+        .save();
+        cx.notify();
+    }
+
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.name.update(cx, |input, cx| input.focus(window, cx));
     }
@@ -446,6 +489,7 @@ fn kdf_fields(kdf: &KdfSettings) -> (KdfPreset, KdfKind, String, String, String)
 impl Render for SettingsForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
+        let (warning_color, body_color) = (cx.theme().warning, cx.theme().popover_foreground);
         let label = move |text: &'static str| {
             div()
                 .w(px(LABEL_WIDTH))
@@ -549,6 +593,26 @@ impl Render for SettingsForm {
                 })
             })
             .child(hint(summary, cx))
+            .children(self.warnings(cx).into_iter().map(|warning| {
+                let (title, advice) = warning_text(warning);
+                h_flex()
+                    .gap_2()
+                    .items_start()
+                    .child(icon_sm(Ph::Warning, warning_color).flex_none())
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(warning_color)
+                                    .child(title),
+                            )
+                            .child(div().text_sm().text_color(body_color).child(advice)),
+                    )
+            }))
             .child(
                 h_flex()
                     .gap_2()
@@ -573,5 +637,29 @@ impl Render for SettingsForm {
                  It applies when you save; other apps need Argon2 support to open the file.",
                 cx,
             ))
+            .child(
+                v_flex()
+                    .gap_2()
+                    .pt_2()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("App preferences (not stored in the vault)"),
+                    )
+                    .child(
+                        Switch::new("settings-backup")
+                            .checked(self.backup_before_save)
+                            .label("Keep a backup when saving")
+                            .on_click(cx.listener(|this, on: &bool, _, cx| this.set_backup_before_save(*on, cx))),
+                    )
+                    .child(hint(
+                        "Before a save replaces the vault, the old file is kept beside it as <name>.old.kdbx. \
+                         It is still encrypted.",
+                        cx,
+                    )),
+            )
     }
 }

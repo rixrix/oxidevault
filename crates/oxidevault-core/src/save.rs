@@ -7,11 +7,16 @@
 //!
 //! Only already-encrypted KDBX bytes are ever written; there are no plaintext temp files.
 //!
+//! Optionally the file being replaced is first copied, as it is (still encrypted), to
+//! `<stem>.old.kdbx` beside it: one backup, replaced by the next save, with the vault's
+//! permissions. If the backup can't be made the save stops before the vault is touched.
+//!
 //! @see docs/specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md [FR-6] [DES-SAVE]
+//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [DES-API]
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::error::SaveError;
 
@@ -23,9 +28,37 @@ pub(crate) enum Fault {
     BeforeRename,
 }
 
+/// Where the backup of `target` goes: `work.kdbx` becomes `work.old.kdbx` in the same folder.
+pub(crate) fn backup_path(target: &Path) -> Option<PathBuf> {
+    let stem = target.file_stem()?.to_string_lossy();
+    Some(target.with_file_name(format!("{stem}.old.kdbx")))
+}
+
+/// Write `previous` (the encrypted file about to be replaced) to the backup path: temp file in
+/// the same folder, synced, same permissions as `target`, then renamed over any older backup.
+fn write_backup(target: &Path, previous: &[u8]) -> Result<(), SaveError> {
+    let backup = backup_path(target).ok_or_else(|| SaveError::Missing(target.to_path_buf()))?;
+    let dir = backup
+        .parent()
+        .ok_or_else(|| SaveError::Missing(target.to_path_buf()))?;
+    let permissions = fs::metadata(target)?.permissions();
+    let mut tmp = tempfile::Builder::new()
+        .prefix(".ov-backup-")
+        .suffix(".tmp")
+        .tempfile_in(dir)?;
+    tmp.write_all(previous)?;
+    tmp.as_file().sync_all()?;
+    fs::set_permissions(tmp.path(), permissions)?;
+    tmp.persist(&backup).map_err(|e| SaveError::Io(e.error))?;
+    Ok(())
+}
+
+/// Replace `target` with `bytes`. With `backup_of` set to the file's current contents, those
+/// are saved as the backup first (just before the rename, after `bytes` has been verified).
 pub(crate) fn replace_atomically(
     target: &Path,
     bytes: &[u8],
+    backup_of: Option<&[u8]>,
     #[cfg(test)] fault: Option<Fault>,
 ) -> Result<(), SaveError> {
     let dir = target
@@ -56,6 +89,13 @@ pub(crate) fn replace_atomically(
     #[cfg(test)]
     if fault == Some(Fault::BeforeRename) {
         return Err(SaveError::Io(std::io::Error::other("injected fault before rename")));
+    }
+
+    if let Some(previous) = backup_of {
+        write_backup(target, previous).map_err(|e| match e {
+            SaveError::Io(source) => SaveError::Backup(source),
+            other => other,
+        })?;
     }
 
     tmp.persist(target).map_err(|e| SaveError::Io(e.error))?;

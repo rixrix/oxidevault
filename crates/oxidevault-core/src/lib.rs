@@ -18,6 +18,7 @@ mod groups;
 mod guard;
 mod history;
 mod import;
+mod kdf_limit;
 mod model;
 mod save;
 mod search;
@@ -34,7 +35,7 @@ pub use import::{
 };
 pub use model::*;
 pub use service::{Command, Outcome, VaultService};
-pub use settings::{KdfSettings, VaultSettings};
+pub use settings::{KdfSettings, VaultSettings, VaultWarning, kdf_warnings, vault_warnings};
 pub use vault::Vault;
 
 /// Secret text that is wiped from memory when dropped.
