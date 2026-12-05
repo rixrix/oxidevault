@@ -1,0 +1,257 @@
+---
+afx: true
+type: SPRINT
+status: Approved
+owner: "@richard-sentino"
+version: "1.0"
+created_at: "2026-12-05T01:57:36.000Z"
+updated_at: "2026-12-05T01:57:36.000Z"
+tags: ["04-import-and-settings", "sprint"]
+approval:
+  spec: Approved
+  design: Approved
+  tasks: Approved
+---
+
+# Import and Settings — Sprint Brief (Sprint 04)
+
+> **Format**: Single-document SDD (spec + design + tasks).
+> **Approval**: Scope (13 items) and the new dependencies approved by the owner on 2026-12-05.
+> **Agents**: read `AGENTS.md` first. Each phase owns its files; `scripts/check.sh` must pass before you report.
+
+---
+
+<!-- SPRINT-SECTION-START: SPEC -->
+
+## References
+
+- **Blueprint**: [blueprint](../../00-blueprint/blueprint.md)
+- **Previous sprints**: [02-daily-driver](../02-daily-driver/02-daily-driver.md) (Compatibility Contract, [DES-UI]), [03-vault-lifecycle](../03-vault-lifecycle/03-vault-lifecycle.md)
+- **Formats** (write importers from the vendors' published documentation, not from another project's code): Bitwarden "Export vault data" JSON; 1Password "1PUX format"; LastPass CSV export columns (`url,username,password,totp,extra,name,grouping,fav`); KeePassXC CSV export columns.
+- **Behaviour reference** for what an imported entry should look like in a KDBX vault: [KeePassXC](https://github.com/keepassxreboot/keepassxc), read from a local checkout for compatibility only.
+
+---
+
+## 1. Spec
+
+### Problem Statement
+
+People arrive from other password managers. OxideVault needs to bring their data in safely, let them manage vault settings without another app, and close the loose ends left by Sprint 03.
+
+### Requirements
+
+#### Functional Requirements
+
+| ID | Requirement | Priority |
+| --- | --- | --- |
+| FR-1 | Import a Bitwarden unencrypted JSON export: folders become groups; logins, secure notes, cards and identities become entries; custom fields, TOTP, URIs (first is URL, the rest custom fields) and notes are kept. | Must Have |
+| FR-2 | Import a 1Password `.1pux` export: accounts and vaults become groups; items become entries with fields, sections as custom fields, TOTP, tags, notes and file attachments. | Must Have |
+| FR-3 | Import and export CSV: import LastPass CSV and KeePassXC CSV by recognising their headers, and any other CSV by column mapping; export the vault as KeePassXC-style CSV after an explicit plaintext warning. | Must Have |
+| FR-4 | Import preview: before anything is written, show counts by group and type, what can't be imported and why, and where it will go. Import is all-or-nothing and only in memory until Save. | Must Have |
+| FR-5 | Vault settings: name, description, recycle bin on/off, history limits (items and size), key-derivation function and strength. Applied on Save. | Must Have |
+| FR-6 | Upgrading a KDBX 3.x vault offers to switch key derivation to Argon2 (KeePassXC's default for KDBX 4). | Should Have |
+| FR-7 | Creating an entry with TOTP and attachments is one atomic step. | Must Have |
+| FR-8 | Editor: passkey attributes (`KPEX_PASSKEY_*`, `KPXC_PASSKEY_USERNAME`) are hidden but kept on save, like TOTP attributes; duplicating an entry with unsaved editor changes asks to apply or discard first. | Must Have |
+| FR-9 | Password generator: passphrases from a bundled word list, exclude look-alike characters, and a strength estimate. | Should Have |
+| FR-10 | An app icon in the brand colour, used by the Desktop app bundle. | Should Have |
+| FR-11 | A real KDBX 3.x file whose upgrade would lose data is refused (test with a fixture). | Must Have |
+
+#### Non-Functional Requirements
+
+| ID | Requirement | Target |
+| --- | --- | --- |
+| NFR-1 | Compatibility | An imported and saved vault opens in KeePassXC 2.8 with the same entries, fields, TOTP codes and attachment bytes. |
+| NFR-2 | Security | Export files are plaintext: read them, never copy or cache them, keep parsed secrets in zeroising types, and tell the user to delete the export afterwards. Nothing from an import appears in logs, errors or status text. CSV export writes only to the path the user chose. |
+| NFR-3 | Robustness | A malformed, truncated or hostile export (huge file, zip bomb, path traversal names in a zip, unknown item types) produces an error or a warning, never a panic, a hang or a write outside the vault. Size limits are enforced. |
+| NFR-4 | Dependencies | Only `serde`/`serde_json`, `zip` (deflate only, no default features beyond what's needed) and `csv` are added, in `oxidevault-core`. |
+| NFR-5 | Quality | `scripts/check.sh` passes; importers are tested against synthetic exports in `fixtures/imports/`. |
+
+### Acceptance Criteria
+
+- [ ] Each importer turns its synthetic export into the expected groups, entries, fields, TOTP and attachments. [FR-1] [FR-2] [FR-3]
+- [ ] Imported TOTP produces the same code as `keepassxc-cli show -t` after save. [NFR-1]
+- [ ] The preview lists unsupported items; cancelling leaves the vault untouched and not dirty. [FR-4]
+- [ ] A failing import (bad item in the middle) changes nothing. [FR-4]
+- [ ] Hostile inputs in [NFR-3] are rejected without panic; a test covers each. [NFR-3]
+- [ ] CSV export then CSV import reproduces titles, usernames, passwords, URLs, notes and groups. [FR-3]
+- [ ] Settings changes survive save and reopen and are shown by `keepassxc-cli db-info` where it reports them. [FR-5]
+- [ ] Upgrade with Argon2 chosen saves as KDBX 4 with Argon2 and opens in KeePassXC. [FR-6]
+- [ ] A new entry with an invalid TOTP secret creates nothing. [FR-7]
+- [ ] Passkey attributes survive an editor Done and Save; the duplicate prompt appears. [FR-8]
+- [ ] Generated passphrases use the requested word count and separator. [FR-9]
+- [ ] The Desktop app shows the icon. [FR-10]
+- [ ] The lossy-upgrade fixture is refused and stays KDBX 3. [FR-11]
+
+### Non-Goals (Out of Scope)
+
+- Bitwarden password-protected exports, 1Password OPVault, importing passkeys, merging duplicates, importing into an existing entry.
+- Health report, browser integration, signing.
+
+### Open Questions
+
+| # | Question | Status | Blocking | Resolution |
+| --- | --- | --- | --- | --- |
+| 1 | Synthetic samples are written from the published formats. Do real exports match? | Open | No | The owner will try real exports from test accounts. |
+
+<!-- SPRINT-SECTION-END: SPEC -->
+
+---
+
+<!-- SPRINT-SECTION-START: DESIGN -->
+
+## 2. Design
+
+### [DES-OVR] Overview
+
+Importers are pure parsers in `oxidevault-core` that turn a file into an `ImportPlan` without touching a vault. The UI shows the plan; applying it is one atomic vault operation. Settings and the atomic create are small additions to `VaultService`.
+
+### [DES-API] API Contracts
+
+Stubbed in `crates/oxidevault-core/src/{import,settings}.rs` and `service.rs`; keep these signatures.
+
+```rust
+pub enum ImportFormat { BitwardenJson, OnePassword1pux, LastPassCsv, KeePassXcCsv, GenericCsv }
+pub struct CsvMapping { pub title: Option<usize>, pub username: Option<usize>, pub password: Option<usize>,
+                        pub url: Option<usize>, pub notes: Option<usize>, pub group: Option<usize>, pub totp: Option<usize> }
+pub struct ImportEntry { pub group_path: Vec<String>, pub edit: EntryEdit, pub totp: Option<SecretString>,
+                         pub attachments: Vec<(String, Vec<u8>)> }
+pub struct ImportPlan { pub format: ImportFormat, pub entries: Vec<ImportEntry>, pub warnings: Vec<String> }
+
+pub fn detect_format(path: &Path) -> Result<ImportFormat, ImportError>;
+pub fn csv_headers(path: &Path) -> Result<Vec<String>, ImportError>;
+pub fn read_export(path: &Path, format: ImportFormat, mapping: Option<&CsvMapping>) -> Result<ImportPlan, ImportError>;
+
+pub enum KdfSettings { AesKdf { rounds: u64 }, Argon2d { iterations: u64, memory_kib: u64, parallelism: u32 },
+                       Argon2id { iterations: u64, memory_kib: u64, parallelism: u32 } }
+pub struct VaultSettings { pub name: String, pub description: String, pub recycle_bin_enabled: bool,
+                           pub history_max_items: Option<u32>, pub history_max_size: Option<u64>, pub kdf: KdfSettings }
+
+impl VaultService {
+    pub fn import(&mut self, plan: &ImportPlan, into: GroupId) -> Result<usize, VaultError>;  // entries created; atomic
+    pub fn export_csv(&self, path: &Path) -> Result<usize, VaultError>;                       // refuses an existing path
+    pub fn settings(&self) -> VaultSettings;
+    pub fn set_settings(&mut self, settings: &VaultSettings) -> Result<bool, VaultError>;     // false if unchanged
+}
+pub enum Command { /* … */ CreateEntryFull { group: GroupId, edit: EntryEdit, totp: Option<SecretString>,
+                                             attachments: Vec<(String, Vec<u8>)> } }           // atomic; Outcome::Created
+```
+
+- Warnings and errors name item titles and types only, never field values.
+- `import` creates missing groups under `into`, reuses existing ones by name, and uses the same rollback as `Batch`.
+- Limits: export file at most 64 MiB; at most 100,000 items; each attachment at most 16 MiB; zip entries read by name from the archive index with their declared and actual sizes checked, never extracted to disk.
+- KDF changes take effect at the next Save; Argon2 memory is bounded (8 MiB to 1 GiB) and iterations at least 1.
+
+### [DES-UI] User Interface & UX
+
+- **Import** (File menu and the top-bar menu): choose a file → format is detected (CSV with unknown headers shows a column-mapping step) → preview (counts per group, warnings, destination group picker, a reminder to delete the export file) → Import. The result is unsaved until Save, with one Undo-style "Discard import" while still unsaved.
+- **Export CSV** (File menu): a warning dialog that the file is unencrypted, then a save dialog.
+- **Vault settings** (top-bar menu): one dialog with name, description, recycle bin, history limits, and key derivation as three presets (Standard, Strong, Custom) with an estimate of unlock time measured on this machine.
+- **Upgrade banner**: a checkbox "Also switch to Argon2 key derivation (recommended)", on by default.
+- **Editor**: as FR-7 and FR-8.
+- **Generator**: a Password / Passphrase switch, word count, separator, capitalise, exclude look-alikes; a strength bar with a plain word (Weak, Fair, Strong, Excellent) based on estimated entropy.
+- **Icon**: a rounded-square tile in the brand primary with a simple vault or keyhole mark, as `AppIcon.icns` built by `scripts/make-dev-app.sh` from sources in the repo.
+- Follow the theme rules in `AGENTS.md`: colours from `theme.rs` only, new pairs added to the contrast test.
+
+### [DES-FILES] File Structure
+
+| Files | Phase |
+| --- | --- |
+| `crates/oxidevault-core/**`, root `Cargo.toml` dependencies, `fixtures/imports/*` needed by core tests | 1 |
+| `crates/oxidevault-app/**`, `scripts/make-dev-app.sh` | 2 |
+| `fixtures/imports/**` (richer samples), `scripts/interop-roundtrip.sh`, `crates/oxidevault-core/examples/ov.rs`, `fixtures/kdbx/**`, `scripts/make-fixtures.sh` | 3 |
+
+### [DES-TEST] Testing Strategy
+
+Parser unit tests per format against synthetic exports, including hostile inputs; service tests for import, settings, atomic create and CSV round trip; headless UI tests for the import flow, settings dialog, generator and editor fixes; round-trip steps that import each sample, save, and verify entries, TOTP and attachments with `keepassxc-cli`.
+
+<!-- SPRINT-SECTION-END: DESIGN -->
+
+---
+
+<!-- SPRINT-SECTION-START: TASKS -->
+
+## 3. Tasks
+
+### Phase 1: Core
+
+> Model: Sonnet 5.5 · Owns `crates/oxidevault-core/src`, `crates/oxidevault-core/tests`, dependency lines in `Cargo.toml`
+
+#### 1.1 Importers
+
+<!-- files: crates/oxidevault-core/src/import.rs, crates/oxidevault-core/src/import/*.rs, crates/oxidevault-core/tests/import.rs, fixtures/imports/* -->
+<!-- @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-1] [FR-2] [FR-3] [FR-4] [NFR-2] [NFR-3] [DES-API] -->
+
+- [x] Bitwarden JSON, 1PUX, LastPass CSV, KeePassXC CSV, generic CSV with mapping; format detection; limits and hostile-input tests
+- [x] `VaultService::import` (atomic) and `export_csv`
+
+#### 1.2 Settings and KDF
+
+<!-- files: crates/oxidevault-core/src/settings.rs, crates/oxidevault-core/src/service.rs, crates/oxidevault-core/tests/settings.rs -->
+<!-- @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-5] [FR-6] [DES-API] -->
+
+- [x] `settings` / `set_settings` with bounds; history limits applied; tests
+
+#### 1.3 Atomic create and upgrade refusal
+
+<!-- files: crates/oxidevault-core/src/service.rs, crates/oxidevault-core/src/entries.rs, crates/oxidevault-core/tests/batch.rs, crates/oxidevault-core/tests/lifecycle.rs -->
+<!-- @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-7] [FR-11] [DES-API] -->
+
+- [x] `Command::CreateEntryFull`; a lossy KDBX 3 fixture built in the test and refused
+
+### Phase 2: App
+
+> Model: Sonnet 5.5 · Owns `crates/oxidevault-app`, `scripts/make-dev-app.sh` · Codes against the stubs
+
+#### 2.1 Import, export and settings screens
+
+<!-- files: crates/oxidevault-app/src/import_ui.rs, crates/oxidevault-app/src/settings_ui.rs, crates/oxidevault-app/src/dialogs.rs, crates/oxidevault-app/src/shell.rs, crates/oxidevault-app/src/session.rs, crates/oxidevault-app/tests/import_ui.rs -->
+<!-- @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [FR-4] [FR-5] [FR-6] [DES-UI] -->
+
+- [x] Import flow with preview and mapping, CSV export warning, settings dialog, Argon2 option on upgrade; headless tests
+
+#### 2.2 Editor, generator, icon
+
+<!-- files: crates/oxidevault-app/src/entry_editor.rs, crates/oxidevault-app/src/generator.rs, crates/oxidevault-app/assets/*, scripts/make-dev-app.sh, crates/oxidevault-app/tests/edit_ui.rs -->
+<!-- @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-7] [FR-8] [FR-9] [FR-10] [DES-UI] -->
+
+- [x] One-step new entry, passkey attributes hidden, duplicate prompt, passphrases and strength, app icon
+
+### Phase 3: Samples and interop
+
+> Model: Haiku 5.5 · Runs after Phase 1
+
+#### 3.1 Samples and round trip
+
+<!-- files: fixtures/imports/*, scripts/interop-roundtrip.sh, crates/oxidevault-core/examples/ov.rs -->
+<!-- @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [NFR-1] [DES-TEST] -->
+
+- [ ] Richer synthetic exports per format; driver subcommands `import`, `export-csv`, `set`; round-trip steps verified with `keepassxc-cli`
+
+### Cross-Reference Index
+
+| Task | Spec Requirement | Design Section |
+| --- | --- | --- |
+| 1.1 | [FR-1], [FR-2], [FR-3], [FR-4], [NFR-2], [NFR-3] | [DES-API] |
+| 1.2 | [FR-5], [FR-6] | [DES-API] |
+| 1.3 | [FR-7], [FR-11] | [DES-API] |
+| 2.1 | [FR-3], [FR-4], [FR-5], [FR-6] | [DES-UI] |
+| 2.2 | [FR-7], [FR-8], [FR-9], [FR-10] | [DES-UI] |
+| 3.1 | [NFR-1] | [DES-TEST] |
+
+<!-- SPRINT-SECTION-END: TASKS -->
+
+---
+
+<!-- SPRINT-SECTION-START: SESSIONS -->
+
+## 4. Work Sessions
+
+<!-- IMPORTANT: This section MUST remain the LAST section in 04-import-and-settings.md. Do not add content below it. -->
+
+| Date | Task | Action | Files Modified | Agent | Human |
+| ---- | ---- | ------ | -------------- | ----- | ----- |
+| 2026-12-05 | 0 | Spec and stubs (lead) | docs/specs/900-sprint/04-import-and-settings/*, crates/oxidevault-core/src/{import,settings,service,lib}.rs | [x] | [] |
+| 2026-12-05 | 1.1–1.3 | Coded (Sonnet sub-agent); gate passed by lead | crates/oxidevault-core/**, fixtures/imports/* | [x] | [] |
+| 2026-12-05 | 2.1–2.2 | Coded (Sonnet sub-agent); gate passed by lead; screen review pending | crates/oxidevault-app/**, scripts/make-dev-app.sh | [x] | [] |
+
+<!-- SPRINT-SECTION-END: SESSIONS -->

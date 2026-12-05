@@ -20,6 +20,7 @@ features:
   - 900-sprint/01-vault-first-slice
   - 900-sprint/02-daily-driver
   - 900-sprint/03-vault-lifecycle
+  - 900-sprint/04-import-and-settings
   # - my-feature                         # Example: uncomment and rename
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -40,6 +41,7 @@ prefixes:
   01-vault-first-slice: VFS
   02-daily-driver: DD
   03-vault-lifecycle: VL
+  04-import-and-settings: IS
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Packs & Skills — Managed by afx-cli, do not edit manually

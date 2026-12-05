@@ -5,3 +5,5 @@
 /tmp-vaults/
 *.kdbx.tmp
 .*.ov-save-*
+# Real exports from other password managers contain secrets. Never commit them.
+/real-exports/
