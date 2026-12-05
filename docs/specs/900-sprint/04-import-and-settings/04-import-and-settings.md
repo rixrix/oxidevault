@@ -5,7 +5,7 @@ status: Approved
 owner: "@richard-sentino"
 version: "1.0"
 created_at: "2026-12-05T01:57:36.000Z"
-updated_at: "2026-12-05T04:04:02.000Z"
+updated_at: "2026-12-05T05:12:58.000Z"
 tags: ["04-import-and-settings", "sprint"]
 approval:
   spec: Approved
@@ -16,8 +16,8 @@ approval:
 # Import and Settings — Sprint Brief (Sprint 04)
 
 > **Format**: Single-document SDD (spec + design + tasks).
-> **Approval**: Scope (13 items) and the new dependencies approved by the owner on 2026-12-05.
-> **Agents**: read `AGENTS.md` first. Each phase owns its files; `scripts/check.sh` must pass before you report.
+> **Approval**: Scope (13 items) and the new dependencies approved on 2026-12-05.
+> **Phases**: read `AGENTS.md` first. Each phase owns its files; `scripts/check.sh` must pass before a phase is reported done.
 
 ---
 
@@ -28,7 +28,7 @@ approval:
 - **Blueprint**: [blueprint](../../00-blueprint/blueprint.md)
 - **Previous sprints**: [02-daily-driver](../02-daily-driver/02-daily-driver.md) (Compatibility Contract, [DES-UI]), [03-vault-lifecycle](../03-vault-lifecycle/03-vault-lifecycle.md)
 - **Formats** (write importers from the vendors' published documentation, not from another project's code): Bitwarden "Export vault data" JSON; 1Password "1PUX format"; LastPass CSV export columns (`url,username,password,totp,extra,name,grouping,fav`); KeePassXC CSV export columns.
-- **Behaviour reference** for what an imported entry should look like in a KDBX vault: [KeePassXC](https://github.com/keepassxreboot/keepassxc), read from a local checkout for compatibility only.
+- **Behaviour reference** for what an imported entry should look like in a KDBX vault: [KeePassXC](https://github.com/keepassxreboot/keepassxc), for compatibility only.
 
 ---
 
@@ -53,7 +53,7 @@ People arrive from other password managers. OxideVault needs to bring their data
 | FR-7 | Creating an entry with TOTP and attachments is one atomic step. | Must Have |
 | FR-8 | Editor: passkey attributes (`KPEX_PASSKEY_*`, `KPXC_PASSKEY_USERNAME`) are hidden but kept on save, like TOTP attributes; duplicating an entry with unsaved editor changes asks to apply or discard first. | Must Have |
 | FR-9 | Password generator: passphrases from a bundled word list, exclude look-alike characters, and a strength estimate. | Should Have |
-| FR-10 | An app icon in the brand colour, used by the Desktop app bundle. | Should Have |
+| FR-10 | An app icon in the brand colour, used by the macOS app bundle. | Should Have |
 | FR-11 | A real KDBX 3.x file whose upgrade would lose data is refused (test with a fixture). | Must Have |
 
 #### Non-Functional Requirements
@@ -79,7 +79,7 @@ People arrive from other password managers. OxideVault needs to bring their data
 - [ ] A new entry with an invalid TOTP secret creates nothing. [FR-7]
 - [ ] Passkey attributes survive an editor Done and Save; the duplicate prompt appears. [FR-8]
 - [ ] Generated passphrases use the requested word count and separator. [FR-9]
-- [ ] The Desktop app shows the icon. [FR-10]
+- [ ] The app shows the icon. [FR-10]
 - [ ] The lossy-upgrade fixture is refused and stays KDBX 3. [FR-11]
 
 ### Non-Goals (Out of Scope)
@@ -91,7 +91,7 @@ People arrive from other password managers. OxideVault needs to bring their data
 
 | # | Question | Status | Blocking | Resolution |
 | --- | --- | --- | --- | --- |
-| 1 | Synthetic samples are written from the published formats. Do real exports match? | Open | No | The owner will try real exports from test accounts. |
+| 1 | Synthetic samples are written from the published formats. Do real exports match? | Open | No | Samples from real exports pending (throwaway accounts). |
 
 <!-- SPRINT-SECTION-END: SPEC -->
 
@@ -174,7 +174,7 @@ Parser unit tests per format against synthetic exports, including hostile inputs
 
 ### Phase 1: Core
 
-> Model: Sonnet 5.5 · Owns `crates/oxidevault-core/src`, `crates/oxidevault-core/tests`, dependency lines in `Cargo.toml`
+> Owns `crates/oxidevault-core/src`, `crates/oxidevault-core/tests`, dependency lines in `Cargo.toml`
 
 #### 1.1 Importers
 
@@ -200,7 +200,7 @@ Parser unit tests per format against synthetic exports, including hostile inputs
 
 ### Phase 2: App
 
-> Model: Sonnet 5.5 · Owns `crates/oxidevault-app`, `scripts/make-dev-app.sh` · Codes against the stubs
+> Owns `crates/oxidevault-app`, `scripts/make-dev-app.sh` · Codes against the stubs
 
 #### 2.1 Import, export and settings screens
 
@@ -218,7 +218,7 @@ Parser unit tests per format against synthetic exports, including hostile inputs
 
 ### Phase 3: Samples and interop
 
-> Model: Haiku 5.5 · Runs after Phase 1
+> Runs after Phase 1
 
 #### 3.1 Samples and round trip
 
@@ -227,13 +227,11 @@ Parser unit tests per format against synthetic exports, including hostile inputs
 
 - [ ] Richer synthetic exports per format; driver subcommands `import`, `export-csv`, `set`; round-trip steps verified with `keepassxc-cli`
 
-### Phase 4: Finish (after the usage reset)
-
-> Model: lead for 4.2 and 4.4; Sonnet 5.5 for 4.3; Haiku 5.5 for Phase 3
+### Phase 4: Finish
 
 #### 4.1 Run Phase 3
 
-- [ ] Launch the samples and interop sub-agent (task 3.1)
+- [ ] Run the samples and interop phase (task 3.1)
 
 #### 4.2 TOTP secret validation
 
@@ -251,56 +249,64 @@ Parser unit tests per format against synthetic exports, including hostile inputs
 
 #### 4.4 Screen review and real exports
 
-- [ ] Lead reviews Sprint 03 and 04 screens, dark mode and the app icon on screen (owner types the fixture password once)
+- [ ] Screen review of Sprint 03 and 04 screens, dark mode and the app icon
 - [ ] Run `scripts/make-dev-app.sh` end to end with the icon
-- [ ] Owner tries real exports from throwaway accounts (kept in the git-ignored `real-exports/`); fix what differs from the synthetic samples
+- [ ] Samples from real exports pending: try exports from throwaway accounts (kept in the git-ignored `real-exports/`); fix what differs from the synthetic samples
 
 ### Phase 5: Security hardening (doable now)
 
-> Taken from a security-review brief the owner supplied on 2026-12-05. Items here need no new tooling and no decisions beyond this list. Deeper items are in the [06-security-review](../06-security-review/06-security-review.md) draft.
-> Model: Sonnet 5.5 for 5.1 to 5.4; lead for 5.5 and 5.6.
+> Taken from a security-review brief of 2026-12-05. Items here need no new tooling and no decisions beyond this list. Deeper items are in the [06-security-review](../06-security-review/06-security-review.md) draft.
 
 #### 5.1 Tampered and damaged vault files
 
 <!-- files: crates/oxidevault-core/tests/tamper.rs -->
 
-- [ ] Bit flips in the header, the header HMAC, an HMAC block and the payload; truncation at several offsets; a wrong-length file: each gives an error, never a panic, and never an unlocked vault
-- [ ] Error messages for these cases contain no field values and distinguish "wrong password or key file" from "file is damaged" only as far as the format allows
+- [x] Bit flips in the header, the header HMAC, an HMAC block and the payload; truncation at several offsets; a wrong-length file: each gives an error, never a panic, and never an unlocked vault
+- [x] A file that declares an absurd key-derivation cost (billions of AES rounds, or Argon2 beyond 4 GiB or 256 GiB of total passes) is refused before any work starts, so a damaged or crafted header can't hang unlock
+- [x] Error messages for these cases contain no field values and distinguish "wrong password or key file" from "file is damaged" only as far as the format allows
 
 #### 5.2 Backup before save
 
 <!-- files: crates/oxidevault-core/src/save.rs, crates/oxidevault-core/src/vault.rs, crates/oxidevault-core/tests/roundtrip.rs, crates/oxidevault-app/src/prefs.rs, crates/oxidevault-app/src/settings_ui.rs -->
 
-- [ ] Optional backup of the previous file before it is replaced (one encrypted copy beside the vault, same permissions), on by default, with an app preference to turn it off; a failed backup stops the save
-- [ ] Tests: the backup equals the previous file byte for byte and opens with the old state
+- [x] Optional backup of the previous file before it is replaced (one encrypted copy beside the vault, same permissions), on by default, with an app preference to turn it off; a failed backup stops the save
+- [x] Tests: the backup equals the previous file byte for byte and opens with the old state
 
 #### 5.3 Wider compatibility corpus
 
 <!-- files: fixtures/kdbx/*, scripts/make-fixtures.sh, scripts/interop-roundtrip.sh, crates/oxidevault-core/tests/corpus.rs -->
 
-- [ ] Vaults with Argon2id, with AES-KDF on KDBX 4, with a large (8 MiB) binary attachment, and with emoji, right-to-left and multi-line values: written by OxideVault, verified by `keepassxc-cli`, and the other way round where the tool can produce them
-- [ ] Owner-supplied fixtures from the KeePassXC app for what its command-line tool can't create: ChaCha20 cipher, Twofish, Argon2id
+- [x] Vaults with Argon2id, with AES-KDF on KDBX 4, with a large (8 MiB) binary attachment, and with emoji, right-to-left and multi-line values: written by OxideVault, verified by `keepassxc-cli`, and the other way round where the tool can produce them
+- [ ] Fixtures made in the KeePassXC app for what its command-line tool can't create: ChaCha20 cipher, Twofish, Argon2id
 
 #### 5.4 Visible warnings
 
 <!-- files: crates/oxidevault-app/src/shell.rs, crates/oxidevault-app/src/settings_ui.rs, crates/oxidevault-core/src/settings.rs -->
 
-- [ ] A one-time notice when a KDBX 4.0 vault will be saved as 4.1 (today this is silent)
-- [ ] A warning in Vault settings for weak key derivation (AES-KDF, or Argon2 below KeePassXC's defaults) and for KDBX 3.x
+- [x] A one-time notice when a KDBX 4.0 vault will be saved as 4.1 (today this is silent)
+- [x] A warning in Vault settings for weak key derivation (AES-KDF, or Argon2 below KeePassXC's defaults) and for KDBX 3.x
 
 #### 5.5 Threat model and security notes
 
 <!-- files: docs/security/threat-model.md, README.md -->
 
-- [ ] A short threat model: what OxideVault protects against (a stolen vault file, a crash during save, a hostile import file) and what it does not (malware or another user on an unlocked machine, memory inspection)
-- [ ] An honest note on secrets in memory: what is zeroised, and the limits (text fields, clipboard, third-party buffers)
-- [ ] README: a Security section stating that the project has not had a professional audit
+- [x] A short threat model: what OxideVault protects against (a stolen vault file, a crash during save, a hostile import file) and what it does not (malware or another user on an unlocked machine, memory inspection)
+- [x] An honest note on secrets in memory: what is zeroised, and the limits (text fields, clipboard, third-party buffers)
+- [x] README: a Security section stating that the project has not had a professional audit
 
 #### 5.6 Checklist for cryptographic code paths
 
 <!-- files: docs/security/crypto-checklist.md -->
 
-- [ ] A checklist reviewers apply to any change that touches keys, saving or parsing; linked from `AGENTS.md`
+- [x] A checklist reviewers apply to any change that touches keys, saving or parsing; linked from `AGENTS.md`
+
+#### Findings left open
+
+- KDBX 4: bytes appended after the final block are ignored on open and dropped by the next save (the vault library stops at the terminator). Content is unaffected.
+- KDBX 3.1: a wrong password is reported as a damaged file, because the format has no keyed check to tell the two apart.
+- KDBX 3.1: header bytes without meaning (minor version, end-of-header filler) are not authenticated by the format.
+- KeePassXC 2.8 folds CRLF to LF in notes when it saves; `keepassxc-cli attachment-export --stdout` alters binary data, so the round-trip script exports to a file.
+- The Argon2 warning fires below 64 MiB of memory or on a single pass; pass counts are not compared, because KeePassXC tunes them per machine.
 
 ### Cross-Reference Index
 
@@ -325,8 +331,9 @@ Parser unit tests per format against synthetic exports, including hostile inputs
 
 | Date | Task | Action | Files Modified | Agent | Human |
 | ---- | ---- | ------ | -------------- | ----- | ----- |
-| 2026-12-05 | 0 | Spec and stubs (lead) | docs/specs/900-sprint/04-import-and-settings/*, crates/oxidevault-core/src/{import,settings,service,lib}.rs | [x] | [] |
-| 2026-12-05 | 1.1–1.3 | Coded (Sonnet sub-agent); gate passed by lead | crates/oxidevault-core/**, fixtures/imports/* | [x] | [] |
-| 2026-12-05 | 2.1–2.2 | Coded (Sonnet sub-agent); gate passed by lead; screen review pending | crates/oxidevault-app/**, scripts/make-dev-app.sh | [x] | [] |
+| 2026-12-05 | 0 | Spec and stubs | docs/specs/900-sprint/04-import-and-settings/*, crates/oxidevault-core/src/{import,settings,service,lib}.rs | ✓ | - |
+| 2026-12-05 | 1.1–1.3 | Coded; gate passed | crates/oxidevault-core/**, fixtures/imports/* | ✓ | - |
+| 2026-12-05 | 2.1–2.2 | Coded; gate passed; screen review pending | crates/oxidevault-app/**, scripts/make-dev-app.sh | ✓ | - |
+| 2026-12-05 | 5.1–5.6 | Coded; gate passed with KeePassXC round trip 275/275; app-made cipher fixtures pending | crates/oxidevault-core/**, crates/oxidevault-app/**, fixtures/**, scripts/*, docs/security/* | ✓ | - |
 
 <!-- SPRINT-SECTION-END: SESSIONS -->

@@ -5,7 +5,7 @@ status: Approved
 owner: "@richard-sentino"
 version: "1.0"
 created_at: "2026-12-04T23:13:34.000Z"
-updated_at: "2026-12-05T00:13:54.000Z"
+updated_at: "2026-12-05T04:31:00.000Z"
 tags: ["daily-driver", "sprint"]
 approval:
   spec: Approved
@@ -16,8 +16,8 @@ approval:
 # Daily Driver — Sprint Brief (Sprint 02)
 
 > **Format**: Single-document SDD (spec + design + tasks).
-> **Approval**: Spec, Design and Tasks approved by the owner on 2026-12-04 ("Yes, start Phase 0").
-> **Agents**: Section 3 is split into phases with exclusive file ownership so lower-cost models can pick them up.
+> **Approval**: Spec, Design and Tasks approved on 2026-12-04.
+> **Phases**: Section 3 is split into phases with exclusive file ownership.
 
 ---
 
@@ -28,7 +28,7 @@ approval:
 - **Blueprint**: [docs/specs/00-blueprint/blueprint.md](../../00-blueprint/blueprint.md) (grand plan, S2–S6)
 - **Previous sprint**: [vault-first-slice](../01-vault-first-slice/01-vault-first-slice.md)
 - **Research**: [KDBX library review](../../../research/res-kdbx-library-review.md), [TOTP and passkeys](../../../research/res-totp-and-passkeys.md)
-- **Behaviour reference**: [KeePassXC](https://github.com/keepassxreboot/keepassxc) at commit `2bc4c186808a877226d3ec5bc1ed247d0dccc70e`, read from a local checkout. Behaviour only; no code or assets copied.
+- **Behaviour reference**: [KeePassXC](https://github.com/keepassxreboot/keepassxc) at commit `2bc4c186808a877226d3ec5bc1ed247d0dccc70e`. Behaviour only; no code or assets copied.
 
 | Topic | KeePassXC source |
 | --- | --- |
@@ -148,7 +148,7 @@ Free for us to design: every screen, layout, wording, shortcut and workflow.
 | 1 | History limits: the `keepass` crate has no public trim. | Resolved | No | History is rebuilt after each edit (`Vault::finish_tracked_edit`): oldest first, trimmed to `HistoryMaxItems`. `HistoryMaxSize` is not applied (KeePassXC applies it on its next save). |
 | 2 | Does GPUI's headless test mode (`test-support`) build and run on this toolchain? | Resolved | No | Yes: `crates/oxidevault-app/tests/e2e_ui.rs` drives the real window with simulated input. |
 | 3 | Auto-save default | Resolved | No | Off by default (explicit save), option to turn on. |
-| 4 | Project licence | Open | No | Owner decision (blueprint). |
+| 4 | Project licence | Open | No | Decision pending (blueprint). |
 
 ### Dependencies
 
@@ -268,7 +268,7 @@ Shortcuts: ⌘O open, ⌘F search, ⌘N new entry, ⌘E edit, ⌘S save, ⌘L lo
 
 | Decision | Options | Choice | Rationale |
 | --- | --- | --- | --- |
-| UI parity | Clone KeePassXC screens; own design | Own design | Owner direction: functionality and simplicity; compatibility lives in data. |
+| UI parity | Clone KeePassXC screens; own design | Own design | Functionality and simplicity; compatibility lives in data. |
 | Extension seam | Direct method calls; command/event service; loadable plugins | Command/event service | Shared by UI, CLI and browser bridge; plugins deferred (security). |
 | Save model | Auto-save always; explicit; option | Explicit + optional auto-save | Predictable; each save re-runs the KDF, so auto-save is opt-in. |
 | Delete | Immediate; recycle bin as KeePassXC | As KeePassXC | Contract item. |
@@ -383,36 +383,36 @@ unit (per module) ─► service flows (headless, Command-level) ─► interop 
 - **Service flows**: `tests/e2e_service.rs` drives the full acceptance flow through `VaultService::execute` — exactly what the UI calls.
 - **Interop**: `scripts/interop-roundtrip.sh` gains a section per write feature (create, move, delete/restore, custom fields, attachments, key file, TOTP), each checking KeePassXC's view and that everything untouched is identical.
 - **UI e2e**: `crates/oxidevault-app/tests/e2e_ui.rs` with GPUI `TestAppContext` (`add_window`, `simulate_keystrokes`, `simulate_input`, `run_until_parked`): unlock → search → create → edit → save → lock. Phase 0 spikes whether `test-support` builds here. **Fallback** if not: UI logic kept in plain view-model structs tested without a window, plus a scripted manual checklist.
-- **Visual check**: screenshots via desktop control once the owner grants Screen Recording permission.
+- **Visual check**: screenshots of the running app (screen review pending).
 
-### [DES-AGENTS] Agent Execution Plan
+### [DES-AGENTS] Phase Execution Plan
 
 ```
-Phase 0 (lead) ──┬─► Phase 1 core: entries/groups ─┐
+Phase 0 ──┬─► Phase 1 core: entries/groups ─┐
                  ├─► Phase 2 core: keys/attach/hist ├─► Phase 5 UI: editing ─┐
-                 ├─► Phase 3 core: TOTP ────────────┤                        ├─► Phase 7 (lead): e2e + review
+                 ├─► Phase 3 core: TOTP ────────────┤                        ├─► Phase 7: e2e + review
                  ├─► Phase 4 UI: browse ────────────┘                        │
                  └─► Phase 6 fixtures/interop (follows 1–3) ─────────────────┘
 ```
 
-| Phase | Model | Why |
-| --- | --- | --- |
-| 0, 7 | Lead (Fable 5.2, medium; high for the `service.rs`/`model.rs` design) | Shapes interfaces; final review of data-safety paths. |
-| 1, 2, 3, 4, 5 | Sonnet 5.5 sub-agent | Implementation against fixed interfaces and tests. |
-| 6 | Haiku 5.5 sub-agent | Mechanical fixture/script/doc work. |
+| Phase | Role |
+| --- | --- |
+| 0, 7 | Shape interfaces; final review of data-safety paths. |
+| 1, 2, 3, 4, 5 | Implementation against fixed interfaces and tests. |
+| 6 | Mechanical fixture/script/doc work. |
 
-Interfaces fixed by Phase 0 (sub-agents code against these):
+Interfaces fixed by Phase 0 (phases code against these):
 
 - Core: each phase fills in the function bodies in its own module (`entries.rs`, `groups.rs`, `search.rs`, `credentials.rs`, `attachments.rs`, `history.rs`, `totp.rs`); signatures and `service.rs` dispatch stay as they are. Functions take `&Vault`/`&mut Vault`, use `vault.db`, and set `vault.dirty = true` on a real change.
 - Already working from Phase 0: `UpdateEntry` (all `EntryEdit` data), `List` with `SearchScope::All`, `Tags`, `Entry`, password and key-file unlock. Phases 1 and 2 add tests and the remaining behaviour.
 - UI: every pane is a view over `Entity<Session>` (`session.rs`): read its public fields, call `execute`/`run`, `select`, `set_scope`, `set_query`, `copy_secret`, `save`, `lock`. Pane constructors and the detail pane's `commit`/`has_unsaved` are listed at the top of `shell.rs`.
 - UI tests: follow `crates/oxidevault-app/tests/e2e_ui.rs`.
 
-Rules for sub-agents: touch only the phase's files; code against `service.rs`/`model.rs` as written (propose interface changes, don't make them); every phase ends with `cargo test -p oxidevault-core`, `cargo clippy --workspace --all-targets` clean, and a Work Sessions row. At most three agents at once (waves: 1+2+4, then 3+5+6).
+Rules per phase: touch only the phase's files; code against `service.rs`/`model.rs` as written (propose interface changes, don't make them); every phase ends with `cargo test -p oxidevault-core`, `cargo clippy --workspace --all-targets` clean, and a Work Sessions row. Phases run in waves: 1+2+4, then 3+5+6.
 
 ### [DES-ROLLOUT] Migration / Rollout Plan
 
-- Local dev app via `scripts/make-dev-app.sh`. Recommend a vault copy until the owner signs off the round-trip results.
+- Local dev app via `scripts/make-dev-app.sh`. Recommend a vault copy until the round-trip results are signed off.
 - Rollback: `git revert` per phase; phases don't share files.
 
 ### [DES-QUESTIONS] Open Technical Questions
@@ -433,13 +433,13 @@ Rules for sub-agents: touch only the phase's files; code against `service.rs`/`m
 
 ### Task Numbering Convention
 
-- **0.x** — Foundation (lead) · **1.x–3.x** — Core · **4.x–5.x** — UI · **6.x** — Fixtures/interop · **7.x** — E2E and review
+- **0.x** — Foundation · **1.x–3.x** — Core · **4.x–5.x** — UI · **6.x** — Fixtures/interop · **7.x** — E2E and review
 
 Each task group lists the only files it may edit.
 
 ### Phase 0: Foundation
 
-> Model: lead · Ref: [DES-ARCH], [DES-API], [FR-13]
+> Ref: [DES-ARCH], [DES-API], [FR-13]
 
 #### 0.1 Service boundary and data model
 
@@ -475,7 +475,7 @@ Each task group lists the only files it may edit.
 
 ### Phase 1: Core — entries, groups, recycle bin, search
 
-> Model: Sonnet 5.5 · Depends on: 0.1 · Ref: [DES-API]
+> Depends on: 0.1 · Ref: [DES-API]
 
 #### 1.1 Entry operations
 
@@ -502,7 +502,7 @@ Each task group lists the only files it may edit.
 
 ### Phase 2: Core — key files, attachments, history
 
-> Model: Sonnet 5.5 · Depends on: 0.1 · Ref: [DES-API]
+> Depends on: 0.1 · Ref: [DES-API]
 
 #### 2.1 Credentials
 
@@ -527,7 +527,7 @@ Each task group lists the only files it may edit.
 
 ### Phase 3: Core — TOTP
 
-> Model: Sonnet 5.5 · Depends on: 0.1 · Ref: [DES-DEC]
+> Depends on: 0.1 · Ref: [DES-DEC]
 
 #### 3.1 TOTP
 
@@ -540,7 +540,7 @@ Each task group lists the only files it may edit.
 
 ### Phase 4: UI — browse
 
-> Model: Sonnet 5.5 · Depends on: 0.2 (stubs until Phase 1 lands) · Ref: [DES-UI]
+> Depends on: 0.2 (stubs until Phase 1 lands) · Ref: [DES-UI]
 
 #### 4.1 Sidebar
 
@@ -565,7 +565,7 @@ Each task group lists the only files it may edit.
 
 ### Phase 5: UI — editing
 
-> Model: Sonnet 5.5 · Depends on: 1, 2, 3, 4 · Ref: [DES-UI]
+> Depends on: 1, 2, 3, 4 · Ref: [DES-UI]
 
 #### 5.1 Entry editor
 
@@ -585,7 +585,7 @@ Each task group lists the only files it may edit.
 
 ### Phase 6: Fixtures, interop, docs
 
-> Model: Haiku 5.5 · Depends on: 1, 2, 3 · Ref: [DES-TEST]
+> Depends on: 1, 2, 3 · Ref: [DES-TEST]
 
 #### 6.1 Fixtures
 
@@ -603,7 +603,7 @@ Each task group lists the only files it may edit.
 
 ### Phase 7: End-to-end and review
 
-> Model: lead · Depends on: all · Ref: [DES-TEST]
+> Depends on: all · Ref: [DES-TEST]
 
 #### 7.1 End-to-end
 
@@ -650,16 +650,16 @@ Each task group lists the only files it may edit.
 
 | Date | Task | Action | Files Modified | Agent | Human |
 | ---- | ---- | ------ | -------------- | ----- | ----- |
-| 2026-12-04 | 0.1 | Coded + Verified (21 vault tests) | crates/oxidevault-core/src/{service,model,credentials,entries,search,groups,attachments,history,totp,vault,guard,error,lib}.rs, tests/service.rs | [x] | [] |
-| 2026-12-04 | 0.2, 0.3 | Coded (builds, clippy clean) | crates/oxidevault-app/src/** | [x] | [] |
-| 2026-12-04 | 0.4 | Verified (2 headless UI tests) | crates/oxidevault-app/tests/e2e_ui.rs | [x] | [] |
-| 2026-12-04 | 1.1–1.3 | Coded (Sonnet sub-agent) + Verified by lead (22 tests) | crates/oxidevault-core/src/{entries,groups,search}.rs, tests/{entries,groups,search}.rs | [x] | [] |
-| 2026-12-04 | 2.1–2.3 | Coded (Sonnet sub-agent) + Verified by lead (22 tests) | crates/oxidevault-core/src/{credentials,attachments,history}.rs, tests/*, fixtures/kdbx/keyfile-*, fixtures/keys/* | [x] | [] |
-| 2026-12-04 | 4.1–4.3 | Coded (Sonnet sub-agent) + Verified by lead (4 UI tests; not seen on screen) | crates/oxidevault-app/src/{sidebar,entry_list,entry_detail}.rs, tests/browse_ui.rs | [x] | [] |
-| 2026-12-04 | fix | History order and trim; reparse after moving an entry with history; shortcuts routed via shell | crates/oxidevault-core/src/{vault,entries,attachments,history}.rs, crates/oxidevault-app/src/shell.rs, scripts/interop-roundtrip.sh | [x] | [] |
-| 2026-12-05 | 3.1 | Coded (Sonnet sub-agent) + Verified by lead (15 tests; codes equal keepassxc-cli) | crates/oxidevault-core/src/totp.rs, tests/totp.rs, Cargo.toml | [x] | [] |
-| 2026-12-05 | 5.1, 5.2 | Coded (Sonnet sub-agent) + Verified by lead (14 UI tests; not seen on screen) | crates/oxidevault-app/src/** , tests/edit_ui.rs | [x] | [] |
-| 2026-12-05 | 6.1, 6.2 | Coded (Haiku sub-agent) + Verified by lead (round trip 102/102) | scripts/*, crates/oxidevault-core/examples/ov.rs, fixtures/** | [x] | [] |
-| 2026-12-05 | 7.1, 7.2 | Coded + Verified by lead | crates/oxidevault-core/tests/e2e_service.rs, crates/oxidevault-core/src/service.rs, crates/oxidevault-app/src/session.rs, docs | [x] | [] |
+| 2026-12-04 | 0.1 | Coded + Verified (21 vault tests) | crates/oxidevault-core/src/{service,model,credentials,entries,search,groups,attachments,history,totp,vault,guard,error,lib}.rs, tests/service.rs | ✓ | - |
+| 2026-12-04 | 0.2, 0.3 | Coded (builds, clippy clean) | crates/oxidevault-app/src/** | ✓ | - |
+| 2026-12-04 | 0.4 | Verified (2 headless UI tests) | crates/oxidevault-app/tests/e2e_ui.rs | ✓ | - |
+| 2026-12-04 | 1.1–1.3 | Coded + Verified (22 tests) | crates/oxidevault-core/src/{entries,groups,search}.rs, tests/{entries,groups,search}.rs | ✓ | - |
+| 2026-12-04 | 2.1–2.3 | Coded + Verified (22 tests) | crates/oxidevault-core/src/{credentials,attachments,history}.rs, tests/*, fixtures/kdbx/keyfile-*, fixtures/keys/* | ✓ | - |
+| 2026-12-04 | 4.1–4.3 | Coded + Verified (4 UI tests; not seen on screen) | crates/oxidevault-app/src/{sidebar,entry_list,entry_detail}.rs, tests/browse_ui.rs | ✓ | - |
+| 2026-12-04 | fix | History order and trim; reparse after moving an entry with history; shortcuts routed via shell | crates/oxidevault-core/src/{vault,entries,attachments,history}.rs, crates/oxidevault-app/src/shell.rs, scripts/interop-roundtrip.sh | ✓ | - |
+| 2026-12-05 | 3.1 | Coded + Verified (15 tests; codes equal keepassxc-cli) | crates/oxidevault-core/src/totp.rs, tests/totp.rs, Cargo.toml | ✓ | - |
+| 2026-12-05 | 5.1, 5.2 | Coded + Verified (14 UI tests; not seen on screen) | crates/oxidevault-app/src/** , tests/edit_ui.rs | ✓ | - |
+| 2026-12-05 | 6.1, 6.2 | Coded + Verified (round trip 102/102) | scripts/*, crates/oxidevault-core/examples/ov.rs, fixtures/** | ✓ | - |
+| 2026-12-05 | 7.1, 7.2 | Coded + Verified | crates/oxidevault-core/tests/e2e_service.rs, crates/oxidevault-core/src/service.rs, crates/oxidevault-app/src/session.rs, docs | ✓ | - |
 
 <!-- SPRINT-SECTION-END: SESSIONS -->

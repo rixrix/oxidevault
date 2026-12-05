@@ -5,17 +5,17 @@ status: Draft
 owner: "@richard-sentino"
 version: "0.1"
 created_at: "2026-12-05T04:04:02.000Z"
-updated_at: "2026-12-05T04:04:02.000Z"
+updated_at: "2026-12-05T04:31:00.000Z"
 tags: ["06-security-review", "sprint"]
 approval:
-  spec: Draft # awaiting owner
+  spec: Draft # awaiting scope selection
   design: Draft # gated on spec: Approved
   tasks: Draft # gated on design: Approved
 ---
 
 # Security Review — Sprint Brief (Sprint 06, draft)
 
-> **Format**: Single-document SDD. Draft backlog taken from a security-review brief the owner supplied on 2026-12-05; design and tasks are written once the scope is approved.
+> **Format**: Single-document SDD. Draft backlog taken from a security-review brief of 2026-12-05; design and tasks are written once the scope is approved.
 > The items that could be done straight away are Phase 5 of [04-import-and-settings](../04-import-and-settings/04-import-and-settings.md).
 
 ---
@@ -41,15 +41,15 @@ OxideVault's cryptography and KDBX parsing come from the `keepass` crate; OxideV
 - Vault contents are encrypted, never hashed; the master key is derived with the function and parameters stored in the vault's header.
 - The master credentials are held in zeroising memory while a vault is unlocked, because the library needs them to re-encrypt on save. They are never written to disk.
 - KDBX 4.0 vaults are saved as 4.1 (the library can't write 4.0). Phase 5 of Sprint 04 makes that visible.
-- The UI toolkit (`gpui-pre`, `gpui-pre-platform`, `gpui-component`) is a deliberate choice by the owner and is treated as trusted; it is pinned to exact versions and is not in scope for review here.
+- The UI toolkit (`gpui-pre`, `gpui-pre-platform`, `gpui-component`) is a deliberate choice and is treated as trusted; it is pinned to exact versions and is not in scope for review here.
 
 ### Candidates
 
 | ID | Item | Needs | Notes |
 | --- | --- | --- | --- |
-| S-1 | Review of the `keepass` crate's cryptographic paths: composite key, AES-KDF and Argon2 parameters, header and block HMAC checked before use, cipher and IV handling, inner stream cipher, random number source, constant-time comparison | Lead at high effort | Read-only report with findings by severity. Fixes go upstream, or into a fork only if the owner decides. |
-| S-2 | Fuzzing of KDBX parsing and of the import parsers (JSON, zip, CSV) | A nightly Rust toolchain, or a property-testing crate on stable | Owner decides which |
-| S-3 | Dependency advisories and licences checked on every gate run | `cargo-audit` or `cargo-deny` installed | Owner approves the install |
+| S-1 | Review of the `keepass` crate's cryptographic paths: composite key, AES-KDF and Argon2 parameters, header and block HMAC checked before use, cipher and IV handling, inner stream cipher, random number source, constant-time comparison | Manual review | Read-only report with findings by severity. Fixes go upstream, or into a fork only if that is decided. |
+| S-2 | Fuzzing of KDBX parsing and of the import parsers (JSON, zip, CSV) | A nightly Rust toolchain, or a property-testing crate on stable | To be decided |
+| S-3 | Dependency advisories and licences checked on every gate run | `cargo-audit` or `cargo-deny` installed | Install approval pending |
 | S-4 | Verify the hash in XML key files and reject unsupported key-file versions | Upstream change or fork | Today a tampered key file reads as "wrong password" |
 | S-5 | File locking and behaviour when two apps have the same vault open | Design | Today the save refuses if the file changed |
 | S-6 | macOS hardening: secure input for password fields, window excluded from screen capture, clipboard entries marked concealed, no core dumps | Platform APIs beyond the toolkit's surface | May need small platform-specific code; `unsafe` is forbidden in this workspace, so this needs a decision |
@@ -68,13 +68,13 @@ OxideVault's cryptography and KDBX parsing come from the `keepass` crate; OxideV
 ### Non-Goals (Out of Scope)
 
 - A native file format, cloud accounts or sync.
-- Reviewing the UI toolkit's provenance (owner's decision, see above).
+- Reviewing the UI toolkit's provenance (see above).
 
 ### Open Questions
 
 | # | Question | Status | Blocking | Resolution |
 | --- | --- | --- | --- | --- |
-| 1 | Which candidates does the owner want, and in what order? | Open | Yes | - |
+| 1 | Which candidates, and in what order? | Open | Yes | - |
 | 2 | Fuzzing route: nightly toolchain or property tests on stable? | Open | For S-2 | - |
 | 3 | May `cargo-audit` or `cargo-deny` be installed? | Open | For S-3 | - |
 

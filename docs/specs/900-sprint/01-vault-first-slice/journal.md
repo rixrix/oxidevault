@@ -3,7 +3,7 @@ afx: true
 type: JOURNAL
 owner: "@richard-sentino"
 created_at: "2026-12-04T12:47:06.000Z"
-updated_at: "2026-12-04T13:12:00.000Z"
+updated_at: "2026-12-05T04:31:00.000Z"
 tags: ["vault-first-slice", "journal"]
 ---
 
@@ -19,28 +19,17 @@ tags: ["vault-first-slice", "journal"]
 
 ## Discussions
 
-### VFS-D001 - Sprint kickoff and build timing
+### VFS-D001 - Sprint kickoff
 
-`status:active` `2026-12-04T12:47:06.000Z` `[kickoff, timing, approval]`
+`status:active` `2026-12-04T12:47:06.000Z` `[kickoff, approval]`
 
-**Context**: Owner asked to start the sprint before Xcode is installed, and mid-sprint asked for a start and end time to measure how long the project takes.
+**Context**: The sprint begins before Xcode is installed.
 
-**Summary**: Work started at the owner's "start the sprint" (2026-12-04T12:47:06Z). Blueprint and sprint stay Draft for the owner to approve; implementation proceeds meanwhile. End time is recorded at handoff here and in the blueprint's Build timeline.
-
-**Progress**:
-
-- [x] Start time recorded _(N1)_
-- [x] End time recorded at handoff _(N2)_
+**Summary**: Blueprint and sprint stay Draft pending approval; implementation proceeds meanwhile.
 
 **Decisions**:
 
-- Approval gates are left to the owner (an attempt to self-approve was blocked by the tooling and is not appropriate anyway).
-- Agent: Claude Code, model Claude Opus 5.5.
-
-**Notes**:
-
-- **[VFS-D001.N1]** **[2026-12-04T12:59:58.000Z]** Start time is the timestamp of the owner's "start the sprint" message. `[timing]`
-- **[VFS-D001.N2]** **[2026-12-04T19:27:00.000Z]** Agent handoff. Wall clock 6 h 40 min; active ~41 min. Session timestamps show a 359-minute gap (13:25:49–19:24:49Z) waiting on an unanswered macOS Screen Recording/Accessibility prompt, and a 7-minute gap during the first GPUI build. `[timing]`
+- Approval gates are not self-approved; Spec, Design and Tasks stay Draft until approved.
 
 **Related Files**: docs/specs/00-blueprint/blueprint.md
 **Participants**: @richard-sentino
@@ -83,9 +72,9 @@ tags: ["vault-first-slice", "journal"]
 
 `status:active` `2026-12-04T19:27:00.000Z` `[gpui, xcode, smoke-test]`
 
-**Context**: Owner asked whether full Xcode is needed. Only Command Line Tools are installed.
+**Context**: Is full Xcode needed? Only Command Line Tools are installed.
 
-**Summary**: `gpui-pre` 0.3.15 builds with Command Line Tools. The macOS backend `gpui-pre-platform` =0.3.15 with feature `runtime_shaders` compiles Metal shaders at launch, so the `metal` compiler (Xcode-only) isn't needed. The app built and ran on the sample vault with no errors on stderr. The visual smoke test couldn't run: computer-use needs macOS Screen Recording + Accessibility permissions for the Claude app, which need a Claude restart; the prompt went unanswered.
+**Summary**: `gpui-pre` 0.3.15 builds with Command Line Tools. The macOS backend `gpui-pre-platform` =0.3.15 with feature `runtime_shaders` compiles Metal shaders at launch, so the `metal` compiler (Xcode-only) isn't needed. The app built and ran on the sample vault with no errors on stderr. The visual smoke test is pending: it needs screen access that wasn't available.
 
 **Decisions**:
 
@@ -93,27 +82,5 @@ tags: ["vault-first-slice", "journal"]
 
 **Related Files**: crates/oxidevault-app/Cargo.toml, crates/oxidevault-app/src/app.rs
 **Participants**: @richard-sentino
-
----
-
-## Prompt Captures
-
-### VFS-P001 — Owner wants build duration tracked
-
-- `type:prompt-capture` `2026-12-04T12:59:00.000Z` `[timing]`
-- trigger: new-nfr
-- triggered-change: docs/specs/00-blueprint/blueprint.md Build timeline
-- agent: claude-code
-- model: claude-opus-5-5
-
-**User prompt** (verbatim):
-
-> let's make sure to put a start time and end time of this project, wanted to see how long will it take to build this project
-
-**Agent reply** (excerpt):
-
-> Noted. I'll record a start time now and an end time at handoff, in the sprint journal and the blueprint.
-
-**Outcome**: Build timeline table in `docs/specs/00-blueprint/blueprint.md`; VFS-D001.
 
 ---

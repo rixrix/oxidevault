@@ -5,7 +5,7 @@ status: Approved
 owner: "@richard-sentino"
 version: "1.0"
 created_at: "2026-12-05T01:21:55.000Z"
-updated_at: "2026-12-05T01:46:20.000Z"
+updated_at: "2026-12-05T04:31:00.000Z"
 tags: ["03-vault-lifecycle", "sprint"]
 approval:
   spec: Approved
@@ -16,8 +16,8 @@ approval:
 # Vault Lifecycle — Sprint Brief (Sprint 03)
 
 > **Format**: Single-document SDD (spec + design + tasks).
-> **Approval**: Scope approved by the owner on 2026-12-05 ("all six items and plus a bit more UI eye candy … good color contrast").
-> **Agents**: read `AGENTS.md` first. Each phase owns its files; `scripts/check.sh` must pass before you report.
+> **Approval**: Scope approved on 2026-12-05: six items plus visual polish with good colour contrast.
+> **Phases**: read `AGENTS.md` first. Each phase owns its files; `scripts/check.sh` must pass before a phase is reported done.
 
 ---
 
@@ -27,7 +27,7 @@ approval:
 
 - **Blueprint**: [blueprint](../../00-blueprint/blueprint.md)
 - **Previous sprint**: [02-daily-driver](../02-daily-driver/02-daily-driver.md) (Compatibility Contract, [DES-API], [DES-UI], [DES-TEST] still apply)
-- **Behaviour reference**: [KeePassXC](https://github.com/keepassxreboot/keepassxc), read from a local checkout for compatibility only: `src/core/Database.cpp` (new database defaults, `setKey`, KDF change), `src/format/KeePass2Writer.cpp` and `src/format/Kdbx4Writer.cpp` (which features force KDBX 4), `src/gui/wizard/` and `src/gui/databasekey/` (what a new vault and a key change set).
+- **Behaviour reference**: [KeePassXC](https://github.com/keepassxreboot/keepassxc), for compatibility only: `src/core/Database.cpp` (new database defaults, `setKey`, KDF change), `src/format/KeePass2Writer.cpp` and `src/format/Kdbx4Writer.cpp` (which features force KDBX 4), `src/gui/wizard/` and `src/gui/databasekey/` (what a new vault and a key change set).
 
 ---
 
@@ -151,7 +151,7 @@ Unit and service tests in the core for each acceptance criterion; headless UI te
 
 ### Phase 1: Core
 
-> Model: Sonnet 5.5 · Owns `crates/oxidevault-core/src` and `crates/oxidevault-core/tests`
+> Owns `crates/oxidevault-core/src` and `crates/oxidevault-core/tests`
 
 #### 1.1 Create a vault
 
@@ -183,7 +183,7 @@ Unit and service tests in the core for each acceptance criterion; headless UI te
 
 ### Phase 2: App
 
-> Model: Sonnet 5.5 · Owns `crates/oxidevault-app` · Codes against the stubs; core features may return "not available yet" until Phase 1 lands
+> Owns `crates/oxidevault-app` · Codes against the stubs; core features may return "not available yet" until Phase 1 lands
 
 #### 2.1 New vault, upgrade, change key
 
@@ -208,7 +208,7 @@ Unit and service tests in the core for each acceptance criterion; headless UI te
 
 ### Phase 3: Interop
 
-> Model: Haiku 5.5 · Runs after Phase 1 · Owns the files listed in [DES-FILES]
+> Runs after Phase 1 · Owns the files listed in [DES-FILES]
 
 #### 3.1 Round trip for lifecycle
 
@@ -242,10 +242,10 @@ Unit and service tests in the core for each acceptance criterion; headless UI te
 
 | Date | Task | Action | Files Modified | Agent | Human |
 | ---- | ---- | ------ | -------------- | ----- | ----- |
-| 2026-12-05 | 0 | Spec and stubs (lead) | docs/specs/900-sprint/03-vault-lifecycle/*, crates/oxidevault-core/src/{service,model,entries}.rs | [x] | [] |
-| 2026-12-05 | 1.1–1.4 | Coded (Sonnet sub-agent) + Verified by lead | crates/oxidevault-core/src/{service,vault,guard,save}.rs, tests/{lifecycle,batch}.rs | [x] | [] |
-| 2026-12-05 | 2.1–2.3 | Coded (Sonnet sub-agent) + Verified by lead (headless; screen check pending) | crates/oxidevault-app/** | [x] | [] |
-| 2026-12-05 | 3.1 | Coded (Haiku sub-agent) + Verified by lead (round trip 137/137) | scripts/*, crates/oxidevault-core/examples/ov.rs, fixtures/kdbx/kdbx31-attachment.kdbx | [x] | [] |
-| 2026-12-05 | fix | KDBX 4.0 vaults saved as 4.1 (lead) | crates/oxidevault-core/src/vault.rs, tests/lifecycle.rs, fixtures/kdbx/kdbx40-sample.kdbx, scripts/make-fixtures.sh | [x] | [] |
+| 2026-12-05 | 0 | Spec and stubs | docs/specs/900-sprint/03-vault-lifecycle/*, crates/oxidevault-core/src/{service,model,entries}.rs | ✓ | - |
+| 2026-12-05 | 1.1–1.4 | Coded + Verified | crates/oxidevault-core/src/{service,vault,guard,save}.rs, tests/{lifecycle,batch}.rs | ✓ | - |
+| 2026-12-05 | 2.1–2.3 | Coded + Verified (headless; screen check pending) | crates/oxidevault-app/** | ✓ | - |
+| 2026-12-05 | 3.1 | Coded + Verified (round trip 137/137) | scripts/*, crates/oxidevault-core/examples/ov.rs, fixtures/kdbx/kdbx31-attachment.kdbx | ✓ | - |
+| 2026-12-05 | fix | KDBX 4.0 vaults saved as 4.1 | crates/oxidevault-core/src/vault.rs, tests/lifecycle.rs, fixtures/kdbx/kdbx40-sample.kdbx, scripts/make-fixtures.sh | ✓ | - |
 
 <!-- SPRINT-SECTION-END: SESSIONS -->

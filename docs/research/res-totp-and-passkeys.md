@@ -4,7 +4,7 @@ type: RES
 status: Draft
 owner: "@richard-sentino"
 created_at: "2026-12-04T13:15:00.000Z"
-updated_at: "2026-12-04T13:15:00.000Z"
+updated_at: "2026-12-05T04:31:00.000Z"
 tags: ["research", "totp", "passkeys"]
 ---
 
@@ -105,7 +105,7 @@ Run on one browser (Chrome or Firefox with the KeePassXC-Browser extension), on 
 1. **Register with KeePassXC, sign in with OxideVault.** Register a passkey on <https://webauthn.io> with a made-up username, using KeePassXC 2.8.0. Quit KeePassXC, start OxideVault on the same vault, sign in on webauthn.io. Pass = the site reports successful authentication.
 2. **Register with OxideVault, sign in with KeePassXC.** Repeat in the other direction with a second made-up username.
 3. **Same stored credential.** For both passkeys, `keepassxc-cli show --all` and OxideVault show the same credential ID and relying party; KeePassXC lists both under its passkeys view.
-4. Optional second site: one real passkey-enabled site with a throwaway account (owner picks), same two directions.
+4. Optional second site: one real passkey-enabled site with a throwaway account (to be chosen), same two directions.
 
 What doesn't count as passing: attributes existing in the vault, a generated key pair, or a locally verified signature without a relying party accepting it.
 

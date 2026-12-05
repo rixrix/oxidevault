@@ -1,15 +1,16 @@
 # OxideVault — agent instructions
 
-Independent, open-source password manager in Rust + GPUI, compatible with KeePass 2.x (KDBX) vaults. Not affiliated with KeePass or KeePassXC. See `docs/specs/00-blueprint/blueprint.md`.
+Local-only, open-source desktop password manager for KeePass-compatible (KDBX) vaults, built in Rust with GPUI. Not affiliated with KeePass or KeePassXC. See `docs/specs/00-blueprint/blueprint.md`.
 This file is the single source of agent instructions; `CLAUDE.md` only imports it.
 
 ## Project rules
 
-- Work on `main`. Don't commit or push unless the owner asks.
+- Work on `main`. Don't commit or push unless the maintainer asks.
 - [KeePassXC](https://github.com/keepassxreboot/keepassxc) is a read-only **behaviour reference** for compatibility (use a local checkout; the reference commit is recorded in `docs/specs/00-blueprint/blueprint.md`). Never copy its code or assets here. Describe the relationship as compatibility only, never as a port, rewrite or derivative.
 - No home-made crypto. KDBX goes through the `keepass` crate; primitives from RustCrypto.
 - Never risk vault data: saves must pass the preservation guard (`crates/oxidevault-core/src/guard.rs`) and the atomic save path. If data can't be kept, refuse to save.
 - No secrets in logs, errors, `Debug` output or unencrypted temp files.
+- Any change that touches keys, saving, parsing or a dependency version is checked against `docs/security/crypto-checklist.md`; the threat model is `docs/security/threat-model.md`.
 - Fixtures are synthetic only (`fixtures/README.md`).
 - `oxidevault-core` must not depend on GPUI, and `oxidevault-app` must not depend on the `keepass` crate: all vault access goes through `VaultService`. GPUI (`gpui-pre`), `gpui-pre-platform` and `gpui-component` stay pinned to exact versions.
 - Don't put local paths, usernames or other personal details in committed files.
@@ -21,7 +22,7 @@ This file is the single source of agent instructions; `CLAUDE.md` only imports i
 
 - Lints live in the root `Cargo.toml` under `[workspace.lints]`; every crate inherits them. Don't weaken them to get a change through.
 - `#[allow(...)]` needs a one-line reason next to it and the narrowest possible scope. Never `#![allow]` a whole crate or module for convenience.
-- New dependencies need a reason, a permissive licence, and the owner's agreement.
+- New dependencies need a reason, a permissive licence, and the maintainer's agreement.
 
 ## Rust practices
 
@@ -46,8 +47,8 @@ This file is the single source of agent instructions; `CLAUDE.md` only imports i
 - Work is tracked with [AgenticFlowX](https://github.com/AgenticFlowX/afx). Config: `.afx.yaml`.
 - Blueprint: `docs/specs/00-blueprint/blueprint.md`. Sprints live in `docs/specs/900-sprint/<NN>-<slug>/` (sprint format: `<NN>-<slug>.md` + `journal.md`), numbered in order. Research: `docs/research/res-<slug>.md`.
 - Code links to requirements with `@see docs/specs/900-sprint/<NN>-<slug>/<NN>-<slug>.md [FR-x] [DES-x]` comments; list IDs explicitly, no ranges.
-- Update the sprint journal as you go, and the Build timeline in the blueprint (start/end UTC per sprint) at each handoff.
-- Approval gates (spec → design → tasks) belong to the owner.
+- Update the sprint journal as you go. The blueprint stays high level (what the product is, features, phases): no status notes, timings or to-do lists there.
+- Approval gates (spec → design → tasks) belong to the maintainer.
 
 ## Commands
 

@@ -3,7 +3,7 @@ afx: true
 type: JOURNAL
 owner: "@richard-sentino"
 created_at: "2026-12-05T01:21:55.000Z"
-updated_at: "2026-12-05T01:46:20.000Z"
+updated_at: "2026-12-05T04:31:00.000Z"
 tags: ["03-vault-lifecycle", "journal"]
 ---
 
@@ -21,14 +21,9 @@ tags: ["03-vault-lifecycle", "journal"]
 
 `status:active` `2026-12-05T01:21:55.000Z` `[kickoff, scope]`
 
-**Context**: After Sprint 02 the owner asked what could be added the same day, then approved six items plus more visual polish with good colour contrast.
+**Context**: After Sprint 02, six items plus more visual polish with good colour contrast were approved.
 
-**Summary**: Create a vault, upgrade KDBX 3.x, change the master key, atomic batches, editor fixes, list markers, and a visual identity pass. Lead wrote the spec and command stubs; core and app phases run in parallel as sub-agents, interop follows the core.
-
-**Decisions**:
-
-- Sub-agent briefs point at this sprint brief instead of repeating it, to keep token use down.
-- Commits are single-line titles grouped by related files (see `AGENTS.md`).
+**Summary**: Create a vault, upgrade KDBX 3.x, change the master key, atomic batches, editor fixes, list markers, and a visual identity pass. The spec and command stubs come first; core and app phases run in parallel, interop follows the core.
 
 **Related Files**: docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md
 **Participants**: @richard-sentino
@@ -39,7 +34,7 @@ tags: ["03-vault-lifecycle", "journal"]
 
 `status:active` `2026-12-05T01:46:20.000Z` `[results, kdbx40, contrast]`
 
-**Context**: Core and app phases ran in parallel as Sonnet sub-agents; the Haiku interop phase followed the core.
+**Context**: Core and app phases ran in parallel; the interop phase followed the core.
 
 **Summary**: All six items are implemented. The interop phase found that a vault KeePassXC had last saved opened read-only: KeePassXC writes KDBX 4.0 unless a 4.1-only feature is used, and the `keepass` crate can only write 4.1. Since that covers most real vaults, 4.0 vaults now open writable and are saved as 4.1 once the preservation guard passes. Full gate: 151 tests, round trip 137/137.
 

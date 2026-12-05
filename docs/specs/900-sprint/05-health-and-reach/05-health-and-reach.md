@@ -5,17 +5,17 @@ status: Draft
 owner: "@richard-sentino"
 version: "0.1"
 created_at: "2026-12-05T02:38:49.000Z"
-updated_at: "2026-12-05T02:38:49.000Z"
+updated_at: "2026-12-05T04:31:00.000Z"
 tags: ["05-health-and-reach", "sprint"]
 approval:
-  spec: Draft # awaiting owner: pick the items
+  spec: Draft # awaiting scope selection
   design: Draft # gated on spec: Approved
   tasks: Draft # gated on design: Approved
 ---
 
 # Health and Reach — Sprint Brief (Sprint 05, draft)
 
-> **Format**: Single-document SDD. This is a draft backlog for the owner to choose from; design and tasks are written once the scope is approved.
+> **Format**: Single-document SDD. This is a draft backlog to choose from; design and tasks are written once the scope is approved.
 > **Start condition**: Sprint 04 Phase 4 is finished first.
 
 ---
@@ -36,7 +36,7 @@ approval:
 
 OxideVault covers daily use, vault lifecycle and import. The next step is to help people keep a vault healthy and to reach the remaining features KeePassXC users rely on, in the order that gives the most value for the least risk.
 
-### Candidates proposed by the lead
+### Candidates
 
 | ID | Feature | Size | Notes |
 | --- | --- | --- | --- |
@@ -49,7 +49,7 @@ OxideVault covers daily use, vault lifecycle and import. The next step is to hel
 
 ### Feature gap against KeePassXC (survey, 2026-12-05)
 
-Found by listing KeePassXC's source areas and comparing with what OxideVault has. "Fit" is the lead's judgement of value against risk.
+Found by listing KeePassXC's source areas and comparing with what OxideVault has. "Fit" is a judgement of value against risk.
 
 | ID | KeePassXC feature | Where to study it | OxideVault today | Fit |
 | --- | --- | --- | --- | --- |
@@ -77,7 +77,7 @@ Found by listing KeePassXC's source areas and comparing with what OxideVault has
 | G-22 | YubiKey challenge-response | `src/keys/ChallengeResponseKey.h`, `src/keys/drivers/` | None; the `keepass` crate has a feature for it | Medium; needs hardware to test |
 | G-23 | Update check | `src/gui/UpdateCheckDialog.cpp` | None | Only once there are releases |
 
-### Lead's suggested scope for Sprint 05
+### Suggested scope for Sprint 05
 
 C-1 with G-1 and G-2 (one Reports screen), C-2 (CSV importers first), C-3, G-4, G-5, G-7 and G-14. All are local, need no signing and no network access, and each closes a visible gap.
 
@@ -89,7 +89,7 @@ C-1 with G-1 and G-2 (one Reports screen), C-2 (CSV importers first), C-3, G-4, 
 
 | # | Question | Status | Blocking | Resolution |
 | --- | --- | --- | --- | --- |
-| 1 | Which candidates does the owner want in Sprint 05? | Open | Yes | - |
+| 1 | Which candidates are in Sprint 05? | Open | Yes | - |
 
 <!-- SPRINT-SECTION-END: SPEC -->
 

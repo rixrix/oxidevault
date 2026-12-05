@@ -5,10 +5,10 @@ status: Draft
 owner: "@richard-sentino"
 version: "1.0"
 created_at: "2026-12-04T12:47:06.000Z"
-updated_at: "2026-12-04T19:27:00.000Z"
+updated_at: "2026-12-05T04:31:00.000Z"
 tags: ["vault-first-slice", "sprint"]
 approval:
-  spec: Draft # awaiting owner approval
+  spec: Draft # awaiting approval
   design: Draft # gated on spec: Approved
   tasks: Draft # gated on design: Approved
 ---
@@ -16,8 +16,7 @@ approval:
 # Vault First Slice — Sprint Brief
 
 > **Format**: Single-document SDD (spec + design + tasks).
-> **Approval**: All sections are Draft and awaiting the owner. Implementation started on the owner's
-> instruction ("start the sprint"); see `journal.md` VFS-D001. Re-approval in order: Spec → Design → Tasks.
+> **Approval**: All sections are Draft and await approval. Re-approval in order: Spec → Design → Tasks.
 
 ---
 
@@ -27,9 +26,8 @@ approval:
 
 - **Blueprint**: [docs/specs/00-blueprint/blueprint.md](../../00-blueprint/blueprint.md)
 - **Research**: [KDBX library review](../../../research/res-kdbx-library-review.md), [TOTP and passkeys plan](../../../research/res-totp-and-passkeys.md)
-- **Behaviour reference**: [KeePassXC](https://github.com/keepassxreboot/keepassxc) at commit `2bc4c186808a877226d3ec5bc1ed247d0dccc70e` (2026-12-02), read from a local
-  checkout. Read for behaviour only; no code or assets copied.
-  Paths below are relative to that checkout.
+- **Behaviour reference**: [KeePassXC](https://github.com/keepassxreboot/keepassxc) at commit `2bc4c186808a877226d3ec5bc1ed247d0dccc70e` (2026-12-02). Read for behaviour only; no code or assets copied.
+  Paths below are relative to that repository.
 
 | Topic | KeePassXC source |
 | --- | --- |
@@ -119,7 +117,7 @@ A KeePassXC user on macOS trying OxideVault on a copy of their vault.
 
 | # | Question | Status | Blocking | Resolution |
 | --- | --- | --- | --- | --- |
-| 1 | Project licence | Open | No | Owner decision (blueprint Q1). |
+| 1 | Project licence | Open | No | Decision pending (blueprint Q1). |
 | 2 | Should the guard also block "added" elements? | Resolved | No | No — added defaults lose nothing; they're reported. Currently only `QualityCheck`. |
 | 3 | Keep all history versions vs trim to `HistoryMaxItems`? | Resolved for S1 | No | Keep all; the library has no public trim. KeePassXC trims on its next save. |
 | 4 | Is full Xcode required to build GPUI? | Resolved | No | No: `gpui-pre-platform` with `runtime_shaders` builds with Command Line Tools (journal VFS-D004). |
@@ -341,7 +339,7 @@ impl Vault {
 <!-- @see docs/specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md [NFR-2] [DES-TEST] -->
 
 - [x] Automated two-way round trip with `keepassxc-cli` (31 checks)
-- [ ] KDBX 4.0 (Argon2) vault from KeePassXC GUI — owner step
+- [ ] KDBX 4.0 (Argon2) vault from KeePassXC GUI — pending
 
 ### Phase 3: GPUI app
 
@@ -372,7 +370,7 @@ impl Vault {
 #### 3.4 macOS smoke test
 
 - [x] Build and launch on macOS without Xcode (process ran, no errors)
-- [ ] Walk the slice by hand — owner step (agent lacked Screen Recording permission)
+- [ ] Walk the slice by hand — screen review pending
 
 ### Phase 4: Planning
 
@@ -406,11 +404,11 @@ impl Vault {
 
 | Date | Task | Action | Files Modified | Agent | Human |
 | ---- | ---- | ------ | -------------- | ----- | ----- |
-| 2026-12-04 | 1.1 | Coded | Cargo.toml, fixtures/*, scripts/make-fixtures.sh | [x] | [] |
-| 2026-12-04 | 1.2–1.4 | Coded + Verified (16 tests) | crates/oxidevault-core/** | [x] | [] |
-| 2026-12-04 | 2.1 | Verified (31/31 interop checks) | scripts/interop-roundtrip.sh, examples/ov.rs | [x] | [] |
-| 2026-12-04 | 3.1–3.3 | Coded, built, clippy clean | crates/oxidevault-app/** | [x] | [] |
-| 2026-12-04 | 3.4 | Launched (no visual check) | — | [x] | [] |
-| 2026-12-04 | 4.1 | Coded | docs/research/res-totp-and-passkeys.md | [x] | [] |
+| 2026-12-04 | 1.1 | Coded | Cargo.toml, fixtures/*, scripts/make-fixtures.sh | ✓ | - |
+| 2026-12-04 | 1.2–1.4 | Coded + Verified (16 tests) | crates/oxidevault-core/** | ✓ | - |
+| 2026-12-04 | 2.1 | Verified (31/31 interop checks) | scripts/interop-roundtrip.sh, examples/ov.rs | ✓ | - |
+| 2026-12-04 | 3.1–3.3 | Coded, built, clippy clean | crates/oxidevault-app/** | ✓ | - |
+| 2026-12-04 | 3.4 | Launched (no visual check) | — | ✓ | - |
+| 2026-12-04 | 4.1 | Coded | docs/research/res-totp-and-passkeys.md | ✓ | - |
 
 <!-- SPRINT-SECTION-END: SESSIONS -->
