@@ -12,8 +12,8 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
@@ -40,6 +40,8 @@ pub struct Shell {
     list: Entity<EntryList>,
     detail: Entity<EntryDetailView>,
     dialogs: Entity<Dialogs>,
+    /// Keeps keyboard focus inside the shell so menu items and shortcuts always have a target.
+    focus_handle: FocusHandle,
     /// The banner's "Also switch to Argon2" checkbox (on by default).
     upgrade_argon2: bool,
     _subscriptions: Vec<Subscription>,
@@ -61,6 +63,7 @@ impl Shell {
         ];
         list.update(cx, |list, cx| list.focus_search(window, cx));
         Self {
+            focus_handle: cx.focus_handle(),
             session,
             sidebar,
             list,
@@ -69,6 +72,11 @@ impl Shell {
             upgrade_argon2: true,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// The shell's own focus target, used when no field has keyboard focus.
+    pub fn focus_handle(&self) -> &FocusHandle {
+        &self.focus_handle
     }
 
     /// True if the vault or any pane has changes that aren't saved to disk.
@@ -270,6 +278,47 @@ impl Render for Shell {
         let me = cx.entity();
         // One primary button per screen: Done while the editor is open, otherwise Save once
         // there is something to save.
+        // Vault-level commands live at the bottom of the sidebar, next to the vault's groups.
+        let vault_menu = Button::new("vault-menu")
+            .ghost()
+            .icon(icon(Ph::SlidersHorizontal))
+            .label("Vault")
+            .tooltip("Settings, master key, import and export")
+            .dropdown_menu(move |menu, _, _| {
+                let (key, upgrade) = (me.clone(), me.clone());
+                let (settings, import, export) = (me.clone(), me.clone(), me.clone());
+                let menu = menu
+                    .item(
+                        PopupMenuItem::new("Vault settings…")
+                            .disabled(!writable || busy)
+                            .on_click(move |_, _, cx| settings.update(cx, Shell::vault_settings)),
+                    )
+                    .item(
+                        PopupMenuItem::new("Change master key…")
+                            .disabled(!writable || busy)
+                            .on_click(move |_, _, cx| key.update(cx, Shell::change_master_key)),
+                    )
+                    .separator()
+                    .item(
+                        PopupMenuItem::new("Import…")
+                            .disabled(!writable || busy)
+                            .on_click(move |_, _, cx| import.update(cx, Shell::import)),
+                    )
+                    .item(
+                        PopupMenuItem::new("Export as CSV…")
+                            .disabled(busy)
+                            .on_click(move |_, _, cx| export.update(cx, Shell::export_csv)),
+                    );
+                if can_upgrade {
+                    menu.item(
+                        PopupMenuItem::new("Upgrade to KDBX 4")
+                            .on_click(move |_, _, cx| upgrade.update(cx, Shell::upgrade_format)),
+                    )
+                } else {
+                    menu
+                }
+            });
+
         let save = Button::new("save")
             .icon(icon(Ph::FloppyDisk))
             .label(if saving { "Saving…" } else { "Save" })
@@ -347,46 +396,6 @@ impl Render for Shell {
                             }),
                     )
                 })
-                .child(
-                    Button::new("vault-menu")
-                        .ghost()
-                        .icon(icon(Ph::DotsThree))
-                        .tooltip("Vault")
-                        .dropdown_menu(move |menu, _, _| {
-                            let (key, upgrade) = (me.clone(), me.clone());
-                            let (settings, import, export) = (me.clone(), me.clone(), me.clone());
-                            let menu = menu
-                                .item(
-                                    PopupMenuItem::new("Vault settings…")
-                                        .disabled(!writable || busy)
-                                        .on_click(move |_, _, cx| settings.update(cx, Shell::vault_settings)),
-                                )
-                                .item(
-                                    PopupMenuItem::new("Change master key…")
-                                        .disabled(!writable || busy)
-                                        .on_click(move |_, _, cx| key.update(cx, Shell::change_master_key)),
-                                )
-                                .separator()
-                                .item(
-                                    PopupMenuItem::new("Import…")
-                                        .disabled(!writable || busy)
-                                        .on_click(move |_, _, cx| import.update(cx, Shell::import)),
-                                )
-                                .item(
-                                    PopupMenuItem::new("Export as CSV…")
-                                        .disabled(busy)
-                                        .on_click(move |_, _, cx| export.update(cx, Shell::export_csv)),
-                                );
-                            if can_upgrade {
-                                menu.item(
-                                    PopupMenuItem::new("Upgrade to KDBX 4")
-                                        .on_click(move |_, _, cx| upgrade.update(cx, Shell::upgrade_format)),
-                                )
-                            } else {
-                                menu
-                            }
-                        }),
-                )
                 .child(save)
                 .child(
                     Button::new("lock")
@@ -446,6 +455,7 @@ impl Render for Shell {
         v_flex()
             .size_full()
             .relative()
+            .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &Save, _, cx| this.save(cx)))
             .on_action(cx.listener(|this, _: &Lock, _, cx| this.lock(cx)))
             .on_action(cx.listener(|this, _: &ChangeMasterKey, _, cx| this.change_master_key(cx)))
@@ -481,7 +491,18 @@ impl Render for Shell {
                             .border_r_1()
                             .border_color(cx.theme().border)
                             .bg(cx.theme().sidebar)
-                            .child(self.sidebar.clone()),
+                            .flex()
+                            .flex_col()
+                            .child(div().flex_1().min_h_0().child(self.sidebar.clone()))
+                            .child(
+                                h_flex()
+                                    .flex_shrink_0()
+                                    .px_2()
+                                    .py_1p5()
+                                    .border_t_1()
+                                    .border_color(cx.theme().border)
+                                    .child(vault_menu),
+                            ),
                     )
                     .child(
                         div()

@@ -154,7 +154,16 @@ impl OxideVault {
 }
 
 impl Render for OxideVault {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Closing the editor or a dialog drops the focused element. With nothing focused, actions
+        // have no dispatch path: shortcuts stop working and the menu bar greys out. While a vault
+        // is open, fall back to the shell itself.
+        if let Screen::Unlocked { shell, .. } = &self.screen
+            && window.focused(cx).is_none()
+        {
+            let handle = shell.read(cx).focus_handle().clone();
+            window.focus(&handle, cx);
+        }
         let body = match &self.screen {
             Screen::Locked(view) => view.clone().into_any_element(),
             Screen::Unlocked { shell, .. } => shell.clone().into_any_element(),
