@@ -154,6 +154,7 @@ async fn bitwarden_import_previews_then_applies_in_memory_and_can_be_discarded(c
     let (session, shell) = unlock(&app, cx);
     let before = entry_count(&session, cx);
     let on_disk = std::fs::read(&path).expect("read");
+    let existing: Vec<String> = session.read_with(cx, |s, _| s.results.iter().map(|e| e.title.clone()).collect());
 
     let view = open_import(&shell, cx);
     assert_eq!(session.read_with(cx, |s, _| s.prompt.clone()), Some(Prompt::Import));
@@ -206,13 +207,38 @@ async fn bitwarden_import_previews_then_applies_in_memory_and_can_be_discarded(c
     let undo = session.read_with(cx, |s, _| s.undo.clone());
     assert_eq!(undo.as_ref().map(Undo::label), Some("Discard import"));
 
-    // Discard import: what it added is gone from the lists.
+    let imported_title = session
+        .read_with(cx, |s, _| {
+            s.results
+                .iter()
+                .map(|e| e.title.clone())
+                .find(|t| !existing.contains(t))
+        })
+        .expect("an imported title");
+    // Select something the import added, so discarding has a selection to repair.
+    let imported_id = session
+        .read_with(cx, |s, _| {
+            s.results.iter().find(|e| e.title == imported_title).map(|e| e.id)
+        })
+        .expect("an imported entry is listed");
+    session.update(cx, |s, cx| s.select(Some(imported_id), cx));
+
+    // Discard import: an exact revert, not a trip through the recycle bin.
     session.update(cx, Session::undo);
     cx.run_until_parked();
     assert_eq!(
         entry_count(&session, cx),
         before,
         "imported entries removed from the vault"
+    );
+    assert!(!session.read_with(cx, |s, _| s.is_dirty()), "the vault is clean again");
+    assert!(
+        session.read_with(cx, |s, _| s.undo.is_none()),
+        "nothing left to discard"
+    );
+    assert!(
+        session.read_with(cx, |s, _| s.selected.is_none() && s.detail.is_none()),
+        "selection is consistent"
     );
 }
 

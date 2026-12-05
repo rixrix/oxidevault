@@ -743,3 +743,51 @@ fn codes_pinned_from_keepassxc_cli() {
     );
     assert_eq!(code(&mut s, sha256, t), "05293784");
 }
+
+/// A new bare secret must look like base32; ordinary text is refused and nothing is written.
+#[test]
+fn setting_a_secret_that_is_not_base32_is_refused() {
+    let (_dir, path) = scratch_copy("interop-sample.kdbx");
+    let mut service = VaultService::unlock(&path, Credentials::password(password(FIXTURE_PASSWORD))).expect("unlock");
+    let Outcome::Entries(entries) = service
+        .execute(Command::List {
+            scope: SearchScope::All,
+            query: "Mail Account".into(),
+        })
+        .expect("list")
+    else {
+        panic!("unexpected outcome")
+    };
+    let id = entries[0].id;
+    for junk in [
+        "this is !!! not a secret",
+        "hello world",
+        "JBSWY3DP",
+        "12345678901234567890",
+        "",
+    ] {
+        let result = service.execute(Command::SetTotp {
+            id,
+            otpauth_or_secret: password(junk),
+        });
+        assert!(
+            matches!(result, Err(VaultError::InvalidOperation(_))),
+            "accepted {junk:?}"
+        );
+    }
+    assert!(!service.is_dirty(), "nothing was written");
+    // Real secrets still work, with spaces, hyphens, lower case and padding.
+    for good in [
+        "JBSWY3DPEHPK3PXP",
+        "jbsw y3dp ehpk 3pxp",
+        "JBSW-Y3DP-EHPK-3PXP",
+        "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP====",
+    ] {
+        service
+            .execute(Command::SetTotp {
+                id,
+                otpauth_or_secret: password(good),
+            })
+            .expect("good secret");
+    }
+}

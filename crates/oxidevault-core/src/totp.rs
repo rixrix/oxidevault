@@ -156,6 +156,20 @@ fn decode_base32(input: &str) -> Option<Zeroizing<Vec<u8>>> {
     }
 }
 
+/// Decode a secret the user is setting now. Reading stored data stays as tolerant as
+/// KeePassXC ([`decode_base32`] drops stray characters), but new input must look like a real
+/// base32 secret: only base32 characters apart from spaces, hyphens and padding, and at least
+/// 16 of them (80 bits, the shortest secret services issue). Arbitrary text is refused rather
+/// than silently turned into a secret nobody chose.
+fn decode_new_secret(input: &str) -> Option<Zeroizing<Vec<u8>>> {
+    let compact: Zeroizing<String> = Zeroizing::new(input.chars().filter(|c| !matches!(c, ' ' | '-' | '=')).collect());
+    let is_base32 = |c: char| c.is_ascii_alphabetic() || ('2'..='7').contains(&c);
+    if compact.len() < 16 || !compact.chars().all(is_base32) {
+        return None;
+    }
+    decode_base32(&compact)
+}
+
 fn base_settings(secret: Zeroizing<Vec<u8>>, format: TotpFormat) -> Settings {
     Settings {
         secret,
@@ -390,7 +404,7 @@ fn parse_input(otpauth_or_secret: &str) -> Result<Settings, VaultError> {
         s.format = TotpFormat::OtpUrl;
         s
     } else {
-        base_settings(decode_base32(input).ok_or_else(invalid)?, TotpFormat::OtpUrl)
+        base_settings(decode_new_secret(input).ok_or_else(invalid)?, TotpFormat::OtpUrl)
     })
 }
 

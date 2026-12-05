@@ -1046,3 +1046,103 @@ fn csv_export_works_on_a_read_only_vault() {
     assert_eq!(service.export_csv(&out).expect("export"), 1);
     assert!(fs::read_to_string(&out).expect("read").contains("Minimal Login"));
 }
+
+// ---- checkpoint and exact discard ----
+
+fn snapshot_of(s: &mut VaultService) -> (GroupNode, Vec<String>) {
+    let mut titles: Vec<String> = list(s).into_iter().map(|e| e.title).collect();
+    titles.sort();
+    (tree(s), titles)
+}
+
+#[test]
+fn restore_checkpoint_undoes_an_import_on_a_clean_vault() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut service = new_vault(dir.path());
+    let root = tree(&mut service).id;
+    let before = snapshot_of(&mut service);
+    assert!(!service.is_dirty());
+    assert!(!service.has_checkpoint());
+
+    let imported = service
+        .import(&plan("bitwarden-sample.json", ImportFormat::BitwardenJson), root)
+        .expect("import");
+    assert!(imported > 0 && service.is_dirty() && service.has_checkpoint());
+
+    service.restore_checkpoint().expect("restore");
+    assert_eq!(snapshot_of(&mut service), before);
+    assert!(!service.is_dirty(), "clean again");
+    assert!(!service.has_checkpoint(), "the checkpoint is used up");
+}
+
+#[test]
+fn restore_checkpoint_keeps_earlier_unsaved_edits_and_the_dirty_flag() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut service = new_vault(dir.path());
+    let root = tree(&mut service).id;
+    service
+        .execute(Command::CreateGroup {
+            parent: root,
+            name: "Unsaved".into(),
+        })
+        .expect("group");
+    let before = snapshot_of(&mut service);
+    assert!(service.is_dirty());
+
+    service
+        .import(&plan("lastpass-sample.csv", ImportFormat::LastPassCsv), root)
+        .expect("import");
+    service.restore_checkpoint().expect("restore");
+    assert_eq!(snapshot_of(&mut service), before);
+    assert!(service.is_dirty(), "the earlier edit is still unsaved");
+}
+
+#[test]
+fn save_clears_the_checkpoint() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut service = new_vault(dir.path());
+    let root = tree(&mut service).id;
+    service
+        .import(&plan("lastpass-sample.csv", ImportFormat::LastPassCsv), root)
+        .expect("import");
+    assert!(service.has_checkpoint());
+    service.execute(Command::Save).expect("save");
+    assert!(!service.has_checkpoint());
+    assert!(service.restore_checkpoint().is_err());
+}
+
+#[test]
+fn restore_without_a_checkpoint_is_an_error_and_changes_nothing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut service = new_vault(dir.path());
+    assert!(matches!(
+        service.restore_checkpoint(),
+        Err(VaultError::InvalidOperation(_))
+    ));
+    assert!(!service.is_dirty());
+}
+
+#[test]
+fn a_manual_checkpoint_is_replaced_by_the_next_one() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut service = new_vault(dir.path());
+    let root = tree(&mut service).id;
+    service.checkpoint();
+    service
+        .execute(Command::CreateGroup {
+            parent: root,
+            name: "A".into(),
+        })
+        .expect("group");
+    service.checkpoint();
+    let with_a = snapshot_of(&mut service);
+    service
+        .execute(Command::CreateGroup {
+            parent: root,
+            name: "B".into(),
+        })
+        .expect("group");
+    service.restore_checkpoint().expect("restore");
+    assert_eq!(snapshot_of(&mut service), with_a, "back to the second checkpoint");
+    assert!(service.restore_checkpoint().is_err());
+}

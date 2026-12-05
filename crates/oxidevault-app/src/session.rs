@@ -7,7 +7,6 @@
 //! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-2] [FR-3] [FR-4] [FR-5] [DES-API]
 //! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [FR-4] [FR-5] [FR-6] [FR-8] [DES-UI]
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -30,22 +29,13 @@ pub enum EditorRequest {
     Edit,
 }
 
-/// What an import added, so it can be taken out again while it is still unsaved.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ImportedItems {
-    /// Every entry the import created.
-    entries: Vec<EntryId>,
-    /// The topmost groups the import created (their subgroups and entries go with them).
-    groups: Vec<GroupId>,
-}
-
 /// The last destructive action, offered as "Undo" in the status bar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Undo {
     /// An entry was moved to the recycle bin; undo restores it.
     RestoreEntry(EntryId),
-    /// An import is in memory and not saved; undo removes what it added.
-    DiscardImport(ImportedItems),
+    /// An import is in memory and not saved; undo restores the vault's checkpoint exactly.
+    DiscardImport,
 }
 
 impl Undo {
@@ -53,7 +43,7 @@ impl Undo {
     pub fn label(&self) -> &'static str {
         match self {
             Self::RestoreEntry(_) => "Undo",
-            Self::DiscardImport(_) => "Discard import",
+            Self::DiscardImport => "Discard import",
         }
     }
 }
@@ -294,7 +284,7 @@ impl Session {
                 this.saving = false;
                 let lock = std::mem::take(&mut this.lock_after_save) && result.is_ok();
                 let key_changed = result.is_ok() && this.remember_new_key_file();
-                if result.is_ok() && matches!(this.undo, Some(Undo::DiscardImport(_))) {
+                if result.is_ok() && matches!(this.undo, Some(Undo::DiscardImport)) {
                     // Saved: the import is part of the file now and can't be discarded.
                     this.undo = None;
                 }
@@ -413,21 +403,10 @@ impl Session {
             .service
             .as_mut()
             .ok_or(VaultError::InvalidOperation("The vault is busy.".into()))?;
-        let entries_before = entry_ids(service, SearchScope::All);
-        let groups_before = self.tree.as_ref().map(group_ids).unwrap_or_default();
         let count = service.import(plan, into)?;
-        let entries = entry_ids(service, SearchScope::All)
-            .into_iter()
-            .filter(|id| !entries_before.contains(id))
-            .collect();
         self.revision += 1;
         self.reload();
-        let groups = self
-            .tree
-            .as_ref()
-            .map(|tree| new_top_groups(tree, &groups_before))
-            .unwrap_or_default();
-        self.undo = Some(Undo::DiscardImport(ImportedItems { entries, groups }));
+        self.undo = Some(Undo::DiscardImport);
         self.set_status(
             format!("Imported {count} entries. Not saved yet: save to keep them, or discard the import."),
             cx,
@@ -438,35 +417,29 @@ impl Session {
         Ok(count)
     }
 
-    /// Take an unsaved import out again. The entries go to the recycle bin when the vault has
-    /// one (the core has no way to forget a change), otherwise they are deleted.
-    fn discard_import(&mut self, items: &ImportedItems, cx: &mut Context<Self>) {
-        for group in &items.groups {
-            if self.run(Command::DeleteGroup(*group), cx).is_none() {
-                return;
+    /// Take an unsaved import out again by restoring the checkpoint the import took: the vault
+    /// is exactly as it was before, including whether it had unsaved changes.
+    fn discard_import(&mut self, cx: &mut Context<Self>) {
+        let restored = match self.service.as_mut() {
+            Some(service) => service.restore_checkpoint(),
+            None => Err(VaultError::InvalidOperation("The vault is busy.".into())),
+        };
+        match restored {
+            Ok(()) => {
+                self.revision += 1;
+                self.reload();
+                // A group the import made may be the open scope; it is gone now.
+                if let SearchScope::Group(id) = self.scope
+                    && !self.tree.as_ref().is_some_and(|t| has_group(t, id))
+                {
+                    self.scope = SearchScope::All;
+                    self.reload();
+                }
+                self.set_status("Import discarded.", cx);
             }
+            Err(err) => self.set_status(err.to_string(), cx),
         }
-        let binned: HashSet<EntryId> = self
-            .service
-            .as_mut()
-            .map(|s| entry_ids(s, SearchScope::RecycleBin))
-            .unwrap_or_default()
-            .into_iter()
-            .collect();
-        for id in items.entries.iter().filter(|id| !binned.contains(id)) {
-            if self.run(Command::DeleteEntry(*id), cx).is_none() {
-                return;
-            }
-        }
-        let kept = self.service.as_ref().is_some_and(VaultService::recycle_bin_enabled);
-        self.set_status(
-            if kept {
-                "Import discarded. The imported entries are in the recycle bin."
-            } else {
-                "Import discarded."
-            },
-            cx,
-        );
+        cx.notify();
     }
 
     /// Write the vault as plaintext CSV to `path`, which must not exist. The status shows the
@@ -633,7 +606,7 @@ impl Session {
     pub fn undo(&mut self, cx: &mut Context<Self>) {
         match self.undo.take() {
             Some(Undo::RestoreEntry(id)) => self.restore_entry(id, cx),
-            Some(Undo::DiscardImport(items)) => self.discard_import(&items, cx),
+            Some(Undo::DiscardImport) => self.discard_import(cx),
             None => {}
         }
     }
@@ -732,36 +705,8 @@ fn switch_to_argon2(service: &mut VaultService) -> Result<(), VaultError> {
     service.set_settings(&settings).map(|_| ())
 }
 
-fn entry_ids(service: &mut VaultService, scope: SearchScope) -> Vec<EntryId> {
-    match service.execute(Command::List {
-        scope,
-        query: String::new(),
-    }) {
-        Ok(Outcome::Entries(entries)) => entries.into_iter().map(|e| e.id).collect(),
-        _ => Vec::new(),
-    }
-}
-
-fn group_ids(tree: &GroupNode) -> Vec<GroupId> {
-    let mut ids = vec![tree.id];
-    for child in &tree.children {
-        ids.extend(group_ids(child));
-    }
-    ids
-}
-
-/// The topmost groups in `tree` that weren't in `before`.
-fn new_top_groups(tree: &GroupNode, before: &[GroupId]) -> Vec<GroupId> {
-    tree.children
-        .iter()
-        .flat_map(|child| {
-            if before.contains(&child.id) {
-                new_top_groups(child, before)
-            } else {
-                vec![child.id]
-            }
-        })
-        .collect()
+fn has_group(tree: &GroupNode, id: GroupId) -> bool {
+    tree.id == id || tree.children.iter().any(|child| has_group(child, id))
 }
 
 /// Why the vault can't be edited, if it can't, as one line for the top bar.

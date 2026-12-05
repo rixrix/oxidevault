@@ -11,6 +11,8 @@
 use std::fmt;
 use std::path::Path;
 
+use keepass::Database;
+
 use crate::error::{UnlockError, VaultError};
 use crate::guard::Preservation;
 use crate::import::ImportPlan;
@@ -208,6 +210,9 @@ impl fmt::Debug for Outcome {
 #[derive(Debug)]
 pub struct VaultService {
     vault: Vault,
+    /// The one saved state [`VaultService::restore_checkpoint`] returns to: the database and
+    /// dirty flag. At most one is held, so memory stays at one extra copy of the vault.
+    checkpoint: Option<(Database, bool)>,
 }
 
 impl VaultService {
@@ -215,6 +220,7 @@ impl VaultService {
     pub fn unlock(path: &Path, credentials: Credentials) -> Result<Self, UnlockError> {
         Ok(Self {
             vault: Vault::unlock_with(path, credentials)?,
+            checkpoint: None,
         })
     }
 
@@ -265,6 +271,8 @@ impl VaultService {
             C::Batch(commands) => return self.execute_batch(commands),
             C::Save => {
                 v.save()?;
+                // The saved state is the new baseline; the old snapshot is no longer a way back.
+                self.checkpoint = None;
                 Outcome::Saved
             }
         })
@@ -313,6 +321,7 @@ impl VaultService {
     pub fn create(path: &Path, credentials: Credentials, name: &str) -> Result<Self, VaultError> {
         Ok(Self {
             vault: Vault::create(path, credentials, name)?,
+            checkpoint: None,
         })
     }
 
@@ -325,22 +334,57 @@ impl VaultService {
     /// Upgrade a KDBX 3.x vault to KDBX 4 in memory and make it writable if nothing would be
     /// lost. Nothing is written until `Save`. Runs key derivation; call off the UI thread.
     pub fn upgrade_format(&mut self) -> Result<(), VaultError> {
+        // The format and writability change; a snapshot of the old state would not restore them.
+        self.checkpoint = None;
         self.vault.upgrade_format()
     }
 
     /// Replace the master password and/or key file. Takes effect at the next `Save`; until
     /// then the file on disk still opens with the old credentials.
     pub fn change_credentials(&mut self, new: Credentials) -> Result<(), VaultError> {
+        // Credentials are not part of the snapshot, so restoring would leave them out of step.
+        self.checkpoint = None;
         self.vault.change_credentials(new)
     }
 
     /// Apply an import plan under the group `into`: creates missing groups, then the entries.
     /// All of it applies or none of it. Returns the number of entries created. In memory only.
+    ///
+    /// Takes a checkpoint first (replacing any earlier one), so the import can be undone
+    /// exactly with [`VaultService::restore_checkpoint`]. If the import fails, the earlier
+    /// checkpoint is kept.
     pub fn import(&mut self, plan: &ImportPlan, into: GroupId) -> Result<usize, VaultError> {
         if !self.vault.is_writable() {
             return Err(VaultError::ReadOnly);
         }
-        transfer::apply(&mut self.vault, plan, into)
+        let earlier = self.checkpoint.replace(self.vault.snapshot());
+        let result = transfer::apply(&mut self.vault, plan, into);
+        if result.is_err() {
+            self.checkpoint = earlier;
+        }
+        result
+    }
+
+    /// Remember the database and dirty flag as they are now, replacing any earlier checkpoint.
+    /// This is one full copy of the vault in memory until it is restored or a `Save` succeeds.
+    pub fn checkpoint(&mut self) {
+        self.checkpoint = Some(self.vault.snapshot());
+    }
+
+    /// True if [`VaultService::restore_checkpoint`] has something to go back to.
+    pub fn has_checkpoint(&self) -> bool {
+        self.checkpoint.is_some()
+    }
+
+    /// Put the vault back exactly as it was at the checkpoint (database and dirty flag), then
+    /// drop the checkpoint. An error if there is none.
+    pub fn restore_checkpoint(&mut self) -> Result<(), VaultError> {
+        let snapshot = self
+            .checkpoint
+            .take()
+            .ok_or_else(|| VaultError::InvalidOperation("There is nothing to go back to.".into()))?;
+        self.vault.restore(snapshot);
+        Ok(())
     }
 
     /// Write the vault's entries as plaintext KeePassXC-style CSV to `path`, which must not
@@ -384,6 +428,7 @@ impl VaultService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::import::ImportPlan;
     use crate::model::EntryEdit;
 
     /// The strongest form of "exactly as before": the whole in-memory database is equal.
@@ -418,5 +463,49 @@ mod tests {
         assert!(result.is_err());
         assert!(service.vault.db == before, "database model differs after rollback");
         assert!(!service.vault.is_dirty());
+    }
+
+    fn open_copy(dir: &Path) -> VaultService {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kdbx/interop-sample.kdbx");
+        let copy = dir.join("v.kdbx");
+        std::fs::copy(path, &copy).expect("copy");
+        VaultService::unlock(
+            &copy,
+            Credentials::password(SecretString::new("ov-fixture-password".into())),
+        )
+        .expect("unlock")
+    }
+
+    fn sample_plan() -> ImportPlan {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/imports/bitwarden-sample.json");
+        crate::import::read_export(&path, crate::import::ImportFormat::BitwardenJson, None).expect("read export")
+    }
+
+    #[test]
+    fn restore_after_import_gives_an_equal_model_and_the_old_dirty_flag() {
+        for dirty_first in [false, true] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let mut service = open_copy(dir.path());
+            let root = service.vault.db.root().id();
+            if dirty_first {
+                service
+                    .execute(Command::CreateGroup {
+                        parent: root,
+                        name: "unsaved".into(),
+                    })
+                    .expect("create group");
+            }
+            let before = service.vault.db.clone();
+            assert_eq!(service.is_dirty(), dirty_first);
+
+            service.import(&sample_plan(), root).expect("import");
+            assert!(service.vault.db != before && service.is_dirty());
+            assert!(service.has_checkpoint());
+
+            service.restore_checkpoint().expect("restore");
+            assert!(service.vault.db == before, "database model differs after restore");
+            assert_eq!(service.is_dirty(), dirty_first);
+            assert!(!service.has_checkpoint());
+        }
     }
 }
