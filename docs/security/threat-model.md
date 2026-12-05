@@ -34,6 +34,7 @@ Limits, stated plainly:
 
 - The vault library holds the decrypted vault in ordinary memory while unlocked, and wipes protected values on drop only as far as it supports.
 - Text typed into, or shown in, the interface passes through the UI toolkit's own buffers, which OxideVault can't wipe.
+- Vault Health runs locally and reports counts and affected entries. OxideVault wipes the password copies it prepares for scoring. The strength estimator uses its own temporary buffers, which OxideVault cannot wipe.
 - Wiping is best effort: the allocator or the compiler may have copied a value before it is wiped.
 - Memory is not locked against swapping.
 

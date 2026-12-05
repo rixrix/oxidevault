@@ -45,7 +45,7 @@ Download the macOS app for Apple Silicon or Intel from the [latest release](http
 To build from source on macOS, install the current stable Rust toolchain and the Xcode Command Line Tools, then run these commands to open a disposable copy of the Studio demo vault. The desktop build has been tested with Rust 1.100.1.
 
 ```bash
-git clone --branch v0.1.1 https://github.com/rixrix/oxidevault.git
+git clone --branch v0.2.0 https://github.com/rixrix/oxidevault.git
 cd oxidevault
 oxidevault_demo="$(mktemp -d)"
 cp fixtures/kdbx/studio.kdbx "$oxidevault_demo/studio.kdbx"
@@ -66,7 +66,7 @@ Unlock Studio with `@dminpw`. To start at the unlock screen and choose your own 
 - Create and switch vaults, change the master key, and tune key derivation. Unlock with a password, a key file, or both.
 - Search and organise entries with groups and tags. Manage custom fields, attachments, entry history, and the recycle bin.
 - Generate passwords and passphrases, and view time-based one-time passwords (TOTP).
-- Open Vault Health to find weak or reused passwords, review expired entries, and see vault statistics. Open a finding to edit it or exclude it from health checks.
+- Open **Health** in the footer to find weak or reused passwords, review expired entries, and see entry, group, password and passkey counts. Edit an affected entry to fix it or exclude it from health checks.
 - Import Bitwarden JSON, 1Password 1PUX, LastPass CSV, KeePassXC CSV, or generic CSV. Preview item counts, groups and warnings before applying an import. Export entries to plaintext CSV.
 - Automatically clear copied secrets from the clipboard and lock the vault after inactivity.
 
@@ -97,7 +97,7 @@ Read about the limits of clipboard clearing, memory handling, and backups in the
 
 ### End-to-end checks
 
-The latest run on Apple Silicon macOS passed **320 interoperability checks** with KeePassXC 2.8.0 and 296 Rust and headless UI tests. The suite edits KDBX files with the OxideVault core and `keepassxc-cli` using synthetic data. Run `scripts/check.sh --interop` to repeat it.
+The Apple Silicon macOS qualification passed **327 interoperability checks** with KeePassXC 2.8.0 and 299 Rust and headless UI tests. The suite edits KDBX files with the OxideVault core and `keepassxc-cli` using synthetic data. Run `scripts/check.sh --interop` to repeat it.
 
 | Workflow            | What the suite verifies                                                                                                                                                                                                                                                                                                 |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

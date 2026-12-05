@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.2.0] - 2026-12-05
+
+### Added
+
+- Open Vault Health from the footer to see charts and lists for weak and reused passwords and expired entries. Open any finding directly in the vault.
+- View entry and group totals, distinct passwords, and how many entries have passkeys.
+- Exclude individual entries from password health using KeePassXC's compatible quality-check flag.
+
+### Fixed
+
+- Keep built-in icons and creation and modification timestamps when transferring supported data through KeePassXC CSV. Warn about values that cannot be imported and disclose what CSV omits.
+- Accept Bitwarden exports containing null placeholders in collection ID lists.
+- Clarify KDBX 3 unlock errors when incorrect credentials and vault damage cannot be distinguished.
+
+### Changed
+
+- Expand interoperability coverage with ChaCha20, Twofish, and Argon2id fixtures and verify that KeePassXC preserves health exclusions.
+- Refresh compatible dependencies and third-party license notices.
+
+### Known limitations
+
+- macOS archives are unsigned and unnotarized. Native Intel macOS desktop workflow testing is pending.
+- Linux and Windows archives are experimental. Desktop workflow testing and Windows crash durability review are pending.
+
 ## [0.1.1] - 2026-12-05
 
 ### Added
@@ -39,3 +63,4 @@
 
 [0.1.0]: https://github.com/rixrix/oxidevault/releases/tag/v0.1.0
 [0.1.1]: https://github.com/rixrix/oxidevault/releases/tag/v0.1.1
+[0.2.0]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.0
