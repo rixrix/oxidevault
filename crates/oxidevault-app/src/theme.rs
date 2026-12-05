@@ -457,11 +457,12 @@ pub fn icon_tile(name: Ph, size: f32, cx: &App) -> Div {
     tile(size, theme.accent).child(icon(name).size(px(size * 0.5)).text_color(theme.primary))
 }
 
-/// The app's mark: a solid copper tile with a light icon. Used once per screen at most (the
-/// unlock card and the top bar).
-pub fn brand_tile(name: Ph, size: f32, cx: &App) -> Div {
-    let theme = cx.theme();
-    tile(size, theme.primary).child(icon(name).size(px(size * 0.52)).text_color(theme.primary_foreground))
+/// The copper and steel crest shared with the project documentation.
+pub fn brand_tile(size: f32) -> Div {
+    div()
+        .flex_none()
+        .size(px(size))
+        .child(gpui::img("brand/crest.svg").size_full())
 }
 
 fn tile(size: f32, fill: Hsla) -> Div {

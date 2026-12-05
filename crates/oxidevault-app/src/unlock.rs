@@ -140,7 +140,7 @@ impl UnlockView {
                 .default_value(path)
         });
         let password_input = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Master password"));
-        let new_file_input = cx.new(|cx| InputState::new(window, cx).placeholder("Where to save, e.g. Passwords.kdbx"));
+        let new_file_input = cx.new(|cx| InputState::new(window, cx).placeholder("Passwords.kdbx"));
         let new_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Shown in the window title"));
         let key_form = cx.new(|cx| KeyForm::new(window, cx));
         let on_enter = |this: &mut Self,
@@ -587,7 +587,7 @@ impl Render for UnlockView {
                         v_flex()
                             .items_center()
                             .gap_2()
-                            .child(brand_tile(Ph::Vault, 56., cx))
+                            .child(brand_tile(56.))
                             .child(
                                 div()
                                     .text_xl()

@@ -9,28 +9,29 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEST="${1:-$HOME/Desktop}"
-APP="$DEST/OxideVault.app"
-DEFAULT_VAULT="$ROOT/tmp-vaults/smoke.kdbx"
+mkdir -p "$DEST"
+BUILD_WORK="$(mktemp -d "$DEST/.oxidevault-build.XXXXXX")"
+trap 'rm -rf "$BUILD_WORK"' EXIT
+APP="$BUILD_WORK/OxideVault.app"
+DEFAULT_VAULT="$ROOT/tmp-vaults/studio-demo.kdbx"
 
-cargo build --release --manifest-path "$ROOT/Cargo.toml" -p oxidevault-app
+BUILD_ID="$(date -u +%Y%m%d.%H%M%S)"
+OV_BUILD_ID="$BUILD_ID" cargo build --release --manifest-path "$ROOT/Cargo.toml" -p oxidevault-app
 
 if [ ! -f "$DEFAULT_VAULT" ]; then
   mkdir -p "$ROOT/tmp-vaults"
-  cp "$ROOT/fixtures/kdbx/interop-sample.kdbx" "$DEFAULT_VAULT"
+  cp "$ROOT/fixtures/kdbx/studio.kdbx" "$DEFAULT_VAULT"
 fi
 
-rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 cp "$ROOT/target/release/oxidevault" "$APP/Contents/MacOS/oxidevault-bin"
 
-# App icon: drawn from the script in the repo (brand primary tile), scaled with sips and packed
-# with iconutil. Built in a temporary folder that is removed afterwards.
+# Render the supplied copper shield and package all native icon sizes.
 mkdir -p "$APP/Contents/Resources"
-ICON_WORK="$(mktemp -d)"
-trap 'rm -rf "$ICON_WORK"' EXIT
+ICON_WORK="$BUILD_WORK"
 ICONSET="$ICON_WORK/AppIcon.iconset"
 mkdir -p "$ICONSET"
-python3 "$ROOT/crates/oxidevault-app/assets/icon/make_icon.py" "$ICON_WORK/base.png"
+swift "$ROOT/scripts/render-icon.swift" "$ROOT/docs/assets/oxidevault-icon.svg" "$ICON_WORK/base.png"
 for size in 16 32 128 256 512; do
   sips -z "$size" "$size" "$ICON_WORK/base.png" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
   sips -z "$((size * 2))" "$((size * 2))" "$ICON_WORK/base.png" --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
@@ -46,7 +47,8 @@ exec "\$DIR/oxidevault-bin"
 EOF
 chmod +x "$APP/Contents/MacOS/OxideVault"
 
-cat > "$APP/Contents/Info.plist" <<'EOF'
+VERSION="$(cargo metadata --manifest-path "$ROOT/Cargo.toml" --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "oxidevault-app"))')"
+cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -57,11 +59,20 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
   <key>CFBundleExecutable</key><string>OxideVault</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0-dev</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD_ID</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
 </dict>
 </plist>
 EOF
 
-echo "Built $APP"
+plutil -lint "$APP/Contents/Info.plist" >/dev/null
+if [ -e "$DEST/OxideVault.app" ]; then
+  mv "$DEST/OxideVault.app" "$BUILD_WORK/previous.app"
+fi
+if ! mv "$APP" "$DEST/OxideVault.app"; then
+  if [ -e "$BUILD_WORK/previous.app" ]; then mv "$BUILD_WORK/previous.app" "$DEST/OxideVault.app"; fi
+  exit 1
+fi
+echo "Built $DEST/OxideVault.app"

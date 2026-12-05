@@ -10,10 +10,12 @@
 //! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-2] [FR-3] [FR-5] [FR-7] [DES-UI]
 //! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [FR-4] [FR-5] [FR-6] [FR-8] [DES-UI]
 
+use std::path::PathBuf;
+
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, Window, div, px,
+    PathPromptOptions, Render, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
@@ -24,13 +26,13 @@ use oxidevault_core::EntryId;
 
 use crate::actions::{
     ChangeMasterKey, CopyPassword, CopyTotp, CopyUsername, DeleteEntry, EditEntry, ExportCsv, Find, ImportVault, Lock,
-    NewEntry, Save, UpgradeFormat, VaultSettings,
+    NewEntry, OpenVault, Save, UpgradeFormat, VaultSettings,
 };
 use crate::dialogs::{DialogEvent, Dialogs, LockChoice, Prompt, SwitchChoice};
 use crate::entry_detail::EntryDetailView;
 use crate::entry_list::EntryList;
 use crate::icons::{Ph, icon};
-use crate::session::Session;
+use crate::session::{Session, SessionEvent};
 use crate::sidebar::Sidebar;
 use crate::theme::{WARNING_TINT, brand_tile, icon_sm, tint};
 
@@ -52,10 +54,14 @@ impl Shell {
         let sidebar = cx.new(|cx| Sidebar::new(session.clone(), window, cx));
         let list = cx.new(|cx| EntryList::new(session.clone(), window, cx));
         let detail = cx.new(|cx| EntryDetailView::new(session.clone(), window, cx));
-        let dialogs = cx.new(|cx| Dialogs::new(session.clone(), window, cx));
+        let focus_handle = cx.focus_handle();
+        let dialogs = cx.new(|cx| Dialogs::new(session.clone(), focus_handle.clone(), window, cx));
         let subscriptions = vec![
             cx.observe(&session, |_, _, cx| cx.notify()),
             cx.subscribe(&dialogs, |this, _, event: &DialogEvent, cx| match event {
+                DialogEvent::VaultSwitch(choice, path) => {
+                    this.answer_leave(*choice, SessionEvent::SwitchTo(path.clone()), cx);
+                }
                 DialogEvent::Lock(choice) => this.answer_lock_prompt(*choice, cx),
                 DialogEvent::Switch { choice, to } => this.answer_switch_prompt(*choice, *to, cx),
                 DialogEvent::Duplicate { choice, id } => this.answer_duplicate_prompt(*choice, *id, cx),
@@ -63,7 +69,7 @@ impl Shell {
         ];
         list.update(cx, |list, cx| list.focus_search(window, cx));
         Self {
-            focus_handle: cx.focus_handle(),
+            focus_handle,
             session,
             sidebar,
             list,
@@ -106,17 +112,64 @@ impl Shell {
         self.session.update(cx, super::session::Session::lock);
     }
 
+    fn choose_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.read(cx).is_busy() || self.session.read(cx).prompt.is_some() {
+            return;
+        }
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Switch vault".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(mut paths))) = paths.await
+                && let Some(path) = paths.pop()
+            {
+                this.update(cx, |this, cx| this.switch_vault(path, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Open the selected vault after resolving any changes in this one.
+    pub fn switch_vault(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        if session.is_busy()
+            || session.prompt.is_some()
+            || session.current_path().is_some_and(|current| {
+                current == path
+                    || current
+                        .canonicalize()
+                        .is_ok_and(|p| path.canonicalize().as_ref().ok() == Some(&p))
+            })
+        {
+            return;
+        }
+        if self.has_unsaved(cx) {
+            self.session
+                .update(cx, |s, cx| s.set_prompt(Some(Prompt::UnsavedOnVaultSwitch(path)), cx));
+        } else {
+            self.session
+                .update(cx, |s, cx| s.leave(SessionEvent::SwitchTo(path), cx));
+        }
+    }
+
     /// The answer to the unsaved-changes prompt (also what its buttons do).
     pub fn answer_lock_prompt(&mut self, choice: LockChoice, cx: &mut Context<Self>) {
+        self.answer_leave(choice, SessionEvent::Locked, cx);
+    }
+
+    fn answer_leave(&mut self, choice: LockChoice, next: SessionEvent, cx: &mut Context<Self>) {
         match choice {
             LockChoice::Cancel => {}
-            LockChoice::DiscardAndLock => self.session.update(cx, super::session::Session::lock),
+            LockChoice::DiscardAndLock => self.session.update(cx, |s, cx| s.leave(next, cx)),
             LockChoice::SaveAndLock => {
                 if let Err(message) = self.detail.update(cx, super::entry_detail::EntryDetailView::commit) {
                     self.session.update(cx, |s, cx| s.set_status(message, cx));
                     return;
                 }
-                self.session.update(cx, super::session::Session::save_and_lock);
+                self.session.update(cx, |s, cx| s.save_then_leave(next, cx));
             }
         }
     }
@@ -291,9 +344,15 @@ impl Render for Shell {
             .label("Vault")
             .tooltip("Settings, master key, import and export")
             .dropdown_menu(move |menu, _, _| {
+                let switcher = me.clone();
                 let (key, upgrade) = (me.clone(), me.clone());
                 let (settings, import, export) = (me.clone(), me.clone(), me.clone());
                 let menu = menu
+                    .item(
+                        PopupMenuItem::new("Switch Vault…")
+                            .disabled(busy)
+                            .on_click(move |_, window, cx| switcher.update(cx, |s, cx| s.choose_vault(window, cx))),
+                    )
                     .item(
                         PopupMenuItem::new("Vault settings…")
                             .disabled(!writable || busy)
@@ -350,7 +409,7 @@ impl Render for Shell {
                         .min_w_0()
                         .gap_2p5()
                         .items_center()
-                        .child(brand_tile(Ph::Vault, 30., cx))
+                        .child(brand_tile(30.))
                         .child(
                             div()
                                 .min_w_0()
@@ -485,6 +544,7 @@ impl Render for Shell {
             .size_full()
             .relative()
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &OpenVault, window, cx| this.choose_vault(window, cx)))
             .on_action(cx.listener(|this, _: &Save, _, cx| this.save(cx)))
             .on_action(cx.listener(|this, _: &Lock, _, cx| this.lock(cx)))
             .on_action(cx.listener(|this, _: &ChangeMasterKey, _, cx| this.change_master_key(cx)))

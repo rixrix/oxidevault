@@ -1186,3 +1186,128 @@ async fn duplicating_without_editor_changes_does_not_ask(cx: &mut TestAppContext
     assert!(session.read_with(cx, |s, _| s.prompt.is_none()));
     assert_eq!(session.read_with(cx, |s, _| s.results.len()), count + 1);
 }
+
+#[gpui::test]
+async fn switching_requires_unlocking_the_selected_vault(cx: &mut TestAppContext) {
+    let (_dir, source, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kdbx/field-notes.kdbx");
+    let (app, cx) = open_app(source.clone(), cx);
+    let (_, shell) = unlock(&app, cx);
+    shell.update(cx, |s, cx| s.switch_vault(source, cx));
+    assert!(app.read_with(cx, |a, _| a.session()).is_some());
+    cx.simulate_keystrokes("cmd-o");
+    cx.run_until_parked();
+    cx.simulate_path_prompt_response(|_| None);
+    cx.run_until_parked();
+    assert!(app.read_with(cx, |a, _| a.session()).is_some());
+    cx.simulate_keystrokes("cmd-o");
+    cx.run_until_parked();
+    cx.simulate_path_prompt_response(|_| Some(vec![target]));
+    cx.run_until_parked();
+    assert!(app.read_with(cx, |a, _| a.session()).is_none());
+    cx.simulate_input("@dminpw");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let next = app.read_with(cx, |a, _| a.session()).expect("target unlocked");
+    next.read_with(cx, |s, _| {
+        assert_eq!(s.name.as_ref(), "Field Notes");
+        assert!(s.undo.is_none() && s.selected.is_none());
+    });
+}
+
+#[gpui::test]
+async fn new_entry_shortcut_after_closing_history(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (app, cx) = open_app(path, cx);
+    let (session, shell) = unlock(&app, cx);
+    session.update(cx, |s, cx| {
+        let id = s.results[0].id;
+        s.select(Some(id), cx);
+        s.set_prompt(Some(Prompt::History(id)), cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(session.read_with(cx, |s, _| s.prompt.is_none()));
+    cx.simulate_keystrokes("cmd-n");
+    cx.run_until_parked();
+    let detail = shell.read_with(cx, |s, _| s.detail());
+    assert!(detail.read_with(cx, |d, _| d.is_editing()));
+}
+
+#[gpui::test]
+async fn switching_protects_drafts_and_imports_when_save_fails(cx: &mut TestAppContext) {
+    let (_dir, source, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+    let target = fixtures.join("kdbx/studio.kdbx");
+    let (app, cx) = open_app(source.clone(), cx);
+    let (session, shell) = unlock(&app, cx);
+    let plan = oxidevault_core::read_export(
+        &fixtures.join("imports/bitwarden-rich.json"),
+        oxidevault_core::ImportFormat::BitwardenJson,
+        None,
+    )
+    .expect("synthetic import");
+    session.update(cx, |s, cx| {
+        let group = s.target_group().expect("root");
+        s.import_plan(&plan, group, cx).expect("import");
+    });
+    let editor = edit_editor(&session, &shell, cx);
+    cx.update(|window, cx| editor.update(cx, |e, cx| e.set_title("Unsaved draft", window, cx)));
+    let dialogs = shell.read_with(cx, |s, _| s.dialogs());
+    shell.update(cx, |s, cx| s.switch_vault(target.clone(), cx));
+    cx.run_until_parked();
+    assert_eq!(
+        session.read_with(cx, |s, _| s.prompt.clone()),
+        Some(Prompt::UnsavedOnVaultSwitch(target.clone()))
+    );
+    dialogs.update(cx, |d, cx| d.lock_choice(LockChoice::Cancel, cx));
+    cx.run_until_parked();
+    assert!(shell.read_with(cx, Shell::has_unsaved));
+
+    // A different file at the source path must stop Save and Switch.
+    std::fs::copy(&target, &source).expect("simulate external replacement");
+    shell.update(cx, |s, cx| s.switch_vault(target.clone(), cx));
+    cx.run_until_parked();
+    dialogs.update(cx, |d, cx| d.lock_choice(LockChoice::SaveAndLock, cx));
+    cx.run_until_parked();
+    assert!(app.read_with(cx, |a, _| a.session()).is_some());
+    assert!(session.read_with(cx, |s, _| s.is_dirty()
+        && s.results.iter().any(|e| e.title == "Unsaved draft")));
+    assert_eq!(
+        std::fs::read(&source).expect("source"),
+        std::fs::read(&target).expect("original")
+    );
+    shell.update(cx, |s, cx| s.switch_vault(target, cx));
+    cx.run_until_parked();
+    dialogs.update(cx, |d, cx| d.lock_choice(LockChoice::DiscardAndLock, cx));
+    cx.run_until_parked();
+    assert!(app.read_with(cx, |a, _| a.session()).is_none());
+}
+
+#[gpui::test]
+fn about_is_available_before_and_after_unlock(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (app, cx) = open_app(path, cx);
+    let check_about = |cx: &mut VisualTestContext| {
+        cx.dispatch_action(actions::About);
+        cx.run_until_parked();
+        let (title, credits) = cx.pending_prompt().expect("About opened");
+        assert_eq!(title, "About OxideVault");
+        for credit in [
+            env!("CARGO_PKG_VERSION"),
+            "Richard Sentino",
+            "AgenticFlowX",
+            "Rust",
+            "GPUI",
+            "KeePassXC",
+        ] {
+            assert!(credits.contains(credit), "missing {credit}");
+        }
+        cx.simulate_prompt_answer("OK");
+    };
+    check_about(cx);
+    let (session, _) = unlock(&app, cx);
+    check_about(cx);
+    assert_eq!(app.read_with(cx, |a, _| a.session()), Some(session));
+}

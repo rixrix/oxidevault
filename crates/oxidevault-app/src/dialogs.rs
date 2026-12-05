@@ -10,6 +10,8 @@
 //! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-3] [FR-5] [DES-UI]
 //! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [FR-4] [FR-5] [FR-8] [DES-UI]
 
+use std::path::PathBuf;
+
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
@@ -52,6 +54,7 @@ pub enum Prompt {
     History(EntryId),
     /// Lock was requested with unsaved changes.
     UnsavedOnLock,
+    UnsavedOnVaultSwitch(PathBuf),
     /// Another entry was picked while the editor holds changes.
     UnsavedOnSwitch {
         to: EntryId,
@@ -91,6 +94,7 @@ pub enum SwitchChoice {
 
 pub enum DialogEvent {
     Lock(LockChoice),
+    VaultSwitch(LockChoice, PathBuf),
     Switch {
         choice: SwitchChoice,
         to: EntryId,
@@ -153,6 +157,7 @@ pub struct Dialogs {
     /// Text for the name dialogs.
     input: Entity<InputState>,
     focus: FocusHandle,
+    shell_focus: FocusHandle,
     /// The prompt the current widgets were built for.
     shown: Option<Prompt>,
     error: Option<String>,
@@ -177,7 +182,12 @@ impl Focusable for Dialogs {
 }
 
 impl Dialogs {
-    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        session: Entity<Session>,
+        shell_focus: FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Group name"));
         let subscriptions = vec![
             cx.observe_in(&session, window, |this, _, window, cx| this.sync(window, cx)),
@@ -191,6 +201,7 @@ impl Dialogs {
             session,
             input,
             focus: cx.focus_handle(),
+            shell_focus,
             shown: None,
             error: None,
             history: None,
@@ -248,6 +259,9 @@ impl Dialogs {
             }
             Some(Prompt::VaultSettings) => self.open_settings(window, cx),
             Some(_) => window.focus(&self.focus, cx),
+            None if self.session.read(cx).current_path().is_some() && self.focus.contains_focused(window, cx) => {
+                window.focus(&self.shell_focus, cx);
+            }
             None => {}
         }
         cx.notify();
@@ -467,6 +481,7 @@ impl Dialogs {
             Prompt::MoveGroup { .. }
             | Prompt::MoveEntry { .. }
             | Prompt::History(_)
+            | Prompt::UnsavedOnVaultSwitch(_)
             | Prompt::UnsavedOnLock
             | Prompt::UnsavedOnSwitch { .. }
             | Prompt::UnsavedOnDuplicate { .. } => {}
@@ -506,9 +521,15 @@ impl Dialogs {
         cx.emit(DialogEvent::Duplicate { choice, id });
     }
 
-    fn lock_choice(&mut self, choice: LockChoice, cx: &mut Context<Self>) {
-        self.session.update(cx, |s, cx| s.set_prompt(None, cx));
-        cx.emit(DialogEvent::Lock(choice));
+    /// Resolve the current lock or vault-switch confirmation.
+    pub fn lock_choice(&mut self, choice: LockChoice, cx: &mut Context<Self>) {
+        let event = match &self.shown {
+            Some(Prompt::UnsavedOnVaultSwitch(path)) => DialogEvent::VaultSwitch(choice, path.clone()),
+            Some(Prompt::UnsavedOnLock) => DialogEvent::Lock(choice),
+            _ => return,
+        };
+        self.close(cx);
+        cx.emit(event);
     }
 
     fn pick_target(&mut self, prompt: &Prompt, to: GroupId, cx: &mut Context<Self>) {
@@ -533,7 +554,7 @@ fn title_of(prompt: &Prompt) -> &'static str {
         Prompt::ConfirmDeleteGroup(_) => "Delete group?",
         Prompt::ConfirmEmptyBin => "Empty the recycle bin?",
         Prompt::History(_) => "Earlier versions",
-        Prompt::UnsavedOnLock => "Unsaved changes",
+        Prompt::UnsavedOnLock | Prompt::UnsavedOnVaultSwitch(_) => "Unsaved changes",
         Prompt::UnsavedOnSwitch { .. } | Prompt::UnsavedOnDuplicate { .. } => "Unsaved changes in the editor",
         Prompt::ChangeKey => "Change master key",
         Prompt::Import => "Import",
@@ -679,13 +700,14 @@ impl Render for Dialogs {
                             .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx))),
                     );
             }
-            Prompt::UnsavedOnLock => {
-                body = body.child(
-                    div()
-                        .text_sm()
-                        .text_color(muted)
-                        .child("Lock now and keep your changes, or throw them away?"),
-                );
+            Prompt::UnsavedOnLock | Prompt::UnsavedOnVaultSwitch(_) => {
+                body = body.child(div().text_sm().text_color(muted).child(
+                    if matches!(prompt, Prompt::UnsavedOnVaultSwitch(_)) {
+                        "Save changes before switching vaults?"
+                    } else {
+                        "Save changes before locking?"
+                    },
+                ));
                 buttons = buttons
                     .child(
                         Button::new("cancel")
@@ -697,14 +719,22 @@ impl Render for Dialogs {
                         Button::new("discard")
                             .danger()
                             .icon(icon(Ph::Trash))
-                            .label("Discard and lock")
+                            .label(if matches!(prompt, Prompt::UnsavedOnVaultSwitch(_)) {
+                                "Discard and switch"
+                            } else {
+                                "Discard and lock"
+                            })
                             .on_click(cx.listener(|this, _, _, cx| this.lock_choice(LockChoice::DiscardAndLock, cx))),
                     )
                     .child(
                         Button::new("save-lock")
                             .primary()
                             .icon(icon(Ph::FloppyDisk))
-                            .label("Save and lock")
+                            .label(if matches!(prompt, Prompt::UnsavedOnVaultSwitch(_)) {
+                                "Save and switch"
+                            } else {
+                                "Save and lock"
+                            })
                             .on_click(cx.listener(|this, _, _, cx| this.lock_choice(LockChoice::SaveAndLock, cx))),
                     );
             }
@@ -1051,7 +1081,7 @@ fn dialog_icon(prompt: &Prompt) -> Ph {
         Prompt::ConfirmDeleteEntry(_) | Prompt::ConfirmDeleteGroup(_) => Ph::Trash,
         Prompt::ConfirmEmptyBin => Ph::Recycle,
         Prompt::History(_) => Ph::ClockCounterClockwise,
-        Prompt::UnsavedOnLock => Ph::Lock,
+        Prompt::UnsavedOnLock | Prompt::UnsavedOnVaultSwitch(_) => Ph::Lock,
         Prompt::ChangeKey => Ph::Key,
         Prompt::UnsavedOnDuplicate { .. } => Ph::Copy,
         Prompt::Import => Ph::DownloadSimple,

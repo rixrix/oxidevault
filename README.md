@@ -8,11 +8,12 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
+  <a href="#no-analytics">No analytics</a> ·
   <a href="#privacy-and-security">Privacy and security</a> ·
   <a href="#vault-compatibility">Vault compatibility</a>
 </p>
 
-OxideVault is an open-source password manager built in [Rust](https://rust-lang.org/) with [GPUI](https://gpui.rs/). Open your existing [KDBX](https://keepass.info/help/kb/kdbx.html) vault, the format used by KeePass and compatible apps, and keep using it elsewhere. Vault operations stay on your device, and the app collects no analytics or telemetry.
+OxideVault is an open-source password manager built in [Rust](https://rust-lang.org/) with [GPUI](https://gpui.rs/). Open your existing [KDBX](https://keepass.info/help/kb/kdbx.html) vault, the format used by KeePass and compatible apps, and keep using it elsewhere.
 
 > [!IMPORTANT]
 > **Early development.** OxideVault has yet to undergo an independent security audit. Start with the sample vault or a copy of your own, and keep a separate backup.
@@ -36,6 +37,10 @@ Unlock the sample with `ov-fixture-password`. To start at the unlock screen and 
 - Generate passwords and passphrases, and view time-based one-time passwords (TOTP).
 - Import Bitwarden JSON, 1Password 1PUX, LastPass CSV, KeePassXC CSV, or generic CSV. Export entries to plaintext CSV.
 - Automatically clear copied secrets from the clipboard and lock the vault after inactivity.
+
+## No analytics
+
+OxideVault collects no analytics or telemetry. We don’t count app launches, track which features you use, or receive reports about your vault activity. This applies to every installation, with nothing to opt out of.
 
 ## Privacy and security
 
@@ -78,7 +83,7 @@ scripts/check.sh           # Format, lint, and test
 scripts/check.sh --interop # Also run the KeePassXC round trip (requires keepassxc-cli)
 ```
 
-Run `scripts/make-dev-app.sh` to build a temporary, unsigned `OxideVault.app` for local use.
+Run `scripts/make-dev-app.sh` to build a temporary, unsigned `OxideVault.app` for local use. The bundle opens a working copy of **Studio** with the demo password `@dminpw`. The footer shows the version and UTC build number. A second demo vault, [Field Notes](fixtures/kdbx/field-notes.kdbx), uses the same password.
 
 ## Acknowledgements
 

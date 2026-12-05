@@ -51,6 +51,7 @@ impl Undo {
 pub enum SessionEvent {
     /// The vault was locked; the session holds no data any more.
     Locked,
+    SwitchTo(PathBuf),
 }
 
 pub struct Session {
@@ -91,7 +92,7 @@ pub struct Session {
     /// (`Some(None)` means the change removed the key file).
     pending_key_file: Option<Option<PathBuf>>,
     /// Lock as soon as the running save succeeds ("Save and lock").
-    lock_after_save: bool,
+    after_save: Option<SessionEvent>,
     /// Bumped on every copy, so an older clear timer doesn't wipe a newer copy.
     clipboard_generation: u64,
     last_copied: Option<SecretString>,
@@ -126,7 +127,7 @@ impl Session {
             saving: false,
             upgrading: false,
             pending_key_file: None,
-            lock_after_save: false,
+            after_save: None,
             clipboard_generation: 0,
             last_copied: None,
         };
@@ -272,19 +273,25 @@ impl Session {
     /// Save in the background. The vault is moved into the task and handed back, so the UI
     /// never blocks and never holds two copies.
     pub fn save(&mut self, cx: &mut Context<Self>) {
-        self.start_save(false, cx);
+        self.start_save(None, cx);
     }
 
     /// Save, then lock if (and only if) the save succeeded.
-    pub fn save_and_lock(&mut self, cx: &mut Context<Self>) {
-        if !self.is_dirty() {
-            self.lock(cx);
-            return;
+    pub(crate) fn save_then_leave(&mut self, next: SessionEvent, cx: &mut Context<Self>) {
+        if self.saving {
+            self.after_save = Some(next);
+        } else if self.is_dirty() {
+            self.start_save(Some(next), cx);
+        } else {
+            self.leave(next, cx);
         }
-        self.start_save(true, cx);
     }
 
-    fn start_save(&mut self, then_lock: bool, cx: &mut Context<Self>) {
+    pub(crate) fn current_path(&self) -> Option<&Path> {
+        self.service.as_ref().map(VaultService::path)
+    }
+
+    fn start_save(&mut self, next: Option<SessionEvent>, cx: &mut Context<Self>) {
         if self.saving {
             return;
         }
@@ -294,7 +301,7 @@ impl Session {
         }
         let Some(mut service) = self.service.take() else { return };
         self.saving = true;
-        self.lock_after_save = then_lock;
+        self.after_save = next;
         self.set_status("Saving…", cx);
         service.set_backup_before_save(Prefs::load().backup_before_save);
         let task = cx.background_spawn(async move {
@@ -306,7 +313,7 @@ impl Session {
             this.update(cx, |this, cx| {
                 this.service = Some(service);
                 this.saving = false;
-                let lock = std::mem::take(&mut this.lock_after_save) && result.is_ok();
+                let next = this.after_save.take().filter(|_| result.is_ok());
                 if result.is_ok() {
                     // The file is KDBX 4.1 now; there is nothing left to warn about.
                     this.kdbx40_notice = false;
@@ -324,8 +331,8 @@ impl Session {
                     },
                     cx,
                 );
-                if lock {
-                    this.lock(cx);
+                if let Some(next) = next {
+                    this.leave(next, cx);
                 }
             })
             .ok();
@@ -513,7 +520,7 @@ impl Session {
         cx.spawn(async move |this, cx| {
             this.update(cx, |this, cx| {
                 if this.auto_save && this.is_dirty() && this.is_writable() {
-                    this.start_save(false, cx);
+                    this.start_save(None, cx);
                 }
             })
             .ok();
@@ -538,6 +545,10 @@ impl Session {
     /// Lock: drop the decrypted vault and clear anything we put on the clipboard.
     /// Does nothing while a save is running.
     pub fn lock(&mut self, cx: &mut Context<Self>) {
+        self.leave(SessionEvent::Locked, cx);
+    }
+
+    pub(crate) fn leave(&mut self, next: SessionEvent, cx: &mut Context<Self>) {
         if self.is_busy() {
             return;
         }
@@ -556,7 +567,7 @@ impl Session {
         self.duplicate_request = None;
         self.pending_key_file = None;
         self.clear_clipboard_now(cx);
-        cx.emit(SessionEvent::Locked);
+        cx.emit(next);
         cx.notify();
     }
 

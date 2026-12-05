@@ -107,6 +107,10 @@ pub fn icon(name: Ph) -> Icon {
 
 static FILES: &[(&str, &[u8])] = &[
     (
+        "brand/crest.svg",
+        include_bytes!("../../../docs/assets/oxidevault-logo.svg"),
+    ),
+    (
         "icons/arrow-counter-clockwise.svg",
         include_bytes!("../assets/icons/arrow-counter-clockwise.svg"),
     ),

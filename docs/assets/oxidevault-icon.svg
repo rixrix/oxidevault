@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" aria-labelledby="oxidevault-icon-title oxidevault-icon-description" viewBox="-6 0 112 112" role="img">
+  <title id="oxidevault-icon-title">OxideVault Copper Cutout</title>
+  <desc id="oxidevault-icon-description">A solid copper shield with a crab claw cut out of it.</desc>
+  <style>@media (prefers-color-scheme: dark) { .oxidevault-copper { fill: #E58A5C; } }</style>
+  <path d="M50 7C63 12 77 16 91 16V48C91 70 77 90 50 104C23 90 9 70 9 48V16C23 16 37 12 50 7ZM26.5 72.1C31.6 68.6 36 64.1 39.3 58.8C34.8 53.2 34.2 45.6 37.7 39.1C44.7 26.4 58.8 21.8 72.1 25.8C63.2 27.4 57.4 31.7 54.4 37.6L56.4 40.1L53.1 42.3C52.8 45.6 54.1 48.4 56.2 50.5C62.5 50 67.5 46 69.3 40.2C74.5 44.6 76.4 51.1 73.6 57.3C70.4 64.5 62.1 69.4 52.6 69.5C47.4 71.5 42.6 76.2 39.5 81.8C34.6 79.4 30.3 76.1 26.5 72.1Z" fill="#A9441A" fill-rule="evenodd" class="oxidevault-copper" />
+</svg>

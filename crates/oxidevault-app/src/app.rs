@@ -7,12 +7,13 @@ use std::path::PathBuf;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Window, div,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, PromptLevel,
+    Render, SharedString, Styled as _, Subscription, Window, div,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 
+use crate::actions::About;
 use crate::icons::{Ph, icon};
 use crate::idle::{Activity, IDLE_CHECK_EVERY};
 use crate::session::{Session, SessionEvent, Undo};
@@ -91,9 +92,13 @@ impl OxideVault {
                 cx.observe(view, |_, _, cx| cx.notify()),
             ],
             Screen::Unlocked { session, .. } => vec![
-                cx.subscribe_in(session, window, |this, _, _: &SessionEvent, window, cx| {
+                cx.subscribe_in(session, window, |this, _, event: &SessionEvent, window, cx| {
                     // Dropping the session and shell drops every decrypted copy the UI held.
-                    this.screen = Screen::Locked(cx.new(|cx| UnlockView::new(None, window, cx)));
+                    let path = match event {
+                        SessionEvent::Locked => None,
+                        SessionEvent::SwitchTo(path) => Some(path.clone()),
+                    };
+                    this.screen = Screen::Locked(cx.new(|cx| UnlockView::new(path, window, cx)));
                     this.notice.get_or_insert("Locked.".into());
                     this.watch_screen(window, cx);
                     cx.notify();
@@ -153,6 +158,24 @@ impl OxideVault {
     }
 }
 
+fn build_label() -> SharedString {
+    let version = env!("CARGO_PKG_VERSION");
+    match option_env!("OV_BUILD_ID") {
+        Some(id) => format!("v{version} · build {id}").into(),
+        None => concat!("v", env!("CARGO_PKG_VERSION")).into(),
+    }
+}
+
+fn show_about(window: &mut Window, cx: &mut App) {
+    let credits = format!(
+        "{}\n\nCreated by Richard Sentino. Built with Rust and GPUI using the AgenticFlowX development workflow.\n\n\
+         Acknowledgements\nThanks to Dominik Reichl and KeePass for the KDBX format, and to the KeePassXC contributors for their interoperability reference. \
+         Thanks also to the maintainers of the keepass Rust crate, gpui-component and Phosphor Icons.",
+        build_label()
+    );
+    drop(window.prompt(PromptLevel::Info, "About OxideVault", Some(&credits), &["OK"], cx));
+}
+
 impl Render for OxideVault {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Closing the editor or a dialog drops the focused element. With nothing focused, actions
@@ -172,6 +195,7 @@ impl Render for OxideVault {
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
+            .on_action(|_: &About, window, cx| show_about(window, cx))
             .capture_key_down(cx.listener(|this, _, _, _| this.activity.touch()))
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.activity.touch()))
             .child(div().flex_1().min_h_0().child(body))
@@ -194,6 +218,14 @@ impl Render for OxideVault {
                             .whitespace_nowrap()
                             .child(self.status(cx)),
                     )
+                    .child(
+                        Button::new("about")
+                            .ghost()
+                            .xsmall()
+                            .label("About")
+                            .on_click(|_, window, cx| show_about(window, cx)),
+                    )
+                    .child(div().flex_none().text_xs().child(build_label()))
                     .when_some(self.undo_session(cx), |el, session| {
                         let label = session.read(cx).undo.as_ref().map_or("Undo", Undo::label);
                         el.child(
