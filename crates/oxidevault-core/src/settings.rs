@@ -7,6 +7,7 @@ use keepass::db::Times;
 
 use crate::error::VaultError;
 use crate::groups;
+use crate::kdf_limit::{MAX_AES_ROUNDS, MAX_ARGON2_WORK_BYTES};
 use crate::vault::Vault;
 
 /// Key-derivation function and its cost. Changes take effect at the next save.
@@ -87,7 +88,6 @@ const MIN_MEMORY_KIB: u64 = 8 * 1024;
 const MAX_MEMORY_KIB: u64 = 1024 * 1024;
 const MAX_ARGON2_ITERATIONS: u64 = 10_000;
 const MAX_PARALLELISM: u32 = 255;
-const MAX_AES_ROUNDS: u64 = 1_000_000_000;
 /// Both history limits are stored as 32-bit integers by KeePass-compatible apps.
 const MAX_HISTORY: u64 = i32::MAX as u64;
 
@@ -123,6 +123,13 @@ fn read_kdf(config: &KdfConfig) -> KdfSettings {
     }
 }
 
+impl KdfSettings {
+    /// Check a newly chosen cost before measuring it or applying it to a vault.
+    pub fn validate(self) -> Result<(), VaultError> {
+        write_kdf(self).map(drop)
+    }
+}
+
 /// Build the library's KDF config, keeping the Argon2 version it writes by default.
 fn write_kdf(kdf: KdfSettings) -> Result<KdfConfig, VaultError> {
     let argon2 = |iterations: u64, memory_kib: u64, parallelism: u32| {
@@ -131,6 +138,11 @@ fn write_kdf(kdf: KdfSettings) -> Result<KdfConfig, VaultError> {
         }
         if !(MIN_MEMORY_KIB..=MAX_MEMORY_KIB).contains(&memory_kib) {
             return Err(invalid("Key derivation memory must be between 8 MiB and 1 GiB."));
+        }
+        if memory_kib * 1024 * iterations > MAX_ARGON2_WORK_BYTES {
+            return Err(invalid(
+                "This memory and iteration combination exceeds the unlock work limit.",
+            ));
         }
         if !(1..=MAX_PARALLELISM).contains(&parallelism) {
             return Err(invalid("Key derivation needs between 1 and 255 threads."));
@@ -145,7 +157,7 @@ fn write_kdf(kdf: KdfSettings) -> Result<KdfConfig, VaultError> {
     Ok(match kdf {
         KdfSettings::AesKdf { rounds } => {
             if !(1..=MAX_AES_ROUNDS).contains(&rounds) {
-                return Err(invalid("Key derivation needs at least 1 round."));
+                return Err(invalid("Key derivation needs between 1 and 1,000,000,000 rounds."));
             }
             KdfConfig::Aes { rounds }
         }
@@ -198,7 +210,8 @@ pub(crate) fn read(vault: &Vault) -> VaultSettings {
 /// Check and apply new settings. Nothing changes if any value is out of bounds. Returns `false`
 /// if the vault already had these settings.
 pub(crate) fn apply(vault: &mut Vault, new: &VaultSettings) -> Result<bool, VaultError> {
-    if read(vault) == *new {
+    let current = read(vault);
+    if current == *new {
         return Ok(false);
     }
     let name = new.name.trim();
@@ -210,9 +223,7 @@ pub(crate) fn apply(vault: &mut Vault, new: &VaultSettings) -> Result<bool, Vaul
     {
         return Err(invalid("A history limit is too large."));
     }
-    let kdf = write_kdf(new.kdf)?;
-
-    let current = read(vault);
+    let kdf = (current.kdf != new.kdf).then(|| write_kdf(new.kdf)).transpose()?;
     let now = Times::now();
     let meta = &mut vault.db.meta;
     if current.name != name {
@@ -227,7 +238,7 @@ pub(crate) fn apply(vault: &mut Vault, new: &VaultSettings) -> Result<bool, Vaul
     meta.history_max_items = Some(new.history_max_items.map_or(-1, |n| n as isize));
     meta.history_max_size = Some(new.history_max_size.map_or(-1, |n| n as isize));
     meta.settings_changed = Some(now);
-    if current.kdf != new.kdf {
+    if let Some(kdf) = kdf {
         vault.db.config.kdf_config = kdf;
     }
     vault.dirty = true;

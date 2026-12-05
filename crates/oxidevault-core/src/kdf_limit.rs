@@ -22,11 +22,11 @@ const VARIANT_U32: u8 = 0x04;
 const VARIANT_U64: u8 = 0x05;
 
 /// The most AES-KDF rounds a vault may ask for; the same ceiling vault settings accept.
-const MAX_AES_ROUNDS: u64 = 1_000_000_000;
+pub(crate) const MAX_AES_ROUNDS: u64 = 1_000_000_000;
 /// Argon2 ceilings: 4 GiB of memory, and 256 GiB of memory passes in total (memory times
 /// iterations), which is more than a hundred times what a one-second derivation needs.
 const MAX_ARGON2_MEMORY_BYTES: u64 = 4 << 30;
-const MAX_ARGON2_WORK_BYTES: u64 = 256 << 30;
+pub(crate) const MAX_ARGON2_WORK_BYTES: u64 = 256 << 30;
 const MAX_ARGON2_PARALLELISM: u64 = 255;
 
 /// Check the key-derivation cost declared in a vault file's header.

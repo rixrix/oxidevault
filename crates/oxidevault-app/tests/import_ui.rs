@@ -492,6 +492,7 @@ async fn settings_bounds_are_explained_in_the_dialog_and_nothing_is_applied(cx: 
     let (dialogs, form) = open_settings(&shell, cx);
 
     for (kind, iterations, memory, lanes) in [
+        (KdfKind::Argon2id, "257", "1024", "2"),
         (KdfKind::Argon2id, "0", "64", "2"),
         (KdfKind::Argon2id, "3", "4", "2"),
         (KdfKind::Argon2id, "3", "2048", "2"),
@@ -581,4 +582,28 @@ async fn presets_and_the_measured_unlock_estimate(cx: &mut TestAppContext) {
     form.update(cx, SettingsForm::measure);
     cx.run_until_parked();
     assert_eq!(form.read_with(cx, |f, _| f.estimate()), Estimate::Unavailable);
+}
+
+#[gpui::test]
+async fn renaming_in_the_form_keeps_exact_custom_kdf_parameters(cx: &mut TestAppContext) {
+    let s = scratch();
+    let (app, cx) = open_app(copy_vault(&s, "interop-sample.kdbx"), cx);
+    let (session, shell) = unlock(&app, cx);
+    let mut original = session.read_with(cx, |s, _| s.settings()).expect("settings");
+    original.kdf = KdfSettings::Argon2d {
+        iterations: 2,
+        memory_kib: 8193,
+        parallelism: 1,
+    };
+    session
+        .update(cx, |s, cx| s.apply_settings(&original, cx))
+        .expect("set");
+    let (dialogs, form) = open_settings(&shell, cx);
+    cx.update(|window, cx| {
+        form.update(cx, |f, cx| f.set_name("New name", window, cx));
+        dialogs.update(cx, |d, cx| d.accept(window, cx));
+    });
+    let changed = session.read_with(cx, |s, _| s.settings()).expect("changed settings");
+    assert_eq!(changed.kdf, original.kdf);
+    assert_eq!(changed.name, "New name");
 }

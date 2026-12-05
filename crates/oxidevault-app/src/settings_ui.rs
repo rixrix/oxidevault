@@ -15,7 +15,7 @@ use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, Styled as _, Window,
     div, px,
 };
-use gpui_component::button::Button;
+use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, h_flex, v_flex};
@@ -98,6 +98,7 @@ pub enum SettingsFormEvent {
 /// How long one key derivation takes on this machine, or `None` if it can't be measured (AES-KDF,
 /// or costs the Argon2 implementation rejects). Run it off the UI thread: Strong takes seconds.
 pub fn estimate_unlock(kdf: &KdfSettings) -> Option<Duration> {
+    kdf.validate().ok()?;
     let (variant, iterations, memory_kib, parallelism) = match *kdf {
         KdfSettings::AesKdf { .. } => return None,
         KdfSettings::Argon2d {
@@ -255,12 +256,23 @@ impl SettingsForm {
             KdfPreset::Strong => return Ok(STRONG_ARGON2),
             KdfPreset::Custom => {}
         }
+        let (preset, kind, original_iterations, original_memory, original_lanes) = kdf_fields(&self.original.kdf);
+        if preset == self.preset
+            && kind == self.kind
+            && Self::text(&self.iterations, cx) == original_iterations
+            && Self::text(&self.memory, cx) == original_memory
+            && Self::text(&self.parallelism, cx) == original_lanes
+        {
+            return Ok(self.original.kdf);
+        }
         let iterations: u64 = Self::number(&self.iterations, "Iterations", cx)?;
         if iterations < 1 {
             return Err("Iterations must be at least 1.".into());
         }
         if self.kind == KdfKind::Aes {
-            return Ok(KdfSettings::AesKdf { rounds: iterations });
+            let kdf = KdfSettings::AesKdf { rounds: iterations };
+            kdf.validate().map_err(|err| err.to_string())?;
+            return Ok(kdf);
         }
         let memory_mib: u64 = Self::number(&self.memory, "Memory", cx)?;
         if !(MIN_MEMORY_MIB..=MAX_MEMORY_MIB).contains(&memory_mib) {
@@ -273,7 +285,7 @@ impl SettingsForm {
             return Err(format!("Parallelism must be between 1 and {MAX_LANES}."));
         }
         let memory_kib = memory_mib * 1024;
-        Ok(if self.kind == KdfKind::Argon2d {
+        let kdf = if self.kind == KdfKind::Argon2d {
             KdfSettings::Argon2d {
                 iterations,
                 memory_kib,
@@ -285,7 +297,9 @@ impl SettingsForm {
                 memory_kib,
                 parallelism,
             }
-        })
+        };
+        kdf.validate().map_err(|err| err.to_string())?;
+        Ok(kdf)
     }
 
     /// The settings the form describes, or what is wrong with them.
@@ -509,7 +523,7 @@ impl Render for SettingsForm {
             Button::new(id)
                 .small()
                 .label(text)
-                .selected(self.preset == which)
+                .when(self.preset == which, |button| button.primary().icon(icon(Ph::Check)))
                 .on_click(cx.listener(move |this, _, window, cx| this.set_preset(which, window, cx)))
         };
         let kind_button = |id: &'static str, text: &'static str, which: KdfKind| {

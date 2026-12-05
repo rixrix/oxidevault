@@ -8,6 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use common::*;
+use keepass::{Database, DatabaseKey, config::KdfConfig};
 use oxidevault_core::{
     Command, Credentials, EntryEdit, EntryId, KdfSettings, Outcome, SearchScope, VaultError, VaultService,
     VaultSettings,
@@ -332,4 +333,43 @@ fn turning_the_recycle_bin_off_makes_deletes_permanent() {
         service.execute(Command::Entry(id)),
         Err(VaultError::EntryNotFound)
     ));
+}
+
+#[test]
+fn rejects_a_combined_cost_over_the_unlock_limit_before_dirtying() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut service = new_vault(dir.path());
+    let original = service.settings();
+    let mut proposed = original.clone();
+    proposed.kdf = KdfSettings::Argon2id {
+        iterations: 257,
+        memory_kib: 1024 * 1024,
+        parallelism: 2,
+    };
+    assert!(service.set_settings(&proposed).is_err());
+    assert_eq!(service.settings(), original);
+    assert!(!service.is_dirty());
+}
+
+#[test]
+fn rename_preserves_an_existing_kdf_outside_the_editable_range() {
+    let (_dir, path) = scratch_copy("kdbx4-argon2id.kdbx");
+    let key = || DatabaseKey::new().with_password(FIXTURE_PASSWORD);
+    let mut db = Database::open(&mut fs::File::open(&path).expect("open"), key()).expect("fixture");
+    db.upgrade().expect("prepare writable fixture");
+    let KdfConfig::Argon2id { memory, .. } = &mut db.config.kdf_config else {
+        panic!("expected Argon2id")
+    };
+    *memory = 4097 * 1024;
+    db.save(&mut fs::File::create(&path).expect("rewrite fixture"), key())
+        .expect("save");
+    let mut service =
+        VaultService::unlock(&path, Credentials::password(password(FIXTURE_PASSWORD))).expect("open custom vault");
+    let mut settings = service.settings();
+    settings.name = "Renamed".into();
+    assert!(service.set_settings(&settings).expect("rename"));
+    save(&mut service);
+    drop(service);
+    let reopened = Database::open(&mut fs::File::open(path).expect("reopen"), key()).expect("parse");
+    assert_eq!(reopened.config.kdf_config, db.config.kdf_config);
 }
