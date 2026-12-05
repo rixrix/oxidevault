@@ -1,11 +1,12 @@
 //! Dialogs: the few modal prompts the design allows (confirm permanent delete / empty bin /
-//! delete group, unsaved changes on Lock), plus small input and picker dialogs for group
+//! delete group, unsaved changes on Lock or when switching entries), the change-master-key form, plus small input and picker dialogs for group
 //! names, "move to group" and the entry history viewer.
 //!
 //! Panes open a dialog by setting `Session::prompt` (plain data, see [`Prompt`]); the single
 //! [`Dialogs`] view owned by the shell renders it as an overlay and carries out the answer.
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-3] [FR-4] [FR-5] [FR-8] [FR-12] [DES-UI] [DES-ERR]
+//! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-3] [FR-5] [DES-UI]
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -20,8 +21,9 @@ use oxidevault_core::{Command, EntryDetail, EntryId, GroupId, GroupNode, History
 
 use crate::entry_detail::format_date;
 use crate::icons::{Ph, icon};
+use crate::key_form::{KeyForm, KeyFormEvent};
 use crate::session::Session;
-use crate::theme::{icon_button, icon_sm, icon_tile};
+use crate::theme::{hint, icon_button, icon_sm, icon_tile, scrim};
 
 /// A dialog the session wants shown. Plain data, so any pane can request one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +48,12 @@ pub enum Prompt {
     History(EntryId),
     /// Lock was requested with unsaved changes.
     UnsavedOnLock,
+    /// Another entry was picked while the editor holds changes.
+    UnsavedOnSwitch {
+        to: EntryId,
+    },
+    /// The change-master-key form.
+    ChangeKey,
 }
 
 /// The answer to the unsaved-changes prompt.
@@ -56,8 +64,20 @@ pub enum LockChoice {
     Cancel,
 }
 
+/// The answer to the "editor has changes" prompt shown when another entry is picked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwitchChoice {
+    /// Apply the editor's changes to the vault, then show the other entry.
+    Apply,
+    /// Throw the editor's changes away, then show the other entry.
+    Discard,
+    /// Keep editing.
+    Stay,
+}
+
 pub enum DialogEvent {
     Lock(LockChoice),
+    Switch { choice: SwitchChoice, to: EntryId },
 }
 
 /// A group that can be picked as a target.
@@ -115,6 +135,9 @@ pub struct Dialogs {
     shown: Option<Prompt>,
     error: Option<String>,
     history: Option<HistoryState>,
+    /// The new-key form while the change-master-key dialog is open.
+    key_form: Option<Entity<KeyForm>>,
+    _key_form_subscription: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -144,6 +167,8 @@ impl Dialogs {
             shown: None,
             error: None,
             history: None,
+            key_form: None,
+            _key_form_subscription: None,
             _subscriptions: subscriptions,
         }
     }
@@ -158,6 +183,9 @@ impl Dialogs {
         self.shown = prompt.clone();
         self.error = None;
         self.history = None;
+        // Leaving the key dialog drops the form, and with it the typed passwords.
+        self.key_form = None;
+        self._key_form_subscription = None;
         let text = match &prompt {
             Some(Prompt::RenameGroup { name, .. }) => name.clone(),
             _ => String::new(),
@@ -170,6 +198,15 @@ impl Dialogs {
             Some(Prompt::History(id)) => {
                 self.load_history(*id, cx);
                 window.focus(&self.focus, cx);
+            }
+            Some(Prompt::ChangeKey) => {
+                let form = cx.new(|cx| KeyForm::new(window, cx));
+                self._key_form_subscription =
+                    Some(cx.subscribe_in(&form, window, |this, _, _: &KeyFormEvent, window, cx| {
+                        this.accept(window, cx);
+                    }));
+                form.update(cx, |form, cx| form.focus(window, cx));
+                self.key_form = Some(form);
             }
             Some(_) => window.focus(&self.focus, cx),
             None => {}
@@ -236,6 +273,12 @@ impl Dialogs {
         self.input.update(cx, |input, cx| input.set_value(text, window, cx));
     }
 
+    /// The new-key form of the open change-master-key dialog. Used by headless tests.
+    #[doc(hidden)]
+    pub fn key_form(&self) -> Option<Entity<KeyForm>> {
+        self.key_form.clone()
+    }
+
     /// The error shown in the dialog, if any.
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
@@ -246,7 +289,7 @@ impl Dialogs {
     }
 
     /// Carry out the primary action of the current dialog (button or Enter).
-    pub fn accept(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    pub fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(prompt) = self.shown.clone() else { return };
         let name = self.input.read(cx).value().to_string();
         match prompt {
@@ -292,8 +335,41 @@ impl Dialogs {
                 s.prompt = None;
                 s.empty_recycle_bin(cx);
             }),
-            Prompt::MoveGroup { .. } | Prompt::MoveEntry { .. } | Prompt::History(_) | Prompt::UnsavedOnLock => {}
+            Prompt::ChangeKey => self.change_key(window, cx),
+            Prompt::MoveGroup { .. }
+            | Prompt::MoveEntry { .. }
+            | Prompt::History(_)
+            | Prompt::UnsavedOnLock
+            | Prompt::UnsavedOnSwitch { .. } => {}
         }
+    }
+
+    /// Validate the form and hand the new key to the session; errors stay in the dialog.
+    fn change_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = self.key_form.clone() else { return };
+        let credentials = match form.read(cx).credentials(cx) {
+            Ok(credentials) => credentials,
+            Err(message) => {
+                self.error = Some(message);
+                cx.notify();
+                return;
+            }
+        };
+        match self.session.update(cx, |s, cx| s.change_credentials(credentials, cx)) {
+            Ok(()) => {
+                form.update(cx, |form, cx| form.clear(window, cx));
+                self.session.update(cx, |s, cx| s.set_prompt(None, cx));
+            }
+            Err(err) => {
+                self.error = Some(err.to_string());
+                cx.notify();
+            }
+        }
+    }
+
+    fn switch_choice(&mut self, choice: SwitchChoice, to: EntryId, cx: &mut Context<Self>) {
+        self.session.update(cx, |s, cx| s.set_prompt(None, cx));
+        cx.emit(DialogEvent::Switch { choice, to });
     }
 
     fn lock_choice(&mut self, choice: LockChoice, cx: &mut Context<Self>) {
@@ -324,6 +400,8 @@ fn title_of(prompt: &Prompt) -> &'static str {
         Prompt::ConfirmEmptyBin => "Empty the recycle bin?",
         Prompt::History(_) => "Earlier versions",
         Prompt::UnsavedOnLock => "Unsaved changes",
+        Prompt::UnsavedOnSwitch { .. } => "Unsaved changes in the editor",
+        Prompt::ChangeKey => "Change master key",
     }
 }
 
@@ -333,12 +411,7 @@ impl Render for Dialogs {
             return div().into_any_element();
         };
         let theme = cx.theme();
-        let (muted, popover, border, overlay) = (
-            theme.muted_foreground,
-            theme.popover,
-            theme.border,
-            theme.foreground.opacity(0.28),
-        );
+        let (muted, popover, border, overlay) = (theme.muted_foreground, theme.popover, theme.border, scrim(cx));
         let tree = self.session.read(cx).tree.clone();
 
         let mut body = v_flex().gap_2();
@@ -498,6 +571,67 @@ impl Render for Dialogs {
                             .on_click(cx.listener(|this, _, _, cx| this.lock_choice(LockChoice::SaveAndLock, cx))),
                     );
             }
+            Prompt::UnsavedOnSwitch { to } => {
+                let to = *to;
+                body = body.child(
+                    div()
+                        .text_sm()
+                        .text_color(muted)
+                        .child("The editor has changes that aren't in the vault yet. Apply them, or discard them?"),
+                );
+                buttons = buttons
+                    .child(
+                        Button::new("stay")
+                            .icon(icon(Ph::PencilSimple))
+                            .label("Keep editing")
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.switch_choice(SwitchChoice::Stay, to, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("discard-switch")
+                            .danger()
+                            .outline()
+                            .icon(icon(Ph::Trash))
+                            .label("Discard")
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.switch_choice(SwitchChoice::Discard, to, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("apply-switch")
+                            .primary()
+                            .icon(icon(Ph::Check))
+                            .label("Apply")
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.switch_choice(SwitchChoice::Apply, to, cx)),
+                            ),
+                    );
+            }
+            Prompt::ChangeKey => {
+                body = body.child(hint(
+                    "Choose a new master password and/or key file. It applies when you save; until then the file on \
+                     disk still opens with the current key.",
+                    cx,
+                ));
+                if let Some(form) = &self.key_form {
+                    body = body.child(form.clone());
+                }
+                buttons = buttons
+                    .child(
+                        Button::new("cancel")
+                            .icon(icon(Ph::X))
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                    )
+                    .child(
+                        Button::new("ok")
+                            .primary()
+                            .icon(icon(Ph::Key))
+                            .label("Change master key")
+                            .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx))),
+                    );
+            }
             Prompt::History(id) => {
                 let id = *id;
                 if let Some(h) = &self.history {
@@ -599,7 +733,11 @@ impl Render for Dialogs {
         let card = v_flex()
             .id("dialog")
             .track_focus(&self.focus)
-            .w(px(440.))
+            .w(px(if matches!(prompt, Prompt::ChangeKey) {
+                520.
+            } else {
+                440.
+            }))
             .max_h_full()
             .p_4()
             .gap_3()
@@ -669,12 +807,13 @@ impl Render for Dialogs {
 fn dialog_icon(prompt: &Prompt) -> Ph {
     match prompt {
         Prompt::NewGroup { .. } => Ph::FolderPlus,
-        Prompt::RenameGroup { .. } => Ph::PencilSimple,
+        Prompt::RenameGroup { .. } | Prompt::UnsavedOnSwitch { .. } => Ph::PencilSimple,
         Prompt::MoveGroup { .. } | Prompt::MoveEntry { .. } => Ph::Folder,
         Prompt::ConfirmDeleteEntry(_) | Prompt::ConfirmDeleteGroup(_) => Ph::Trash,
         Prompt::ConfirmEmptyBin => Ph::Recycle,
         Prompt::History(_) => Ph::ClockCounterClockwise,
         Prompt::UnsavedOnLock => Ph::Lock,
+        Prompt::ChangeKey => Ph::Key,
     }
 }
 

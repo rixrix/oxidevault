@@ -7,6 +7,7 @@
 //!   session, `has_unsaved(cx)` to report edits not yet pushed.
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-11] [FR-12] [DES-UI]
+//! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-2] [FR-3] [FR-5] [FR-7] [DES-UI]
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -14,17 +15,22 @@ use gpui::{
     Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
+use oxidevault_core::EntryId;
 
-use crate::actions::{CopyPassword, CopyTotp, CopyUsername, DeleteEntry, EditEntry, Find, Lock, NewEntry, Save};
-use crate::dialogs::{DialogEvent, Dialogs, LockChoice, Prompt};
+use crate::actions::{
+    ChangeMasterKey, CopyPassword, CopyTotp, CopyUsername, DeleteEntry, EditEntry, Find, Lock, NewEntry, Save,
+    UpgradeFormat,
+};
+use crate::dialogs::{DialogEvent, Dialogs, LockChoice, Prompt, SwitchChoice};
 use crate::entry_detail::EntryDetailView;
 use crate::entry_list::EntryList;
 use crate::icons::{Ph, icon};
 use crate::session::Session;
 use crate::sidebar::Sidebar;
-use crate::theme::{icon_sm, icon_tile};
+use crate::theme::{WARNING_TINT, brand_tile, icon_sm, tint};
 
 pub struct Shell {
     session: Entity<Session>,
@@ -45,6 +51,7 @@ impl Shell {
             cx.observe(&session, |_, _, cx| cx.notify()),
             cx.subscribe(&dialogs, |this, _, event: &DialogEvent, cx| match event {
                 DialogEvent::Lock(choice) => this.answer_lock_prompt(*choice, cx),
+                DialogEvent::Switch { choice, to } => this.answer_switch_prompt(*choice, *to, cx),
             }),
         ];
         list.update(cx, |list, cx| list.focus_search(window, cx));
@@ -100,6 +107,50 @@ impl Shell {
         }
     }
 
+    /// The answer to "the editor has changes" when another entry was picked (also what its
+    /// buttons do). Apply keeps the editor open, with its error, if the vault refuses the
+    /// changes.
+    pub fn answer_switch_prompt(&mut self, choice: SwitchChoice, to: EntryId, cx: &mut Context<Self>) {
+        match choice {
+            SwitchChoice::Stay => {}
+            SwitchChoice::Discard => {
+                self.detail
+                    .update(cx, super::entry_detail::EntryDetailView::close_editor);
+                self.session.update(cx, |s, cx| s.select(Some(to), cx));
+            }
+            SwitchChoice::Apply => {
+                if let Err(message) = self.detail.update(cx, super::entry_detail::EntryDetailView::commit) {
+                    self.session.update(cx, |s, cx| s.set_status(message, cx));
+                    return;
+                }
+                self.detail
+                    .update(cx, super::entry_detail::EntryDetailView::close_editor);
+                self.session.update(cx, |s, cx| s.select(Some(to), cx));
+            }
+        }
+    }
+
+    /// Open the change-master-key dialog (a writable vault only).
+    pub fn change_master_key(&mut self, cx: &mut Context<Self>) {
+        let (writable, busy) = {
+            let s = self.session.read(cx);
+            (s.is_writable(), s.is_busy())
+        };
+        if !writable || busy {
+            self.session.update(cx, |s, cx| {
+                s.set_status("Change the master key after the vault is writable.", cx);
+            });
+            return;
+        }
+        self.session
+            .update(cx, |s, cx| s.set_prompt(Some(Prompt::ChangeKey), cx));
+    }
+
+    /// Upgrade a KDBX 3 vault (nothing is written until Save).
+    pub fn upgrade_format(&mut self, cx: &mut Context<Self>) {
+        self.session.update(cx, super::session::Session::upgrade_format);
+    }
+
     /// The detail pane (and its editor). Used by tests.
     pub fn detail(&self) -> Entity<EntryDetailView> {
         self.detail.clone()
@@ -129,14 +180,36 @@ impl Render for Shell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let session = self.session.read(cx);
         let saving = session.is_saving();
+        let busy = session.is_busy();
         let writable = session.is_writable();
+        let can_upgrade = session.can_upgrade();
         let name = session.name.clone();
         let read_only = session.read_only_reason.clone();
         let auto_save = session.auto_save;
+        let editing = self.detail.read(cx).is_editing();
         let dirty = self.has_unsaved(cx);
 
         let theme = cx.theme();
-        let (border, warning, muted) = (theme.border, theme.warning, theme.muted_foreground);
+        let (border, warning, muted, background, foreground) = (
+            theme.border,
+            theme.warning,
+            theme.muted_foreground,
+            theme.background,
+            theme.foreground,
+        );
+        let me = cx.entity();
+        // One primary button per screen: Done while the editor is open, otherwise Save once
+        // there is something to save.
+        let save = Button::new("save")
+            .icon(icon(Ph::FloppyDisk))
+            .label(if saving { "Saving…" } else { "Save" })
+            .disabled(saving || !writable)
+            .on_click(cx.listener(|this, _, _, cx| this.save(cx)));
+        let save = if dirty && !editing && !can_upgrade {
+            save.primary()
+        } else {
+            save
+        };
         let top =
             h_flex()
                 .px_4()
@@ -152,7 +225,7 @@ impl Render for Shell {
                         .min_w_0()
                         .gap_2p5()
                         .items_center()
-                        .child(icon_tile(Ph::Vault, 30., cx))
+                        .child(brand_tile(Ph::Vault, 30., cx))
                         .child(
                             div()
                                 .min_w_0()
@@ -161,9 +234,22 @@ impl Render for Shell {
                                 .text_base()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(name),
-                        ),
+                        )
+                        .when(dirty, |el| {
+                            el.child(
+                                div()
+                                    .flex_none()
+                                    .px_1p5()
+                                    .py_0p5()
+                                    .rounded_md()
+                                    .text_xs()
+                                    .bg(cx.theme().accent)
+                                    .text_color(cx.theme().accent_foreground)
+                                    .child("Unsaved changes"),
+                            )
+                        }),
                 )
-                .when_some(read_only, |el, reason| {
+                .when_some(read_only.filter(|_| !can_upgrade), |el, reason| {
                     el.child(
                         h_flex()
                             .gap_1p5()
@@ -192,32 +278,81 @@ impl Render for Shell {
                     )
                 })
                 .child(
-                    Button::new("save")
-                        .primary()
-                        .icon(icon(Ph::FloppyDisk))
-                        .label(if saving {
-                            "Saving…"
-                        } else if dirty {
-                            "Save •"
-                        } else {
-                            "Save"
-                        })
-                        .disabled(saving || !writable)
-                        .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+                    Button::new("vault-menu")
+                        .ghost()
+                        .icon(icon(Ph::DotsThree))
+                        .tooltip("Vault")
+                        .dropdown_menu(move |menu, _, _| {
+                            let (key, upgrade) = (me.clone(), me.clone());
+                            let menu = menu.item(
+                                PopupMenuItem::new("Change master key…")
+                                    .disabled(!writable || busy)
+                                    .on_click(move |_, _, cx| key.update(cx, Shell::change_master_key)),
+                            );
+                            if can_upgrade {
+                                menu.item(
+                                    PopupMenuItem::new("Upgrade to KDBX 4")
+                                        .on_click(move |_, _, cx| upgrade.update(cx, Shell::upgrade_format)),
+                                )
+                            } else {
+                                menu
+                            }
+                        }),
                 )
+                .child(save)
                 .child(
                     Button::new("lock")
                         .icon(icon(Ph::Lock))
                         .label("Lock")
-                        .disabled(saving)
+                        .disabled(busy)
                         .on_click(cx.listener(|this, _, _, cx| this.lock(cx))),
                 );
+
+        let banner = can_upgrade.then(|| {
+            h_flex()
+                .flex_none()
+                .px_4()
+                .py_2p5()
+                .gap_3()
+                .items_center()
+                .border_b_1()
+                .border_color(border)
+                .bg(tint(warning, WARNING_TINT, background))
+                .text_color(foreground)
+                .child(icon_sm(Ph::Warning, warning))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child("This vault uses the older KDBX 3 format, so it is open read-only."),
+                        )
+                        .child(div().text_xs().child(
+                            "Upgrading to KDBX 4 lets you edit it. Other apps need KDBX 4 support to open it \
+                             afterwards, and nothing on disk changes until you save.",
+                        )),
+                )
+                .child(
+                    Button::new("upgrade")
+                        .primary()
+                        .icon(icon(Ph::ArrowsClockwise))
+                        .label(if busy { "Upgrading…" } else { "Upgrade to KDBX 4" })
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.upgrade_format(cx))),
+                )
+        });
 
         v_flex()
             .size_full()
             .relative()
             .on_action(cx.listener(|this, _: &Save, _, cx| this.save(cx)))
             .on_action(cx.listener(|this, _: &Lock, _, cx| this.lock(cx)))
+            .on_action(cx.listener(|this, _: &ChangeMasterKey, _, cx| this.change_master_key(cx)))
+            .on_action(cx.listener(|this, _: &UpgradeFormat, _, cx| this.upgrade_format(cx)))
             .on_action(cx.listener(|this, _: &Find, window, cx| {
                 this.list.update(cx, |list, cx| list.focus_search(window, cx));
             }))
@@ -234,6 +369,7 @@ impl Render for Shell {
                 this.detail.update(cx, super::entry_detail::EntryDetailView::copy_totp);
             }))
             .child(top)
+            .children(banner)
             .child(
                 h_flex()
                     .flex_1()

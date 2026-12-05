@@ -4,6 +4,7 @@
 //! focused view tree do nothing.
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-11] [DES-UI]
+//! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-2] [FR-3] [DES-UI]
 
 use gpui::{App, KeyBinding, Menu, MenuItem, actions};
 
@@ -20,6 +21,8 @@ actions!(
         CopyUsername,
         CopyPassword,
         CopyTotp,
+        ChangeMasterKey,
+        UpgradeFormat,
         Quit
     ]
 );
@@ -52,6 +55,9 @@ pub fn init(cx: &mut App) {
                 MenuItem::separator(),
                 MenuItem::action("New Entry", NewEntry),
                 MenuItem::action("Save", Save),
+                MenuItem::separator(),
+                MenuItem::action("Change Master Key…", ChangeMasterKey),
+                MenuItem::action("Upgrade to KDBX 4", UpgradeFormat),
                 MenuItem::separator(),
                 MenuItem::action("Lock", Lock),
             ],

@@ -3,19 +3,20 @@
 //! `browser_url`) is tested directly.
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-3] [FR-4] [FR-5] [FR-6] [FR-7] [FR-8] [FR-12] [FR-14] [NFR-6]
+//! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-4] [FR-5] [FR-6] [DES-UI]
 
 use std::path::{Path, PathBuf};
 
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use oxidevault_app::app::OxideVault;
-use oxidevault_app::dialogs::{LockChoice, Prompt};
+use oxidevault_app::dialogs::{LockChoice, Prompt, SwitchChoice};
 use oxidevault_app::entry_detail::browser_url;
 use oxidevault_app::entry_editor::{EntryEditor, Target, iso_date, parse_iso_date};
 use oxidevault_app::generator::{self, GeneratorOptions};
 use oxidevault_app::session::Session;
 use oxidevault_app::shell::Shell;
 use oxidevault_app::{actions, prefs};
-use oxidevault_core::{Command, EntryEdit, Outcome, SearchScope};
+use oxidevault_core::{Command, EntryEdit, EntryId, Outcome, SearchScope};
 
 const FIXTURE_PASSWORD: &str = "ov-fixture-password";
 
@@ -66,6 +67,26 @@ fn edit_editor(session: &Entity<Session>, shell: &Entity<Shell>, cx: &mut Visual
     detail.update(cx, oxidevault_app::entry_detail::EntryDetailView::begin_edit);
     cx.run_until_parked();
     detail.read_with(cx, |d, _| d.editor()).expect("editor open")
+}
+
+fn edit_editor_for(
+    id: EntryId,
+    session: &Entity<Session>,
+    shell: &Entity<Shell>,
+    cx: &mut VisualTestContext,
+) -> Entity<EntryEditor> {
+    session.update(cx, |s, cx| s.select(Some(id), cx));
+    let detail = shell.read_with(cx, |s, _| s.detail());
+    detail.update(cx, oxidevault_app::entry_detail::EntryDetailView::begin_edit);
+    cx.run_until_parked();
+    detail.read_with(cx, |d, _| d.editor()).expect("editor open")
+}
+
+fn entry_detail(session: &Entity<Session>, id: EntryId, cx: &mut VisualTestContext) -> oxidevault_core::EntryDetail {
+    session.update(cx, |s, cx| match s.execute(Command::Entry(id), cx) {
+        Ok(Outcome::Entry(d)) => *d,
+        other => panic!("entry: {other:?}"),
+    })
 }
 
 #[gpui::test]
@@ -513,4 +534,314 @@ fn dates_and_urls() {
     assert_eq!(browser_url("file:///etc/passwd"), None);
     assert_eq!(browser_url("javascript:alert(1)"), None);
     assert_eq!(browser_url(""), None);
+}
+
+// ---- batch Done ----
+
+#[gpui::test]
+async fn done_applies_everything_as_one_write(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (app, cx) = open_app(path, cx);
+    let (session, shell) = unlock(&app, cx);
+    let editor = edit_editor(&session, &shell, cx);
+    let revision = session.read_with(cx, |s, _| s.revision);
+    cx.update(|window, cx| {
+        editor.update(cx, |e, cx| {
+            e.set_title("Batched title", window, cx);
+            e.add_custom_field("Batched", "1", false, window, cx);
+            e.add_tag("batched", cx);
+            e.add_attachment_bytes("batched.bin".into(), vec![9, 9], cx);
+        });
+    });
+    editor.update(cx, EntryEditor::done).expect("done");
+    cx.run_until_parked();
+    assert_eq!(
+        session.read_with(cx, |s, _| s.revision),
+        revision + 1,
+        "title, field, tag and attachment landed in one write"
+    );
+    let d = session.read_with(cx, |s, _| s.detail.clone()).expect("detail");
+    assert_eq!(d.summary.title, "Batched title");
+    assert!(d.attachments.iter().any(|a| a.name == "batched.bin"));
+}
+
+#[gpui::test]
+async fn done_with_one_failing_step_applies_nothing_and_shows_the_error(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (app, cx) = open_app(path, cx);
+    let (session, shell) = unlock(&app, cx);
+    let editor = edit_editor(&session, &shell, cx);
+    let title_before = session.read_with(cx, |s, _| s.detail.as_ref().map(|d| d.summary.title.clone()));
+    let revision = session.read_with(cx, |s, _| s.revision);
+    cx.update(|window, cx| {
+        editor.update(cx, |e, cx| {
+            e.set_title("Must not stick", window, cx);
+            e.add_tag("must-not-stick", cx);
+            // The core refuses this secret, after the title and tag steps already ran.
+            e.set_totp("otpauth://totp/Broken?period=oops", cx);
+        });
+    });
+    assert!(editor.update(cx, EntryEditor::done).is_err());
+    cx.run_until_parked();
+    assert!(editor.read_with(cx, |e, _| e.error().is_some()), "the error is shown");
+    assert!(!session.read_with(cx, |s, _| s.is_dirty()), "the vault is not dirty");
+    assert_eq!(
+        session.read_with(cx, |s, _| s.revision),
+        revision,
+        "nothing was written"
+    );
+    assert_eq!(
+        session.read_with(cx, |s, _| s.detail.as_ref().map(|d| d.summary.title.clone())),
+        title_before
+    );
+    let detail = shell.read_with(cx, |s, _| s.detail());
+    assert!(detail.read_with(cx, |d, _| d.editor()).is_some(), "the form is kept");
+}
+
+// ---- editor fixes ----
+
+#[gpui::test]
+async fn totp_attributes_are_hidden_in_the_editor_but_survive_done_and_save(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("totp-sample.kdbx");
+    let (app, cx) = open_app(path, cx);
+    let (session, shell) = unlock(&app, cx);
+    let ids: Vec<EntryId> = session.read_with(cx, |s, _| {
+        s.results.iter().filter(|e| e.has_totp).map(|e| e.id).collect()
+    });
+    assert_eq!(ids.len(), 4, "one entry per TOTP storage format");
+
+    let code = |session: &Entity<Session>, id: EntryId, cx: &mut VisualTestContext| {
+        session.update(cx, |s, cx| {
+            match s.execute(
+                Command::Totp {
+                    id,
+                    at_unix: 1_700_000_000,
+                },
+                cx,
+            ) {
+                Ok(Outcome::Totp(c)) => c.code,
+                other => panic!("totp: {other:?}"),
+            }
+        })
+    };
+    let before: Vec<String> = ids.iter().map(|id| code(&session, *id, cx)).collect();
+
+    for id in &ids {
+        let editor = edit_editor_for(*id, &session, &shell, cx);
+        let names = cx.update(|_, cx| editor.read(cx).custom_field_names(cx));
+        assert!(
+            names
+                .iter()
+                .all(|n| !oxidevault_app::entry_editor::is_totp_attribute(n)),
+            "raw TOTP attributes listed as custom fields: {names:?}"
+        );
+        cx.update(|window, cx| editor.update(cx, |e, cx| e.set_title("Touched", window, cx)));
+        editor.update(cx, EntryEditor::done).expect("done");
+        cx.run_until_parked();
+    }
+    shell.update(cx, Shell::save);
+    cx.run_until_parked();
+    shell.update(cx, Shell::lock);
+    cx.run_until_parked();
+    let (session, _shell) = unlock(&app, cx);
+    for (id, expected) in ids.iter().zip(&before) {
+        assert!(entry_detail(&session, *id, cx).has_totp, "TOTP kept");
+        assert_eq!(&code(&session, *id, cx), expected, "same codes after Done and Save");
+    }
+}
+
+#[gpui::test]
+async fn removing_totp_is_not_undone_by_a_later_apply(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("totp-sample.kdbx");
+    let (app, cx) = open_app(path, cx);
+    let (session, shell) = unlock(&app, cx);
+    let id = session
+        .read_with(cx, |s, _| s.results.iter().find(|e| e.has_totp).map(|e| e.id))
+        .expect("entry");
+    let editor = edit_editor_for(id, &session, &shell, cx);
+    editor.update(cx, EntryEditor::remove_totp);
+    editor.update(cx, EntryEditor::apply).expect("apply removes TOTP");
+    assert!(!entry_detail(&session, id, cx).has_totp);
+    cx.update(|window, cx| editor.update(cx, |e, cx| e.set_title("Second apply", window, cx)));
+    editor.update(cx, EntryEditor::apply).expect("second apply");
+    assert!(
+        !entry_detail(&session, id, cx).has_totp,
+        "the old TOTP attributes were not written back"
+    );
+}
+
+#[gpui::test]
+async fn a_custom_field_cannot_take_a_totp_attribute_name(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (app, cx) = open_app(path, cx);
+    let (session, shell) = unlock(&app, cx);
+    let editor = edit_editor(&session, &shell, cx);
+    cx.update(|window, cx| editor.update(cx, |e, cx| e.add_custom_field("otp", "x", false, window, cx)));
+    assert!(editor.update(cx, EntryEditor::done).is_err());
+    assert!(editor.read_with(cx, |e, _| e.error().is_some_and(|m| m.contains("TOTP"))));
+    assert!(!session.read_with(cx, |s, _| s.is_dirty()));
+}
+
+#[gpui::test]
+async fn custom_field_value_boxes_use_the_available_width(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (app, cx) = open_app(path, cx);
+    // The window the app opens with; a narrower editor is where a cramped row shows.
+    cx.simulate_resize(gpui::size(gpui::px(1120.), gpui::px(720.)));
+    let (session, shell) = unlock(&app, cx);
+    let editor = edit_editor(&session, &shell, cx);
+    cx.update(|window, cx| {
+        editor.update(cx, |e, cx| {
+            e.add_custom_field("Short", "x", false, window, cx);
+            e.add_custom_field("Secret", "y", true, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    for i in 0..2 {
+        let selector = |kind: &str| -> &'static str { Box::leak(format!("custom-{kind}-{i}").into_boxed_str()) };
+        let row = cx.debug_bounds(selector("row")).expect("the field was laid out");
+        let value = cx.debug_bounds(selector("value")).expect("the value box was laid out");
+        assert!(
+            f32::from(row.size.width) > 250.,
+            "the form row itself is only {:?} wide",
+            row.size.width
+        );
+        assert!(
+            (f32::from(value.size.width) - f32::from(row.size.width)).abs() < 1.,
+            "value box {:?} should fill its row {:?}",
+            value.size.width,
+            row.size.width
+        );
+    }
+}
+
+#[gpui::test]
+async fn expiry_is_picked_and_kept_through_done(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (app, cx) = open_app(path, cx);
+    let (session, shell) = unlock(&app, cx);
+    let editor = edit_editor(&session, &shell, cx);
+    let id = session.read_with(cx, |s, _| s.selected).expect("selected");
+    cx.update(|window, cx| editor.update(cx, |e, cx| e.set_expiry(Some("2027-03-15"), window, cx)));
+    editor.update(cx, EntryEditor::done).expect("done");
+    cx.run_until_parked();
+    assert_eq!(
+        entry_detail(&session, id, cx).expires.map(iso_date).as_deref(),
+        Some("2027-03-15")
+    );
+
+    // Reopened, the picker shows the stored date and nothing counts as changed.
+    let editor = edit_editor_for(id, &session, &shell, cx);
+    assert!(!cx.update(|_, cx| editor.read(cx).has_changes(cx)));
+    cx.update(|window, cx| editor.update(cx, |e, cx| e.set_expiry(None, window, cx)));
+    editor.update(cx, EntryEditor::done).expect("done");
+    cx.run_until_parked();
+    assert_eq!(entry_detail(&session, id, cx).expires, None, "expiry removed");
+}
+
+// ---- picking another entry while editing ----
+
+#[gpui::test]
+async fn picking_another_entry_asks_when_the_editor_has_changes(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (app, cx) = open_app(path, cx);
+    let (session, shell) = unlock(&app, cx);
+    let editor = edit_editor(&session, &shell, cx);
+    let (first, second) = session.read_with(cx, |s, _| (s.selected.expect("first"), s.results[1].id));
+    let detail = shell.read_with(cx, |s, _| s.detail());
+    cx.update(|window, cx| editor.update(cx, |e, cx| e.set_title("Edited before switching", window, cx)));
+
+    session.update(cx, |s, cx| s.request_select(second, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        session.read_with(cx, |s, _| s.prompt.clone()),
+        Some(Prompt::UnsavedOnSwitch { to: second })
+    );
+    assert_eq!(
+        session.read_with(cx, |s, _| s.selected),
+        Some(first),
+        "still on the first entry"
+    );
+
+    // Keep editing: nothing changes.
+    shell.update(cx, |s, cx| s.answer_switch_prompt(SwitchChoice::Stay, second, cx));
+    session.update(cx, |s, cx| s.set_prompt(None, cx));
+    assert!(detail.read_with(cx, |d, _| d.editor()).is_some());
+    assert_eq!(session.read_with(cx, |s, _| s.selected), Some(first));
+
+    // Discard: the editor goes, the other entry shows, the first is unchanged.
+    session.update(cx, |s, cx| s.request_select(second, cx));
+    shell.update(cx, |s, cx| s.answer_switch_prompt(SwitchChoice::Discard, second, cx));
+    session.update(cx, |s, cx| s.set_prompt(None, cx));
+    cx.run_until_parked();
+    assert!(detail.read_with(cx, |d, _| d.editor()).is_none());
+    assert_eq!(session.read_with(cx, |s, _| s.selected), Some(second));
+    assert!(!session.read_with(cx, |s, _| s.is_dirty()), "discarded");
+    assert_ne!(
+        entry_detail(&session, first, cx).summary.title,
+        "Edited before switching"
+    );
+
+    // Apply: the change is in the vault, then the other entry shows.
+    let editor = edit_editor_for(first, &session, &shell, cx);
+    cx.update(|window, cx| editor.update(cx, |e, cx| e.set_title("Applied before switching", window, cx)));
+    session.update(cx, |s, cx| s.request_select(second, cx));
+    shell.update(cx, |s, cx| s.answer_switch_prompt(SwitchChoice::Apply, second, cx));
+    session.update(cx, |s, cx| s.set_prompt(None, cx));
+    cx.run_until_parked();
+    assert!(detail.read_with(cx, |d, _| d.editor()).is_none());
+    assert_eq!(session.read_with(cx, |s, _| s.selected), Some(second));
+    assert_eq!(
+        entry_detail(&session, first, cx).summary.title,
+        "Applied before switching"
+    );
+}
+
+#[gpui::test]
+async fn picking_another_entry_with_an_untouched_editor_just_switches(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (app, cx) = open_app(path, cx);
+    let (session, shell) = unlock(&app, cx);
+    let _editor = edit_editor(&session, &shell, cx);
+    let second = session.read_with(cx, |s, _| s.results[1].id);
+    session.update(cx, |s, cx| s.request_select(second, cx));
+    cx.run_until_parked();
+    assert!(session.read_with(cx, |s, _| s.prompt.is_none()), "nothing to ask");
+    assert_eq!(session.read_with(cx, |s, _| s.selected), Some(second));
+    let detail = shell.read_with(cx, |s, _| s.detail());
+    assert!(
+        detail.read_with(cx, |d, _| d.editor()).is_none(),
+        "the idle editor closed"
+    );
+}
+
+// ---- list markers ----
+
+#[gpui::test]
+async fn list_rows_mark_totp_and_passkey_entries(cx: &mut TestAppContext) {
+    for fixture in ["totp-sample.kdbx", "interop-sample.kdbx"] {
+        let (_dir, path, _guard) = scratch_vault_from(fixture);
+        let (app, cx) = open_app(path, cx);
+        let (session, _shell) = unlock(&app, cx);
+        cx.run_until_parked();
+        let flags: Vec<(bool, bool)> = session.read_with(cx, |s, _| {
+            s.results.iter().map(|e| (e.has_totp, e.has_passkey)).collect()
+        });
+        assert!(!flags.is_empty());
+        let marked = |kind: &str, i: usize, cx: &mut VisualTestContext| {
+            let selector: &'static str = Box::leak(format!("marker-{kind}-{i}").into_boxed_str());
+            cx.debug_bounds(selector).is_some()
+        };
+        for (i, (totp, passkey)) in flags.iter().enumerate() {
+            assert_eq!(marked("totp", i, cx), *totp, "{fixture}: TOTP marker on row {i}");
+            assert_eq!(
+                marked("passkey", i, cx),
+                *passkey,
+                "{fixture}: passkey marker on row {i}"
+            );
+        }
+        if fixture == "totp-sample.kdbx" {
+            assert!(flags.iter().any(|f| f.0), "the fixture has TOTP entries");
+        }
+    }
 }

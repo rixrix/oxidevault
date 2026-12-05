@@ -4,6 +4,7 @@
 //! entries). Up/down move the selection; empty states cover "nothing here" and "no matches".
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-10] [FR-11] [NFR-5] [DES-UI]
+//! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-5] [FR-6] [FR-7] [DES-UI]
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -15,13 +16,14 @@ use gpui_component::Disableable as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use oxidevault_core::SearchScope;
 
 use crate::dialogs::Prompt;
 use crate::icons::Ph;
 use crate::session::{EditorRequest, Session};
-use crate::theme::{icon_sm, icon_tile};
+use crate::theme::{hint, icon_sm, icon_tile};
 
 const ROW_HEIGHT: f32 = 56.;
 
@@ -46,7 +48,7 @@ fn entry_menu(
             .item(item("Delete permanently…", super::session::Session::delete_entry).danger());
     }
     menu.item(item("Edit", |s, id, cx| {
-        s.select(Some(id), cx);
+        s.request_select(id, cx);
         s.request_editor(EditorRequest::Edit, cx);
     }))
     .item(item("Duplicate", super::session::Session::duplicate_entry))
@@ -55,6 +57,15 @@ fn entry_menu(
     }))
     .separator()
     .item(item("Delete", super::session::Session::delete_entry).danger())
+}
+
+/// A small status icon at the right of a row (TOTP, passkey), with a tooltip.
+fn marker(row: usize, kind: &'static str, name: Ph, tip: &'static str, color: gpui::Hsla) -> impl IntoElement {
+    div()
+        .id(ElementId::NamedInteger(kind.into(), row as u64))
+        .debug_selector(move || format!("marker-{kind}-{row}"))
+        .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+        .child(icon_sm(name, color))
 }
 
 pub struct EntryList {
@@ -102,20 +113,34 @@ impl EntryList {
             None => 0,
         };
         let id = self.session.read(cx).results[next].id;
-        self.session.update(cx, |s, cx| s.select(Some(id), cx));
+        self.session.update(cx, |s, cx| s.request_select(id, cx));
         self.scroll.scroll_to_item(next, ScrollStrategy::Nearest);
     }
 
-    fn empty_message(&self, cx: &Context<Self>) -> &'static str {
+    /// Title and hint of the empty state.
+    fn empty_message(&self, cx: &Context<Self>) -> (&'static str, &'static str) {
         let s = self.session.read(cx);
         if !s.query.is_empty() {
-            "No entries match your search."
+            ("No matches", "Try a title, user name, URL, tag or group.")
         } else if s.scope == SearchScope::RecycleBin {
-            "The recycle bin is empty."
+            (
+                "The recycle bin is empty",
+                "Deleted entries wait here until you empty it.",
+            )
+        } else if s.is_writable() {
+            ("No entries here yet", "Press ⌘N to add one.")
         } else {
-            "No entries here yet."
+            ("No entries here", "This vault is read-only.")
         }
     }
+}
+
+/// The letter shown on an entry's tile: the first letter or digit of its title.
+fn avatar_letter(title: &str) -> Option<String> {
+    title
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .map(|c| c.to_uppercase().collect())
 }
 
 impl Render for EntryList {
@@ -123,31 +148,33 @@ impl Render for EntryList {
         let count = self.session.read(cx).results.len();
         let writable = self.session.read(cx).is_writable();
         let theme = cx.theme();
-        let (muted_fg, accent, accent_fg, hover, border, primary) = (
+        let (muted_fg, accent, accent_fg, hover, border, primary, on_primary) = (
             theme.muted_foreground,
             theme.accent,
             theme.accent_foreground,
             theme.muted,
             theme.border,
             theme.primary,
+            theme.primary_foreground,
         );
 
         let body = if count == 0 {
             let searching = !self.session.read(cx).query.is_empty();
+            let (title, why) = self.empty_message(cx);
             v_flex()
                 .flex_1()
                 .items_center()
                 .justify_center()
                 .gap_2()
-                .px_4()
-                .text_sm()
-                .text_color(muted_fg)
+                .px_6()
+                .text_center()
                 .child(icon_tile(
                     if searching { Ph::MagnifyingGlass } else { Ph::Key },
-                    44.,
+                    48.,
                     cx,
                 ))
-                .child(self.empty_message(cx))
+                .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+                .child(hint(why, cx))
                 .into_any_element()
         } else {
             let session = self.session.clone();
@@ -172,6 +199,13 @@ impl Render for EntryList {
                             (true, _) => group,
                         };
                         let session = session.clone();
+                        let (has_totp, has_passkey) = (e.has_totp, e.has_passkey);
+                        let letter = avatar_letter(&e.title);
+                        let (tile_bg, tile_fg) = if is_sel {
+                            (primary, on_primary)
+                        } else {
+                            (accent, accent_fg)
+                        };
                         div()
                             .id(ElementId::NamedInteger("entry".into(), i as u64))
                             .h(px(ROW_HEIGHT))
@@ -188,7 +222,23 @@ impl Render for EntryList {
                                     .cursor_pointer()
                                     .when(is_sel, move |el| el.bg(accent).text_color(accent_fg))
                                     .when(!is_sel, move |el| el.hover(move |s| s.bg(hover)))
-                                    .child(icon_sm(Ph::Key, if is_sel { primary } else { muted_fg }))
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .size(px(32.))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded_md()
+                                            .bg(tile_bg)
+                                            .text_color(tile_fg)
+                                            .text_sm()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .map(|el| match letter {
+                                                Some(letter) => el.child(letter),
+                                                None => el.child(icon_sm(Ph::Key, tile_fg)),
+                                            }),
+                                    )
                                     .child(
                                         v_flex()
                                             .flex_1()
@@ -197,7 +247,11 @@ impl Render for EntryList {
                                             .child(
                                                 div()
                                                     .text_sm()
-                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .font_weight(if is_sel {
+                                                        gpui::FontWeight::SEMIBOLD
+                                                    } else {
+                                                        gpui::FontWeight::MEDIUM
+                                                    })
                                                     .overflow_hidden()
                                                     .whitespace_nowrap()
                                                     .child(title),
@@ -210,12 +264,32 @@ impl Render for EntryList {
                                                     .text_color(muted_fg)
                                                     .child(sub),
                                             ),
-                                    ),
+                                    )
+                                    .when(has_totp || has_passkey, |el| {
+                                        el.child(
+                                            h_flex()
+                                                .flex_none()
+                                                .gap_1p5()
+                                                .items_center()
+                                                .when(has_totp, |row| {
+                                                    row.child(marker(i, "totp", Ph::Clock, "One-time code", muted_fg))
+                                                })
+                                                .when(has_passkey, |row| {
+                                                    row.child(marker(
+                                                        i,
+                                                        "passkey",
+                                                        Ph::Fingerprint,
+                                                        "Passkey",
+                                                        muted_fg,
+                                                    ))
+                                                }),
+                                        )
+                                    }),
                             )
                             .on_click({
                                 let session = session.clone();
                                 move |_, _, cx| {
-                                    session.update(cx, |s, cx| s.select(Some(id), cx));
+                                    session.update(cx, |s, cx| s.request_select(id, cx));
                                 }
                             })
                             .context_menu(move |menu, _, _| entry_menu(menu, &session, id, in_bin, writable))

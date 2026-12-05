@@ -48,6 +48,15 @@ impl OxideVault {
         this
     }
 
+    /// The unlock screen, when locked. Used by tests.
+    #[doc(hidden)]
+    pub fn unlock_view(&self) -> Option<Entity<UnlockView>> {
+        match &self.screen {
+            Screen::Locked(view) => Some(view.clone()),
+            Screen::Unlocked { .. } => None,
+        }
+    }
+
     /// The shell, when unlocked. Used by tests.
     pub fn shell(&self) -> Option<Entity<Shell>> {
         match &self.screen {
@@ -111,7 +120,7 @@ impl OxideVault {
         let Screen::Unlocked { session, shell } = &self.screen else {
             return;
         };
-        if !self.activity.is_idle() || session.read(cx).is_saving() {
+        if !self.activity.is_idle() || session.read(cx).is_busy() {
             return;
         }
         if shell.read(cx).has_unsaved(cx) {
@@ -163,6 +172,7 @@ impl Render for OxideVault {
                     .py_1()
                     .border_t_1()
                     .border_color(cx.theme().border)
+                    .bg(cx.theme().sidebar)
                     .items_center()
                     .gap_2()
                     .text_xs()

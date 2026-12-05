@@ -29,6 +29,10 @@ gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", default-fe
 # Secure random numbers for the password generator (OS-seeded ChaCha12; already in Cargo.lock).
 rand = "0.9"
 
+# Calendar dates for the expiry picker: gpui-component's DatePicker takes `jiff::civil::Date`.
+# Already in Cargo.lock through gpui-component; permissive licence.
+jiff = "1"
+
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.15", features = ["test-support"] }
 tempfile.workspace = true

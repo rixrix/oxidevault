@@ -4,13 +4,15 @@
 //! data themselves, so each pane can be developed and replaced independently.
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-13] [DES-ARCH]
+//! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-2] [FR-3] [FR-4] [FR-5] [DES-API]
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, ClipboardItem, Context, EventEmitter, SharedString};
 use oxidevault_core::{
-    Command, EntryDetail, EntryId, EntrySummary, GroupId, GroupNode, Outcome, Preservation, SearchScope, SecretString,
-    VaultError, VaultService,
+    Command, Credentials, EntryDetail, EntryId, EntrySummary, GroupId, GroupNode, Outcome, Preservation, SearchScope,
+    SecretString, VaultError, VaultService,
 };
 
 use crate::dialogs::Prompt;
@@ -58,9 +60,17 @@ pub struct Session {
     pub undo: Option<Undo>,
     /// Pending request for the detail pane to open the editor.
     pub editor_request: Option<EditorRequest>,
+    /// Pending request to show another entry; the detail pane answers it, because it may have to
+    /// ask about an open editor first.
+    pub select_request: Option<EntryId>,
     /// Save to disk after every change (preference; off by default).
     pub auto_save: bool,
     saving: bool,
+    /// The KDBX 3 to 4 upgrade is running in the background.
+    upgrading: bool,
+    /// The key file to remember once the save that applies a master-key change succeeds
+    /// (`Some(None)` means the change removed the key file).
+    pending_key_file: Option<Option<PathBuf>>,
     /// Lock as soon as the running save succeeds ("Save and lock").
     lock_after_save: bool,
     /// Bumped on every copy, so an older clear timer doesn't wipe a newer copy.
@@ -72,19 +82,9 @@ impl EventEmitter<SessionEvent> for Session {}
 
 impl Session {
     pub fn new(service: VaultService, _cx: &mut Context<Self>) -> Self {
-        let read_only_reason = match service.preservation() {
-            Preservation::Writable { .. } => None,
-            Preservation::ReadOnly { issues } => Some(
-                issues
-                    .first()
-                    .map(|i| format!("Read-only: {i}"))
-                    .unwrap_or_else(|| "Read-only".into())
-                    .into(),
-            ),
-        };
         let mut this = Self {
             name: service.name().into(),
-            read_only_reason,
+            read_only_reason: read_only_reason(&service),
             service: Some(service),
             scope: SearchScope::All,
             query: String::new(),
@@ -98,8 +98,11 @@ impl Session {
             prompt: None,
             undo: None,
             editor_request: None,
+            select_request: None,
             auto_save: Prefs::load().auto_save,
             saving: false,
+            upgrading: false,
+            pending_key_file: None,
             lock_after_save: false,
             clipboard_generation: 0,
             last_copied: None,
@@ -122,6 +125,16 @@ impl Session {
         self.saving
     }
 
+    /// True while a save or the format upgrade holds the vault on a background thread.
+    pub fn is_busy(&self) -> bool {
+        self.saving || self.upgrading
+    }
+
+    /// True if the vault is read-only only because it is KDBX 3.x and can be upgraded.
+    pub fn can_upgrade(&self) -> bool {
+        !self.is_busy() && self.service.as_ref().is_some_and(VaultService::can_upgrade)
+    }
+
     pub fn set_status(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.status = Some(text.into());
         cx.notify();
@@ -137,7 +150,7 @@ impl Session {
         let service = self
             .service
             .as_mut()
-            .ok_or(VaultError::InvalidOperation("The vault is busy saving.".into()))?;
+            .ok_or(VaultError::InvalidOperation("The vault is busy.".into()))?;
         let outcome = service.execute(command)?;
         if is_write && !matches!(outcome, Outcome::Changed(false)) {
             self.revision += 1;
@@ -252,8 +265,10 @@ impl Session {
                 this.service = Some(service);
                 this.saving = false;
                 let lock = std::mem::take(&mut this.lock_after_save) && result.is_ok();
+                let key_changed = result.is_ok() && this.remember_new_key_file();
                 this.set_status(
                     match result {
+                        Ok(_) if key_changed => "Saved. The new master key is active.".to_string(),
                         Ok(_) => "Saved.".to_string(),
                         Err(err) => format!("Not saved: {err}"),
                     },
@@ -266,6 +281,73 @@ impl Session {
             .ok();
         })
         .detach();
+    }
+
+    /// After a save that applied a master-key change: remember the new key file (a path, never
+    /// key material) for the next unlock. Returns true if a key change was pending.
+    fn remember_new_key_file(&mut self) -> bool {
+        let Some(key_file) = self.pending_key_file.take() else {
+            return false;
+        };
+        Prefs {
+            last_key_file: key_file,
+            ..Prefs::load()
+        }
+        .save();
+        true
+    }
+
+    /// Upgrade a KDBX 3.x vault to KDBX 4 in the background (it runs key derivation). Nothing is
+    /// written to disk until the next save; if the core refuses, the vault stays read-only and
+    /// the reason is shown in the status line.
+    pub fn upgrade_format(&mut self, cx: &mut Context<Self>) {
+        if !self.can_upgrade() {
+            return;
+        }
+        let Some(mut service) = self.service.take() else { return };
+        self.upgrading = true;
+        self.set_status("Upgrading to KDBX 4…", cx);
+        let task = cx.background_spawn(async move {
+            let result = service.upgrade_format();
+            (service, result)
+        });
+        cx.spawn(async move |this, cx| {
+            let (service, result) = task.await;
+            this.update(cx, |this, cx| {
+                this.read_only_reason = read_only_reason(&service);
+                this.service = Some(service);
+                this.upgrading = false;
+                match result {
+                    Ok(()) => {
+                        this.revision += 1;
+                        this.reload();
+                        this.set_status("Upgraded to KDBX 4 in memory. Save to write the file.", cx);
+                    }
+                    Err(err) => this.set_status(format!("Not upgraded: {err}"), cx),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Replace the master password and/or key file. It takes effect at the next save; until
+    /// then the file on disk still opens with the old key. The error, if any, is for the caller
+    /// (the dialog) to show.
+    pub fn change_credentials(&mut self, new: Credentials, cx: &mut Context<Self>) -> Result<(), VaultError> {
+        let key_file = new.key_file.clone();
+        let service = self
+            .service
+            .as_mut()
+            .ok_or(VaultError::InvalidOperation("The vault is busy.".into()))?;
+        service.change_credentials(new)?;
+        self.pending_key_file = Some(key_file);
+        self.undo = None;
+        self.set_status("Master key changed. Save to apply it.", cx);
+        if self.auto_save {
+            self.schedule_auto_save(cx);
+        }
+        Ok(())
     }
 
     /// Auto-save runs after the current batch of commands (the editor sends several in a row).
@@ -298,7 +380,7 @@ impl Session {
     /// Lock: drop the decrypted vault and clear anything we put on the clipboard.
     /// Does nothing while a save is running.
     pub fn lock(&mut self, cx: &mut Context<Self>) {
-        if self.saving {
+        if self.is_busy() {
             return;
         }
         if let Some(service) = self.service.take() {
@@ -312,6 +394,8 @@ impl Session {
         self.prompt = None;
         self.undo = None;
         self.editor_request = None;
+        self.select_request = None;
+        self.pending_key_file = None;
         self.clear_clipboard_now(cx);
         cx.emit(SessionEvent::Locked);
         cx.notify();
@@ -334,6 +418,16 @@ impl Session {
 
     pub fn request_editor(&mut self, request: EditorRequest, cx: &mut Context<Self>) {
         self.editor_request = Some(request);
+        cx.notify();
+    }
+
+    /// Ask to show another entry. Unlike [`Session::select`] this lets the detail pane ask
+    /// "apply or discard?" first when its editor holds changes.
+    pub fn request_select(&mut self, id: EntryId, cx: &mut Context<Self>) {
+        if self.selected == Some(id) {
+            return;
+        }
+        self.select_request = Some(id);
         cx.notify();
     }
 
@@ -462,6 +556,20 @@ impl Session {
             return true;
         }
         false
+    }
+}
+
+/// Why the vault can't be edited, if it can't, as one line for the top bar.
+fn read_only_reason(service: &VaultService) -> Option<SharedString> {
+    match service.preservation() {
+        Preservation::Writable { .. } => None,
+        Preservation::ReadOnly { issues } => Some(
+            issues
+                .first()
+                .map(|i| format!("Read-only: {i}"))
+                .unwrap_or_else(|| "Read-only".into())
+                .into(),
+        ),
     }
 }
 

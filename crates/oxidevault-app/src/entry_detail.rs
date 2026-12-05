@@ -6,6 +6,7 @@
 //! history viewer entry point.
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-6] [FR-7] [FR-8] [FR-9] [DES-UI]
+//! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-5] [FR-7] [DES-UI]
 
 use std::collections::HashSet;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -23,10 +24,10 @@ use oxidevault_core::{Command, EntryDetail, EntryId, GroupId, Outcome, TotpCode}
 
 use crate::actions::{CopyPassword, CopyTotp, CopyUsername, EditEntry};
 use crate::dialogs::Prompt;
-use crate::entry_editor::{EditorEvent, EntryEditor};
+use crate::entry_editor::{EditorEvent, EntryEditor, is_totp_attribute};
 use crate::icons::{Ph, icon};
 use crate::session::{EditorRequest, Session};
-use crate::theme::{divided, icon_button, icon_sm, icon_tile, section_title};
+use crate::theme::{divided, hint, icon_button, icon_sm, icon_tile, section_title};
 
 /// What to open the editor for once a window is at hand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,6 +120,11 @@ impl EntryDetailView {
 
     /// Follow the session: the shown entry, and requests from menus to open the editor.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Picking another entry while the editor holds changes asks first; otherwise it just
+        // switches (closing an editor with nothing in it).
+        if let Some(to) = self.session.update(cx, |s, _| s.select_request.take()) {
+            self.switch_to(to, cx);
+        }
         let (detail, request) = {
             let s = self.session.read(cx);
             (s.detail.clone(), s.editor_request)
@@ -138,6 +144,25 @@ impl EntryDetailView {
         }
         self.ensure_editor(window, cx);
         self.refresh_totp(cx);
+        cx.notify();
+    }
+
+    /// Show another entry, asking "apply or discard?" if the open editor has changes.
+    fn switch_to(&mut self, to: EntryId, cx: &mut Context<Self>) {
+        if self.has_unsaved(cx) {
+            self.session
+                .update(cx, |s, cx| s.set_prompt(Some(Prompt::UnsavedOnSwitch { to }), cx));
+            return;
+        }
+        self.close_editor(cx);
+        self.session.update(cx, |s, cx| s.select(Some(to), cx));
+    }
+
+    /// Close the editor without applying anything it holds.
+    pub fn close_editor(&mut self, cx: &mut Context<Self>) {
+        self.plan = None;
+        self.editor = None;
+        self._editor_subscription = None;
         cx.notify();
     }
 
@@ -456,20 +481,30 @@ impl EntryDetailView {
         // URL
         if !d.summary.url.is_empty() {
             let url = d.summary.url.clone();
-            rows.push(self.field_row(
-                "URL",
-                Ph::Globe,
-                div().child(url.clone()).into_any_element(),
-                vec![
-                    tool("open-url".into(), Ph::ArrowSquareOut, "Open in browser")
+            let (link, link_hover) = (cx.theme().link, cx.theme().link_hover);
+            rows.push(
+                self.field_row(
+                    "URL",
+                    Ph::Globe,
+                    div()
+                        .id("url-text")
+                        .text_color(link)
+                        .cursor_pointer()
+                        .hover(move |s| s.text_color(link_hover).underline())
                         .on_click(cx.listener(|this, _, _, cx| this.open_url(cx)))
+                        .child(url.clone())
                         .into_any_element(),
-                    tool("copy-url".into(), Ph::Copy, "Copy URL")
-                        .on_click(cx.listener(move |this, _, _, cx| this.copy_value(url.clone(), "URL", cx)))
-                        .into_any_element(),
-                ],
-                cx,
-            ));
+                    vec![
+                        tool("open-url".into(), Ph::ArrowSquareOut, "Open in browser")
+                            .on_click(cx.listener(|this, _, _, cx| this.open_url(cx)))
+                            .into_any_element(),
+                        tool("copy-url".into(), Ph::Copy, "Copy URL")
+                            .on_click(cx.listener(move |this, _, _, cx| this.copy_value(url.clone(), "URL", cx)))
+                            .into_any_element(),
+                    ],
+                    cx,
+                ),
+            );
         }
 
         // TOTP
@@ -533,12 +568,11 @@ impl EntryDetailView {
         // Custom fields
         let mut custom: Vec<gpui::AnyElement> = Vec::new();
         // TOTP has its own row above; don't repeat its raw storage attributes here.
-        const TOTP_ATTRIBUTES: &[&str] = &["otp", "TOTP Seed", "TOTP Settings"];
         for (i, f) in d
             .custom_fields
             .iter()
             .enumerate()
-            .filter(|(_, f)| !TOTP_ATTRIBUTES.contains(&f.name.as_str()))
+            .filter(|(_, f)| !is_totp_attribute(&f.name))
         {
             let key = format!("field:{}", f.name);
             let visible = !f.protected || self.revealed.contains(&key);
@@ -614,11 +648,12 @@ impl EntryDetailView {
         v_flex()
             .id("entry-detail-read")
             .size_full()
-            .p_5()
-            .gap_4()
+            .p_6()
+            .gap_5()
             .overflow_y_scroll()
             .child(
                 h_flex()
+                    .flex_shrink_0()
                     .items_center()
                     .gap_3()
                     .child(icon_tile(Ph::Key, 48., cx))
@@ -668,6 +703,7 @@ impl EntryDetailView {
             .when(!custom.is_empty(), |el| {
                 el.child(
                     v_flex()
+                        .flex_shrink_0()
                         .gap_2()
                         .child(section_title("Custom fields", Some(Ph::SlidersHorizontal), cx))
                         .child(divided(custom, cx)),
@@ -709,6 +745,7 @@ impl EntryDetailView {
                     .collect();
                 el.child(
                     v_flex()
+                        .flex_shrink_0()
                         .gap_2()
                         .child(section_title("Attachments", Some(Ph::Paperclip), cx))
                         .child(divided(items, cx)),
@@ -719,6 +756,7 @@ impl EntryDetailView {
                 |el| {
                     el.child(
                         h_flex()
+                            .flex_shrink_0()
                             .gap_2()
                             .items_center()
                             .flex_wrap()
@@ -750,6 +788,7 @@ impl EntryDetailView {
             )
             .child(
                 h_flex()
+                    .flex_shrink_0()
                     .gap_2()
                     .items_center()
                     .pt_3()
@@ -786,10 +825,15 @@ impl Render for EntryDetailView {
                 .size_full()
                 .items_center()
                 .justify_center()
-                .gap_3()
-                .text_color(cx.theme().muted_foreground)
+                .gap_2()
                 .child(icon_tile(Ph::ShieldCheck, 56., cx))
-                .child("Select an entry to see its details")
+                .child(
+                    div()
+                        .text_base()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child("Select an entry"),
+                )
+                .child(hint("Its details show up here. ⌘F searches, ⌘N adds one.", cx))
                 .into_any_element();
         }
         div()
