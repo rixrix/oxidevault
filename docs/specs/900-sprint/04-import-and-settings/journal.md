@@ -95,3 +95,7 @@ The preview prepares counts by source type and structured group path on the pars
 A native macOS run opened About, unlocked a disposable Studio vault, previewed five Bitwarden entries across four types and displayed the skipped-item warning. The app saved and locked the vault. KeePassXC then read the imported additional URL from that same file. The cross-application suite passed 285 checks, including the protected additional-URL field collision, archive tag and group-only import. The workspace passed 294 standard tests. Three optional checks also exercised search on a 5,000-entry vault, preservation reports and TOTP comparison against KeePassXC.
 
 Reviewed the import changes against the crypto checklist. No dependency, cipher or KDF changed. Parsing retains the size and count limits, and imports continue through the existing snapshot, preservation check and verified save paths. The README uses the maintainer's two screenshots and documents features, test coverage and the roadmap. The blueprint describes the current migration workflow and planned product phases.
+
+### IS-D007 - macOS release packaging
+
+Added a portable Apple Silicon app bundle and checksum to v0.1.0. The bundle was launched on macOS and its About panel confirmed the version and build. A GitHub Actions workflow builds and uploads unsigned bundles for future release tags. The README explains the unsigned and unnotarized status and first launch.

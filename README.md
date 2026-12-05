@@ -29,7 +29,9 @@ OxideVault is an open-source password manager built in [Rust](https://rust-lang.
 
 ## Quick start
 
-On macOS, install the current stable Rust toolchain and the Xcode Command Line Tools, then run these commands to open a disposable copy of the Studio demo vault. The v0.1.0 desktop build was tested with Rust 1.100.1.
+Download the Apple Silicon macOS app from the [latest release](https://github.com/rixrix/oxidevault/releases/latest), unzip it, and move OxideVault to Applications. The app is **unsigned and not notarized**. macOS may block the first launch. Open System Settings → Privacy & Security and choose **Open Anyway** after attempting to open it.
+
+To build from source on macOS, install the current stable Rust toolchain and the Xcode Command Line Tools, then run these commands to open a disposable copy of the Studio demo vault. The v0.1.0 desktop build was tested with Rust 1.100.1.
 
 ```bash
 git clone --branch v0.1.0 https://github.com/rixrix/oxidevault.git
@@ -96,7 +98,7 @@ In a separate macOS app check, the import preview showed five entries across fou
 
 ## Roadmap
 
-A browser extension, auto-type and a packaged macOS download are **not yet available**. To run the v0.1.0 source release, follow the [Quick start](#quick-start).
+A browser extension and auto-type are planned. The macOS download is currently unsigned.
 
 | Stage | Focus |
 | --- | --- |
