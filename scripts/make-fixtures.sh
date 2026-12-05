@@ -173,9 +173,9 @@ def login(uuid, cat, title, sub, url, urls, tags, user, pw, sections, notes=""):
                 "notesPlain": notes, "sections": sections, "passwordHistory": []},
             "overview": {"title": title, "subtitle": sub, "url": url, "urls": urls, "tags": tags}}
 
-def note(uuid, title, text, tags=()):
+def note(uuid, title, text, tags=(), state="active"):
     return {"uuid": uuid, "favIndex": 0, "createdAt": 1700000000, "updatedAt": 1700000100,
-            "state": "active", "categoryUuid": "003",
+            "state": state, "categoryUuid": "003",
             "details": {"notesPlain": text, "sections": []},
             "overview": {"title": title, "subtitle": "", "url": "", "urls": [], "tags": list(tags)}}
 
@@ -237,7 +237,7 @@ items_work_engineering = [
     login("ITEM0000000000000000R00011", "001", "Status Page", "ops-rich", "https://status.example.com",
           urls(("website", "https://status.example.com"), ("feed", "https://status.example.net/feed")),
           ["work"], "ops-rich", "op-rich-status-011", []),
-    note("ITEM0000000000000000R00012", "Lab Notes", "Staging is a throw-away copy. Ticket numbers are fake.", ["work"]),
+    note("ITEM0000000000000000R00012", "Lab Notes", "Staging is a throw-away copy. Ticket numbers are fake.", ["work"], state="archived"),
 ]
 
 data = {"accounts": [

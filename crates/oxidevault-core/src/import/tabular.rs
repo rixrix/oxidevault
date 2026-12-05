@@ -201,6 +201,7 @@ pub(super) fn read(format: ImportFormat, text: &[u8], mapping: Option<&CsvMappin
             &mut warnings,
         );
         entries.push(ImportEntry {
+            item_type: "Entry",
             group_path,
             edit: EntryEdit {
                 title: title.to_string(),
@@ -216,6 +217,7 @@ pub(super) fn read(format: ImportFormat, text: &[u8], mapping: Option<&CsvMappin
         });
     }
     Ok(Parsed {
+        groups: Vec::new(),
         entries,
         warnings: warnings.finish(),
     })

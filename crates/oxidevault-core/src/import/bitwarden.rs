@@ -27,6 +27,8 @@ struct Export {
     encrypted: bool,
     #[serde(default, deserialize_with = "list")]
     folders: Vec<Folder>,
+    #[serde(default, deserialize_with = "list")]
+    collections: Vec<Folder>,
     #[serde(default)]
     items: Option<Vec<Item>>,
 }
@@ -62,6 +64,8 @@ struct Item {
     kind: Option<Kind>,
     #[serde(default, rename = "folderId", deserialize_with = "loose")]
     folder_id: Option<String>,
+    #[serde(default, rename = "collectionIds", deserialize_with = "list")]
+    collection_ids: Vec<String>,
     #[serde(default, deserialize_with = "loose")]
     name: Option<String>,
     #[serde(default, deserialize_with = "loose")]
@@ -191,32 +195,62 @@ pub(super) fn read(bytes: &[u8]) -> Result<Parsed, ImportError> {
         .ok_or_else(|| ImportError::Malformed("the file has no items".into()))?;
     check_item_count(items.len())?;
 
-    let folders: HashMap<String, Vec<String>> = export
-        .folders
-        .into_iter()
-        .filter_map(|f| Some((f.id?, clean_group_path(f.name?.split('/')))))
-        .collect();
+    check_item_count(export.folders.len().saturating_add(export.collections.len()))?;
+    let mut groups = Vec::new();
+    let folders = index_groups(export.folders, &mut groups);
+    let collections = index_groups(export.collections, &mut groups);
     let mut warnings = Warnings::default();
     let mut entries = Vec::with_capacity(items.len());
     for item in items {
-        let group_path = match item.folder_id.as_deref() {
-            Some(id) => folders.get(id).cloned().unwrap_or_else(|| {
-                warnings.push(format!(
-                    "{}: its folder isn't in the export; imported without a group.",
-                    label(item.name.as_deref().unwrap_or(""))
-                ));
-                Vec::new()
-            }),
-            None => Vec::new(),
-        };
+        let folder = item.folder_id.as_ref().and_then(|id| folders.get(id));
+        let collection = item.collection_ids.iter().find_map(|id| collections.get(id));
+        let group_path = folder
+            .or(collection)
+            .and_then(|i| groups.get(*i))
+            .cloned()
+            .unwrap_or_default();
+        if item.folder_id.is_some() && folder.is_none() {
+            warnings.push(format!(
+                "{}: its folder isn't in the export.",
+                label(item.name.as_deref().unwrap_or(""))
+            ));
+        }
+        if !item.collection_ids.is_empty()
+            && (folder.is_some() || collection.is_none() || item.collection_ids.len() > 1)
+        {
+            let reason = if folder.is_some() {
+                "its folder was used and collection memberships were omitted"
+            } else if collection.is_some() {
+                "only the first available collection was used"
+            } else {
+                "its collections are missing or unnamed; imported without a group"
+            };
+            warnings.push(format!("{}: {reason}.", label(item.name.as_deref().unwrap_or(""))));
+        }
         if let Some(entry) = convert(item, group_path, &mut warnings) {
             entries.push(entry);
         }
     }
     Ok(Parsed {
+        groups,
         entries,
         warnings: warnings.finish(),
     })
+}
+
+/// Keep source order for group creation and use IDs only for placement.
+fn index_groups(folders: Vec<Folder>, groups: &mut Vec<Vec<String>>) -> HashMap<String, usize> {
+    let mut by_id = HashMap::new();
+    for folder in folders {
+        let path = clean_group_path(folder.name.as_deref().unwrap_or("").split('/'));
+        if !path.is_empty() {
+            if let Some(id) = folder.id {
+                by_id.insert(id, groups.len());
+            }
+            groups.push(path);
+        }
+    }
+    by_id
 }
 
 fn convert(item: Item, group_path: Vec<String>, warnings: &mut Warnings) -> Option<ImportEntry> {
@@ -230,7 +264,7 @@ fn convert(item: Item, group_path: Vec<String>, warnings: &mut Warnings) -> Opti
     };
     let mut raw_totp = None;
 
-    match item.kind.as_ref().and_then(Kind::number) {
+    let item_type = match item.kind.as_ref().and_then(Kind::number) {
         Some(1) => {
             let login = item.login.unwrap_or(Login {
                 username: None,
@@ -249,13 +283,14 @@ fn convert(item: Item, group_path: Vec<String>, warnings: &mut Warnings) -> Opti
                 .filter(|u| !u.trim().is_empty());
             edit.url = uris.next().unwrap_or_default();
             for (i, uri) in uris.enumerate() {
-                fields.text(&format!("URL {}", i + 2), &uri, false);
+                fields.additional_url(i + 1, uri);
             }
             if !login.fido2_credentials.is_empty() {
                 warnings.push(format!("{shown}: passkeys aren't imported."));
             }
+            "Login"
         }
-        Some(2) => {}
+        Some(2) => "Secure note",
         Some(3) => {
             if let Some(card) = item.card {
                 fields.text("Cardholder name", card.cardholder_name.as_deref().unwrap_or(""), false);
@@ -265,18 +300,20 @@ fn convert(item: Item, group_path: Vec<String>, warnings: &mut Warnings) -> Opti
                 fields.text("Expiry year", card.exp_year.as_deref().unwrap_or(""), false);
                 fields.secret("Security code", card.code.unwrap_or_default(), true);
             }
+            "Card"
         }
         Some(4) => {
             if let Some(id) = item.identity {
                 edit.username = id.username.clone().unwrap_or_default();
                 identity_fields(&mut fields, id);
             }
+            "Identity"
         }
         _ => {
             warnings.push(format!("{shown}: unsupported item type, skipped."));
             return None;
         }
-    }
+    };
 
     for field in item.fields {
         let name = field.name.unwrap_or_default();
@@ -292,6 +329,7 @@ fn convert(item: Item, group_path: Vec<String>, warnings: &mut Warnings) -> Opti
     let totp = take_totp(raw_totp, &mut fields, &edit.title, warnings);
     edit.custom_fields = fields.into_vec();
     Some(ImportEntry {
+        item_type,
         group_path,
         edit,
         totp,

@@ -313,6 +313,11 @@ pub(super) fn read(path: &Path) -> Result<Parsed, ImportError> {
             .fold(0usize, |n, v| n.saturating_add(v.items.len())),
     )?;
 
+    check_item_count(
+        accounts
+            .iter()
+            .fold(accounts.len(), |n, account| n.saturating_add(account.vaults.len())),
+    )?;
     let files = index_files(&archive);
     let mut reader = Reader {
         archive,
@@ -321,24 +326,39 @@ pub(super) fn read(path: &Path) -> Result<Parsed, ImportError> {
         warnings: Warnings::default(),
     };
     let mut entries = Vec::new();
+    let mut groups = Vec::new();
     for account in accounts {
         let account_name = account
             .attrs
             .and_then(|a| a.name.filter(|n| !n.trim().is_empty()).or(a.account_name))
             .unwrap_or_default();
+        if account.vaults.is_empty() && account_name.trim().is_empty() {
+            reader
+                .warnings
+                .push("An empty account without a name was skipped.".into());
+            continue;
+        }
         let account_name = if account_name.trim().is_empty() {
             "1Password".into()
         } else {
             account_name
         };
+        groups.push(clean_group_path([account_name.as_str()]));
         for vault in account.vaults {
             let vault_name = vault.attrs.and_then(|a| a.name).unwrap_or_default();
+            if vault.items.is_empty() && vault_name.trim().is_empty() {
+                reader
+                    .warnings
+                    .push("An empty vault without a name was skipped.".into());
+                continue;
+            }
             let vault_name = if vault_name.trim().is_empty() {
                 "Vault".into()
             } else {
                 vault_name
             };
             let group_path = clean_group_path([account_name.as_str(), vault_name.as_str()]);
+            groups.push(group_path.clone());
             for item in vault.items {
                 if let Some(entry) = reader.convert(item, &group_path)? {
                     entries.push(entry);
@@ -347,36 +367,37 @@ pub(super) fn read(path: &Path) -> Result<Parsed, ImportError> {
         }
     }
     Ok(Parsed {
+        groups,
         entries,
         warnings: reader.warnings.finish(),
     })
 }
 
-fn known_category(code: &str) -> bool {
-    matches!(
-        code,
-        "001"
-            | "002"
-            | "003"
-            | "004"
-            | "005"
-            | "006"
-            | "100"
-            | "101"
-            | "102"
-            | "103"
-            | "104"
-            | "105"
-            | "106"
-            | "107"
-            | "108"
-            | "109"
-            | "110"
-            | "111"
-            | "112"
-            | "113"
-            | "114"
-    )
+fn category_label(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "001" => "Login",
+        "002" => "Credit card",
+        "003" => "Secure note",
+        "004" => "Identity",
+        "005" => "Password",
+        "006" => "Document",
+        "100" => "Software license",
+        "101" => "Bank account",
+        "102" => "Database",
+        "103" => "Driver license",
+        "104" => "Outdoor license",
+        "105" => "Membership",
+        "106" => "Passport",
+        "107" => "Reward program",
+        "108" => "Social security number",
+        "109" => "Wireless router",
+        "110" => "Server",
+        "111" => "Email account",
+        "112" => "API credential",
+        "113" => "Medical record",
+        "114" => "SSH key",
+        _ => return None,
+    })
 }
 
 impl<R: Read + Seek> Reader<R> {
@@ -388,10 +409,11 @@ impl<R: Read + Seek> Reader<R> {
             self.warnings.push(format!("{shown}: it was in the trash, skipped."));
             return Ok(None);
         }
-        if !item.category.as_deref().is_some_and(known_category) {
+        let item_type = item.category.as_deref().and_then(category_label).unwrap_or_else(|| {
             self.warnings
                 .push(format!("{shown}: unknown item type, imported as a plain entry."));
-        }
+            "Entry"
+        });
         let Some(details) = item.details else {
             self.warnings.push(format!("{shown}: it has no details, skipped."));
             return Ok(None);
@@ -420,7 +442,7 @@ impl<R: Read + Seek> Reader<R> {
                 if edit.url.is_empty() {
                     edit.url = url;
                 } else {
-                    fields.text(&format!("URL {}", seen.len()), &url, false);
+                    fields.additional_url(seen.len() - 1, url);
                 }
             }
             edit.tags = overview
@@ -429,6 +451,10 @@ impl<R: Read + Seek> Reader<R> {
                 .map(|t| t.trim().to_string())
                 .filter(|t| !t.is_empty())
                 .collect();
+        }
+
+        if item.state.as_deref() == Some("archived") && !edit.tags.iter().any(|tag| tag == "Archived") {
+            edit.tags.push("Archived".into());
         }
 
         for field in details.login_fields {
@@ -489,6 +515,7 @@ impl<R: Read + Seek> Reader<R> {
         }
         edit.custom_fields = fields.into_vec();
         Ok(Some(ImportEntry {
+            item_type,
             group_path: group_path.to_vec(),
             edit,
             totp,

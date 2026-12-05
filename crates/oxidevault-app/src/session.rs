@@ -442,8 +442,13 @@ impl Session {
         self.revision += 1;
         self.reload();
         self.undo = Some(Undo::DiscardImport);
+        let imported = if count == 0 {
+            "Imported group structure".into()
+        } else {
+            format!("Imported {count} entries")
+        };
         self.set_status(
-            format!("Imported {count} entries. Not saved yet: save to keep them, or discard the import."),
+            format!("{imported}. Not saved yet: save to keep them, or discard the import."),
             cx,
         );
         if self.auto_save {

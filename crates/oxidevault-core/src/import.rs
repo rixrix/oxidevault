@@ -51,6 +51,8 @@ pub struct CsvMapping {
 /// One entry to create, with the group path it belongs under.
 #[derive(Clone)]
 pub struct ImportEntry {
+    /// Source category for the import preview. CSV rows use "Entry".
+    pub item_type: &'static str,
     pub group_path: Vec<String>,
     pub edit: EntryEdit,
     /// An `otpauth://` URL or a bare secret.
@@ -71,9 +73,18 @@ impl fmt::Debug for ImportEntry {
 #[derive(Debug, Clone)]
 pub struct ImportPlan {
     pub format: ImportFormat,
+    /// Paths declared by the source, including groups without entries.
+    pub groups: Vec<Vec<String>>,
     pub entries: Vec<ImportEntry>,
     /// Human-readable notes about skipped or partly imported items. Titles and types only.
     pub warnings: Vec<String>,
+}
+
+impl ImportPlan {
+    /// Whether the export has neither groups nor entries to apply.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty() && self.groups.is_empty()
+    }
 }
 
 /// Why an export could not be read. Messages never contain field values.
@@ -91,6 +102,7 @@ pub enum ImportError {
 
 /// What an importer returns before the format is attached.
 pub(crate) struct Parsed {
+    pub(crate) groups: Vec<Vec<String>>,
     pub(crate) entries: Vec<ImportEntry>,
     pub(crate) warnings: Vec<String>,
 }
@@ -130,6 +142,7 @@ pub fn read_export(path: &Path, format: ImportFormat, mapping: Option<&CsvMappin
     };
     Ok(ImportPlan {
         format,
+        groups: parsed.groups,
         entries: parsed.entries,
         warnings: parsed.warnings,
     })

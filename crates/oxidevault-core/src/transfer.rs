@@ -81,28 +81,33 @@ pub(crate) fn apply(vault: &mut Vault, plan: &ImportPlan, into: GroupId) -> Resu
             "Choose a group outside the recycle bin to import into.".into(),
         ));
     }
-    if plan.entries.len() > MAX_ITEMS {
+    if plan.entries.len() > MAX_ITEMS || plan.groups.len() > MAX_ITEMS {
         return Err(VaultError::InvalidOperation(
             "This import has too many items (the limit is 100,000).".into(),
         ));
     }
-    if plan.entries.is_empty() {
+    if plan.is_empty() {
         return Ok(0);
     }
     let snapshot = vault.snapshot();
     let mut index = GroupIndex::new(vault, into);
-    let result = plan.entries.iter().try_for_each(|entry| {
-        let path = clean_group_path(&entry.group_path);
-        let group = index.resolve(vault, &path)?;
-        entries::create_full(
-            vault,
-            group,
-            &entry.edit,
-            entry.totp.as_deref().map(String::as_str),
-            &entry.attachments,
-        )
-        .map(drop)
-    });
+    let result = (|| {
+        for path in &plan.groups {
+            index.resolve(vault, &clean_group_path(path))?;
+        }
+        for entry in &plan.entries {
+            let path = clean_group_path(&entry.group_path);
+            let group = index.resolve(vault, &path)?;
+            entries::create_full(
+                vault,
+                group,
+                &entry.edit,
+                entry.totp.as_deref().map(String::as_str),
+                &entry.attachments,
+            )?;
+        }
+        Ok(())
+    })();
     match result {
         Ok(()) => Ok(plan.entries.len()),
         Err(e) => {

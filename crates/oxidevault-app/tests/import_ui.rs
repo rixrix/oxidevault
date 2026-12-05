@@ -4,6 +4,7 @@
 //!
 //! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [FR-4] [FR-5] [FR-6] [DES-UI]
 
+use std::io::{BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
@@ -128,8 +129,46 @@ fn preview_counts_come_from_the_plan_without_reading_values() {
     let plan = read_export(&path, format, None).expect("read");
     let summary = summarize(&plan);
     assert_eq!(summary.total, plan.entries.len());
+    assert_eq!(
+        summary.item_types.into_iter().collect::<Vec<_>>(),
+        [("Entry", summary.total)]
+    );
     assert_eq!(summary.groups.iter().map(|(_, n)| n).sum::<usize>(), summary.total);
     assert!(summary.groups.len() >= 2, "several groups: {:?}", summary.groups);
+}
+
+#[test]
+fn preview_keeps_ambiguous_paths_separate() {
+    let mut plan =
+        read_export(&import_sample("keepassxc-sample.csv"), ImportFormat::KeePassXcCsv, None).expect("read sample");
+    let entry = plan.entries.pop().expect("sample entry");
+    plan.groups = vec![vec!["A / B".into()], vec!["Empty".into()]];
+    plan.entries.clear();
+    for path in [vec!["A".into(), "B".into()], vec!["A / B".into()], vec!["A / B".into()]] {
+        let mut imported = entry.clone();
+        imported.group_path = path;
+        plan.entries.push(imported);
+    }
+    let summary = summarize(&plan);
+    assert_eq!(summary.total, 3);
+    assert_eq!(summary.groups.len(), 3);
+    assert!(summary.groups.contains(&(r#""A / B""#.into(), 2)));
+    assert!(summary.groups.contains(&("A / B".into(), 1)));
+    assert!(summary.groups.contains(&("Empty".into(), 0)));
+}
+
+#[test]
+fn onepassword_preview_distinguishes_categories() {
+    let plan = read_export(
+        &import_sample("onepassword-sample.1pux"),
+        ImportFormat::OnePassword1pux,
+        None,
+    )
+    .expect("read archive");
+    let summary = summarize(&plan);
+    assert!(summary.item_types.contains_key("Login"));
+    assert!(summary.item_types.len() > 1);
+    assert_eq!(summary.item_types.values().sum::<usize>(), summary.total);
 }
 
 #[test]
@@ -166,8 +205,21 @@ async fn bitwarden_import_previews_then_applies_in_memory_and_can_be_discarded(c
         Step::Preview,
         "known format goes straight to the preview"
     );
-    let summary = view.read_with(cx, |v, _| v.summary()).expect("summary");
-    assert!(summary.total > 0);
+    let summary = view.read_with(cx, |v, _| v.summary().cloned()).expect("summary");
+    assert_eq!(summary.total, 5);
+    assert_eq!(
+        summary
+            .item_types
+            .iter()
+            .map(|(&kind, &count)| (kind, count))
+            .collect::<Vec<_>>(),
+        [("Card", 1), ("Identity", 1), ("Login", 2), ("Secure note", 1)]
+    );
+    assert!(view.read_with(cx, |v, _| {
+        v.warnings()
+            .iter()
+            .any(|w| w.contains("unsupported item type, skipped"))
+    }));
     assert!(!session.read_with(cx, |s, _| s.is_dirty()), "previewing writes nothing");
     assert_eq!(entry_count(&session, cx), before);
 
@@ -268,6 +320,75 @@ async fn nothing_from_an_import_reaches_the_status_line(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+async fn large_import_preview_remains_usable_when_changing_the_destination(cx: &mut TestAppContext) {
+    let scratch = scratch();
+    let export = scratch.dir.path().join("large.csv");
+    let mut out = BufWriter::new(std::fs::File::create(&export).expect("create export"));
+    writeln!(
+        out,
+        "Group,Title,Username,Password,URL,Notes,TOTP,Icon,Last Modified,Created"
+    )
+    .expect("headers");
+    for n in 0..25_000 {
+        writeln!(out, "Root/Folder {n},Sample,,,,,,0,,").expect("row");
+    }
+    out.flush().expect("flush");
+    let (app, cx) = open_app(copy_vault(&scratch, "interop-sample.kdbx"), cx);
+    let (session, shell) = unlock(&app, cx);
+    let view = open_import(&shell, cx);
+    view.update(cx, |v, cx| v.open_path(export, cx));
+    cx.run_until_parked();
+    let (group, root) = session.read_with(cx, |s, _| {
+        let tree = s.tree.as_ref().expect("vault tree");
+        (tree.children.first().expect("existing group").id, tree.id)
+    });
+    for destination in [group, root] {
+        view.update(cx, |v, cx| v.set_destination(destination, cx));
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            let summary = v.summary().expect("preview");
+            assert_eq!((summary.total, summary.groups.len()), (25_000, 25_000));
+            assert_eq!(v.destination(), Some(destination));
+            assert!(v.can_proceed());
+        });
+    }
+    session.update(cx, |s, cx| s.set_prompt(None, cx));
+    cx.run_until_parked();
+    assert!(!session.read_with(cx, |s, _| s.is_dirty()));
+}
+
+#[gpui::test]
+async fn empty_groups_can_be_previewed_cancelled_and_applied(cx: &mut TestAppContext) {
+    let scratch = scratch();
+    let path = copy_vault(&scratch, "interop-sample.kdbx");
+    let export = scratch.dir.path().join("groups.json");
+    std::fs::write(&export, r#"{"folders":[{"id":"f","name":"Design/Empty"}],"items":[]}"#).expect("write");
+    let (app, cx) = open_app(path, cx);
+    let (session, shell) = unlock(&app, cx);
+    let view = open_import(&shell, cx);
+    view.update(cx, |v, cx| v.open_path(export.clone(), cx));
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        let summary = v.summary().expect("group-only preview");
+        assert_eq!(summary.total, 0);
+        assert!(summary.groups.contains(&("Design / Empty".into(), 0)));
+        assert!(v.can_proceed());
+        assert_eq!(v.primary_label(), "Import groups");
+    });
+    session.update(cx, |s, cx| s.set_prompt(None, cx));
+    cx.run_until_parked();
+    assert!(!session.read_with(cx, |s, _| s.is_dirty()));
+    let view = open_import(&shell, cx);
+    view.update(cx, |v, cx| v.open_path(export, cx));
+    cx.run_until_parked();
+    assert!(cx.update(|window, cx| view.update(cx, |v, cx| v.proceed(window, cx))));
+    assert!(session.read_with(cx, |s, _| s.is_dirty()));
+    session.update(cx, Session::undo);
+    cx.run_until_parked();
+    assert!(!session.read_with(cx, |s, _| s.is_dirty()));
+}
+
+#[gpui::test]
 async fn saving_after_an_import_makes_it_permanent(cx: &mut TestAppContext) {
     let s = scratch();
     let path = copy_vault(&s, "interop-sample.kdbx");
@@ -277,7 +398,7 @@ async fn saving_after_an_import_makes_it_permanent(cx: &mut TestAppContext) {
     let view = open_import(&shell, cx);
     view.update(cx, |v, cx| v.open_path(import_sample("lastpass-sample.csv"), cx));
     cx.run_until_parked();
-    let total = view.read_with(cx, |v, _| v.summary()).expect("summary").total;
+    let total = view.read_with(cx, |v, _| v.summary().cloned()).expect("summary").total;
     cx.update(|window, cx| view.update(cx, |v, cx| v.proceed(window, cx)));
     shell.update(cx, Shell::save);
     cx.run_until_parked();

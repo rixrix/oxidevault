@@ -16,6 +16,7 @@
       "notes": "Primary mailbox. Zweite Zeile: Grüße, Ælfred, 東京.\nThird line.",
       "favorite": true,
       "fields": [
+        { "name": "KP2A_URL_1", "value": "legacy-synthetic-label", "type": 1 },
         { "name": "Recovery code", "value": "RC-FAKE-7781", "type": 1 },
         { "name": "Account tier", "value": "family", "type": 0 },
         { "name": "Newsletter", "value": "false", "type": 2 }

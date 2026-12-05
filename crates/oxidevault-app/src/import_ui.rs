@@ -8,12 +8,13 @@
 //!
 //! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [FR-4] [NFR-2] [DES-UI]
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px, uniform_list,
 };
 use gpui_component::button::Button;
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -132,29 +133,68 @@ pub struct PlanSummary {
     pub total: usize,
     pub with_totp: usize,
     pub with_attachments: usize,
-    /// Entries per group path ("Email / Work"; "(top level)" for none), in first-seen order.
+    /// Entries per direct group, including declared groups with no entries.
     pub groups: Vec<(String, usize)>,
+    /// Planned entries by source type. Skipped items are reported by the importer.
+    pub item_types: BTreeMap<&'static str, usize>,
 }
 
-/// Count what `plan` contains. Reads no values, only group names and presence.
-pub fn summarize(plan: &ImportPlan) -> PlanSummary {
-    let mut groups: Vec<(String, usize)> = Vec::new();
-    for entry in &plan.entries {
-        let label = if entry.group_path.is_empty() {
-            "(top level)".to_string()
-        } else {
-            entry.group_path.join(" / ")
-        };
-        match groups.iter_mut().find(|(name, _)| *name == label) {
-            Some((_, count)) => *count += 1,
-            None => groups.push((label, 1)),
+fn group_label(path: &[String]) -> String {
+    if path.is_empty() {
+        return "(top level)".into();
+    }
+    let mut label = String::new();
+    for (i, part) in path.iter().enumerate() {
+        if i != 0 {
+            label.push_str(" / ");
         }
+        if part.contains(" / ") || part.contains('"') || part == "(top level)" {
+            label.push('"');
+            label.push_str(&part.replace('"', "\"\""));
+            label.push('"');
+        } else {
+            label.push_str(part);
+        }
+    }
+    label
+}
+
+/// Count planned entries by structured path and source type on the parser's background thread.
+pub fn summarize(plan: &ImportPlan) -> PlanSummary {
+    let mut groups: BTreeMap<&[String], usize> = BTreeMap::new();
+    let mut item_types = BTreeMap::new();
+    let mut with_totp = 0;
+    let mut with_attachments = 0;
+    for path in &plan.groups {
+        groups.entry(path).or_default();
+    }
+    for entry in &plan.entries {
+        *groups.entry(&entry.group_path).or_default() += 1;
+        *item_types.entry(entry.item_type).or_default() += 1;
+        with_totp += usize::from(entry.totp.is_some());
+        with_attachments += usize::from(!entry.attachments.is_empty());
     }
     PlanSummary {
         total: plan.entries.len(),
-        with_totp: plan.entries.iter().filter(|e| e.totp.is_some()).count(),
-        with_attachments: plan.entries.iter().filter(|e| !e.attachments.is_empty()).count(),
-        groups,
+        with_totp,
+        with_attachments,
+        groups: groups
+            .into_iter()
+            .map(|(path, count)| (group_label(path), count))
+            .collect(),
+        item_types,
+    }
+}
+
+struct Preview {
+    plan: ImportPlan,
+    summary: PlanSummary,
+}
+
+impl Preview {
+    fn new(plan: ImportPlan) -> Self {
+        let summary = summarize(&plan);
+        Self { plan, summary }
     }
 }
 
@@ -170,21 +210,21 @@ pub fn format_label(format: ImportFormat) -> &'static str {
 }
 
 /// What reading a file led to.
-pub enum Loaded {
+enum Loaded {
     /// A known format: the plan is ready to preview.
-    Plan(Box<ImportPlan>),
+    Plan(Box<Preview>),
     /// A CSV whose headers aren't recognised.
     NeedsMapping(Vec<String>),
 }
 
 /// Detect the format of `path` and read it, or report the headers for mapping. Blocking: run
 /// it off the UI thread.
-pub fn load(path: &Path) -> Result<Loaded, ImportError> {
+fn load(path: &Path) -> Result<Loaded, ImportError> {
     let format = detect_format(path)?;
     if format == ImportFormat::GenericCsv {
         return csv_headers(path).map(Loaded::NeedsMapping);
     }
-    read_export(path, format, None).map(|plan| Loaded::Plan(Box::new(plan)))
+    read_export(path, format, None).map(|plan| Loaded::Plan(Box::new(Preview::new(plan))))
 }
 
 /// Read `path` as a generic CSV with the chosen columns. Blocking.
@@ -198,7 +238,7 @@ pub struct ImportView {
     path: Option<PathBuf>,
     headers: Vec<String>,
     mapping: CsvMapping,
-    plan: Option<ImportPlan>,
+    preview: Option<Preview>,
     destination: Option<GroupId>,
     error: Option<SharedString>,
     loading: bool,
@@ -215,7 +255,7 @@ impl ImportView {
             path: None,
             headers: Vec::new(),
             mapping: CsvMapping::default(),
-            plan: None,
+            preview: None,
             destination,
             error: None,
             loading: false,
@@ -236,16 +276,19 @@ impl ImportView {
         self.error.as_deref()
     }
 
-    pub fn summary(&self) -> Option<PlanSummary> {
-        self.plan.as_ref().map(summarize)
+    pub fn summary(&self) -> Option<&PlanSummary> {
+        self.preview.as_ref().map(|p| &p.summary)
     }
 
     pub fn warnings(&self) -> Vec<String> {
-        self.plan.as_ref().map(|p| p.warnings.clone()).unwrap_or_default()
+        self.preview
+            .as_ref()
+            .map(|p| p.plan.warnings.clone())
+            .unwrap_or_default()
     }
 
     pub fn format(&self) -> Option<ImportFormat> {
-        self.plan.as_ref().map(|p| p.format)
+        self.preview.as_ref().map(|p| p.plan.format)
     }
 
     pub fn headers(&self) -> &[String] {
@@ -267,7 +310,7 @@ impl ImportView {
                 Step::Pick => true,
                 Step::Mapping => self.mapping != CsvMapping::default(),
                 Step::Preview => {
-                    self.plan.as_ref().is_some_and(|p| !p.entries.is_empty()) && self.destination.is_some()
+                    self.preview.as_ref().is_some_and(|p| !p.plan.is_empty()) && self.destination.is_some()
                 }
             }
     }
@@ -277,7 +320,8 @@ impl ImportView {
         match self.step {
             Step::Pick => "Choose file…".into(),
             Step::Mapping => "Continue".into(),
-            Step::Preview => match self.plan.as_ref().map(|p| p.entries.len()) {
+            Step::Preview => match self.summary().map(|s| s.total) {
+                Some(0) if self.can_proceed() => "Import groups".into(),
                 Some(1) => "Import 1 entry".into(),
                 Some(n) => format!("Import {n} entries"),
                 None => "Import".into(),
@@ -321,7 +365,7 @@ impl ImportView {
         let generation = self.generation;
         self.loading = true;
         self.error = None;
-        self.plan = None;
+        self.preview = None;
         self.path = Some(path.clone());
         cx.notify();
         let task = cx.background_spawn(async move { load(&path) });
@@ -340,8 +384,8 @@ impl ImportView {
     fn finish_load(&mut self, result: Result<Loaded, ImportError>, cx: &mut Context<Self>) {
         self.loading = false;
         match result {
-            Ok(Loaded::Plan(plan)) => {
-                self.plan = Some(*plan);
+            Ok(Loaded::Plan(preview)) => {
+                self.preview = Some(*preview);
                 self.step = Step::Preview;
             }
             Ok(Loaded::NeedsMapping(headers)) => {
@@ -371,7 +415,7 @@ impl ImportView {
         self.error = None;
         cx.notify();
         let mapping = self.mapping.clone();
-        let task = cx.background_spawn(async move { load_mapped(&path, &mapping) });
+        let task = cx.background_spawn(async move { load_mapped(&path, &mapping).map(Preview::new) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
@@ -380,8 +424,8 @@ impl ImportView {
                 }
                 this.loading = false;
                 match result {
-                    Ok(plan) => {
-                        this.plan = Some(plan);
+                    Ok(preview) => {
+                        this.preview = Some(preview);
                         this.step = Step::Preview;
                     }
                     Err(err) => this.error = Some(err.to_string().into()),
@@ -402,12 +446,15 @@ impl ImportView {
     /// Add the plan to the vault (in memory). The plan is dropped on success; on a failure the
     /// vault is unchanged and the plan stays for another try.
     fn apply(&mut self, cx: &mut Context<Self>) -> bool {
-        let (Some(plan), Some(destination)) = (self.plan.as_ref(), self.destination) else {
+        let (Some(preview), Some(destination)) = (&self.preview, self.destination) else {
             return false;
         };
-        match self.session.update(cx, |s, cx| s.import_plan(plan, destination, cx)) {
+        match self
+            .session
+            .update(cx, |s, cx| s.import_plan(&preview.plan, destination, cx))
+        {
             Ok(_) => {
-                self.plan = None;
+                self.preview = None;
                 true
             }
             Err(err) => {
@@ -526,34 +573,48 @@ impl ImportView {
         let muted = cx.theme().muted_foreground;
         let warning = cx.theme().warning;
         let me = cx.entity();
-        let Some(plan) = &self.plan else {
+        let Some(Preview { plan, summary }) = &self.preview else {
             return div().into_any_element();
         };
-        let summary = summarize(plan);
         let format = format_label(plan.format);
-        let tree = self.session.read(cx).tree.clone();
+        let tree = &self.session.read(cx).tree;
         let options = tree.as_ref().map(|t| group_options(t, None)).unwrap_or_default();
         let destination = self
             .destination
             .and_then(|id| options.iter().find(|o| o.id == id))
             .map(|o| o.label.clone())
             .unwrap_or_else(|| "Choose a group".into());
-        let group_rows = summary.groups.iter().map(|(name, count)| {
-            h_flex()
-                .gap_2()
-                .text_sm()
-                .child(div().flex_1().min_w_0().child(name.clone()))
-                .child(div().text_color(muted).child(count.to_string()))
-        });
+        let group_count = summary.groups.len();
+        let view = cx.entity();
+        let group_list = uniform_list("import-groups", group_count, move |range, _, cx| {
+            let Some(summary) = view.read(cx).summary() else {
+                return Vec::new();
+            };
+            range
+                .filter_map(|i| summary.groups.get(i))
+                .map(|(label, count)| {
+                    h_flex()
+                        .h(px(24.))
+                        .items_center()
+                        .gap_2()
+                        .text_sm()
+                        .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+                        .child(div().text_color(cx.theme().muted_foreground).child(count.to_string()))
+                })
+                .collect()
+        })
+        .h(px(group_count.min(5) as f32 * 24.))
+        .w_full();
+        let planned = match summary.total {
+            0 if group_count > 0 => "Groups only".to_owned(),
+            1 => "1 entry".to_owned(),
+            n => format!("{n} entries"),
+        };
         let shown = plan.warnings.iter().take(MAX_WARNINGS_SHOWN);
         let more = plan.warnings.len().saturating_sub(MAX_WARNINGS_SHOWN);
         v_flex()
             .gap_3()
-            .child(
-                div()
-                    .text_sm()
-                    .child(format!("{format}: {} entries can be imported.", summary.total)),
-            )
+            .child(div().text_sm().child(format!("{format} · {planned}")))
             .child(hint(
                 format!(
                     "{} with a one-time password, {} with attachments.",
@@ -562,13 +623,39 @@ impl ImportView {
                 cx,
             ))
             .child(
-                v_flex()
-                    .id("import-groups")
-                    .gap_1()
-                    .max_h(px(140.))
-                    .overflow_y_scroll()
-                    .child(section_title("Entries per group", Some(Ph::Folder), cx))
-                    .children(group_rows),
+                h_flex()
+                    .gap_4()
+                    .items_start()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1()
+                            .child(section_title("Entries per group", Some(Ph::Folder), cx))
+                            .child(group_list),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1()
+                            .child(section_title("Entries by type", None, cx))
+                            .child(
+                                v_flex()
+                                    .id("import-types")
+                                    .max_h(px(120.))
+                                    .overflow_y_scroll()
+                                    .children(summary.item_types.iter().map(|(kind, count)| {
+                                        h_flex()
+                                            .h(px(24.))
+                                            .items_center()
+                                            .gap_2()
+                                            .text_sm()
+                                            .child(div().flex_1().child(*kind))
+                                            .child(div().text_color(muted).child(count.to_string()))
+                                    })),
+                            ),
+                    ),
             )
             .when(!plan.warnings.is_empty(), |el| {
                 el.child(
@@ -577,11 +664,7 @@ impl ImportView {
                         .gap_1()
                         .max_h(px(120.))
                         .overflow_y_scroll()
-                        .child(section_title(
-                            format!("{} things can't be imported", plan.warnings.len()),
-                            Some(Ph::Warning),
-                            cx,
-                        ))
+                        .child(section_title("Import warnings", Some(Ph::Warning), cx))
                         .children(shown.map(|w| div().text_sm().text_color(warning).child(w.clone())))
                         .when(more > 0, |el| el.child(hint(format!("…and {more} more."), cx))),
                 )

@@ -141,14 +141,26 @@ impl Warnings {
 /// Group names from an export, made safe to create: trimmed, no empty levels, bounded depth
 /// and length.
 pub(crate) fn clean_group_path<S: AsRef<str>>(parts: impl IntoIterator<Item = S>) -> Vec<String> {
-    let mut path: Vec<String> = parts
+    let mut names = parts
         .into_iter()
-        .map(|p| p.as_ref().trim().chars().take(MAX_NAME_CHARS).collect::<String>())
-        .filter(|p| !p.is_empty())
-        .collect();
-    if path.len() > MAX_GROUP_DEPTH {
-        let rest = path.split_off(MAX_GROUP_DEPTH - 1).join("/");
-        path.push(rest.chars().take(MAX_NAME_CHARS).collect());
+        .map(|part| part.as_ref().trim().chars().take(MAX_NAME_CHARS).collect::<String>())
+        .filter(|name| !name.is_empty());
+    let mut path: Vec<_> = names.by_ref().take(MAX_GROUP_DEPTH - 1).collect();
+    if let Some(mut last) = names.next() {
+        // A deeply nested name may occupy the whole export. Fold only the characters we keep.
+        let mut remaining = MAX_NAME_CHARS - last.chars().count();
+        for name in names {
+            if remaining == 0 {
+                break;
+            }
+            last.push('/');
+            remaining -= 1;
+            for ch in name.chars().take(remaining) {
+                last.push(ch);
+                remaining -= 1;
+            }
+        }
+        path.push(last);
     }
     path
 }
@@ -161,6 +173,16 @@ pub(super) struct Fields {
 }
 
 impl Fields {
+    /// KeePassXC treats every field starting with KP2A_URL as a URL. Only genuine URLs
+    /// may use that prefix, even when the source contains a custom field with the same name.
+    pub(super) fn additional_url(&mut self, index: usize, url: String) {
+        self.list.push(CustomField {
+            name: format!("KP2A_URL_{index}"),
+            value: Zeroizing::new(url),
+            protected: false,
+        });
+    }
+
     pub(super) fn text(&mut self, name: &str, value: &str, protected: bool) {
         self.secret(name, Zeroizing::new(value.to_string()), protected);
     }
@@ -171,7 +193,13 @@ impl Fields {
             return;
         }
         let base: String = name.trim().chars().take(MAX_NAME_CHARS).collect();
-        let base = if base.is_empty() { "Field".to_string() } else { base };
+        let base = if base.is_empty() {
+            "Field".to_string()
+        } else if base.starts_with("KP2A_URL") {
+            format!("Imported {base}")
+        } else {
+            base
+        };
         let mut candidate = base.clone();
         let mut n = 1;
         while STANDARD_FIELDS.contains(&candidate.as_str())

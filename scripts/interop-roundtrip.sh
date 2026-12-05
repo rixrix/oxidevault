@@ -544,6 +544,10 @@ rich_import bitwarden "$RICH/bitwarden-rich.json" 10 0 && {
   V="$RUN/rich-bitwarden.kdbx"
   check "$(attr_in "$V" "Example Mail" UserName)" "alice.rich@example.com" "[bitwarden] KeePassXC reads the username"
   check "$(attr_in "$V" "Example Mail" Password)" "bw-rich-mail-001" "[bitwarden] KeePassXC reads the password"
+  check "$(attr_in "$V" "Example Mail" "Imported KP2A_URL_1")" "legacy-synthetic-label" "[bitwarden] KeePassXC reads the renamed custom field"
+  check "$(field_flag "$V" "Example Mail" "Imported KP2A_URL_1")" "protected" "[bitwarden] colliding custom field keeps its protection"
+  check "$(attr_in "$V" "Alpha Wiki" KP2A_URL_1)" "https://wiki.example.net/alpha" "[bitwarden] KeePassXC reads the first additional URL"
+  check "$(attr_in "$V" "Alpha Wiki" KP2A_URL_2)" "https://alpha.example.org" "[bitwarden] KeePassXC reads the second additional URL"
   TOTP_VAULT="$V"
   totp_check "Example Mail"
   totp_check "Example Shop"
@@ -575,6 +579,9 @@ rich_import onepux "$ONEPUX" 11 1 && {
   check "$(attr_in "$V" "Example Site" UserName)" "frank.rich" "[onepux] KeePassXC reads the username"
   check "$(attr_in "$V" "Example Site" Password)" "op-rich-site-001" "[onepux] KeePassXC reads the password"
   check "$(attr_in "$V" "Recipe Box" Notes | head -1)" "Crème brûlée: six yolks, one vanilla pod, a pinch of salt." "[onepux] unicode notes read back"
+  check "$(tags_of "$V" "Lab Notes")" "Archived,work" "[onepux] KeePassXC retains the archive marker and original tag"
+  check "$(attr_in "$V" "Library Login" KP2A_URL_1)" "https://catalogue.example.net" "[onepux] KeePassXC reads the first additional URL"
+  check "$(attr_in "$V" "Library Login" KP2A_URL_2)" "https://help.example.org" "[onepux] KeePassXC reads the second additional URL"
   TOTP_VAULT="$V"
   totp_check "Example Site"
   totp_check "Example Mail"
@@ -587,6 +594,18 @@ sys.stdout.buffer.write(z.read(next(n for n in z.namelist() if n.startswith("fil
     bad "[onepux] attachment notes.txt is byte-identical to the file in the 1PUX"
   fi
 }
+
+# A group-only export has no entry from which the importer could infer a path.
+GROUP_VAULT="$RUN/group-only.kdbx"
+GROUP_EXPORT="$ROOT/fixtures/imports/bitwarden-groups.json"
+ov_do "[bitwarden] create a destination for the group-only import" "$PW\n" new "$GROUP_VAULT" "Group Test"
+group_result="$(printf '%s\n' "$PW" | "$OV" import "$GROUP_VAULT" "$GROUP_EXPORT")" || group_result="import failed"
+check "$group_result" "imported 0" "[bitwarden] import groups without adding entries"
+if kpxc ls "$GROUP_VAULT" "Projects/Research" >/dev/null; then
+  ok "[bitwarden] KeePassXC opens the imported empty nested group"
+else
+  bad "[bitwarden] KeePassXC opens the imported empty nested group"
+fi
 
 echo "20. Rich samples: ov export-csv, then the CSV imports into another fresh vault with the same titles"
 for key in bitwarden lastpass keepassxc onepux; do

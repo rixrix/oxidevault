@@ -178,7 +178,7 @@ fn bitwarden_sample_becomes_the_expected_entries() {
     assert_eq!(mail.edit.url, "https://mail.example.com/login");
     assert_eq!(mail.edit.notes, "Primary mailbox.\nSecond line.");
     assert_eq!(mail.totp.as_ref().map(|t| t.as_str()), Some("JBSWY3DPEHPK3PXP"));
-    assert_eq!(field(mail, "URL 2"), Some(("https://mail.example.org/", false)));
+    assert_eq!(field(mail, "KP2A_URL_1"), Some(("https://mail.example.org/", false)));
     assert_eq!(field(mail, "Recovery code"), Some(("rc-4821-0073", true)));
     assert_eq!(field(mail, "Account tier"), Some(("family", false)));
     assert_eq!(field(mail, "Newsletter"), Some(("true", false)));
@@ -215,7 +215,7 @@ fn bitwarden_odd_values_are_kept_safely() {
     assert_eq!(odd.group_path, ["A", "B", "C"]);
     assert_eq!(odd.edit.password.as_str(), "123");
     assert_eq!(odd.edit.url, "https://a.example");
-    assert_eq!(field(odd, "URL 2"), Some(("https://b.example", false)));
+    assert_eq!(field(odd, "KP2A_URL_1"), Some(("https://b.example", false)));
     // Names the vault reserves are never reused for custom fields.
     assert_eq!(field(odd, "Title (2)"), Some(("clash", false)));
     assert_eq!(field(odd, "Title (3)"), Some(("clash2", false)));
@@ -273,7 +273,7 @@ fn onepux_sample_becomes_the_expected_entries() {
     assert_eq!(site.edit.url, "https://site.example.com");
     assert_eq!(site.edit.notes, "Login for the example site.");
     assert_eq!(site.edit.tags, ["shopping", "family"]);
-    assert_eq!(field(site, "URL 2"), Some(("https://m.example.com", false)));
+    assert_eq!(field(site, "KP2A_URL_1"), Some(("https://m.example.com", false)));
     assert_eq!(field(site, "Security: PIN"), Some(("op-pin-4417", true)));
     assert_eq!(
         field(site, "Security: Recovery email"),
@@ -570,7 +570,7 @@ fn deeply_nested_json_is_an_error_not_a_stack_overflow() {
     // Skipped values are walked without recursion, so this may read as an empty export; it
     // must never overflow the stack or import anything.
     let result = read_export(&archive, ImportFormat::OnePassword1pux, None);
-    assert!(result.map_or(true, |plan| plan.entries.is_empty()));
+    assert!(result.map_or(true, |plan| plan.is_empty()));
 
     // Valid JSON that isn't an export at all is refused too, not imported as nothing.
     let hollow = dir.path().join("hollow.1pux");
@@ -1145,4 +1145,152 @@ fn a_manual_checkpoint_is_replaced_by_the_next_one() {
     service.restore_checkpoint().expect("restore");
     assert_eq!(snapshot_of(&mut service), with_a, "back to the second checkpoint");
     assert!(service.restore_checkpoint().is_err());
+}
+
+#[test]
+fn declared_groups_survive_group_only_import_discard_and_save_in_the_chosen_destination() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bitwarden = write(
+        dir.path(),
+        "folders.json",
+        br#"{"folders":[{"id":"1","name":"Kitchen/Recipes"}],"items":[]}"#,
+    );
+    let archive = dir.path().join("folders.1pux");
+    zip_file(&archive, &[("export.data", br#"{"accounts":[{"attrs":{"name":"Studio"},"vaults":[{"attrs":{"name":"Accounts"},"items":[]}]},{"attrs":{"name":"Retired"},"vaults":[]}]}"#)]);
+    let mut service = new_vault(dir.path());
+    let root = tree(&mut service).id;
+    let Outcome::GroupCreated(inbox) = service
+        .execute(Command::CreateGroup {
+            parent: root,
+            name: "Inbox".into(),
+        })
+        .expect("group")
+    else {
+        panic!("group")
+    };
+    service.execute(Command::Save).expect("save");
+    for (source, format) in [
+        (bitwarden, ImportFormat::BitwardenJson),
+        (archive, ImportFormat::OnePassword1pux),
+    ] {
+        let before = tree(&mut service);
+        let plan = read_export(&source, format, None).expect("preview");
+        assert!(plan.entries.is_empty() && !plan.is_empty());
+        assert_eq!(service.import(&plan, inbox).expect("import"), 0);
+        assert!(service.is_dirty());
+        service.restore_checkpoint().expect("discard");
+        assert_eq!(tree(&mut service), before);
+        assert!(!service.is_dirty());
+        service.import(&plan, inbox).expect("import again");
+        service.execute(Command::Save).expect("save");
+    }
+    let path = service.path().to_path_buf();
+    service.lock();
+    let mut service = VaultService::unlock(&path, Credentials::password(password("ov-import-pw"))).expect("reopen");
+    let t = tree(&mut service);
+    let inbox = t.children.iter().find(|g| g.name == "Inbox").expect("destination");
+    let children = |g: &GroupNode| g.children.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+    assert_eq!(children(inbox), ["Kitchen", "Studio", "Retired"]);
+    assert_eq!(children(&inbox.children[0]), ["Recipes"]);
+    assert_eq!(children(&inbox.children[1]), ["Accounts"]);
+    assert!(inbox.children[2].children.is_empty());
+    assert!(list(&mut service).is_empty());
+}
+
+#[test]
+fn bitwarden_collection_placement_is_preserved_or_reported() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = write(
+        dir.path(),
+        "org.json",
+        br#"{
+        "folders":[{"id":"f","name":"Folder"}],
+        "collections":[{"id":"c","name":"Team/Admin"},{"id":"d","name":"Unused"}],
+        "items":[
+            {"type":2,"name":"Placed","collectionIds":["c"]},
+            {"type":2,"name":"Multiple","collectionIds":["missing","c","d"]},
+            {"type":2,"name":"Missing","collectionIds":["missing"]},
+            {"type":2,"name":"Both","folderId":"f","collectionIds":["c"]}
+        ]}"#,
+    );
+    let plan = read_export(&path, ImportFormat::BitwardenJson, None).expect("read");
+    assert_eq!(entry(&plan, "Placed").group_path, ["Team", "Admin"]);
+    assert_eq!(entry(&plan, "Multiple").group_path, ["Team", "Admin"]);
+    assert!(entry(&plan, "Missing").group_path.is_empty());
+    assert_eq!(entry(&plan, "Both").group_path, ["Folder"]);
+    assert!(plan.groups.contains(&vec!["Unused".into()]));
+    for (title, note) in [
+        ("Multiple", "only the first"),
+        ("Missing", "missing"),
+        ("Both", "memberships were omitted"),
+    ] {
+        assert!(plan.warnings.iter().any(|w| w.contains(title) && w.contains(note)));
+    }
+    assert_eq!(plan.warnings.len(), 3);
+}
+
+#[test]
+fn additional_urls_archived_state_and_colliding_fields_survive_save_and_reopen() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = write(
+        dir.path(),
+        "urls.json",
+        br#"{"items":[{"type":1,"name":"Bitwarden URLs",
+       "login":{"uris":[{"uri":"https://one.example"},{"uri":"https://two.example"},{"uri":"https://three.example"}]},
+       "fields":[{"name":"KP2A_URL_1","type":1,"value":"stored custom value"}]}]}"#,
+    );
+    let archive = dir.path().join("archived.1pux");
+    zip_file(&archive, &[("export.data", br#"{"accounts":[{"attrs":{"name":"A"},"vaults":[{"attrs":{"name":"V"},"items":[{
+        "state":"archived","categoryUuid":"001","overview":{"title":"1PUX URLs","url":"https://one.example",
+        "urls":[{"url":"https://one.example"},{"url":"https://two.example"},{"url":"https://three.example"}],"tags":["Work"]},
+        "details":{"loginFields":[{"name":"KP2A_URL_1","fieldType":"P","value":"stored custom value"}]}}]}]}]}"#)]);
+    let mut service = new_vault(dir.path());
+    let root = tree(&mut service).id;
+    for (source, format) in [
+        (path, ImportFormat::BitwardenJson),
+        (archive, ImportFormat::OnePassword1pux),
+    ] {
+        let plan = read_export(&source, format, None).expect("parse");
+        service.import(&plan, root).expect("apply");
+    }
+    service.execute(Command::Save).expect("save");
+    let path = service.path().to_path_buf();
+    service.lock();
+    let mut service = VaultService::unlock(&path, Credentials::password(password("ov-import-pw"))).expect("reopen");
+    for title in ["Bitwarden URLs", "1PUX URLs"] {
+        let entry = by_title(&mut service, title);
+        assert_eq!(entry.summary.url, "https://one.example");
+        for (name, value, protected) in [
+            ("KP2A_URL_1", "https://two.example", false),
+            ("KP2A_URL_2", "https://three.example", false),
+            ("Imported KP2A_URL_1", "stored custom value", true),
+        ] {
+            let field = entry.custom_fields.iter().find(|f| f.name == name).expect("attribute");
+            assert_eq!((field.value.as_str(), field.protected), (value, protected));
+        }
+    }
+    let archived = by_title(&mut service, "1PUX URLs");
+    assert!(archived.summary.tags.contains(&"Archived".into()) && archived.summary.tags.contains(&"Work".into()));
+}
+
+#[test]
+fn excess_declared_groups_are_refused_even_without_any_items() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let groups = vec!["{}"; 100_001].join(",");
+    let path = write(
+        dir.path(),
+        "groups.json",
+        format!(r#"{{"items":[],"folders":[{groups}]}}"#).as_bytes(),
+    );
+    assert!(matches!(
+        read_export(&path, ImportFormat::BitwardenJson, None),
+        Err(ImportError::TooLarge(_))
+    ));
+    let archive = dir.path().join("accounts.1pux");
+    let data = format!(r#"{{"accounts":[{groups}]}}"#);
+    zip_file(&archive, &[("export.data", data.as_bytes())]);
+    assert!(matches!(
+        read_export(&archive, ImportFormat::OnePassword1pux, None),
+        Err(ImportError::TooLarge(_))
+    ));
 }
