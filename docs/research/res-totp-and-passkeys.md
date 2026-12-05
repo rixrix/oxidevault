@@ -23,12 +23,12 @@ KeePassXC references are paths in the checkout at commit `2bc4c186808a877226d3ec
 
 #### How KeePassXC stores TOTP
 
-| Format | Attributes | KeePassXC source |
-| --- | --- | --- |
-| KeePassXC default | `otp` = `otpauth://totp/<issuer>:<user>?secret=…&period=…&digits=…&issuer=…` (optionally `algorithm=SHA256/SHA512`, `encoder=steam`) | `src/core/Totp.h` (`ATTRIBUTE_OTP`), `src/core/Totp.cpp` (`parseSettings`, `writeSettings`) |
-| Legacy KeeOtp / old KeePassXC | `TOTP Seed` (base32 secret) + `TOTP Settings` (`period;digits` or `period;S` for Steam) | `src/core/Totp.h` (`ATTRIBUTE_SEED`, `ATTRIBUTE_SETTINGS`) |
-| KeePass 2.x native | `TimeOtp-Secret-Base32` (or `-Hex`/`-Base64`/plain), `TimeOtp-Length`, `TimeOtp-Period`, `TimeOtp-Algorithm` | `src/core/Totp.cpp` (`fromKeePass2Totp`) |
-| Steam | 5 characters from `23456789BCDFGHJKMNPQRTVWXY` | `src/core/Totp.cpp` (`steamEncoder`) |
+| Format                        | Attributes                                                                                                                           | KeePassXC source                                                                            |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| KeePassXC default             | `otp` = `otpauth://totp/<issuer>:<user>?secret=…&period=…&digits=…&issuer=…` (optionally `algorithm=SHA256/SHA512`, `encoder=steam`) | `src/core/Totp.h` (`ATTRIBUTE_OTP`), `src/core/Totp.cpp` (`parseSettings`, `writeSettings`) |
+| Legacy KeeOtp / old KeePassXC | `TOTP Seed` (base32 secret) + `TOTP Settings` (`period;digits` or `period;S` for Steam)                                              | `src/core/Totp.h` (`ATTRIBUTE_SEED`, `ATTRIBUTE_SETTINGS`)                                  |
+| KeePass 2.x native            | `TimeOtp-Secret-Base32` (or `-Hex`/`-Base64`/plain), `TimeOtp-Length`, `TimeOtp-Period`, `TimeOtp-Algorithm`                         | `src/core/Totp.cpp` (`fromKeePass2Totp`)                                                    |
+| Steam                         | 5 characters from `23456789BCDFGHJKMNPQRTVWXY`                                                                                       | `src/core/Totp.cpp` (`steamEncoder`)                                                        |
 
 KeePassXC protects the `otp` attribute in memory. When it writes TOTP, it writes the `otp` URL form.
 
@@ -54,16 +54,16 @@ KeePassXC protects the `otp` attribute in memory. When it writes TOTP, it writes
 
 One entry per passkey; attributes (names in `src/core/EntryAttributes.cpp`):
 
-| Attribute | Content |
-| --- | --- |
-| `KPEX_PASSKEY_USERNAME` | WebAuthn user name |
-| `KPEX_PASSKEY_RELYING_PARTY` | RP ID (e.g. `example.com`) |
-| `KPEX_PASSKEY_CREDENTIAL_ID` | Credential ID (base64url) |
-| `KPEX_PASSKEY_USER_HANDLE` | User handle (base64url) |
-| `KPEX_PASSKEY_PRIVATE_KEY_PEM` | PKCS#8 private key, PEM (protected) |
-| `KPEX_PASSKEY_FLAG_BE`, `KPEX_PASSKEY_FLAG_BS` | Backup-eligible / backup-state flags |
-| `KPEX_PASSKEY_GENERATED_USER_ID` | User ID KeePassXC generated when the site gave none |
-| `KPXC_PASSKEY_USERNAME` | Older attribute name, still read |
+| Attribute                                      | Content                                             |
+| ---------------------------------------------- | --------------------------------------------------- |
+| `KPEX_PASSKEY_USERNAME`                        | WebAuthn user name                                  |
+| `KPEX_PASSKEY_RELYING_PARTY`                   | RP ID (e.g. `example.com`)                          |
+| `KPEX_PASSKEY_CREDENTIAL_ID`                   | Credential ID (base64url)                           |
+| `KPEX_PASSKEY_USER_HANDLE`                     | User handle (base64url)                             |
+| `KPEX_PASSKEY_PRIVATE_KEY_PEM`                 | PKCS#8 private key, PEM (protected)                 |
+| `KPEX_PASSKEY_FLAG_BE`, `KPEX_PASSKEY_FLAG_BS` | Backup-eligible / backup-state flags                |
+| `KPEX_PASSKEY_GENERATED_USER_ID`               | User ID KeePassXC generated when the site gave none |
+| `KPXC_PASSKEY_USERNAME`                        | Older attribute name, still read                    |
 
 Notes from `src/browser/BrowserPasskeys.cpp`: signature counter is always 0; flags UP and UV are set; algorithms chosen from the site's `pubKeyCredParams` (ES256, EdDSA, RS256 via `buildCredentialPrivateKey`).
 
@@ -91,10 +91,10 @@ The alternative, a macOS Credential Provider extension (AuthenticationServices p
 
 #### Options for OxideVault
 
-| Option | What it takes | Coexists with KeePassXC? |
-| --- | --- | --- |
+| Option                                  | What it takes                                                                                                                                                                                                                                                                                    | Coexists with KeePassXC?                                                             |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
 | A. Speak the KeePassXC-Browser protocol | Clean-room implementation from the public protocol docs in the keepassxc-browser project (not KeePassXC code): socket server, NaCl box via a vetted crate (`crypto_box`), the six actions above, WebAuthn attestation/assertion building with `p256`/`ed25519-dalek`/`rsa` + `coset`/`ciborium`. | Only one app can own the socket. Quit KeePassXC while OxideVault serves the browser. |
-| B. macOS Credential Provider extension | Swift/ObjC app-extension shim, signing, notarisation. | Yes, but different UX. |
+| B. macOS Credential Provider extension  | Swift/ObjC app-extension shim, signing, notarisation.                                                                                                                                                                                                                                            | Yes, but different UX.                                                               |
 
 **Recommendation:** A for the proof.
 

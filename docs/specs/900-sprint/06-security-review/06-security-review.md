@@ -45,18 +45,18 @@ OxideVault's cryptography and KDBX parsing come from the `keepass` crate; OxideV
 
 ### Candidates
 
-| ID | Item | Needs | Notes |
-| --- | --- | --- | --- |
-| S-1 | Review of the `keepass` crate's cryptographic paths: composite key, AES-KDF and Argon2 parameters, header and block HMAC checked before use, cipher and IV handling, inner stream cipher, random number source, constant-time comparison | Manual review | Read-only report with findings by severity. Fixes go upstream, or into a fork only if that is decided. |
-| S-2 | Fuzzing of KDBX parsing and of the import parsers (JSON, zip, CSV) | A nightly Rust toolchain, or a property-testing crate on stable | To be decided |
-| S-3 | Dependency advisories and licences checked on every gate run | `cargo-audit` or `cargo-deny` installed | Install approval pending |
-| S-4 | Verify the hash in XML key files and reject unsupported key-file versions | Upstream change or fork | Today a tampered key file reads as "wrong password" |
-| S-5 | File locking and behaviour when two apps have the same vault open | Design | Today the save refuses if the file changed |
-| S-6 | macOS hardening: secure input for password fields, window excluded from screen capture, clipboard entries marked concealed, no core dumps | Platform APIs beyond the toolkit's surface | May need small platform-specific code; `unsafe` is forbidden in this workspace, so this needs a decision |
-| S-7 | Configurable clipboard and lock timeouts, lock on sleep and screen lock | — | Already in the Sprint 05 draft (G-14) |
-| S-8 | KDBX 4.0 written as 4.0 | Upstream change or fork | Removes the 4.0 to 4.1 change entirely |
-| S-9 | Hardware-key (challenge-response) unlock | Hardware to test with | The library has a feature for it |
-| S-10 | An independent professional audit | Budget | An AI-assisted review does not replace this |
+| ID   | Item                                                                                                                                                                                                                                     | Needs                                                           | Notes                                                                                                    |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| S-1  | Review of the `keepass` crate's cryptographic paths: composite key, AES-KDF and Argon2 parameters, header and block HMAC checked before use, cipher and IV handling, inner stream cipher, random number source, constant-time comparison | Manual review                                                   | Read-only report with findings by severity. Fixes go upstream, or into a fork only if that is decided.   |
+| S-2  | Fuzzing of KDBX parsing and of the import parsers (JSON, zip, CSV)                                                                                                                                                                       | A nightly Rust toolchain, or a property-testing crate on stable | To be decided                                                                                            |
+| S-3  | Dependency advisories and licences checked on every gate run                                                                                                                                                                             | `cargo-audit` or `cargo-deny` installed                         | Install approval pending                                                                                 |
+| S-4  | Verify the hash in XML key files and reject unsupported key-file versions                                                                                                                                                                | Upstream change or fork                                         | Today a tampered key file reads as "wrong password"                                                      |
+| S-5  | File locking and behaviour when two apps have the same vault open                                                                                                                                                                        | Design                                                          | Today the save refuses if the file changed                                                               |
+| S-6  | macOS hardening: secure input for password fields, window excluded from screen capture, clipboard entries marked concealed, no core dumps                                                                                                | Platform APIs beyond the toolkit's surface                      | May need small platform-specific code; `unsafe` is forbidden in this workspace, so this needs a decision |
+| S-7  | Configurable clipboard and lock timeouts, lock on sleep and screen lock                                                                                                                                                                  | —                                                               | Already in the Sprint 05 draft (G-14)                                                                    |
+| S-8  | KDBX 4.0 written as 4.0                                                                                                                                                                                                                  | Upstream change or fork                                         | Removes the 4.0 to 4.1 change entirely                                                                   |
+| S-9  | Hardware-key (challenge-response) unlock                                                                                                                                                                                                 | Hardware to test with                                           | The library has a feature for it                                                                         |
+| S-10 | An independent professional audit                                                                                                                                                                                                        | Budget                                                          | An AI-assisted review does not replace this                                                              |
 
 ### Rules carried from the brief
 
@@ -72,11 +72,11 @@ OxideVault's cryptography and KDBX parsing come from the `keepass` crate; OxideV
 
 ### Open Questions
 
-| # | Question | Status | Blocking | Resolution |
-| --- | --- | --- | --- | --- |
-| 1 | Which candidates, and in what order? | Open | Yes | - |
-| 2 | Fuzzing route: nightly toolchain or property tests on stable? | Open | For S-2 | - |
-| 3 | May `cargo-audit` or `cargo-deny` be installed? | Open | For S-3 | - |
+| #   | Question                                                      | Status | Blocking | Resolution |
+| --- | ------------------------------------------------------------- | ------ | -------- | ---------- |
+| 1   | Which candidates, and in what order?                          | Open   | Yes      | -          |
+| 2   | Fuzzing route: nightly toolchain or property tests on stable? | Open   | For S-2  | -          |
+| 3   | May `cargo-audit` or `cargo-deny` be installed?               | Open   | For S-3  | -          |
 
 <!-- SPRINT-SECTION-END: SPEC -->
 

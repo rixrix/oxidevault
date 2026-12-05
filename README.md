@@ -29,12 +29,12 @@ OxideVault is an open-source password manager built in [Rust](https://rust-lang.
 
 ## Platform status
 
-| Platform | Build | Desktop testing |
-| --- | --- | --- |
-| macOS, Apple Silicon | Release archive | Tested with the Studio fixture and KeePassXC |
-| macOS, Intel | Release archive | Native desktop testing pending |
-| Linux, x86-64 | Experimental release archive | Desktop testing pending |
-| Windows, x86-64 | Experimental release archive | Desktop testing pending |
+| Platform             | Build                        | Desktop testing                              |
+| -------------------- | ---------------------------- | -------------------------------------------- |
+| macOS, Apple Silicon | Release archive              | Tested with the Studio fixture and KeePassXC |
+| macOS, Intel         | Release archive              | Native desktop testing pending               |
+| Linux, x86-64        | Experimental release archive | Desktop testing pending                      |
+| Windows, x86-64      | Experimental release archive | Desktop testing pending                      |
 
 Linux and Windows have passed native vault-core tests and release compilation. Their desktop workflows and packaging need further testing. Windows directory-entry durability after a crash needs review. All release builds are unsigned. Linux requires a compatible X11 or Wayland desktop and Vulkan graphics support.
 
@@ -78,33 +78,33 @@ OxideVault collects no analytics or telemetry. We don’t count app launches, tr
 
 OxideVault handles vaults, imports, exports, and app preferences on your device. It works offline and has no online account or built-in cloud sync.
 
-| Safeguard | Behaviour |
-| --- | --- |
-| Vault encryption | The pinned `keepass` crate handles KDBX encryption, key derivation, and integrity checks. |
-| Data preservation | OxideVault checks whether it can round-trip the vault before allowing edits. If the check fails, the vault opens read-only. |
-| Verified saves | OxideVault checks for external changes before saving. It writes encrypted bytes to a temporary file beside the vault, flushes and verifies them, then atomically replaces the vault. |
-| Local backup | By default, saving keeps one previous encrypted copy beside the vault as `<name>.old.kdbx`. |
+| Safeguard         | Behaviour                                                                                                                                                                            |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Vault encryption  | The pinned `keepass` crate handles KDBX encryption, key derivation, and integrity checks.                                                                                            |
+| Data preservation | OxideVault checks whether it can round-trip the vault before allowing edits. If the check fails, the vault opens read-only.                                                          |
+| Verified saves    | OxideVault checks for external changes before saving. It writes encrypted bytes to a temporary file beside the vault, flushes and verifies them, then atomically replaces the vault. |
+| Local backup      | By default, saving keeps one previous encrypted copy beside the vault as `<name>.old.kdbx`.                                                                                          |
 
 Read about the limits of clipboard clearing, memory handling, and backups in the [threat model](docs/security/threat-model.md). To report a suspected vulnerability privately, see the [security reporting guide](SECURITY.md).
 
 ## Vault compatibility
 
-| Format | Support |
-| --- | --- |
-| KDBX 4.1 | Read and write. |
-| KDBX 4.0 | Read. Saving writes KDBX 4.1, with notice in the app. |
+| Format   | Support                                                  |
+| -------- | -------------------------------------------------------- |
+| KDBX 4.1 | Read and write.                                          |
+| KDBX 4.0 | Read. Saving writes KDBX 4.1, with notice in the app.    |
 | KDBX 3.x | Read-only, with an explicit upgrade to KDBX 4 available. |
 
 ### End-to-end checks
 
 The latest run on Apple Silicon macOS passed **320 interoperability checks** with KeePassXC 2.8.0 and 296 Rust and headless UI tests. The suite edits KDBX files with the OxideVault core and `keepassxc-cli` using synthetic data. Run `scripts/check.sh --interop` to repeat it.
 
-| Workflow | What the suite verifies |
-| --- | --- |
-| Open, edit and save | Each app reopens the other's edits. The corpus covers AES, ChaCha20 and Twofish. Untouched entries retain their contents, and a failed save leaves the original vault intact. |
-| Unlock and upgrade | Passwords, key files and combined credentials work across apps. A KDBX 3.1 upgrade preserves entries and attachment bytes. |
-| Entry data | Groups, protected custom fields, tags, the recycle bin, four TOTP formats, Unicode text and an 8 MiB binary attachment survive the relevant round trips. |
-| Import and export | KeePassXC reads the vaults created from sample exports. Checks cover empty groups, additional URLs, protected custom fields with colliding names and the archive marker. A KeePassXC-generated CSV round trip compares supported fields, including nested groups, built-in icons, timestamps, multiline notes and TOTP. |
+| Workflow            | What the suite verifies                                                                                                                                                                                                                                                                                                 |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Open, edit and save | Each app reopens the other's edits. The corpus covers AES, ChaCha20 and Twofish. Untouched entries retain their contents, and a failed save leaves the original vault intact.                                                                                                                                           |
+| Unlock and upgrade  | Passwords, key files and combined credentials work across apps. A KDBX 3.1 upgrade preserves entries and attachment bytes.                                                                                                                                                                                              |
+| Entry data          | Groups, protected custom fields, tags, the recycle bin, four TOTP formats, Unicode text and an 8 MiB binary attachment survive the relevant round trips.                                                                                                                                                                |
+| Import and export   | KeePassXC reads the vaults created from sample exports. Checks cover empty groups, additional URLs, protected custom fields with colliding names and the archive marker. A KeePassXC-generated CSV round trip compares supported fields, including nested groups, built-in icons, timestamps, multiline notes and TOTP. |
 
 In a separate macOS app check, the import preview showed five entries across four item types and flagged an unsupported item. After saving and locking the vault, KeePassXC reopened it. The optional core tests also passed for live TOTP comparison, search over 5,000 entries and fixture preservation diagnostics.
 
@@ -112,11 +112,11 @@ In a separate macOS app check, the import preview showed five entries across fou
 
 A browser extension and auto-type are planned. Release builds are currently unsigned.
 
-| Stage | Focus |
-| --- | --- |
-| Next | Vault health reports, advanced search, more import formats, and reloading a vault after another app changes it. |
-| Security review | Review the vault library's cryptographic code, fuzz file parsers, and harden the macOS build. |
-| Later | Signed macOS downloads, Touch ID, auto-type, and browser sign-in with passkeys. |
+| Stage           | Focus                                                                                                           |
+| --------------- | --------------------------------------------------------------------------------------------------------------- |
+| Next            | Vault health reports, advanced search, more import formats, and reloading a vault after another app changes it. |
+| Security review | Review the vault library's cryptographic code, fuzz file parsers, and harden the macOS build.                   |
+| Later           | Signed macOS downloads, Touch ID, auto-type, and browser sign-in with passkeys.                                 |
 
 See the [project blueprint](docs/specs/00-blueprint/blueprint.md) for the development roadmap.
 

@@ -29,16 +29,16 @@ approval:
 - **Behaviour reference**: [KeePassXC](https://github.com/keepassxreboot/keepassxc) at commit `2bc4c186808a877226d3ec5bc1ed247d0dccc70e` (2026-12-02). Read for behaviour only; no code or assets copied.
   Paths below are relative to that repository.
 
-| Topic | KeePassXC source |
-| --- | --- |
-| Inner XML read/write | `src/format/KdbxXmlReader.cpp`, `src/format/KdbxXmlWriter.cpp` |
-| KDBX 4 container | `src/format/Kdbx4Reader.cpp`, `src/format/Kdbx4Writer.cpp` |
-| Saving (QSaveFile, backups, non-atomic fallback) | `src/core/Database.cpp` (`Database::saveAs`, `performSave`) |
-| Entry fields, tags, history | `src/core/Entry.cpp`, `src/core/EntryAttributes.cpp` |
-| Custom data and its internal keys | `src/core/CustomData.cpp` |
-| Group tree, search flags | `src/core/Group.cpp` |
-| TOTP attributes (`otp`, `TOTP Seed`, `TOTP Settings`) | `src/core/Totp.h`, `src/core/Totp.cpp` |
-| Passkey attributes (`KPEX_PASSKEY_*`) | `src/core/EntryAttributes.cpp`, `src/browser/BrowserPasskeys.cpp`, `src/browser/PasskeyUtils.cpp` |
+| Topic                                                 | KeePassXC source                                                                                  |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Inner XML read/write                                  | `src/format/KdbxXmlReader.cpp`, `src/format/KdbxXmlWriter.cpp`                                    |
+| KDBX 4 container                                      | `src/format/Kdbx4Reader.cpp`, `src/format/Kdbx4Writer.cpp`                                        |
+| Saving (QSaveFile, backups, non-atomic fallback)      | `src/core/Database.cpp` (`Database::saveAs`, `performSave`)                                       |
+| Entry fields, tags, history                           | `src/core/Entry.cpp`, `src/core/EntryAttributes.cpp`                                              |
+| Custom data and its internal keys                     | `src/core/CustomData.cpp`                                                                         |
+| Group tree, search flags                              | `src/core/Group.cpp`                                                                              |
+| TOTP attributes (`otp`, `TOTP Seed`, `TOTP Settings`) | `src/core/Totp.h`, `src/core/Totp.cpp`                                                            |
+| Passkey attributes (`KPEX_PASSKEY_*`)                 | `src/core/EntryAttributes.cpp`, `src/browser/BrowserPasskeys.cpp`, `src/browser/PasskeyUtils.cpp` |
 
 ---
 
@@ -66,29 +66,29 @@ A KeePassXC user on macOS trying OxideVault on a copy of their vault.
 
 #### Functional Requirements
 
-| ID | Requirement | Priority |
-| --- | --- | --- |
-| FR-1 | Unlock a KDBX 4.x (4.0, 4.1) vault with a password. A wrong password shows a clear error and changes nothing. | Must Have |
-| FR-2 | Browse all entries outside the recycle bin, showing title, username, URL and group path. | Must Have |
-| FR-3 | Search by title, username, URL, tags and group name (case-insensitive, all terms must match). Passwords and notes are not searched. | Must Have |
-| FR-4 | Show one entry: standard fields, password hidden until revealed, custom field names, attachment names, TOTP/passkey badges. | Must Have |
-| FR-5 | Edit a login's title, username, password, URL and notes. The previous version goes to the entry's history and the modification time is updated. | Must Have |
-| FR-6 | Save atomically: temp file in the same folder, flushed, read back, then renamed over the original. Any failure leaves the original intact. | Must Have |
-| FR-7 | Preservation guard: at unlock, check that saving would keep everything; otherwise open read-only with the reason and refuse to save. | Must Have |
-| FR-8 | Refuse to save if the vault file changed on disk since it was unlocked or last saved. | Must Have |
-| FR-9 | Lock: drop decrypted data and the master password, return to the unlock screen; the vault can be reopened. | Must Have |
-| FR-10 | Copy username or password; the clipboard is cleared after 30 seconds if it still holds the copied value. | Should Have |
-| FR-11 | Auto-lock after 5 minutes without input. | Should Have |
+| ID    | Requirement                                                                                                                                     | Priority    |
+| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| FR-1  | Unlock a KDBX 4.x (4.0, 4.1) vault with a password. A wrong password shows a clear error and changes nothing.                                   | Must Have   |
+| FR-2  | Browse all entries outside the recycle bin, showing title, username, URL and group path.                                                        | Must Have   |
+| FR-3  | Search by title, username, URL, tags and group name (case-insensitive, all terms must match). Passwords and notes are not searched.             | Must Have   |
+| FR-4  | Show one entry: standard fields, password hidden until revealed, custom field names, attachment names, TOTP/passkey badges.                     | Must Have   |
+| FR-5  | Edit a login's title, username, password, URL and notes. The previous version goes to the entry's history and the modification time is updated. | Must Have   |
+| FR-6  | Save atomically: temp file in the same folder, flushed, read back, then renamed over the original. Any failure leaves the original intact.      | Must Have   |
+| FR-7  | Preservation guard: at unlock, check that saving would keep everything; otherwise open read-only with the reason and refuse to save.            | Must Have   |
+| FR-8  | Refuse to save if the vault file changed on disk since it was unlocked or last saved.                                                           | Must Have   |
+| FR-9  | Lock: drop decrypted data and the master password, return to the unlock screen; the vault can be reopened.                                      | Must Have   |
+| FR-10 | Copy username or password; the clipboard is cleared after 30 seconds if it still holds the copied value.                                        | Should Have |
+| FR-11 | Auto-lock after 5 minutes without input.                                                                                                        | Should Have |
 
 #### Non-Functional Requirements
 
-| ID | Requirement | Target |
-| --- | --- | --- |
-| NFR-1 | Security | No secrets in logs, errors or `Debug` output; no unencrypted temp files; no home-made crypto; protected values zeroised on drop. |
-| NFR-2 | Compatibility | KeePassXC 2.8.0 opens vaults saved by OxideVault; untouched entries, custom fields, attachments, history, custom data and deleted objects are unchanged. |
-| NFR-3 | Architecture | `oxidevault-core` has no GPUI dependency; GPUI and gpui-component are pinned to exact versions. |
-| NFR-4 | Responsiveness | Unlock and save run off the UI thread (they include slow key derivation). |
-| NFR-5 | Test data | Synthetic fixtures only. |
+| ID    | Requirement    | Target                                                                                                                                                   |
+| ----- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| NFR-1 | Security       | No secrets in logs, errors or `Debug` output; no unencrypted temp files; no home-made crypto; protected values zeroised on drop.                         |
+| NFR-2 | Compatibility  | KeePassXC 2.8.0 opens vaults saved by OxideVault; untouched entries, custom fields, attachments, history, custom data and deleted objects are unchanged. |
+| NFR-3 | Architecture   | `oxidevault-core` has no GPUI dependency; GPUI and gpui-component are pinned to exact versions.                                                          |
+| NFR-4 | Responsiveness | Unlock and save run off the UI thread (they include slow key derivation).                                                                                |
+| NFR-5 | Test data      | Synthetic fixtures only.                                                                                                                                 |
 
 ### Acceptance Criteria
 
@@ -115,12 +115,12 @@ A KeePassXC user on macOS trying OxideVault on a copy of their vault.
 
 ### Open Questions
 
-| # | Question | Status | Blocking | Resolution |
-| --- | --- | --- | --- | --- |
-| 1 | Project licence | Open | No | Decision pending (blueprint Q1). |
-| 2 | Should the guard also block "added" elements? | Resolved | No | No — added defaults lose nothing; they're reported. Currently only `QualityCheck`. |
-| 3 | Keep all history versions vs trim to `HistoryMaxItems`? | Resolved for S1 | No | Keep all; the library has no public trim. KeePassXC trims on its next save. |
-| 4 | Is full Xcode required to build GPUI? | Resolved | No | No: `gpui-pre-platform` with `runtime_shaders` builds with Command Line Tools (journal VFS-D004). |
+| #   | Question                                                | Status          | Blocking | Resolution                                                                                        |
+| --- | ------------------------------------------------------- | --------------- | -------- | ------------------------------------------------------------------------------------------------- |
+| 1   | Project licence                                         | Open            | No       | Decision pending (blueprint Q1).                                                                  |
+| 2   | Should the guard also block "added" elements?           | Resolved        | No       | No — added defaults lose nothing; they're reported. Currently only `QualityCheck`.                |
+| 3   | Keep all history versions vs trim to `HistoryMaxItems`? | Resolved for S1 | No       | Keep all; the library has no public trim. KeePassXC trims on its next save.                       |
+| 4   | Is full Xcode required to build GPUI?                   | Resolved        | No       | No: `gpui-pre-platform` with `runtime_shaders` builds with Command Line Tools (journal VFS-D004). |
 
 ### Dependencies
 
@@ -190,14 +190,14 @@ The remaining race is between step 1's hash check and the rename; it's small but
 
 ### [DES-DEC] Key Decisions
 
-| Decision | Options | Choice | Rationale |
-| --- | --- | --- | --- |
-| KDBX library | `keepass`, forks, write our own | `keepass` =0.18.5 | Established, MIT, KDBX 4 write; no own crypto. Data-loss risk handled by the guard. |
-| Loss detection | Trust library, compare model only, compare XML + model | XML + model | The model alone can't show what the reader ignored. |
-| Probe cost | Full KDF, cheap probe KDF | 1-round AES-KDF for probe | Unlock costs 2 real KDF runs instead of 4; probe bytes never leave memory. |
-| GPUI source | Zed git rev, crates.io `gpui` 0.2.2, `gpui-pre` 0.3.15 | `gpui-pre` =0.3.15 | Matches `gpui-component` 0.12.0; exact crates.io pin. |
-| Widgets | Hand-rolled text input, `gpui-component` | `gpui-component` =0.12.0 | Text input, masking, buttons; Apache-2.0. |
-| History trim | Trim ourselves, keep all | Keep all | Library has no public trim; manual history surgery risks attachment refs. |
+| Decision       | Options                                                | Choice                    | Rationale                                                                           |
+| -------------- | ------------------------------------------------------ | ------------------------- | ----------------------------------------------------------------------------------- |
+| KDBX library   | `keepass`, forks, write our own                        | `keepass` =0.18.5         | Established, MIT, KDBX 4 write; no own crypto. Data-loss risk handled by the guard. |
+| Loss detection | Trust library, compare model only, compare XML + model | XML + model               | The model alone can't show what the reader ignored.                                 |
+| Probe cost     | Full KDF, cheap probe KDF                              | 1-round AES-KDF for probe | Unlock costs 2 real KDF runs instead of 4; probe bytes never leave memory.          |
+| GPUI source    | Zed git rev, crates.io `gpui` 0.2.2, `gpui-pre` 0.3.15 | `gpui-pre` =0.3.15        | Matches `gpui-component` 0.12.0; exact crates.io pin.                               |
+| Widgets        | Hand-rolled text input, `gpui-component`               | `gpui-component` =0.12.0  | Text input, masking, buttons; Apache-2.0.                                           |
+| History trim   | Trim ourselves, keep all                               | Keep all                  | Library has no public trim; manual history surgery risks attachment refs.           |
 
 ### [DES-DATA] Data Model
 
@@ -227,13 +227,13 @@ impl Vault {
 
 ### [DES-FILES] File Structure
 
-| File | Purpose |
-| --- | --- |
-| `crates/oxidevault-core/src/{vault,guard,save,error}.rs` | Vault core |
-| `crates/oxidevault-core/tests/roundtrip.rs` | Round-trip and failure-path tests |
-| `crates/oxidevault-core/examples/ov.rs` | Headless driver for interop runs |
-| `crates/oxidevault-app/src/*.rs` | GPUI app |
-| `fixtures/xml/interop-sample.xml`, `fixtures/kdbx/*.kdbx` | Synthetic fixtures |
+| File                                                       | Purpose                                  |
+| ---------------------------------------------------------- | ---------------------------------------- |
+| `crates/oxidevault-core/src/{vault,guard,save,error}.rs`   | Vault core                               |
+| `crates/oxidevault-core/tests/roundtrip.rs`                | Round-trip and failure-path tests        |
+| `crates/oxidevault-core/examples/ov.rs`                    | Headless driver for interop runs         |
+| `crates/oxidevault-app/src/*.rs`                           | GPUI app                                 |
+| `fixtures/xml/interop-sample.xml`, `fixtures/kdbx/*.kdbx`  | Synthetic fixtures                       |
 | `scripts/make-fixtures.sh`, `scripts/interop-roundtrip.sh` | Fixture generation, KeePassXC round trip |
 
 ### [DES-DEPS] Dependencies
@@ -251,13 +251,13 @@ impl Vault {
 
 ### [DES-ERR] Error Handling
 
-| Scenario | Handling |
-| --- | --- |
-| Wrong password | `UnlockError::WrongPassword`; unlock screen shows it, password field cleared. |
-| Not a KDBX / damaged | `UnsupportedFormat` / `Corrupt`; shown on unlock screen. |
-| Vault can't be preserved | Opens read-only; banner lists the first reason; Save disabled. |
-| Changed on disk | `SaveError::ChangedOnDisk`; edits kept; user must reopen. |
-| Write failure | `SaveError::Io` / `VerificationFailed`; original untouched; edits kept for retry. |
+| Scenario                 | Handling                                                                          |
+| ------------------------ | --------------------------------------------------------------------------------- |
+| Wrong password           | `UnlockError::WrongPassword`; unlock screen shows it, password field cleared.     |
+| Not a KDBX / damaged     | `UnsupportedFormat` / `Corrupt`; shown on unlock screen.                          |
+| Vault can't be preserved | Opens read-only; banner lists the first reason; Save disabled.                    |
+| Changed on disk          | `SaveError::ChangedOnDisk`; edits kept; user must reopen.                         |
+| Write failure            | `SaveError::Io` / `VerificationFailed`; original untouched; edits kept for retry. |
 
 ### [DES-TEST] Testing Strategy
 
@@ -272,10 +272,10 @@ impl Vault {
 
 ### [DES-QUESTIONS] Open Technical Questions
 
-| # | Question | Status |
-| --- | --- | --- |
-| 1 | Close the hash-check-to-rename race (e.g. `renamex_np` with `RENAME_EXCL`-style swap + compare)? | Open |
-| 2 | Concealed clipboard type on macOS via GPUI | Open |
+| #   | Question                                                                                         | Status |
+| --- | ------------------------------------------------------------------------------------------------ | ------ |
+| 1   | Close the hash-check-to-rename race (e.g. `renamex_np` with `RENAME_EXCL`-style swap + compare)? | Open   |
+| 2   | Concealed clipboard type on macOS via GPUI                                                       | Open   |
 
 <!-- SPRINT-SECTION-END: DESIGN -->
 
@@ -382,15 +382,15 @@ impl Vault {
 
 ### Cross-Reference Index
 
-| Task | Spec Requirement | Design Section |
-| --- | --- | --- |
-| 1.1 | [NFR-3], [NFR-5] | [DES-FILES] |
-| 1.2 | [FR-1], [FR-2], [FR-3], [FR-4], [FR-5], [FR-9] | [DES-API], [DES-SEC] |
-| 1.3 | [FR-7] | [DES-PRES] |
-| 1.4 | [FR-6], [FR-8] | [DES-SAVE] |
-| 2.1 | [NFR-2] | [DES-TEST] |
-| 3.x | [FR-1], [FR-2], [FR-3], [FR-4], [FR-5], [FR-6], [FR-7], [FR-8], [FR-9], [FR-10], [FR-11], [NFR-4] | [DES-UI] |
-| 4.1 | — | — |
+| Task | Spec Requirement                                                                                  | Design Section       |
+| ---- | ------------------------------------------------------------------------------------------------- | -------------------- |
+| 1.1  | [NFR-3], [NFR-5]                                                                                  | [DES-FILES]          |
+| 1.2  | [FR-1], [FR-2], [FR-3], [FR-4], [FR-5], [FR-9]                                                    | [DES-API], [DES-SEC] |
+| 1.3  | [FR-7]                                                                                            | [DES-PRES]           |
+| 1.4  | [FR-6], [FR-8]                                                                                    | [DES-SAVE]           |
+| 2.1  | [NFR-2]                                                                                           | [DES-TEST]           |
+| 3.x  | [FR-1], [FR-2], [FR-3], [FR-4], [FR-5], [FR-6], [FR-7], [FR-8], [FR-9], [FR-10], [FR-11], [NFR-4] | [DES-UI]             |
+| 4.1  | —                                                                                                 | —                    |
 
 <!-- SPRINT-SECTION-END: TASKS -->
 
@@ -402,13 +402,13 @@ impl Vault {
 
 <!-- IMPORTANT: This section MUST remain the LAST section in 01-vault-first-slice.md. Do not add content below it. -->
 
-| Date | Task | Action | Files Modified | Agent | Human |
-| ---- | ---- | ------ | -------------- | ----- | ----- |
-| 2026-12-04 | 1.1 | Coded | Cargo.toml, fixtures/*, scripts/make-fixtures.sh | ✓ | - |
-| 2026-12-04 | 1.2–1.4 | Coded + Verified (16 tests) | crates/oxidevault-core/** | ✓ | - |
-| 2026-12-04 | 2.1 | Verified (31/31 interop checks) | scripts/interop-roundtrip.sh, examples/ov.rs | ✓ | - |
-| 2026-12-04 | 3.1–3.3 | Coded, built, clippy clean | crates/oxidevault-app/** | ✓ | - |
-| 2026-12-04 | 3.4 | Launched (no visual check) | — | ✓ | - |
-| 2026-12-04 | 4.1 | Coded | docs/research/res-totp-and-passkeys.md | ✓ | - |
+| Date       | Task    | Action                          | Files Modified                                     | Agent | Human |
+| ---------- | ------- | ------------------------------- | -------------------------------------------------- | ----- | ----- |
+| 2026-12-04 | 1.1     | Coded                           | Cargo.toml, `fixtures/*`, scripts/make-fixtures.sh | ✓     | -     |
+| 2026-12-04 | 1.2–1.4 | Coded + Verified (16 tests)     | `crates/oxidevault-core/**`                        | ✓     | -     |
+| 2026-12-04 | 2.1     | Verified (31/31 interop checks) | scripts/interop-roundtrip.sh, examples/ov.rs       | ✓     | -     |
+| 2026-12-04 | 3.1–3.3 | Coded, built, clippy clean      | `crates/oxidevault-app/**`                         | ✓     | -     |
+| 2026-12-04 | 3.4     | Launched (no visual check)      | —                                                  | ✓     | -     |
+| 2026-12-04 | 4.1     | Coded                           | docs/research/res-totp-and-passkeys.md             | ✓     | -     |
 
 <!-- SPRINT-SECTION-END: SESSIONS -->

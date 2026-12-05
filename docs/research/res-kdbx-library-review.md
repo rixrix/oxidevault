@@ -20,13 +20,13 @@ Sprint 1 (`vault-first-slice`) needs a Rust library that reads and writes KDBX 4
 
 ### Candidates (crates.io, 2026-12-04)
 
-| Crate | Licence | Read | Write | Notes |
-| --- | --- | --- | --- | --- |
-| `keepass` 0.18.5 | MIT | KDB, KDBX 3.1, KDBX 4.0/4.1 | KDBX 4 only (`save_kdbx4`; README calls KDBX 4.1 writing experimental) | Most established Rust KDBX library. Model has history, custom data, attachments, tags, KDBX 4.1 fields. Exposes `Database::get_xml` for the decrypted inner XML, which the guard needs. Uses RustCrypto, `secrecy`/`zeroize` for protected values. |
-| `keepass-ng` 0.12.0 | — | — | — | Fork "with enhancements"; smaller user base. Not reviewed in depth. |
-| `foldpass-keepass-rs` 0.5.0 | — | — | — | Single-product fork of `keepass`. Not reviewed in depth. |
-| `kdbx-rs` 0.5.2 | — | KDBX | KDBX | Older, less active. Not reviewed in depth. |
-| `keepassxcr` 0.3.1 | — | — | — | Describes itself as a reimplementation of keepassxc-cli; possible GPL lineage. Avoided. |
+| Crate                       | Licence | Read                        | Write                                                                  | Notes                                                                                                                                                                                                                                              |
+| --------------------------- | ------- | --------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `keepass` 0.18.5            | MIT     | KDB, KDBX 3.1, KDBX 4.0/4.1 | KDBX 4 only (`save_kdbx4`; README calls KDBX 4.1 writing experimental) | Most established Rust KDBX library. Model has history, custom data, attachments, tags, KDBX 4.1 fields. Exposes `Database::get_xml` for the decrypted inner XML, which the guard needs. Uses RustCrypto, `secrecy`/`zeroize` for protected values. |
+| `keepass-ng` 0.12.0         | —       | —                           | —                                                                      | Fork "with enhancements"; smaller user base. Not reviewed in depth.                                                                                                                                                                                |
+| `foldpass-keepass-rs` 0.5.0 | —       | —                           | —                                                                      | Single-product fork of `keepass`. Not reviewed in depth.                                                                                                                                                                                           |
+| `kdbx-rs` 0.5.2             | —       | KDBX                        | KDBX                                                                   | Older, less active. Not reviewed in depth.                                                                                                                                                                                                         |
+| `keepassxcr` 0.3.1          | —       | —                           | —                                                                      | Describes itself as a reimplementation of keepassxc-cli; possible GPL lineage. Avoided.                                                                                                                                                            |
 
 Only `keepass` was reviewed against source. The others are listed so a later review can pick them up.
 

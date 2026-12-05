@@ -42,30 +42,30 @@ People arrive from other password managers. OxideVault needs to bring their data
 
 #### Functional Requirements
 
-| ID | Requirement | Priority |
-| --- | --- | --- |
-| FR-1 | Import a Bitwarden unencrypted JSON export: folders become groups; logins, secure notes, cards and identities become entries; custom fields, TOTP, URIs (first is URL, the rest custom fields) and notes are kept. | Must Have |
-| FR-2 | Import a 1Password `.1pux` export: accounts and vaults become groups; items become entries with fields, sections as custom fields, TOTP, tags, notes and file attachments. | Must Have |
-| FR-3 | Import and export CSV: import LastPass CSV and KeePassXC CSV by recognising their headers, and any other CSV by column mapping; export the vault as KeePassXC-style CSV after an explicit plaintext warning. | Must Have |
-| FR-4 | Import preview: before anything is written, show counts by group and type, what can't be imported and why, and where it will go. Import is all-or-nothing and only in memory until Save. | Must Have |
-| FR-5 | Vault settings: name, description, recycle bin on/off, history limits (items and size), key-derivation function and strength. Applied on Save. | Must Have |
-| FR-6 | Upgrading a KDBX 3.x vault offers to switch key derivation to Argon2 (KeePassXC's default for KDBX 4). | Should Have |
-| FR-7 | Creating an entry with TOTP and attachments is one atomic step. | Must Have |
-| FR-8 | Editor: passkey attributes (`KPEX_PASSKEY_*`, `KPXC_PASSKEY_USERNAME`) are hidden but kept on save, like TOTP attributes; duplicating an entry with unsaved editor changes asks to apply or discard first. | Must Have |
-| FR-9 | Password generator: passphrases from a bundled word list, exclude look-alike characters, and a strength estimate. | Should Have |
-| FR-10 | An app icon in the brand colour, used by the macOS app bundle. | Should Have |
-| FR-11 | A real KDBX 3.x file whose upgrade would lose data is refused (test with a fixture). | Must Have |
-| FR-12 | Switch from an open vault to another local vault, protecting unsaved vault changes and editor drafts. | Must Have |
+| ID    | Requirement                                                                                                                                                                                                        | Priority    |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------- |
+| FR-1  | Import a Bitwarden unencrypted JSON export: folders become groups; logins, secure notes, cards and identities become entries; custom fields, TOTP, URIs (first is URL, the rest custom fields) and notes are kept. | Must Have   |
+| FR-2  | Import a 1Password `.1pux` export: accounts and vaults become groups; items become entries with fields, sections as custom fields, TOTP, tags, notes and file attachments.                                         | Must Have   |
+| FR-3  | Import and export CSV: import LastPass CSV and KeePassXC CSV by recognising their headers, and any other CSV by column mapping; export the vault as KeePassXC-style CSV after an explicit plaintext warning.       | Must Have   |
+| FR-4  | Import preview: before anything is written, show counts by group and type, what can't be imported and why, and where it will go. Import is all-or-nothing and only in memory until Save.                           | Must Have   |
+| FR-5  | Vault settings: name, description, recycle bin on/off, history limits (items and size), key-derivation function and strength. Applied on Save.                                                                     | Must Have   |
+| FR-6  | Upgrading a KDBX 3.x vault offers to switch key derivation to Argon2 (KeePassXC's default for KDBX 4).                                                                                                             | Should Have |
+| FR-7  | Creating an entry with TOTP and attachments is one atomic step.                                                                                                                                                    | Must Have   |
+| FR-8  | Editor: passkey attributes (`KPEX_PASSKEY_*`, `KPXC_PASSKEY_USERNAME`) are hidden but kept on save, like TOTP attributes; duplicating an entry with unsaved editor changes asks to apply or discard first.         | Must Have   |
+| FR-9  | Password generator: passphrases from a bundled word list, exclude look-alike characters, and a strength estimate.                                                                                                  | Should Have |
+| FR-10 | An app icon in the brand colour, used by the macOS app bundle.                                                                                                                                                     | Should Have |
+| FR-11 | A real KDBX 3.x file whose upgrade would lose data is refused (test with a fixture).                                                                                                                               | Must Have   |
+| FR-12 | Switch from an open vault to another local vault, protecting unsaved vault changes and editor drafts.                                                                                                              | Must Have   |
 
 #### Non-Functional Requirements
 
-| ID | Requirement | Target |
-| --- | --- | --- |
-| NFR-1 | Compatibility | An imported and saved vault opens in KeePassXC 2.8 with the same entries, fields, TOTP codes and attachment bytes. |
-| NFR-2 | Security | Export files are plaintext: read them, never copy or cache them, keep parsed secrets in zeroising types, and tell the user to delete the export afterwards. Nothing from an import appears in logs, errors or status text. CSV export writes only to the path the user chose. |
-| NFR-3 | Robustness | A malformed, truncated or hostile export (huge file, zip bomb, path traversal names in a zip, unknown item types) produces an error or a warning, never a panic, a hang or a write outside the vault. Size limits are enforced. |
-| NFR-4 | Dependencies | Only `serde`/`serde_json`, `zip` (deflate only, no default features beyond what's needed) and `csv` are added, in `oxidevault-core`. |
-| NFR-5 | Quality | `scripts/check.sh` passes; importers are tested against synthetic exports in `fixtures/imports/`. |
+| ID    | Requirement   | Target                                                                                                                                                                                                                                                                        |
+| ----- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| NFR-1 | Compatibility | An imported and saved vault opens in KeePassXC 2.8 with the same entries, fields, TOTP codes and attachment bytes.                                                                                                                                                            |
+| NFR-2 | Security      | Export files are plaintext: read them, never copy or cache them, keep parsed secrets in zeroising types, and tell the user to delete the export afterwards. Nothing from an import appears in logs, errors or status text. CSV export writes only to the path the user chose. |
+| NFR-3 | Robustness    | A malformed, truncated or hostile export (huge file, zip bomb, path traversal names in a zip, unknown item types) produces an error or a warning, never a panic, a hang or a write outside the vault. Size limits are enforced.                                               |
+| NFR-4 | Dependencies  | Only `serde`/`serde_json`, `zip` (deflate only, no default features beyond what's needed) and `csv` are added, in `oxidevault-core`.                                                                                                                                          |
+| NFR-5 | Quality       | `scripts/check.sh` passes; importers are tested against synthetic exports in `fixtures/imports/`.                                                                                                                                                                             |
 
 ### Acceptance Criteria
 
@@ -91,9 +91,9 @@ People arrive from other password managers. OxideVault needs to bring their data
 
 ### Open Questions
 
-| # | Question | Status | Blocking | Resolution |
-| --- | --- | --- | --- | --- |
-| 1 | Synthetic samples are written from the published formats. Do real exports match? | Open | No | Samples from real exports pending (throwaway accounts). |
+| #   | Question                                                                         | Status | Blocking | Resolution                                              |
+| --- | -------------------------------------------------------------------------------- | ------ | -------- | ------------------------------------------------------- |
+| 1   | Synthetic samples are written from the published formats. Do real exports match? | Open   | No       | Samples from real exports pending (throwaway accounts). |
 
 <!-- SPRINT-SECTION-END: SPEC -->
 
@@ -157,11 +157,11 @@ pub enum Command { /* … */ CreateEntryFull { group: GroupId, edit: EntryEdit, 
 
 ### [DES-FILES] File Structure
 
-| Files | Phase |
-| --- | --- |
-| `crates/oxidevault-core/**`, root `Cargo.toml` dependencies, `fixtures/imports/*` needed by core tests | 1 |
-| `crates/oxidevault-app/**`, `scripts/make-dev-app.sh` | 2 |
-| `fixtures/imports/**` (richer samples), `scripts/interop-roundtrip.sh`, `crates/oxidevault-core/examples/ov.rs`, `fixtures/kdbx/**`, `scripts/make-fixtures.sh` | 3 |
+| Files                                                                                                                                                           | Phase |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| `crates/oxidevault-core/**`, root `Cargo.toml` dependencies, `fixtures/imports/*` needed by core tests                                                          | 1     |
+| `crates/oxidevault-app/**`, `scripts/make-dev-app.sh`                                                                                                           | 2     |
+| `fixtures/imports/**` (richer samples), `scripts/interop-roundtrip.sh`, `crates/oxidevault-core/examples/ov.rs`, `fixtures/kdbx/**`, `scripts/make-fixtures.sh` | 3     |
 
 ### [DES-TEST] Testing Strategy
 
@@ -315,7 +315,6 @@ The last recorded gate for phases 1–5 passed 275/275 KeePassXC round-trip chec
 
 **Pickup order.** Continue with 6.11 (CSV metadata and cross-application verification), then recheck the CSV screens. Tasks 6.4–6.5 need sample files and 6.7 needs maintainer decisions. Finish with the acceptance review in 6.6. Run `scripts/check.sh --interop` for changes that write vault data.
 
-
 #### 6.1 Fixture notes
 
 <!-- files: fixtures/README.md -->
@@ -409,20 +408,20 @@ These are recorded under "Findings left open" in Phase 5. Each needs a decision 
 
 ### Cross-Reference Index
 
-| Task | Spec Requirement | Design Section |
-| --- | --- | --- |
-| 1.1 | [FR-1], [FR-2], [FR-3], [FR-4], [NFR-2], [NFR-3] | [DES-API] |
-| 1.2 | [FR-5], [FR-6] | [DES-API] |
-| 1.3 | [FR-7], [FR-11] | [DES-API] |
-| 2.1 | [FR-3], [FR-4], [FR-5], [FR-6] | [DES-UI] |
-| 2.2 | [FR-7], [FR-8], [FR-9], [FR-10] | [DES-UI] |
-| 3.1 | [NFR-1] | [DES-TEST] |
-| 6.8 | [FR-5], [NFR-1] | [DES-API], [DES-UI] |
-| 6.9 | [FR-1], [FR-2], [FR-4], [NFR-1] | [DES-API] |
-| 6.10 | [FR-4], [NFR-3] | [DES-UI] |
-| 6.11 | [FR-3], [FR-4], [NFR-1] | [DES-API], [DES-TEST] |
-| 6.12 | [FR-12] | [DES-UI], [DES-TEST] |
-| 6.13 | [FR-10], [NFR-1] | [DES-TEST] |
+| Task | Spec Requirement                                 | Design Section        |
+| ---- | ------------------------------------------------ | --------------------- |
+| 1.1  | [FR-1], [FR-2], [FR-3], [FR-4], [NFR-2], [NFR-3] | [DES-API]             |
+| 1.2  | [FR-5], [FR-6]                                   | [DES-API]             |
+| 1.3  | [FR-7], [FR-11]                                  | [DES-API]             |
+| 2.1  | [FR-3], [FR-4], [FR-5], [FR-6]                   | [DES-UI]              |
+| 2.2  | [FR-7], [FR-8], [FR-9], [FR-10]                  | [DES-UI]              |
+| 3.1  | [NFR-1]                                          | [DES-TEST]            |
+| 6.8  | [FR-5], [NFR-1]                                  | [DES-API], [DES-UI]   |
+| 6.9  | [FR-1], [FR-2], [FR-4], [NFR-1]                  | [DES-API]             |
+| 6.10 | [FR-4], [NFR-3]                                  | [DES-UI]              |
+| 6.11 | [FR-3], [FR-4], [NFR-1]                          | [DES-API], [DES-TEST] |
+| 6.12 | [FR-12]                                          | [DES-UI], [DES-TEST]  |
+| 6.13 | [FR-10], [NFR-1]                                 | [DES-TEST]            |
 
 <!-- SPRINT-SECTION-END: TASKS -->
 
@@ -434,16 +433,16 @@ These are recorded under "Findings left open" in Phase 5. Each needs a decision 
 
 <!-- IMPORTANT: This section MUST remain the LAST section in 04-import-and-settings.md. Do not add content below it. -->
 
-| Date | Task | Action | Files Modified | Agent | Human |
-| ---- | ---- | ------ | -------------- | ----- | ----- |
-| 2026-12-05 | 0 | Spec and stubs | docs/specs/900-sprint/04-import-and-settings/*, crates/oxidevault-core/src/{import,settings,service,lib}.rs | ✓ | - |
-| 2026-12-05 | 1.1–1.3 | Coded; gate passed | crates/oxidevault-core/**, fixtures/imports/* | ✓ | - |
-| 2026-12-05 | 2.1–2.2 | Coded; gate passed; screen review pending | crates/oxidevault-app/**, scripts/make-dev-app.sh | ✓ | - |
-| 2026-12-05 | 5.1–5.6 | Coded; gate passed with KeePassXC round trip 275/275; app-made cipher fixtures pending | crates/oxidevault-core/**, crates/oxidevault-app/**, fixtures/**, scripts/*, docs/security/* | ✓ | - |
-| 2026-12-05 | 6.8–6.12 | Added Switch Vault, reviewed pinned reference and current base, spot-checked additional URLs and revised pickup order | Sprint brief and journal | ✓ | - |
-| 2026-12-05 | 6.3, 6.8, 6.12 | Completed macOS screen review, fixed dialog focus, verified switch/save behavior and KDF limits, added demo vaults, app branding and build footer. Gate passed with 275/275 KeePassXC checks. | App and core crates, fixtures, bundle scripts, brand assets, README and journal | ✓ | - |
-| 2026-12-05 | 6.1, 6.2, 6.9, 6.10 | Preserve groups, item state and extra URLs. Cache and test the preview by type and group. Document fixtures, features, E2E coverage and roadmap. | Import parsers, service, UI, tests, fixtures, interoperability script, README, security policy and blueprint | ✓ | - |
-| 2026-12-05 | 6.13 | Added Intel and Apple Silicon macOS build, testing and release tasks. | Sprint brief | ✓ | - |
-| 2026-12-05 | 6.13 | Prepared native Intel and Apple Silicon release automation; desktop testing remains pending on Intel. | Release workflows, README, changelog and journal | ✓ | - |
+| Date       | Task                | Action                                                                                                                                                                                        | Files Modified                                                                                                | Agent | Human |
+| ---------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ----- | ----- |
+| 2026-12-05 | 0                   | Spec and stubs                                                                                                                                                                                | `docs/specs/900-sprint/04-import-and-settings/*`, crates/oxidevault-core/src/{import,settings,service,lib}.rs | ✓     | -     |
+| 2026-12-05 | 1.1–1.3             | Coded; gate passed                                                                                                                                                                            | `crates/oxidevault-core/**`, `fixtures/imports/*`                                                             | ✓     | -     |
+| 2026-12-05 | 2.1–2.2             | Coded; gate passed; screen review pending                                                                                                                                                     | `crates/oxidevault-app/**`, scripts/make-dev-app.sh                                                           | ✓     | -     |
+| 2026-12-05 | 5.1–5.6             | Coded; gate passed with KeePassXC round trip 275/275; app-made cipher fixtures pending                                                                                                        | `crates/oxidevault-core/**`, `crates/oxidevault-app/**`, `fixtures/**`, `scripts/*`, `docs/security/*`        | ✓     | -     |
+| 2026-12-05 | 6.8–6.12            | Added Switch Vault, reviewed pinned reference and current base, spot-checked additional URLs and revised pickup order                                                                         | Sprint brief and journal                                                                                      | ✓     | -     |
+| 2026-12-05 | 6.3, 6.8, 6.12      | Completed macOS screen review, fixed dialog focus, verified switch/save behavior and KDF limits, added demo vaults, app branding and build footer. Gate passed with 275/275 KeePassXC checks. | App and core crates, fixtures, bundle scripts, brand assets, README and journal                               | ✓     | -     |
+| 2026-12-05 | 6.1, 6.2, 6.9, 6.10 | Preserve groups, item state and extra URLs. Cache and test the preview by type and group. Document fixtures, features, E2E coverage and roadmap.                                              | Import parsers, service, UI, tests, fixtures, interoperability script, README, security policy and blueprint  | ✓     | -     |
+| 2026-12-05 | 6.13                | Added Intel and Apple Silicon macOS build, testing and release tasks.                                                                                                                         | Sprint brief                                                                                                  | ✓     | -     |
+| 2026-12-05 | 6.13                | Prepared native Intel and Apple Silicon release automation; desktop testing remains pending on Intel.                                                                                         | Release workflows, README, changelog and journal                                                              | ✓     | -     |
 
 <!-- SPRINT-SECTION-END: SESSIONS -->

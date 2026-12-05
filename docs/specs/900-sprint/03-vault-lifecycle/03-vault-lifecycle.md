@@ -41,24 +41,24 @@ OxideVault can only work on vaults made elsewhere, opens KDBX 3.1 vaults read-on
 
 #### Functional Requirements
 
-| ID | Requirement | Priority |
-| --- | --- | --- |
-| FR-1 | Create a new vault: choose a file, a name, and a password and/or key file. Written as KDBX 4 with Argon2 key derivation and the recycle bin enabled, as KeePassXC's defaults. Never overwrites an existing file. | Must Have |
-| FR-2 | Upgrade a KDBX 3.x vault to KDBX 4 on request so it becomes writable. Nothing is written until the user saves; the upgrade is refused if anything would be lost. | Must Have |
-| FR-3 | Change the master password and/or key file of an open vault. Takes effect on the next save; a failed save leaves the old credentials working. | Must Have |
-| FR-4 | Atomic changes: several commands applied as one. If any fails, none are applied. The editor's Done uses this. | Must Have |
-| FR-5 | Editor fixes: custom field value boxes use the available width; the raw TOTP attributes are not listed as custom fields but are kept on save; selecting another entry while the editor is open asks to apply or discard; expiry uses a date picker if the toolkit has one that works, else stays a validated text field. | Must Have |
-| FR-6 | The entry list shows a TOTP and a passkey marker per entry (`EntrySummary.has_totp`, `has_passkey`). | Should Have |
-| FR-7 | Visual identity: a restrained accent colour, clearer hierarchy and states, with text and icon contrast of at least WCAG AA (4.5:1 for text, 3:1 for icons and large text) in light and dark. | Must Have |
+| ID   | Requirement                                                                                                                                                                                                                                                                                                              | Priority    |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------- |
+| FR-1 | Create a new vault: choose a file, a name, and a password and/or key file. Written as KDBX 4 with Argon2 key derivation and the recycle bin enabled, as KeePassXC's defaults. Never overwrites an existing file.                                                                                                         | Must Have   |
+| FR-2 | Upgrade a KDBX 3.x vault to KDBX 4 on request so it becomes writable. Nothing is written until the user saves; the upgrade is refused if anything would be lost.                                                                                                                                                         | Must Have   |
+| FR-3 | Change the master password and/or key file of an open vault. Takes effect on the next save; a failed save leaves the old credentials working.                                                                                                                                                                            | Must Have   |
+| FR-4 | Atomic changes: several commands applied as one. If any fails, none are applied. The editor's Done uses this.                                                                                                                                                                                                            | Must Have   |
+| FR-5 | Editor fixes: custom field value boxes use the available width; the raw TOTP attributes are not listed as custom fields but are kept on save; selecting another entry while the editor is open asks to apply or discard; expiry uses a date picker if the toolkit has one that works, else stays a validated text field. | Must Have   |
+| FR-6 | The entry list shows a TOTP and a passkey marker per entry (`EntrySummary.has_totp`, `has_passkey`).                                                                                                                                                                                                                     | Should Have |
+| FR-7 | Visual identity: a restrained accent colour, clearer hierarchy and states, with text and icon contrast of at least WCAG AA (4.5:1 for text, 3:1 for icons and large text) in light and dark.                                                                                                                             | Must Have   |
 
 #### Non-Functional Requirements
 
-| ID | Requirement | Target |
-| --- | --- | --- |
-| NFR-1 | Compatibility | New, upgraded and re-keyed vaults open in KeePassXC 2.8 with the right credentials and identical content. |
-| NFR-2 | Data safety | Every write still goes through the preservation guard and the atomic, verified save. |
-| NFR-3 | Security | New passwords and key material follow the rules in `AGENTS.md`; nothing secret in status text, logs or `Debug`. |
-| NFR-4 | Quality | `scripts/check.sh` passes; each behaviour has a test at the lowest level that proves it. |
+| ID    | Requirement   | Target                                                                                                          |
+| ----- | ------------- | --------------------------------------------------------------------------------------------------------------- |
+| NFR-1 | Compatibility | New, upgraded and re-keyed vaults open in KeePassXC 2.8 with the right credentials and identical content.       |
+| NFR-2 | Data safety   | Every write still goes through the preservation guard and the atomic, verified save.                            |
+| NFR-3 | Security      | New passwords and key material follow the rules in `AGENTS.md`; nothing secret in status text, logs or `Debug`. |
+| NFR-4 | Quality       | `scripts/check.sh` passes; each behaviour has a test at the lowest level that proves it.                        |
 
 ### Acceptance Criteria
 
@@ -81,11 +81,11 @@ OxideVault can only work on vaults made elsewhere, opens KDBX 3.1 vaults read-on
 
 ### Open Questions
 
-| # | Question | Status | Blocking | Resolution |
-| --- | --- | --- | --- | --- |
-| 1 | KDBX 3 keeps attachments in the XML and KDBX 4 in the inner header, so the preservation comparison will differ structurally on upgrade. Which differences are safe to accept? | Resolved | No | `Meta/Binaries` may move (bytes proven by model equality) and timestamps may change encoding if they decode to the same second; anything else blocks the upgrade (`guard.rs`). |
-| 2 | Does `gpui-component` 0.12 have a usable date picker? | Resolved | No | Yes; the editor uses it (adds the `jiff` crate, already in the lock file). |
-| 3 | KeePassXC writes KDBX 4.0 for most vaults and the `keepass` crate only writes 4.1. | Resolved | No | 4.0 vaults open writable and are saved as 4.1 after the guard passes (`vault.rs`); fixture `kdbx40-sample.kdbx`. |
+| #   | Question                                                                                                                                                                      | Status   | Blocking | Resolution                                                                                                                                                                     |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | KDBX 3 keeps attachments in the XML and KDBX 4 in the inner header, so the preservation comparison will differ structurally on upgrade. Which differences are safe to accept? | Resolved | No       | `Meta/Binaries` may move (bytes proven by model equality) and timestamps may change encoding if they decode to the same second; anything else blocks the upgrade (`guard.rs`). |
+| 2   | Does `gpui-component` 0.12 have a usable date picker?                                                                                                                         | Resolved | No       | Yes; the editor uses it (adds the `jiff` crate, already in the lock file).                                                                                                     |
+| 3   | KeePassXC writes KDBX 4.0 for most vaults and the `keepass` crate only writes 4.1.                                                                                            | Resolved | No       | 4.0 vaults open writable and are saved as 4.1 after the guard passes (`vault.rs`); fixture `kdbx40-sample.kdbx`.                                                               |
 
 <!-- SPRINT-SECTION-END: SPEC -->
 
@@ -131,11 +131,11 @@ pub struct EntrySummary { /* … */ pub has_totp: bool, pub has_passkey: bool } 
 
 ### [DES-FILES] File Structure
 
-| Files | Phase |
-| --- | --- |
-| `crates/oxidevault-core/**` (src, tests) | 1 |
-| `crates/oxidevault-app/**` (src, tests, assets) | 2 |
-| `scripts/interop-roundtrip.sh`, `scripts/make-fixtures.sh`, `crates/oxidevault-core/examples/ov.rs`, `fixtures/**` | 3 |
+| Files                                                                                                              | Phase |
+| ------------------------------------------------------------------------------------------------------------------ | ----- |
+| `crates/oxidevault-core/**` (src, tests)                                                                           | 1     |
+| `crates/oxidevault-app/**` (src, tests, assets)                                                                    | 2     |
+| `scripts/interop-roundtrip.sh`, `scripts/make-fixtures.sh`, `crates/oxidevault-core/examples/ov.rs`, `fixtures/**` | 3     |
 
 ### [DES-TEST] Testing Strategy
 
@@ -219,16 +219,16 @@ Unit and service tests in the core for each acceptance criterion; headless UI te
 
 ### Cross-Reference Index
 
-| Task | Spec Requirement | Design Section |
-| --- | --- | --- |
-| 1.1 | [FR-1] | [DES-API] |
-| 1.2 | [FR-2] | [DES-API] |
-| 1.3 | [FR-3] | [DES-API] |
-| 1.4 | [FR-4] | [DES-API] |
-| 2.1 | [FR-1], [FR-2], [FR-3] | [DES-UI] |
-| 2.2 | [FR-4], [FR-5], [FR-6] | [DES-UI] |
-| 2.3 | [FR-7] | [DES-UI] |
-| 3.1 | [NFR-1] | [DES-TEST] |
+| Task | Spec Requirement       | Design Section |
+| ---- | ---------------------- | -------------- |
+| 1.1  | [FR-1]                 | [DES-API]      |
+| 1.2  | [FR-2]                 | [DES-API]      |
+| 1.3  | [FR-3]                 | [DES-API]      |
+| 1.4  | [FR-4]                 | [DES-API]      |
+| 2.1  | [FR-1], [FR-2], [FR-3] | [DES-UI]       |
+| 2.2  | [FR-4], [FR-5], [FR-6] | [DES-UI]       |
+| 2.3  | [FR-7]                 | [DES-UI]       |
+| 3.1  | [NFR-1]                | [DES-TEST]     |
 
 <!-- SPRINT-SECTION-END: TASKS -->
 
@@ -240,12 +240,12 @@ Unit and service tests in the core for each acceptance criterion; headless UI te
 
 <!-- IMPORTANT: This section MUST remain the LAST section in 03-vault-lifecycle.md. Do not add content below it. -->
 
-| Date | Task | Action | Files Modified | Agent | Human |
-| ---- | ---- | ------ | -------------- | ----- | ----- |
-| 2026-12-05 | 0 | Spec and stubs | docs/specs/900-sprint/03-vault-lifecycle/*, crates/oxidevault-core/src/{service,model,entries}.rs | ✓ | - |
-| 2026-12-05 | 1.1–1.4 | Coded + Verified | crates/oxidevault-core/src/{service,vault,guard,save}.rs, tests/{lifecycle,batch}.rs | ✓ | - |
-| 2026-12-05 | 2.1–2.3 | Coded + Verified (headless; screen check pending) | crates/oxidevault-app/** | ✓ | - |
-| 2026-12-05 | 3.1 | Coded + Verified (round trip 137/137) | scripts/*, crates/oxidevault-core/examples/ov.rs, fixtures/kdbx/kdbx31-attachment.kdbx | ✓ | - |
-| 2026-12-05 | fix | KDBX 4.0 vaults saved as 4.1 | crates/oxidevault-core/src/vault.rs, tests/lifecycle.rs, fixtures/kdbx/kdbx40-sample.kdbx, scripts/make-fixtures.sh | ✓ | - |
+| Date       | Task    | Action                                            | Files Modified                                                                                                      | Agent | Human |
+| ---------- | ------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ----- | ----- |
+| 2026-12-05 | 0       | Spec and stubs                                    | `docs/specs/900-sprint/03-vault-lifecycle/*`, crates/oxidevault-core/src/{service,model,entries}.rs                 | ✓     | -     |
+| 2026-12-05 | 1.1–1.4 | Coded + Verified                                  | crates/oxidevault-core/src/{service,vault,guard,save}.rs, tests/{lifecycle,batch}.rs                                | ✓     | -     |
+| 2026-12-05 | 2.1–2.3 | Coded + Verified (headless; screen check pending) | `crates/oxidevault-app/**`                                                                                          | ✓     | -     |
+| 2026-12-05 | 3.1     | Coded + Verified (round trip 137/137)             | `scripts/*`, crates/oxidevault-core/examples/ov.rs, fixtures/kdbx/kdbx31-attachment.kdbx                            | ✓     | -     |
+| 2026-12-05 | fix     | KDBX 4.0 vaults saved as 4.1                      | crates/oxidevault-core/src/vault.rs, tests/lifecycle.rs, fixtures/kdbx/kdbx40-sample.kdbx, scripts/make-fixtures.sh | ✓     | -     |
 
 <!-- SPRINT-SECTION-END: SESSIONS -->

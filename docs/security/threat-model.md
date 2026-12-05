@@ -4,16 +4,16 @@ A short, honest statement of what OxideVault protects, what it does not, and whe
 
 ## What is protected
 
-| Threat | Protection |
-| --- | --- |
-| Someone gets a copy of the vault file | The file is a standard KDBX vault: encrypted and authenticated with keys derived from your password and key file. Its strength is the strength of your credentials and of the key-derivation settings stored in the vault. OxideVault warns about weak settings. |
-| A damaged or tampered vault file | The format's integrity checks reject it before any content is used. Tests flip bits and truncate files to confirm the result is an error, never a crash and never an opened vault. A file that declares an absurd key-derivation cost is refused before any work starts, so it can't hang the app. |
-| A crash, full disk or power loss during a save | The new file is written beside the vault, flushed, read back and verified, then swapped in atomically. The previous file is kept as a backup. A failed save leaves the original untouched. |
-| Data the app can't write back faithfully | Before a vault is editable, OxideVault re-writes it in memory and compares. If anything would be lost, the vault opens read-only. |
-| Another app changed the vault while it was open | The save is refused rather than overwriting the newer file. |
-| A hostile import file (CSV, JSON, 1PUX) | Size, item count, nesting depth and attachment limits; archives are read with declared sizes ignored; nothing is executed. An import is one undoable change that can be discarded. |
-| A secret left on the clipboard | Copied values are cleared after 30 seconds if still on the clipboard, and on lock. |
-| An unattended, unlocked app | The vault locks after a period without input; locking drops the decrypted data. |
+| Threat                                          | Protection                                                                                                                                                                                                                                                                                         |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Someone gets a copy of the vault file           | The file is a standard KDBX vault: encrypted and authenticated with keys derived from your password and key file. Its strength is the strength of your credentials and of the key-derivation settings stored in the vault. OxideVault warns about weak settings.                                   |
+| A damaged or tampered vault file                | The format's integrity checks reject it before any content is used. Tests flip bits and truncate files to confirm the result is an error, never a crash and never an opened vault. A file that declares an absurd key-derivation cost is refused before any work starts, so it can't hang the app. |
+| A crash, full disk or power loss during a save  | The new file is written beside the vault, flushed, read back and verified, then swapped in atomically. The previous file is kept as a backup. A failed save leaves the original untouched.                                                                                                         |
+| Data the app can't write back faithfully        | Before a vault is editable, OxideVault re-writes it in memory and compares. If anything would be lost, the vault opens read-only.                                                                                                                                                                  |
+| Another app changed the vault while it was open | The save is refused rather than overwriting the newer file.                                                                                                                                                                                                                                        |
+| A hostile import file (CSV, JSON, 1PUX)         | Size, item count, nesting depth and attachment limits; archives are read with declared sizes ignored; nothing is executed. An import is one undoable change that can be discarded.                                                                                                                 |
+| A secret left on the clipboard                  | Copied values are cleared after 30 seconds if still on the clipboard, and on lock.                                                                                                                                                                                                                 |
+| An unattended, unlocked app                     | The vault locks after a period without input; locking drops the decrypted data.                                                                                                                                                                                                                    |
 
 ## What is not protected
 

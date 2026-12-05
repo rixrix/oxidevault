@@ -20,17 +20,18 @@ For screen reviews, open **Studio** (`kdbx/studio.kdbx`) or **Field Notes** (`kd
 - `scripts/make-fixtures.sh` with no arguments writes only the new fixtures above. `--rebuild-original` also rebuilds `kdbx/interop-sample.kdbx` and `kdbx/kdbx31-minimal.kdbx`; that changes their bytes, which tests depend on, so only do it on purpose.
 
 The TOTP secret `JBSWY3DPEHPK3PXP` is the common documentation example. The other TOTP secrets are invented base32 strings. Passkey attributes hold placeholder text, not a key.
+
 - `kdbx/kdbx40-sample.kdbx` — KDBX 4.0 as KeePassXC writes it for a vault with Argon2 and no 4.1-only features: created by the `ov` driver (`new`), then an entry added with `keepassxc-cli add`, which rewrites the file as 4.0. OxideVault opens it writable and saves it as 4.1. Regenerate with `scripts/make-fixtures.sh --kdbx40`.
 
 ## KDBX 4 compatibility corpus
 
 From the repository root, run `scripts/make-fixtures.sh --corpus` to regenerate these three encrypted vaults. All use the public fixture password `ov-fixture-password`.
 
-| Vault | How it is made |
-| --- | --- |
-| [kdbx4-aes.kdbx](kdbx/kdbx4-aes.kdbx) | `keepassxc-cli import` reads [corpus-aes.xml](xml/corpus-aes.xml) to produce a vault with AES-KDF. |
-| [kdbx4-unicode.kdbx](kdbx/kdbx4-unicode.kdbx) | `keepassxc-cli import` reads [corpus-unicode.xml](xml/corpus-unicode.xml), which exercises emoji, right-to-left text and combining marks. |
-| [kdbx4-argon2id.kdbx](kdbx/kdbx4-argon2id.kdbx) | The OxideVault example driver creates the vault, selects Argon2id and writes tagged entries and a custom field. `keepassxc-cli add` then adds one more login to the same file. |
+| Vault                                              | How it is made                                                                                                                                                                                                                                                                                                                                                            |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [kdbx4-aes.kdbx](kdbx/kdbx4-aes.kdbx)              | `keepassxc-cli import` reads [corpus-aes.xml](xml/corpus-aes.xml) to produce a vault with AES-KDF.                                                                                                                                                                                                                                                                        |
+| [kdbx4-unicode.kdbx](kdbx/kdbx4-unicode.kdbx)      | `keepassxc-cli import` reads [corpus-unicode.xml](xml/corpus-unicode.xml), which exercises emoji, right-to-left text and combining marks.                                                                                                                                                                                                                                 |
+| [kdbx4-argon2id.kdbx](kdbx/kdbx4-argon2id.kdbx)    | The OxideVault example driver creates the vault, selects Argon2id and writes tagged entries and a custom field. `keepassxc-cli add` then adds one more login to the same file.                                                                                                                                                                                            |
 | `kdbx4-keepassxc-{chacha20,twofish,argon2id}.kdbx` | Synthetic Argon2id vaults with ChaCha20, Twofish and AES respectively. The ChaCha20 and Twofish seeds use the same data as `kdbx4-argon2id.kdbx` with a different outer cipher. KeePassXC 2.8.0 CLI added `KeePassXC Fixture Entry` and rewrote all three files. Corpus and interoperability tests verify that edits and saves keep the cipher, KDF and existing entries. |
 
 The [attachment round-trip test](../crates/oxidevault-core/tests/corpus.rs) creates an 8 MiB binary attachment and its vault in a temporary directory at test time. Both stay out of version control.

@@ -18,55 +18,55 @@ OxideVault is an independent implementation. KeePassXC provides the reference fo
 
 ## Principles
 
-| Principle | What it means in practice |
-| --- | --- |
-| Never lose vault data | If we can't show a save keeps everything, we don't save. Read-only beats silent loss. |
-| Interoperate with KeePassXC | A vault edited here opens in KeePassXC with nothing missing, and vice versa. |
-| No home-made crypto | KDBX crypto comes from the `keepass` crate and RustCrypto primitives. |
-| Local only | Works offline. No account, no cloud sync, no analytics or telemetry. |
-| Secrets stay secret | No secrets in logs, no unencrypted temp files, clipboard auto-clears, auto-lock when idle. |
-| UI-independent core | `oxidevault-core` has no GPUI dependency and is testable headless. |
+| Principle                   | What it means in practice                                                                  |
+| --------------------------- | ------------------------------------------------------------------------------------------ |
+| Never lose vault data       | If we can't show a save keeps everything, we don't save. Read-only beats silent loss.      |
+| Interoperate with KeePassXC | A vault edited here opens in KeePassXC with nothing missing, and vice versa.               |
+| No home-made crypto         | KDBX crypto comes from the `keepass` crate and RustCrypto primitives.                      |
+| Local only                  | Works offline. No account, no cloud sync, no analytics or telemetry.                       |
+| Secrets stay secret         | No secrets in logs, no unencrypted temp files, clipboard auto-clears, auto-lock when idle. |
+| UI-independent core         | `oxidevault-core` has no GPUI dependency and is testable headless.                         |
 
 ## Brand colour
 
 OxideVault's accent is a rust/copper orange: rust is iron oxide, and no well-known password manager uses the hue (blue, green, red, teal, purple and gold are taken).
 
-| Use | Light | Dark |
-| --- | --- | --- |
+| Use                                    | Light     | Dark      |
+| -------------------------------------- | --------- | --------- |
 | Primary (buttons, selection, app tile) | `#A9441A` | `#E58A5C` |
-| Tint (selected rows, chips) | `#F8E4D8` | `#3B2A20` |
-| Link | `#9A3D16` | `#F0A07A` |
-| Focus ring | `#C0562A` | `#E58A5C` |
+| Tint (selected rows, chips)            | `#F8E4D8` | `#3B2A20` |
+| Link                                   | `#9A3D16` | `#F0A07A` |
+| Focus ring                             | `#C0562A` | `#E58A5C` |
 
 The values live only in `crates/oxidevault-app/src/theme.rs`, where a unit test holds every text pair to WCAG AA. Warnings stay amber and errors red, so the accent must stay visibly darker and browner than both.
 
 ## Product roadmap
 
-| Phase | Product scope |
-| --- | --- |
-| [Vault foundation](../900-sprint/01-vault-first-slice/01-vault-first-slice.md) | Unlock, browse, search and edit a local vault. Verify preservation before writing. |
-| [Daily use](../900-sprint/02-daily-driver/02-daily-driver.md) | Manage groups, entries, attachments, history, key files and one-time codes in the desktop app. |
-| [Vault lifecycle](../900-sprint/03-vault-lifecycle/03-vault-lifecycle.md) | Create, upgrade or re-key a vault while keeping it compatible with other KDBX apps. |
+| Phase                                                                                    | Product scope                                                                                                              |
+| ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| [Vault foundation](../900-sprint/01-vault-first-slice/01-vault-first-slice.md)           | Unlock, browse, search and edit a local vault. Verify preservation before writing.                                         |
+| [Daily use](../900-sprint/02-daily-driver/02-daily-driver.md)                            | Manage groups, entries, attachments, history, key files and one-time codes in the desktop app.                             |
+| [Vault lifecycle](../900-sprint/03-vault-lifecycle/03-vault-lifecycle.md)                | Create, upgrade or re-key a vault while keeping it compatible with other KDBX apps.                                        |
 | [Migration and settings](../900-sprint/04-import-and-settings/04-import-and-settings.md) | Preview imports, preserve folders and additional URLs, disclose conversion limits, switch vaults and configure safe saves. |
-| [Health and reach](../900-sprint/05-health-and-reach/05-health-and-reach.md) | Add health reports, field references, advanced search, reload on external changes and more import formats. |
-| [Security review](../900-sprint/06-security-review/06-security-review.md) | Review the vault library, exercise parsers with fuzz tests, monitor dependency advisories and harden the macOS app. |
-| Longer term | Browser integration and passkey sign-in, signed macOS distribution, Touch ID and auto-type. |
+| [Health and reach](../900-sprint/05-health-and-reach/05-health-and-reach.md)             | Add health reports, field references, advanced search, reload on external changes and more import formats.                 |
+| [Security review](../900-sprint/06-security-review/06-security-review.md)                | Review the vault library, exercise parsers with fuzz tests, monitor dependency advisories and harden the macOS app.        |
+| Longer term                                                                              | Browser integration and passkey sign-in, signed macOS distribution, Touch ID and auto-type.                                |
 
 ## Features
 
-| Area | Have | Next | Later |
-| --- | --- | --- | --- |
-| Vault files | KDBX 4.x read and write, 4.0 saved as 4.1, 3.x read with upgrade, create, re-key, settings, switch vault | Reload when the file changes | Merge, several vaults at once |
-| Safety | Preservation guard, verified atomic save, backup before save, changed-on-disk refusal, atomic edits | History size limit | File locking |
-| Security | No home-made crypto, zeroised secrets, hostile-import limits, tamper tests, weak-setting warnings, [threat model](../../security/threat-model.md) | Library crypto review, fuzzing, dependency advisories | macOS hardening, independent security audit |
-| Entries | Create, edit, duplicate, move, delete, restore, custom fields, tags, expiry, attachments, history | Field references and placeholders, attachment preview | Templates, favourites, custom icons |
-| Unlock | Password, key file, both | App settings for lock and clipboard timeouts | Touch ID, YubiKey |
-| One-time codes | Four storage formats, live codes, set and remove | QR display | — |
-| Search | Terms, group scope, tags | Advanced syntax | — |
-| Import and export | Bitwarden JSON, 1Password 1PUX, LastPass and KeePassXC CSV, generic CSV, CSV export, item-type preview, empty groups and compatible additional URLs | Chrome, Firefox and Dashlane CSV | Encrypted exports, passkey import, HTML and XML export |
-| Reports | — | Health check, statistics, passkeys list | Breach check |
-| Passkeys | Storage preserved and marked | — | Browser sign-in |
-| App | Three-pane UI, editor, generator with passphrases, light and dark themes, About, build footer | — | Signed package, auto-type, shortcuts editor |
+| Area              | Have                                                                                                                                                | Next                                                  | Later                                                  |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------ |
+| Vault files       | KDBX 4.x read and write, 4.0 saved as 4.1, 3.x read with upgrade, create, re-key, settings, switch vault                                            | Reload when the file changes                          | Merge, several vaults at once                          |
+| Safety            | Preservation guard, verified atomic save, backup before save, changed-on-disk refusal, atomic edits                                                 | History size limit                                    | File locking                                           |
+| Security          | No home-made crypto, zeroised secrets, hostile-import limits, tamper tests, weak-setting warnings, [threat model](../../security/threat-model.md)   | Library crypto review, fuzzing, dependency advisories | macOS hardening, independent security audit            |
+| Entries           | Create, edit, duplicate, move, delete, restore, custom fields, tags, expiry, attachments, history                                                   | Field references and placeholders, attachment preview | Templates, favourites, custom icons                    |
+| Unlock            | Password, key file, both                                                                                                                            | App settings for lock and clipboard timeouts          | Touch ID, YubiKey                                      |
+| One-time codes    | Four storage formats, live codes, set and remove                                                                                                    | QR display                                            | —                                                      |
+| Search            | Terms, group scope, tags                                                                                                                            | Advanced syntax                                       | —                                                      |
+| Import and export | Bitwarden JSON, 1Password 1PUX, LastPass and KeePassXC CSV, generic CSV, CSV export, item-type preview, empty groups and compatible additional URLs | Chrome, Firefox and Dashlane CSV                      | Encrypted exports, passkey import, HTML and XML export |
+| Reports           | —                                                                                                                                                   | Health check, statistics, passkeys list               | Breach check                                           |
+| Passkeys          | Storage preserved and marked                                                                                                                        | —                                                     | Browser sign-in                                        |
+| App               | Three-pane UI, editor, generator with passphrases, light and dark themes, About, build footer                                                       | —                                                     | Signed package, auto-type, shortcuts editor            |
 
 ## Verification
 

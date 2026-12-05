@@ -38,5 +38,4 @@
 - Closing entry history returns keyboard shortcuts to the vault window. A failed save during a vault switch keeps the current vault and pending edits.
 
 [0.1.0]: https://github.com/rixrix/oxidevault/releases/tag/v0.1.0
-
 [0.1.1]: https://github.com/rixrix/oxidevault/releases/tag/v0.1.1

@@ -30,16 +30,16 @@ approval:
 - **Research**: [KDBX library review](../../../research/res-kdbx-library-review.md), [TOTP and passkeys](../../../research/res-totp-and-passkeys.md)
 - **Behaviour reference**: [KeePassXC](https://github.com/keepassxreboot/keepassxc) at commit `2bc4c186808a877226d3ec5bc1ed247d0dccc70e`. Behaviour only; no code or assets copied.
 
-| Topic | KeePassXC source |
-| --- | --- |
-| Recycle bin (create, recycle, empty) | `src/core/Database.cpp` (`createRecycleBin`, `recycleEntry`, `recycleGroup`, `emptyRecycleBin`) |
-| Deleted-object records | `src/core/Database.cpp` (`addDeletedObject`), `src/core/Entry.cpp`, `src/core/Group.cpp` |
-| Edit → history, history limits | `src/core/Entry.cpp` (`beginUpdate`, `endUpdate`, `truncateHistory`) |
-| Key files (hashed, XML v1/v2, 32-byte, 64-hex) | `src/keys/FileKey.cpp`, `src/keys/FileKey.h` |
-| TOTP storage and generation | `src/core/Totp.cpp`, `src/core/Totp.h` |
-| Entry attributes, tags, expiry | `src/core/Entry.cpp`, `src/core/EntryAttributes.cpp`, `src/core/TimeInfo.cpp` |
-| Attachments | `src/core/EntryAttachments.cpp` |
-| Browser protocol (boundary only this sprint) | `src/browser/BrowserAction.cpp`, `src/browser/BrowserService.cpp` |
+| Topic                                          | KeePassXC source                                                                                |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Recycle bin (create, recycle, empty)           | `src/core/Database.cpp` (`createRecycleBin`, `recycleEntry`, `recycleGroup`, `emptyRecycleBin`) |
+| Deleted-object records                         | `src/core/Database.cpp` (`addDeletedObject`), `src/core/Entry.cpp`, `src/core/Group.cpp`        |
+| Edit → history, history limits                 | `src/core/Entry.cpp` (`beginUpdate`, `endUpdate`, `truncateHistory`)                            |
+| Key files (hashed, XML v1/v2, 32-byte, 64-hex) | `src/keys/FileKey.cpp`, `src/keys/FileKey.h`                                                    |
+| TOTP storage and generation                    | `src/core/Totp.cpp`, `src/core/Totp.h`                                                          |
+| Entry attributes, tags, expiry                 | `src/core/Entry.cpp`, `src/core/EntryAttributes.cpp`, `src/core/TimeInfo.cpp`                   |
+| Attachments                                    | `src/core/EntryAttachments.cpp`                                                                 |
+| Browser protocol (boundary only this sprint)   | `src/browser/BrowserAction.cpp`, `src/browser/BrowserService.cpp`                               |
 
 ---
 
@@ -49,7 +49,7 @@ approval:
 
 Sprint 1 proved OxideVault can open, edit and safely save a KeePassXC vault, but it only edits five fields of existing logins in a bare window. To replace KeePassXC for everyday password use it needs full entry and group management, key files, TOTP, and a UI that is simpler and more polished than KeePassXC's — while every vault stays 1:1 compatible.
 
-The UI is deliberately **not** a copy of KeePassXC. We match KeePassXC's *data behaviour* exactly and design the screens freely.
+The UI is deliberately **not** a copy of KeePassXC. We match KeePassXC's _data behaviour_ exactly and design the screens freely.
 
 ### User Stories
 
@@ -71,33 +71,33 @@ A KeePassXC user on macOS who wants to use OxideVault daily on their real vault.
 
 #### Functional Requirements
 
-| ID | Requirement | Priority |
-| --- | --- | --- |
-| FR-1 | Open a vault with a file picker; remember the last vault and reopen to its unlock screen. | Must Have |
-| FR-2 | Unlock with password, key file, or both. Key-file formats: XML v1/v2, 32-byte binary, 64-char hex, any other file hashed. | Must Have |
-| FR-3 | Group tree: browse, create, rename, move and delete groups. | Must Have |
-| FR-4 | Entries: create, duplicate, move between groups, and delete. | Must Have |
-| FR-5 | Recycle bin exactly as KeePassXC: delete moves to the bin (created on first use when enabled); deleting from the bin or with the bin disabled is permanent and records a deleted object; restore; empty bin. | Must Have |
-| FR-6 | Entry editor for all data: standard fields, custom fields (add/rename/remove, protected toggle), tags, expiry date. One editor, no tabs of advanced options. | Must Have |
-| FR-7 | Attachments: list, add from file, save to file, remove. | Must Have |
-| FR-8 | History: list earlier versions of an entry, view one, restore one. Every edit adds a history version. | Should Have |
-| FR-9 | TOTP: show live code with countdown and copy it, for `otp` URL, legacy `TOTP Seed`/`TOTP Settings`, KeePass 2 `TimeOtp-*`, and Steam. Add or replace TOTP by pasting an `otpauth://` URL or a secret (written as `otp` URL). | Must Have |
-| FR-10 | Search across the vault or within the selected group; filter by tag; include notes and custom field names (never protected values). | Must Have |
-| FR-11 | Polished UI: three-pane layout, light/dark following the system, keyboard shortcuts, native menu bar, context menus, toasts, empty states. | Must Have |
-| FR-12 | Unsaved-changes handling: visible state, save shortcut, confirm on lock/close; optional auto-save after each change (off by default). | Must Have |
-| FR-13 | Extension boundary: all vault operations go through one command/event service that the UI, a future CLI and the browser bridge can share. | Must Have |
-| FR-14 | Password generator (length, character classes) in the editor. | Could Have |
+| ID    | Requirement                                                                                                                                                                                                                  | Priority    |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| FR-1  | Open a vault with a file picker; remember the last vault and reopen to its unlock screen.                                                                                                                                    | Must Have   |
+| FR-2  | Unlock with password, key file, or both. Key-file formats: XML v1/v2, 32-byte binary, 64-char hex, any other file hashed.                                                                                                    | Must Have   |
+| FR-3  | Group tree: browse, create, rename, move and delete groups.                                                                                                                                                                  | Must Have   |
+| FR-4  | Entries: create, duplicate, move between groups, and delete.                                                                                                                                                                 | Must Have   |
+| FR-5  | Recycle bin exactly as KeePassXC: delete moves to the bin (created on first use when enabled); deleting from the bin or with the bin disabled is permanent and records a deleted object; restore; empty bin.                 | Must Have   |
+| FR-6  | Entry editor for all data: standard fields, custom fields (add/rename/remove, protected toggle), tags, expiry date. One editor, no tabs of advanced options.                                                                 | Must Have   |
+| FR-7  | Attachments: list, add from file, save to file, remove.                                                                                                                                                                      | Must Have   |
+| FR-8  | History: list earlier versions of an entry, view one, restore one. Every edit adds a history version.                                                                                                                        | Should Have |
+| FR-9  | TOTP: show live code with countdown and copy it, for `otp` URL, legacy `TOTP Seed`/`TOTP Settings`, KeePass 2 `TimeOtp-*`, and Steam. Add or replace TOTP by pasting an `otpauth://` URL or a secret (written as `otp` URL). | Must Have   |
+| FR-10 | Search across the vault or within the selected group; filter by tag; include notes and custom field names (never protected values).                                                                                          | Must Have   |
+| FR-11 | Polished UI: three-pane layout, light/dark following the system, keyboard shortcuts, native menu bar, context menus, toasts, empty states.                                                                                   | Must Have   |
+| FR-12 | Unsaved-changes handling: visible state, save shortcut, confirm on lock/close; optional auto-save after each change (off by default).                                                                                        | Must Have   |
+| FR-13 | Extension boundary: all vault operations go through one command/event service that the UI, a future CLI and the browser bridge can share.                                                                                    | Must Have   |
+| FR-14 | Password generator (length, character classes) in the editor.                                                                                                                                                                | Could Have  |
 
 #### Non-Functional Requirements
 
-| ID | Requirement | Target |
-| --- | --- | --- |
-| NFR-1 | Compatibility contract (below) holds for every feature. | Interop script passes for each FR that writes data. |
-| NFR-2 | Data safety from Sprint 1 is kept: preservation guard, verified atomic save, changed-on-disk refusal. | No write path bypasses `Vault::save`. |
-| NFR-3 | Security | No secrets in logs/errors/`Debug`; no plaintext temp files (attachment export writes only where the user chose); no home-made crypto; clipboard auto-clear; idle lock. |
-| NFR-4 | Architecture | `oxidevault-core` has no GPUI dependency; UI never touches the `keepass` crate directly; pinned GPUI versions. |
-| NFR-5 | Responsiveness | Unlock/save off the UI thread; list stays smooth with 5,000 entries. |
-| NFR-6 | Testability | Each phase lands with tests; end-to-end flows automated. |
+| ID    | Requirement                                                                                           | Target                                                                                                                                                                 |
+| ----- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| NFR-1 | Compatibility contract (below) holds for every feature.                                               | Interop script passes for each FR that writes data.                                                                                                                    |
+| NFR-2 | Data safety from Sprint 1 is kept: preservation guard, verified atomic save, changed-on-disk refusal. | No write path bypasses `Vault::save`.                                                                                                                                  |
+| NFR-3 | Security                                                                                              | No secrets in logs/errors/`Debug`; no plaintext temp files (attachment export writes only where the user chose); no home-made crypto; clipboard auto-clear; idle lock. |
+| NFR-4 | Architecture                                                                                          | `oxidevault-core` has no GPUI dependency; UI never touches the `keepass` crate directly; pinned GPUI versions.                                                         |
+| NFR-5 | Responsiveness                                                                                        | Unlock/save off the UI thread; list stays smooth with 5,000 entries.                                                                                                   |
+| NFR-6 | Testability                                                                                           | Each phase lands with tests; end-to-end flows automated.                                                                                                               |
 
 ### Compatibility Contract
 
@@ -143,12 +143,12 @@ Free for us to design: every screen, layout, wording, shortcut and workflow.
 
 ### Open Questions
 
-| # | Question | Status | Blocking | Resolution |
-| --- | --- | --- | --- | --- |
-| 1 | History limits: the `keepass` crate has no public trim. | Resolved | No | History is rebuilt after each edit (`Vault::finish_tracked_edit`): oldest first, trimmed to `HistoryMaxItems`. `HistoryMaxSize` is not applied (KeePassXC applies it on its next save). |
-| 2 | Does GPUI's headless test mode (`test-support`) build and run on this toolchain? | Resolved | No | Yes: `crates/oxidevault-app/tests/e2e_ui.rs` drives the real window with simulated input. |
-| 3 | Auto-save default | Resolved | No | Off by default (explicit save), option to turn on. |
-| 4 | Project licence | Open | No | Decision pending (blueprint). |
+| #   | Question                                                                         | Status   | Blocking | Resolution                                                                                                                                                                              |
+| --- | -------------------------------------------------------------------------------- | -------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | History limits: the `keepass` crate has no public trim.                          | Resolved | No       | History is rebuilt after each edit (`Vault::finish_tracked_edit`): oldest first, trimmed to `HistoryMaxItems`. `HistoryMaxSize` is not applied (KeePassXC applies it on its next save). |
+| 2   | Does GPUI's headless test mode (`test-support`) build and run on this toolchain? | Resolved | No       | Yes: `crates/oxidevault-app/tests/e2e_ui.rs` drives the real window with simulated input.                                                                                               |
+| 3   | Auto-save default                                                                | Resolved | No       | Off by default (explicit save), option to turn on.                                                                                                                                      |
+| 4   | Project licence                                                                  | Open     | No       | Decision pending (blueprint).                                                                                                                                                           |
 
 ### Dependencies
 
@@ -266,16 +266,16 @@ Shortcuts: ⌘O open, ⌘F search, ⌘N new entry, ⌘E edit, ⌘S save, ⌘L lo
 
 ### [DES-DEC] Key Decisions
 
-| Decision | Options | Choice | Rationale |
-| --- | --- | --- | --- |
-| UI parity | Clone KeePassXC screens; own design | Own design | Functionality and simplicity; compatibility lives in data. |
-| Extension seam | Direct method calls; command/event service; loadable plugins | Command/event service | Shared by UI, CLI and browser bridge; plugins deferred (security). |
-| Save model | Auto-save always; explicit; option | Explicit + optional auto-save | Predictable; each save re-runs the KDF, so auto-save is opt-in. |
-| Delete | Immediate; recycle bin as KeePassXC | As KeePassXC | Contract item. |
-| TOTP engine | `keepass` `totp` feature; own parser + RustCrypto HMAC | Decide in Phase 3 | Crate parses `otpauth` only; legacy/Steam need our parser. No hand-written HMAC either way. |
-| History order and trim | Use the crate's order (newest first); rebuild oldest first | Rebuild after each edit | The crate files the replaced version first; KDBX and KeePassXC expect oldest first and trim from the front. Rebuilding also allows the item-count trim. |
-| E2E | GPUI headless tests; service-level flows + interop script | Both if spike passes | See [DES-TEST]. |
-| List widget | `List` vs `DataTable` | `List` with virtual scrolling | Two-line rows, 5,000-entry target. |
+| Decision               | Options                                                      | Choice                        | Rationale                                                                                                                                               |
+| ---------------------- | ------------------------------------------------------------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| UI parity              | Clone KeePassXC screens; own design                          | Own design                    | Functionality and simplicity; compatibility lives in data.                                                                                              |
+| Extension seam         | Direct method calls; command/event service; loadable plugins | Command/event service         | Shared by UI, CLI and browser bridge; plugins deferred (security).                                                                                      |
+| Save model             | Auto-save always; explicit; option                           | Explicit + optional auto-save | Predictable; each save re-runs the KDF, so auto-save is opt-in.                                                                                         |
+| Delete                 | Immediate; recycle bin as KeePassXC                          | As KeePassXC                  | Contract item.                                                                                                                                          |
+| TOTP engine            | `keepass` `totp` feature; own parser + RustCrypto HMAC       | Decide in Phase 3             | Crate parses `otpauth` only; legacy/Steam need our parser. No hand-written HMAC either way.                                                             |
+| History order and trim | Use the crate's order (newest first); rebuild oldest first   | Rebuild after each edit       | The crate files the replaced version first; KDBX and KeePassXC expect oldest first and trim from the front. Rebuilding also allows the item-count trim. |
+| E2E                    | GPUI headless tests; service-level flows + interop script    | Both if spike passes          | See [DES-TEST].                                                                                                                                         |
+| List widget            | `List` vs `DataTable`                                        | `List` with virtual scrolling | Two-line rows, 5,000-entry target.                                                                                                                      |
 
 ### [DES-DATA] Data Model
 
@@ -336,17 +336,17 @@ Sprint 1's `Vault` methods stay as the implementation underneath; `update_login`
 
 ### [DES-FILES] File Structure
 
-| File | Purpose | Owner phase |
-| --- | --- | --- |
-| `crates/oxidevault-core/src/service.rs`, `model.rs` | Command/Outcome, data types, dispatch | 0 |
-| `crates/oxidevault-core/src/entries.rs`, `groups.rs`, `search.rs` | Entry/group operations, recycle bin, search | 1 |
-| `crates/oxidevault-core/src/credentials.rs`, `attachments.rs`, `history.rs` | Key files, attachments, history | 2 |
-| `crates/oxidevault-core/src/totp.rs` | TOTP | 3 |
-| `crates/oxidevault-app/src/{lib,main,app,session,unlock,prefs,actions,idle,theme,shell}.rs` | App root, shared session (commands, clipboard), unlock, prefs, menus/shortcuts, shell layout | 0 |
-| `crates/oxidevault-app/src/{sidebar,entry_list,entry_detail}.rs` | Three-pane browsing UI (Phase 0 left working placeholders) | 4 |
-| `crates/oxidevault-app/src/{entry_editor,dialogs,generator}.rs` | Editing UI | 5 |
-| `fixtures/**`, `scripts/interop-*.sh`, `docs/**` | Fixtures, interop, docs | 6 |
-| `crates/*/tests/e2e*.rs` | End-to-end | 7 |
+| File                                                                                        | Purpose                                                                                      | Owner phase |
+| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ----------- |
+| `crates/oxidevault-core/src/service.rs`, `model.rs`                                         | Command/Outcome, data types, dispatch                                                        | 0           |
+| `crates/oxidevault-core/src/entries.rs`, `groups.rs`, `search.rs`                           | Entry/group operations, recycle bin, search                                                  | 1           |
+| `crates/oxidevault-core/src/credentials.rs`, `attachments.rs`, `history.rs`                 | Key files, attachments, history                                                              | 2           |
+| `crates/oxidevault-core/src/totp.rs`                                                        | TOTP                                                                                         | 3           |
+| `crates/oxidevault-app/src/{lib,main,app,session,unlock,prefs,actions,idle,theme,shell}.rs` | App root, shared session (commands, clipboard), unlock, prefs, menus/shortcuts, shell layout | 0           |
+| `crates/oxidevault-app/src/{sidebar,entry_list,entry_detail}.rs`                            | Three-pane browsing UI (Phase 0 left working placeholders)                                   | 4           |
+| `crates/oxidevault-app/src/{entry_editor,dialogs,generator}.rs`                             | Editing UI                                                                                   | 5           |
+| `fixtures/**`, `scripts/interop-*.sh`, `docs/**`                                            | Fixtures, interop, docs                                                                      | 6           |
+| `crates/*/tests/e2e*.rs`                                                                    | End-to-end                                                                                   | 7           |
 
 ### [DES-DEPS] Dependencies
 
@@ -364,14 +364,14 @@ Existing pins only, plus (Phase 3, if own TOTP parser) `hmac`, `sha1`, `sha2`, `
 
 ### [DES-ERR] Error Handling
 
-| Scenario | Handling |
-| --- | --- |
-| Wrong password or key file | One message ("Wrong password or key file"), fields kept, focus password. |
-| Key file missing/unreadable | Message names the file problem; no unlock attempt. |
-| Read-only vault | Banner with reason; write commands return `VaultError::ReadOnly`; UI disables them. |
-| Delete root group / move group into itself | `VaultError::InvalidOperation`; UI prevents it. |
-| Duplicate custom field or attachment name | Validation error in the editor. |
-| Save fails | Toast with reason; edits kept; original untouched (Sprint 1). |
+| Scenario                                   | Handling                                                                            |
+| ------------------------------------------ | ----------------------------------------------------------------------------------- |
+| Wrong password or key file                 | One message ("Wrong password or key file"), fields kept, focus password.            |
+| Key file missing/unreadable                | Message names the file problem; no unlock attempt.                                  |
+| Read-only vault                            | Banner with reason; write commands return `VaultError::ReadOnly`; UI disables them. |
+| Delete root group / move group into itself | `VaultError::InvalidOperation`; UI prevents it.                                     |
+| Duplicate custom field or attachment name  | Validation error in the editor.                                                     |
+| Save fails                                 | Toast with reason; edits kept; original untouched (Sprint 1).                       |
 
 ### [DES-TEST] Testing Strategy
 
@@ -395,11 +395,11 @@ Phase 0 ──┬─► Phase 1 core: entries/groups ─┐
                  └─► Phase 6 fixtures/interop (follows 1–3) ─────────────────┘
 ```
 
-| Phase | Role |
-| --- | --- |
-| 0, 7 | Shape interfaces; final review of data-safety paths. |
-| 1, 2, 3, 4, 5 | Implementation against fixed interfaces and tests. |
-| 6 | Mechanical fixture/script/doc work. |
+| Phase         | Role                                                 |
+| ------------- | ---------------------------------------------------- |
+| 0, 7          | Shape interfaces; final review of data-safety paths. |
+| 1, 2, 3, 4, 5 | Implementation against fixed interfaces and tests.   |
+| 6             | Mechanical fixture/script/doc work.                  |
 
 Interfaces fixed by Phase 0 (phases code against these):
 
@@ -417,11 +417,11 @@ Rules per phase: touch only the phase's files; code against `service.rs`/`model.
 
 ### [DES-QUESTIONS] Open Technical Questions
 
-| # | Question | Status |
-| --- | --- | --- |
-| 1 | `test-support` on macOS without Xcode | Resolved: works |
-| 2 | Does `keepass` expose enough to create the recycle-bin group with KeePassXC's settings (icon 43, searching/auto-type disabled)? | Resolved: yes |
-| 3 | Attachment de-duplication in the binary pool on add/remove | Resolved: handled by the crate; unused attachments are dropped when history is rebuilt |
+| #   | Question                                                                                                                        | Status                                                                                 |
+| --- | ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| 1   | `test-support` on macOS without Xcode                                                                                           | Resolved: works                                                                        |
+| 2   | Does `keepass` expose enough to create the recycle-bin group with KeePassXC's settings (icon 43, searching/auto-type disabled)? | Resolved: yes                                                                          |
+| 3   | Attachment de-duplication in the binary pool on add/remove                                                                      | Resolved: handled by the crate; unused attachments are dropped when history is rebuilt |
 
 <!-- SPRINT-SECTION-END: DESIGN -->
 
@@ -621,22 +621,22 @@ Each task group lists the only files it may edit.
 
 ### Cross-Reference Index
 
-| Task | Spec Requirement | Design Section |
-| --- | --- | --- |
-| 0.1 | [FR-13] | [DES-API], [DES-DATA] |
-| 0.2, 0.3 | [FR-1], [FR-11] | [DES-ARCH], [DES-UI] |
-| 0.4, 7.1 | [NFR-6] | [DES-TEST] |
-| 1.1 | [FR-4], [FR-6] | [DES-API] |
-| 1.2 | [FR-3], [FR-5] | [DES-API] |
-| 1.3 | [FR-10] | [DES-DATA] |
-| 2.1 | [FR-2] | [DES-SEC] |
-| 2.2 | [FR-7] | [DES-SEC] |
-| 2.3 | [FR-8] | [DES-API] |
-| 3.1 | [FR-9] | [DES-DEC] |
-| 4.x | [FR-3], [FR-6], [FR-7], [FR-9], [FR-10], [FR-11], [NFR-5] | [DES-UI] |
-| 5.x | [FR-3], [FR-4], [FR-5], [FR-6], [FR-7], [FR-8], [FR-9], [FR-12], [FR-14] | [DES-UI], [DES-ERR] |
-| 6.x | [NFR-1], [NFR-2] | [DES-TEST] |
-| 7.2 | [NFR-2], [NFR-3] | [DES-SEC] |
+| Task     | Spec Requirement                                                         | Design Section        |
+| -------- | ------------------------------------------------------------------------ | --------------------- |
+| 0.1      | [FR-13]                                                                  | [DES-API], [DES-DATA] |
+| 0.2, 0.3 | [FR-1], [FR-11]                                                          | [DES-ARCH], [DES-UI]  |
+| 0.4, 7.1 | [NFR-6]                                                                  | [DES-TEST]            |
+| 1.1      | [FR-4], [FR-6]                                                           | [DES-API]             |
+| 1.2      | [FR-3], [FR-5]                                                           | [DES-API]             |
+| 1.3      | [FR-10]                                                                  | [DES-DATA]            |
+| 2.1      | [FR-2]                                                                   | [DES-SEC]             |
+| 2.2      | [FR-7]                                                                   | [DES-SEC]             |
+| 2.3      | [FR-8]                                                                   | [DES-API]             |
+| 3.1      | [FR-9]                                                                   | [DES-DEC]             |
+| 4.x      | [FR-3], [FR-6], [FR-7], [FR-9], [FR-10], [FR-11], [NFR-5]                | [DES-UI]              |
+| 5.x      | [FR-3], [FR-4], [FR-5], [FR-6], [FR-7], [FR-8], [FR-9], [FR-12], [FR-14] | [DES-UI], [DES-ERR]   |
+| 6.x      | [NFR-1], [NFR-2]                                                         | [DES-TEST]            |
+| 7.2      | [NFR-2], [NFR-3]                                                         | [DES-SEC]             |
 
 <!-- SPRINT-SECTION-END: TASKS -->
 
@@ -648,18 +648,18 @@ Each task group lists the only files it may edit.
 
 <!-- IMPORTANT: This section MUST remain the LAST section in 02-daily-driver.md. Do not add content below it. -->
 
-| Date | Task | Action | Files Modified | Agent | Human |
-| ---- | ---- | ------ | -------------- | ----- | ----- |
-| 2026-12-04 | 0.1 | Coded + Verified (21 vault tests) | crates/oxidevault-core/src/{service,model,credentials,entries,search,groups,attachments,history,totp,vault,guard,error,lib}.rs, tests/service.rs | ✓ | - |
-| 2026-12-04 | 0.2, 0.3 | Coded (builds, clippy clean) | crates/oxidevault-app/src/** | ✓ | - |
-| 2026-12-04 | 0.4 | Verified (2 headless UI tests) | crates/oxidevault-app/tests/e2e_ui.rs | ✓ | - |
-| 2026-12-04 | 1.1–1.3 | Coded + Verified (22 tests) | crates/oxidevault-core/src/{entries,groups,search}.rs, tests/{entries,groups,search}.rs | ✓ | - |
-| 2026-12-04 | 2.1–2.3 | Coded + Verified (22 tests) | crates/oxidevault-core/src/{credentials,attachments,history}.rs, tests/*, fixtures/kdbx/keyfile-*, fixtures/keys/* | ✓ | - |
-| 2026-12-04 | 4.1–4.3 | Coded + Verified (4 UI tests; not seen on screen) | crates/oxidevault-app/src/{sidebar,entry_list,entry_detail}.rs, tests/browse_ui.rs | ✓ | - |
-| 2026-12-04 | fix | History order and trim; reparse after moving an entry with history; shortcuts routed via shell | crates/oxidevault-core/src/{vault,entries,attachments,history}.rs, crates/oxidevault-app/src/shell.rs, scripts/interop-roundtrip.sh | ✓ | - |
-| 2026-12-05 | 3.1 | Coded + Verified (15 tests; codes equal keepassxc-cli) | crates/oxidevault-core/src/totp.rs, tests/totp.rs, Cargo.toml | ✓ | - |
-| 2026-12-05 | 5.1, 5.2 | Coded + Verified (14 UI tests; not seen on screen) | crates/oxidevault-app/src/** , tests/edit_ui.rs | ✓ | - |
-| 2026-12-05 | 6.1, 6.2 | Coded + Verified (round trip 102/102) | scripts/*, crates/oxidevault-core/examples/ov.rs, fixtures/** | ✓ | - |
-| 2026-12-05 | 7.1, 7.2 | Coded + Verified | crates/oxidevault-core/tests/e2e_service.rs, crates/oxidevault-core/src/service.rs, crates/oxidevault-app/src/session.rs, docs | ✓ | - |
+| Date       | Task     | Action                                                                                         | Files Modified                                                                                                                                   | Agent | Human |
+| ---------- | -------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ----- | ----- |
+| 2026-12-04 | 0.1      | Coded + Verified (21 vault tests)                                                              | crates/oxidevault-core/src/{service,model,credentials,entries,search,groups,attachments,history,totp,vault,guard,error,lib}.rs, tests/service.rs | ✓     | -     |
+| 2026-12-04 | 0.2, 0.3 | Coded (builds, clippy clean)                                                                   | `crates/oxidevault-app/src/**`                                                                                                                   | ✓     | -     |
+| 2026-12-04 | 0.4      | Verified (2 headless UI tests)                                                                 | crates/oxidevault-app/tests/e2e_ui.rs                                                                                                            | ✓     | -     |
+| 2026-12-04 | 1.1–1.3  | Coded + Verified (22 tests)                                                                    | crates/oxidevault-core/src/{entries,groups,search}.rs, tests/{entries,groups,search}.rs                                                          | ✓     | -     |
+| 2026-12-04 | 2.1–2.3  | Coded + Verified (22 tests)                                                                    | crates/oxidevault-core/src/{credentials,attachments,history}.rs, `tests/*`, `fixtures/kdbx/keyfile-*`, `fixtures/keys/*`                         | ✓     | -     |
+| 2026-12-04 | 4.1–4.3  | Coded + Verified (4 UI tests; not seen on screen)                                              | crates/oxidevault-app/src/{sidebar,entry_list,entry_detail}.rs, tests/browse_ui.rs                                                               | ✓     | -     |
+| 2026-12-04 | fix      | History order and trim; reparse after moving an entry with history; shortcuts routed via shell | crates/oxidevault-core/src/{vault,entries,attachments,history}.rs, crates/oxidevault-app/src/shell.rs, scripts/interop-roundtrip.sh              | ✓     | -     |
+| 2026-12-05 | 3.1      | Coded + Verified (15 tests; codes equal keepassxc-cli)                                         | crates/oxidevault-core/src/totp.rs, tests/totp.rs, Cargo.toml                                                                                    | ✓     | -     |
+| 2026-12-05 | 5.1, 5.2 | Coded + Verified (14 UI tests; not seen on screen)                                             | `crates/oxidevault-app/src/**` , tests/edit_ui.rs                                                                                                | ✓     | -     |
+| 2026-12-05 | 6.1, 6.2 | Coded + Verified (round trip 102/102)                                                          | `scripts/*`, crates/oxidevault-core/examples/ov.rs, `fixtures/**`                                                                                | ✓     | -     |
+| 2026-12-05 | 7.1, 7.2 | Coded + Verified                                                                               | crates/oxidevault-core/tests/e2e_service.rs, crates/oxidevault-core/src/service.rs, crates/oxidevault-app/src/session.rs, docs                   | ✓     | -     |
 
 <!-- SPRINT-SECTION-END: SESSIONS -->
