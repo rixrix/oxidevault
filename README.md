@@ -1,11 +1,11 @@
 # OxideVault
 
 <p>
-  <img src="https://img.shields.io/badge/Rust-2024_edition-B7410E?style=flat&logo=rust&logoColor=white" alt="Rust"/>
-  <img src="https://img.shields.io/badge/UI-GPUI-4B5563?style=flat" alt="GPUI"/>
-  <img src="https://img.shields.io/badge/vaults-KDBX_4.x-2E7D32?style=flat" alt="KDBX 4.x"/>
-  <a href="https://agenticflowx.github.io/"><img src="https://img.shields.io/badge/Built_with-AgenticFlowX-ea9d34?style=flat" alt="Built with AgenticFlowX"/></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-blue?style=flat" alt="MIT"/></a>
+  <img src="https://img.shields.io/badge/Rust-2024_edition-A9441A?style=flat&logo=rust&logoColor=white" alt="Rust"/>
+  <img src="https://img.shields.io/badge/UI-GPUI-A9441A?style=flat" alt="GPUI"/>
+  <img src="https://img.shields.io/badge/vaults-KDBX_4.x-A9441A?style=flat" alt="KDBX 4.x"/>
+  <a href="https://agenticflowx.github.io/"><img src="https://img.shields.io/badge/Built_with-AgenticFlowX-A9441A?style=flat" alt="Built with AgenticFlowX"/></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-A9441A?style=flat" alt="MIT"/></a>
 </p>
 
 OxideVault is an independent, open-source password manager written in Rust.

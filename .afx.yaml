@@ -19,6 +19,7 @@ paths:
 features:
   - 900-sprint/01-vault-first-slice
   - 900-sprint/02-daily-driver
+  - 900-sprint/03-vault-lifecycle
   # - my-feature                         # Example: uncomment and rename
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -38,6 +39,7 @@ prefixes:
   specs: GEN                             # General cross-cutting discussions
   01-vault-first-slice: VFS
   02-daily-driver: DD
+  03-vault-lifecycle: VL
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Packs & Skills — Managed by afx-cli, do not edit manually

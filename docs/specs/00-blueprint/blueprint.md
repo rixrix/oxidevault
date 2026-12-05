@@ -28,13 +28,27 @@ It is an independent implementation: KeePassXC source is read to understand beha
 | UI-independent core | `oxidevault-core` has no GPUI dependency and is testable headless. |
 | Honest verification | Each sprint states what was actually run versus what still needs a human. |
 
+## Brand colour
+
+OxideVault's accent is a rust/copper orange: rust is iron oxide, and no well-known password manager uses the hue (blue, green, red, teal, purple and gold are taken).
+
+| Use | Light | Dark |
+| --- | --- | --- |
+| Primary (buttons, selection, app tile) | `#A9441A` | `#E58A5C` |
+| Tint (selected rows, chips) | `#F8E4D8` | `#3B2A20` |
+| Link | `#9A3D16` | `#F0A07A` |
+| Focus ring | `#C0562A` | `#E58A5C` |
+
+The values live only in `crates/oxidevault-app/src/theme.rs`, where a unit test holds every text pair to WCAG AA. Warnings stay amber and errors red, so the accent must stay visibly darker and browner than both.
+
 ## Roadmap
 
 | Sprint | Goal | Status |
 | --- | --- | --- |
 | S1 `vault-first-slice` | Password unlock, browse, search, edit one login, atomic save, lock, reopen. Preservation guard. KeePassXC round-trip. | Committed — [sprint brief](../900-sprint/01-vault-first-slice/01-vault-first-slice.md) |
 | S2 `daily-driver` | Full entry and group management, recycle bin, key files, attachments, history, TOTP, simple three-pane UI, command/event service (extension seam), end-to-end tests. | Built, awaiting owner sign-off — [sprint brief](../900-sprint/02-daily-driver/02-daily-driver.md) |
-| S3 browser and passkeys | Browser bridge speaking the KeePassXC-Browser protocol; passkey registration and sign-in proven on a throwaway account in both apps. | Planned — [plan](../../research/res-totp-and-passkeys.md) |
+| S3 `vault-lifecycle` | Create a vault, upgrade KDBX 3.x, change the master key, atomic edits, visual identity. | Built — [sprint brief](../900-sprint/03-vault-lifecycle/03-vault-lifecycle.md) |
+| Next: browser and passkeys | Browser bridge speaking the KeePassXC-Browser protocol; passkey registration and sign-in proven on a throwaway account in both apps. | Planned — [plan](../../research/res-totp-and-passkeys.md) |
 | S4 convenience | Touch ID unlock, auto-type, password generator polish, health reports. | Planned |
 | S5 data in and out | Import/export, command-line tool, vault merge, database settings. | Planned |
 | S6 distribution | SSH agent, vault sharing (KeeShare), signed and packaged macOS app. | Planned |
@@ -70,6 +84,7 @@ Each sprint records its start when work begins and its end at handoff; per-sprin
 | --- | --- | --- | --- | --- |
 | S1 `vault-first-slice` (agent handoff) | 2026-12-04T12:47:06Z ("start the sprint") | 2026-12-04T19:27:00Z | 6 h 40 min wall clock; **~41 min active** (12:47–13:26 and 19:25–19:27). The 359-min gap 13:26–19:25 was an unanswered macOS permission prompt. | Model: Claude Opus 5.5 in Claude Code. Owner's GUI smoke test and approvals not yet included. |
 | S2 `daily-driver` (agent handoff) | 2026-12-04T23:13:34Z (planning) | 2026-12-05T00:13:54Z | about 1 h 5 min wall clock, including waits for owner go-aheads | Lead: Claude Fable 5.2, medium effort. Six sub-agent runs: five Sonnet 5.5, one Haiku 5.5. Owner's look at the app not yet included. |
+| S3 `vault-lifecycle` (agent handoff) | 2026-12-05T01:21:55Z | 2026-12-05T01:46:20Z | under 1 h wall clock | Lead: Claude Fable 5.2. Three sub-agent runs: two Sonnet 5.5, one Haiku 5.5. Screen review pending. |
 
 ## Reference
 

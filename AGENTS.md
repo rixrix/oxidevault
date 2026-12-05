@@ -13,6 +13,7 @@ This file is the single source of agent instructions; `CLAUDE.md` only imports i
 - Fixtures are synthetic only (`fixtures/README.md`).
 - `oxidevault-core` must not depend on GPUI, and `oxidevault-app` must not depend on the `keepass` crate: all vault access goes through `VaultService`. GPUI (`gpui-pre`), `gpui-pre-platform` and `gpui-component` stay pinned to exact versions.
 - Don't put local paths, usernames or other personal details in committed files.
+- Colours come from `crates/oxidevault-app/src/theme.rs` only (accent: rust/copper, see the blueprint's Brand colour). No colour literals in views, and every new pair goes into the contrast test.
 
 ## Quality gate
 
