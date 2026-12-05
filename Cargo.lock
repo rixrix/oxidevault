@@ -4872,7 +4872,7 @@ dependencies = [
 
 [[package]]
 name = "oxidevault-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gpui-component",
  "gpui-pre",
@@ -4886,7 +4886,7 @@ dependencies = [
 
 [[package]]
 name = "oxidevault-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "csv",

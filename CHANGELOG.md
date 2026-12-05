@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.1.1] - 2026-12-05
+
+### Added
+
+- Add native Linux and Windows build checks and prepare release archives for Linux, Windows, Intel macOS and Apple Silicon macOS.
+- Use platform-specific keyboard shortcuts and preference locations.
+
+### Fixed
+
+- Correct Windows vault save handling after atomic replacement.
+- Preserve synthetic key-file and CSV fixture bytes across platforms.
+
+### Known limitations
+
+- Linux and Windows desktop testing is pending. Windows rename durability after a crash needs further review.
+- Release archives are unsigned. Native Intel macOS desktop testing is pending.
+
 ## [0.1.0] - 2026-12-05
 
 ### Added
@@ -21,3 +38,5 @@
 - Closing entry history returns keyboard shortcuts to the vault window. A failed save during a vault switch keeps the current vault and pending edits.
 
 [0.1.0]: https://github.com/rixrix/oxidevault/releases/tag/v0.1.0
+
+[0.1.1]: https://github.com/rixrix/oxidevault/releases/tag/v0.1.1
