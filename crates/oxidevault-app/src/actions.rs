@@ -20,6 +20,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-f", Find, None),
         KeyBinding::new("cmd-n", NewEntry, None),
         KeyBinding::new("cmd-e", EditEntry, None),
+        KeyBinding::new("cmd-backspace", DeleteEntry, None),
         KeyBinding::new("cmd-b", CopyUsername, None),
         KeyBinding::new("cmd-shift-c", CopyPassword, None),
         KeyBinding::new("cmd-t", CopyTotp, None),
@@ -44,6 +45,7 @@ pub fn init(cx: &mut App) {
             name: "Entry".into(),
             items: vec![
                 MenuItem::action("Edit", EditEntry),
+                MenuItem::action("Delete", DeleteEntry),
                 MenuItem::action("Copy Username", CopyUsername),
                 MenuItem::action("Copy Password", CopyPassword),
                 MenuItem::action("Copy TOTP", CopyTotp),

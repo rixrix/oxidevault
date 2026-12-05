@@ -1,0 +1,906 @@
+//! The entry editor: one scrolling form for New and Edit, shown in place of the detail pane.
+//!
+//! Everything is held in the form until "Done": that applies the data to the session in memory
+//! (`CreateEntry` / `UpdateEntry`, then TOTP, attachments and the group move). "Cancel" drops it.
+//! Errors from the core stay in the editor so nothing is lost; steps that already succeeded are
+//! not repeated when the user presses Done again.
+//!
+//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-4] [FR-6] [FR-7] [FR-9] [FR-14] [DES-UI] [DES-ERR]
+
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    App, AppContext as _, Context, ElementId, Entity, EventEmitter, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, PathPromptOptions, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    div, px,
+};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::checkbox::Checkbox;
+use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_component::switch::Switch;
+use gpui_component::tag::Tag;
+use gpui_component::{ActiveTheme as _, Selectable as _, Sizable as _, h_flex, v_flex};
+use oxidevault_core::{
+    AttachmentInfo, Command, CustomField, EntryDetail, EntryEdit, EntryId, GroupId, Outcome, SecretString,
+};
+
+use crate::dialogs::group_options;
+use crate::entry_detail::format_size;
+use crate::generator::{self, GeneratorOptions};
+use crate::session::Session;
+
+const LABEL_WIDTH: f32 = 96.;
+
+/// What the editor works on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    /// Not created yet; Done creates it in this group.
+    New { group: GroupId },
+    Existing(EntryId),
+}
+
+pub enum EditorEvent {
+    /// Done succeeded or Cancel was pressed; the pane should drop the editor.
+    Closed,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum TotpAction {
+    Set(SecretString),
+    Remove,
+}
+
+struct CustomRow {
+    name: Entity<InputState>,
+    value: Entity<InputState>,
+    protected: bool,
+}
+
+pub struct EntryEditor {
+    session: Entity<Session>,
+    target: Target,
+    /// What the form was filled from; "has changes" compares against it.
+    base: EntryEdit,
+    title: Entity<InputState>,
+    username: Entity<InputState>,
+    password: Entity<InputState>,
+    password_visible: bool,
+    url: Entity<InputState>,
+    notes: Entity<TextareaState>,
+    has_totp: bool,
+    totp_action: Option<TotpAction>,
+    totp_open: bool,
+    totp_input: Entity<InputState>,
+    custom: Vec<CustomRow>,
+    tags: Vec<String>,
+    tag_input: Entity<InputState>,
+    expiry_on: bool,
+    expiry_input: Entity<InputState>,
+    /// Attachments stored on the entry (as of the last refresh).
+    attachments: Vec<AttachmentInfo>,
+    pending_adds: Vec<(String, Vec<u8>)>,
+    pending_removes: Vec<String>,
+    /// Group picked by the user; `None` keeps the current one.
+    group: Option<GroupId>,
+    group_path: Vec<String>,
+    gen_options: GeneratorOptions,
+    gen_open: bool,
+    gen_length: Entity<InputState>,
+    error: Option<String>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<EditorEvent> for EntryEditor {}
+
+// ---- dates ----
+
+/// "2026-12-02" (UTC) from Unix seconds.
+pub fn iso_date(ts: i64) -> String {
+    let z = ts.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// Unix seconds (UTC midnight) from "YYYY-MM-DD".
+pub fn parse_iso_date(text: &str) -> Option<i64> {
+    let mut parts = text.trim().split('-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: i64 = parts.next()?.parse().ok()?;
+    let day: i64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) || !(1..=9999).contains(&year) {
+        return None;
+    }
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let ts = (era * 146_097 + doe - 719_468) * 86_400;
+    // Reject days that don't exist (31 Feb): the round trip must give the same date.
+    (iso_date(ts) == format!("{year:04}-{month:02}-{day:02}")).then_some(ts)
+}
+
+fn edit_differs(a: &EntryEdit, b: &EntryEdit) -> bool {
+    a.title != b.title
+        || a.username != b.username
+        || a.password != b.password
+        || a.url != b.url
+        || a.notes != b.notes
+        || a.custom_fields != b.custom_fields
+        || a.tags != b.tags
+        || a.expires != b.expires
+}
+
+impl EntryEditor {
+    /// An editor for a new entry in `group`.
+    pub fn new_entry(session: Entity<Session>, group: GroupId, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::build(session, Target::New { group }, EntryEdit::default(), Vec::new(), false, Vec::new(), window, cx)
+    }
+
+    /// An editor for an existing entry, filled from `detail`.
+    pub fn edit_entry(session: Entity<Session>, id: EntryId, detail: &EntryDetail, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::build(
+            session,
+            Target::Existing(id),
+            EntryEdit::from(detail),
+            detail.attachments.clone(),
+            detail.has_totp,
+            detail.summary.group_path.clone(),
+            window,
+            cx,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        session: Entity<Session>,
+        target: Target,
+        base: EntryEdit,
+        attachments: Vec<AttachmentInfo>,
+        has_totp: bool,
+        group_path: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let field = |value: &str, window: &mut Window, cx: &mut Context<Self>| {
+            let value = value.to_string();
+            cx.new(|cx| InputState::new(window, cx).default_value(value))
+        };
+        let title = field(&base.title, window, cx);
+        let username = field(&base.username, window, cx);
+        let url = field(&base.url, window, cx);
+        let password_text = base.password.to_string();
+        let password = cx.new(|cx| InputState::new(window, cx).masked(true).default_value(password_text));
+        let notes_text = base.notes.clone();
+        let notes = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 12).default_value(notes_text));
+        let totp_input = cx.new(|cx| InputState::new(window, cx).placeholder("otpauth:// URL or secret").masked(true));
+        let tag_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a tag"));
+        let expiry_input = field(&base.expires.map(iso_date).unwrap_or_default(), window, cx);
+        let gen_length = field("20", window, cx);
+
+        let mut this = Self {
+            session,
+            target,
+            tags: base.tags.clone(),
+            expiry_on: base.expires.is_some(),
+            base,
+            title,
+            username,
+            password,
+            password_visible: false,
+            url,
+            notes,
+            has_totp,
+            totp_action: None,
+            totp_open: false,
+            totp_input,
+            custom: Vec::new(),
+            tag_input: tag_input.clone(),
+            expiry_input,
+            attachments,
+            pending_adds: Vec::new(),
+            pending_removes: Vec::new(),
+            group: None,
+            group_path,
+            gen_options: GeneratorOptions::default(),
+            gen_open: false,
+            gen_length,
+            error: None,
+            _subscriptions: Vec::new(),
+        };
+        let fields = this.base.custom_fields.clone();
+        for f in fields {
+            this.push_custom_row(&f.name, &f.value, f.protected, window, cx);
+        }
+        // Enter in the tag field adds the tag.
+        this._subscriptions.push(cx.subscribe_in(&tag_input, window, |this, _, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.commit_tag_input(window, cx);
+            }
+        }));
+        this
+    }
+
+    fn push_custom_row(&mut self, name: &str, value: &str, protected: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (name, value) = (name.to_string(), value.to_string());
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name").default_value(name));
+        let value = cx.new(|cx| InputState::new(window, cx).placeholder("Value").masked(protected).default_value(value));
+        self.custom.push(CustomRow { name, value, protected });
+    }
+
+    // ---- state ----
+
+    pub fn target(&self) -> Target {
+        self.target
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    fn text(input: &Entity<InputState>, cx: &App) -> String {
+        input.read(cx).value().to_string()
+    }
+
+    /// The data in the form as an [`EntryEdit`], or why it can't be built.
+    fn build_edit(&self, cx: &App) -> Result<EntryEdit, String> {
+        let mut custom_fields: Vec<CustomField> = Vec::new();
+        for row in &self.custom {
+            let name = Self::text(&row.name, cx);
+            if name.trim().is_empty() {
+                return Err("A custom field needs a name.".into());
+            }
+            if custom_fields.iter().any(|f| f.name == name) {
+                return Err(format!("There is already a field named \"{name}\"."));
+            }
+            custom_fields.push(CustomField {
+                name,
+                value: SecretString::new(Self::text(&row.value, cx)),
+                protected: row.protected,
+            });
+        }
+        let expires = if self.expiry_on {
+            let text = Self::text(&self.expiry_input, cx);
+            let ts = parse_iso_date(&text).ok_or("Enter the expiry date as YYYY-MM-DD.")?;
+            // An unchanged date keeps the stored time of day.
+            Some(match self.base.expires {
+                Some(old) if iso_date(old) == iso_date(ts) => old,
+                _ => ts,
+            })
+        } else {
+            None
+        };
+        Ok(EntryEdit {
+            title: Self::text(&self.title, cx),
+            username: Self::text(&self.username, cx),
+            password: SecretString::new(Self::text(&self.password, cx)),
+            url: Self::text(&self.url, cx),
+            notes: self.notes.read(cx).value().to_string(),
+            custom_fields,
+            tags: self.tags.clone(),
+            expires,
+        })
+    }
+
+    /// True if anything differs from what the form was opened with.
+    pub fn has_changes(&self, cx: &App) -> bool {
+        if !self.pending_adds.is_empty()
+            || !self.pending_removes.is_empty()
+            || self.totp_action.is_some()
+            || self.group.is_some()
+        {
+            return true;
+        }
+        match self.build_edit(cx) {
+            Ok(edit) => edit_differs(&edit, &self.base),
+            Err(_) => true,
+        }
+    }
+
+    fn visible_attachment_names(&self) -> Vec<String> {
+        self.attachments
+            .iter()
+            .map(|a| a.name.clone())
+            .filter(|n| !self.pending_removes.contains(n))
+            .chain(self.pending_adds.iter().map(|(n, _)| n.clone()))
+            .collect()
+    }
+
+    // ---- applying ----
+
+    fn fail(&mut self, message: String) -> Result<(), String> {
+        self.error = Some(message.clone());
+        Err(message)
+    }
+
+    /// Push the form into the session, keeping the editor open. Steps that succeeded are not
+    /// repeated if a later one fails and the user tries again.
+    pub fn apply(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        self.error = None;
+        let edit = match self.build_edit(cx) {
+            Ok(edit) => edit,
+            Err(message) => return self.fail(message),
+        };
+        let session = self.session.clone();
+        let mut created_now = false;
+        let id = match self.target {
+            Target::New { group } => {
+                let to = self.group.unwrap_or(group);
+                match session.update(cx, |s, cx| s.execute(Command::CreateEntry { group: to, edit: edit.clone() }, cx)) {
+                    Ok(Outcome::Created(id)) => {
+                        self.target = Target::Existing(id);
+                        self.group = None;
+                        created_now = true;
+                        id
+                    }
+                    Ok(_) => return self.fail("The entry couldn't be created.".into()),
+                    Err(err) => return self.fail(err.to_string()),
+                }
+            }
+            Target::Existing(id) => {
+                if let Err(err) = session.update(cx, |s, cx| s.execute(Command::UpdateEntry { id, edit: edit.clone() }, cx)) {
+                    return self.fail(err.to_string());
+                }
+                id
+            }
+        };
+        self.base = edit;
+
+        if let Some(action) = self.totp_action.clone() {
+            let is_set = matches!(action, TotpAction::Set(_));
+            let command = match action {
+                TotpAction::Set(secret) => Command::SetTotp { id, otpauth_or_secret: secret },
+                TotpAction::Remove => Command::RemoveTotp(id),
+            };
+            match session.update(cx, |s, cx| s.execute(command, cx)) {
+                Ok(_) => {
+                    self.has_totp = is_set;
+                    self.totp_action = None;
+                }
+                Err(err) => return self.fail(err.to_string()),
+            }
+        }
+        while let Some(name) = self.pending_removes.first().cloned() {
+            match session.update(cx, |s, cx| s.execute(Command::RemoveAttachment { id, name: name.clone() }, cx)) {
+                Ok(_) => {
+                    self.pending_removes.remove(0);
+                    self.attachments.retain(|a| a.name != name);
+                }
+                Err(err) => return self.fail(err.to_string()),
+            }
+        }
+        while let Some((name, data)) = self.pending_adds.first().cloned() {
+            let size = data.len();
+            match session.update(cx, |s, cx| s.execute(Command::AddAttachment { id, name: name.clone(), data }, cx)) {
+                Ok(_) => {
+                    self.pending_adds.remove(0);
+                    self.attachments.push(AttachmentInfo { name, size });
+                }
+                Err(err) => return self.fail(err.to_string()),
+            }
+        }
+        if let (Some(to), false) = (self.group, created_now) {
+            match session.update(cx, |s, cx| s.execute(Command::MoveEntry { id, to }, cx)) {
+                Ok(_) => {
+                    self.group = None;
+                    self.group_path = self.path_of(to, cx);
+                }
+                Err(err) => return self.fail(err.to_string()),
+            }
+        }
+        if created_now {
+            session.update(cx, |s, cx| s.select(Some(id), cx));
+            self.group_path = session.read(cx).detail.as_ref().map(|d| d.summary.group_path.clone()).unwrap_or_default();
+        }
+        cx.notify();
+        Ok(())
+    }
+
+    fn path_of(&self, group: GroupId, cx: &App) -> Vec<String> {
+        let s = self.session.read(cx);
+        let Some(tree) = &s.tree else { return Vec::new() };
+        group_options(tree, None)
+            .into_iter()
+            .find(|o| o.id == group)
+            .map(|o| o.label.split(" / ").skip(1).map(str::to_string).collect())
+            .unwrap_or_default()
+    }
+
+    /// Apply and close.
+    pub fn done(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        self.apply(cx)?;
+        cx.emit(EditorEvent::Closed);
+        Ok(())
+    }
+
+    /// Discard the form and close.
+    pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        cx.emit(EditorEvent::Closed);
+    }
+
+    // ---- form edits (also used by tests) ----
+
+    #[doc(hidden)]
+    pub fn set_title(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.to_string();
+        self.title.update(cx, |i, cx| i.set_value(text, window, cx));
+    }
+
+    #[doc(hidden)]
+    pub fn set_username(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.to_string();
+        self.username.update(cx, |i, cx| i.set_value(text, window, cx));
+    }
+
+    #[doc(hidden)]
+    pub fn set_password(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.to_string();
+        self.password.update(cx, |i, cx| i.set_value(text, window, cx));
+    }
+
+    #[doc(hidden)]
+    pub fn password_text(&self, cx: &App) -> String {
+        Self::text(&self.password, cx)
+    }
+
+    pub fn add_custom_field(&mut self, name: &str, value: &str, protected: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.push_custom_row(name, value, protected, window, cx);
+        cx.notify();
+    }
+
+    pub fn add_tag(&mut self, tag: &str, cx: &mut Context<Self>) {
+        let tag = tag.trim().to_string();
+        if !tag.is_empty() && !self.tags.contains(&tag) {
+            self.tags.push(tag);
+        }
+        cx.notify();
+    }
+
+    fn commit_tag_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = Self::text(&self.tag_input, cx);
+        for tag in text.split(',') {
+            self.add_tag(tag, cx);
+        }
+        self.tag_input.update(cx, |input, cx| input.set_value("", window, cx));
+    }
+
+    /// Queue a file for attachment (written to the entry on Done).
+    pub fn add_attachment_bytes(&mut self, name: String, data: Vec<u8>, cx: &mut Context<Self>) {
+        if name.trim().is_empty() {
+            self.error = Some("An attachment needs a name.".into());
+        } else if self.visible_attachment_names().contains(&name) {
+            self.error = Some(format!("There is already an attachment named \"{name}\"."));
+        } else {
+            self.pending_adds.push((name, data));
+            self.error = None;
+        }
+        cx.notify();
+    }
+
+    pub fn remove_attachment(&mut self, name: &str, cx: &mut Context<Self>) {
+        if let Some(i) = self.pending_adds.iter().position(|(n, _)| n == name) {
+            self.pending_adds.remove(i);
+        } else if !self.pending_removes.iter().any(|n| n == name) {
+            self.pending_removes.push(name.to_string());
+        }
+        cx.notify();
+    }
+
+    /// Queue setting or replacing the TOTP from a pasted `otpauth://` URL or secret.
+    pub fn set_totp(&mut self, text: &str, cx: &mut Context<Self>) {
+        let text = text.trim();
+        if text.is_empty() {
+            self.error = Some("Paste an otpauth:// URL or a secret.".into());
+        } else {
+            self.totp_action = Some(TotpAction::Set(SecretString::new(text.to_string())));
+            self.totp_open = false;
+            self.error = None;
+        }
+        cx.notify();
+    }
+
+    pub fn remove_totp(&mut self, cx: &mut Context<Self>) {
+        self.totp_action = if self.has_totp { Some(TotpAction::Remove) } else { None };
+        self.totp_open = false;
+        cx.notify();
+    }
+
+    pub fn set_group(&mut self, group: GroupId, cx: &mut Context<Self>) {
+        self.group = Some(group);
+        cx.notify();
+    }
+
+    /// Fill the password field from the generator options.
+    pub fn generate_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let length = Self::text(&self.gen_length, cx).trim().parse::<usize>().unwrap_or(self.gen_options.length);
+        self.gen_options.length = length.clamp(generator::MIN_LENGTH, generator::MAX_LENGTH);
+        match generator::generate(&self.gen_options) {
+            Some(password) => {
+                self.password.update(cx, |i, cx| {
+                    i.set_value(password, window, cx);
+                    i.set_masked(false, window, cx);
+                });
+                self.password_visible = true;
+                self.error = None;
+            }
+            None => self.error = Some("Pick at least one kind of character for the generator.".into()),
+        }
+        cx.notify();
+    }
+
+    fn add_file(&mut self, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Attach".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else { return };
+            for path in paths {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let read = cx.background_executor().spawn(async move { std::fs::read(&path) }).await;
+                this.update(cx, |this, cx| match read {
+                    Ok(data) => this.add_attachment_bytes(name, data, cx),
+                    Err(err) => {
+                        this.error = Some(format!("Couldn't read the file: {err}"));
+                        cx.notify();
+                    }
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+}
+
+// ---- rendering ----
+
+impl EntryEditor {
+    fn label(&self, text: &'static str, cx: &Context<Self>) -> gpui::Div {
+        div().w(px(LABEL_WIDTH)).flex_none().pt_1().text_sm().text_color(cx.theme().muted_foreground).child(text)
+    }
+
+    fn row(&self, label: &'static str, content: impl IntoElement, cx: &Context<Self>) -> gpui::Div {
+        h_flex().gap_3().items_start().child(self.label(label, cx)).child(div().flex_1().min_w_0().child(content))
+    }
+
+    fn group_label(&self, cx: &App) -> String {
+        let s = self.session.read(cx);
+        let root = s.tree.as_ref().map(|t| t.name.clone()).unwrap_or_default();
+        let options = s.tree.as_ref().map(|t| group_options(t, None)).unwrap_or_default();
+        let chosen = self.group.or(match self.target {
+            Target::New { group } => Some(group),
+            Target::Existing(_) => None,
+        });
+        match chosen {
+            Some(id) => options.into_iter().find(|o| o.id == id).map(|o| o.label).unwrap_or(root),
+            None if self.group_path.is_empty() => root,
+            None => format!("{root} / {}", self.group_path.join(" / ")),
+        }
+    }
+
+    fn render_totp(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let status = match (&self.totp_action, self.has_totp) {
+            (Some(TotpAction::Set(_)), _) => "will be set when you press Done",
+            (Some(TotpAction::Remove), _) => "will be removed when you press Done",
+            (None, true) => "configured",
+            (None, false) => "none",
+        };
+        let mut col = v_flex().gap_2().child(
+            h_flex()
+                .gap_2()
+                .child(div().flex_1().text_sm().text_color(muted).child(status))
+                .child(
+                    Button::new("totp-set")
+                        .small()
+                        .label(if self.has_totp { "Replace" } else { "Set" })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.totp_open = !this.totp_open;
+                            cx.notify();
+                        })),
+                )
+                .when(self.has_totp || self.totp_action.is_some(), |el| {
+                    el.child(
+                        Button::new("totp-remove")
+                            .small()
+                            .label("Remove")
+                            .on_click(cx.listener(|this, _, _, cx| this.remove_totp(cx))),
+                    )
+                }),
+        );
+        if self.totp_open {
+            col = col.child(
+                h_flex()
+                    .gap_2()
+                    .child(div().flex_1().child(Input::new(&self.totp_input)))
+                    .child(Button::new("totp-use").primary().small().label("Use").on_click(cx.listener(
+                        |this, _, window, cx| {
+                            let text = Self::text(&this.totp_input, cx);
+                            this.set_totp(&text, cx);
+                            this.totp_input.update(cx, |i, cx| i.set_value("", window, cx));
+                        },
+                    ))),
+            );
+        }
+        col.into_any_element()
+    }
+
+    fn render_generator(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let me = cx.entity();
+        let opts = self.gen_options;
+        let class = |id: &'static str, label: &'static str, on: bool, set: fn(&mut GeneratorOptions, bool)| {
+            let me = me.clone();
+            Checkbox::new(id).label(label).checked(on).on_click(move |checked, _, cx| {
+                let checked = *checked;
+                me.update(cx, |this, cx| {
+                    set(&mut this.gen_options, checked);
+                    cx.notify();
+                });
+            })
+        };
+        h_flex()
+            .gap_3()
+            .flex_wrap()
+            .items_center()
+            .child(div().text_sm().child("Length"))
+            .child(div().w(px(64.)).child(Input::new(&self.gen_length)))
+            .child(class("gen-lower", "a-z", opts.lower, |o, v| o.lower = v))
+            .child(class("gen-upper", "A-Z", opts.upper, |o, v| o.upper = v))
+            .child(class("gen-digits", "0-9", opts.digits, |o, v| o.digits = v))
+            .child(class("gen-symbols", "!@#", opts.symbols, |o, v| o.symbols = v))
+            .into_any_element()
+    }
+
+    fn render_custom(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let me = cx.entity();
+        let rows = self.custom.iter().enumerate().map(|(i, row)| {
+            let (value, me_toggle) = (row.value.clone(), me.clone());
+            h_flex()
+                .gap_2()
+                .child(div().w(px(150.)).flex_none().child(Input::new(&row.name)))
+                .child(div().flex_1().min_w_0().child(Input::new(&row.value)))
+                .child(
+                    Switch::new(ElementId::NamedInteger("field-protected".into(), i as u64))
+                        .checked(row.protected)
+                        .label("Protected")
+                        .on_click(move |on, window, cx| {
+                            let on = *on;
+                            value.update(cx, |input, cx| input.set_masked(on, window, cx));
+                            me_toggle.update(cx, |this, cx| {
+                                if let Some(r) = this.custom.get_mut(i) {
+                                    r.protected = on;
+                                }
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(
+                    Button::new(ElementId::NamedInteger("field-remove".into(), i as u64))
+                        .ghost()
+                        .small()
+                        .label("✕")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if i < this.custom.len() {
+                                this.custom.remove(i);
+                            }
+                            cx.notify();
+                        })),
+                )
+        });
+        v_flex()
+            .gap_2()
+            .children(rows)
+            .child(h_flex().child(Button::new("field-add").small().label("+ Add field").on_click(cx.listener(
+                |this, _, window, cx| this.add_custom_field("", "", false, window, cx),
+            ))))
+            .into_any_element()
+    }
+
+    fn render_tags(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let chips = self.tags.iter().enumerate().map(|(i, tag)| {
+            h_flex().gap_px().items_center().child(Tag::secondary().child(tag.clone())).child(
+                Button::new(ElementId::NamedInteger("tag-remove".into(), i as u64))
+                    .ghost()
+                    .xsmall()
+                    .label("✕")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if i < this.tags.len() {
+                            this.tags.remove(i);
+                        }
+                        cx.notify();
+                    })),
+            )
+        });
+        v_flex()
+            .gap_2()
+            .child(h_flex().gap_2().flex_wrap().children(chips))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(div().w(px(200.)).child(Input::new(&self.tag_input)))
+                    .child(Button::new("tag-add").small().label("Add").on_click(cx.listener(|this, _, window, cx| this.commit_tag_input(window, cx)))),
+            )
+            .into_any_element()
+    }
+
+    fn render_attachments(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let existing = self
+            .attachments
+            .iter()
+            .filter(|a| !self.pending_removes.contains(&a.name))
+            .map(|a| (a.name.clone(), format!("{}  ({})", a.name, format_size(a.size))));
+        let added = self.pending_adds.iter().map(|(n, d)| (n.clone(), format!("{n}  ({}, new)", format_size(d.len()))));
+        let rows = existing.chain(added).enumerate().map(|(i, (name, text))| {
+            h_flex()
+                .gap_2()
+                .child(div().flex_1().min_w_0().text_sm().child(text))
+                .child(
+                    Button::new(ElementId::NamedInteger("attachment-remove".into(), i as u64))
+                        .ghost()
+                        .small()
+                        .label("✕")
+                        .on_click(cx.listener(move |this, _, _, cx| this.remove_attachment(&name, cx))),
+                )
+        });
+        v_flex()
+            .gap_1()
+            .children(rows)
+            .when(self.visible_attachment_names().is_empty(), |el| {
+                el.child(div().text_sm().text_color(muted).child("No attachments"))
+            })
+            .child(h_flex().child(
+                Button::new("attachment-add").small().label("+ Add file").on_click(cx.listener(|this, _, _, cx| this.add_file(cx))),
+            ))
+            .into_any_element()
+    }
+
+    fn render_group_picker(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let me = cx.entity();
+        let options = self.session.read(cx).tree.as_ref().map(|t| group_options(t, None)).unwrap_or_default();
+        Button::new("group-picker")
+            .small()
+            .label(self.group_label(cx))
+            .dropdown_caret(true)
+            .dropdown_menu(move |menu, _, _| {
+                let mut menu = menu;
+                for option in options.clone() {
+                    let me = me.clone();
+                    let indent = "  ".repeat(option.depth);
+                    menu = menu.item(
+                        PopupMenuItem::new(format!("{indent}{}", option.label.rsplit(" / ").next().unwrap_or_default()))
+                            .on_click(move |_, _, cx| me.update(cx, |this, cx| this.set_group(option.id, cx))),
+                    );
+                }
+                menu
+            })
+            .into_any_element()
+    }
+}
+
+impl Render for EntryEditor {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (border, danger) = (theme.border, theme.danger);
+        let is_new = matches!(self.target, Target::New { .. });
+        let me = cx.entity();
+
+        let password_row = v_flex()
+            .gap_2()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(div().flex_1().child(Input::new(&self.password)))
+                    .child(
+                        Button::new("reveal")
+                            .label(if self.password_visible { "Hide" } else { "Show" })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.password_visible = !this.password_visible;
+                                let masked = !this.password_visible;
+                                this.password.update(cx, |input, cx| input.set_masked(masked, window, cx));
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("generate")
+                            .label("Generate")
+                            .on_click(cx.listener(|this, _, window, cx| this.generate_password(window, cx))),
+                    )
+                    .child(
+                        Button::new("generator-options")
+                            .ghost()
+                            .label("Options")
+                            .selected(self.gen_open)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.gen_open = !this.gen_open;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .when(self.gen_open, |el| el.child(self.render_generator(cx)));
+
+        let expiry = h_flex()
+            .gap_3()
+            .items_center()
+            .child(Switch::new("expiry-on").checked(self.expiry_on).label("Expires").on_click(move |on, window, cx| {
+                let on = *on;
+                me.update(cx, |this, cx| {
+                    this.expiry_on = on;
+                    // Suggest today's date a year out would be a guess; start from today.
+                    if on && Self::text(&this.expiry_input, cx).is_empty() {
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs() as i64)
+                            .unwrap_or(0);
+                        let text = iso_date(now);
+                        this.expiry_input.update(cx, |i, cx| i.set_value(text, window, cx));
+                    }
+                    cx.notify();
+                });
+            }))
+            .when(self.expiry_on, |el| {
+                el.child(div().w(px(140.)).child(Input::new(&self.expiry_input))).child(
+                    div().text_xs().text_color(cx.theme().muted_foreground).child("YYYY-MM-DD"),
+                )
+            });
+
+        let totp = self.render_totp(cx);
+        let custom = self.render_custom(cx);
+        let tags = self.render_tags(cx);
+        let attachments = self.render_attachments(cx);
+        let group = self.render_group_picker(cx);
+
+        v_flex()
+            .id("entry-editor")
+            .size_full()
+            .overflow_y_scroll()
+            .p_4()
+            .gap_3()
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.cancel(cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .pb_2()
+                    .border_b_1()
+                    .border_color(border)
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_lg()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(if is_new { "New entry" } else { "Edit entry" }),
+                    )
+                    .child(Button::new("cancel").label("Cancel").on_click(cx.listener(|this, _, _, cx| this.cancel(cx))))
+                    .child(Button::new("done").primary().label("Done").on_click(cx.listener(|this, _, _, cx| {
+                        this.done(cx).ok();
+                    }))),
+            )
+            .when_some(self.error.clone(), |el, error| el.child(div().text_sm().text_color(danger).child(error)))
+            .child(self.row("Title", Input::new(&self.title), cx))
+            .child(self.row("Username", Input::new(&self.username), cx))
+            .child(self.row("Password", password_row, cx))
+            .child(self.row("URL", Input::new(&self.url), cx))
+            .child(self.row("Notes", Textarea::new(&self.notes), cx))
+            .child(self.row("TOTP", totp, cx))
+            .child(self.row("Custom fields", custom, cx))
+            .child(self.row("Tags", tags, cx))
+            .child(self.row("Expiry", expiry, cx))
+            .child(self.row("Attachments", attachments, cx))
+            .child(self.row("Group", h_flex().child(group), cx))
+    }
+}

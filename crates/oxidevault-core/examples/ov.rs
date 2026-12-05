@@ -2,15 +2,34 @@
 //!
 //!   ov list <vault>
 //!   ov edit <vault> <entry title> [--username U] [--url U] [--append-notes TEXT] [--new-password]
+//!   ov create <vault> <group path or /> <title> [--username U]      (entry password: line 2)
+//!   ov duplicate <vault> <title>
+//!   ov move <vault> <title> <group path or />
+//!   ov delete <vault> <title>
+//!   ov restore <vault> <title>                                      (entry in the recycle bin)
+//!   ov mkgroup <vault> <parent group path or /> <name>
+//!   ov rename-group <vault> <group path> <new name>
+//!   ov delete-group <vault> <group path>
+//!   ov set-field <vault> <title> <name> [--protected]               (value: line 2)
+//!   ov remove-field <vault> <title> <name>
+//!   ov set-tags <vault> <title> <comma-separated tags>
+//!   ov attach <vault> <title> <attachment name> <file>
+//!   ov detach <vault> <title> <attachment name>
+//!   ov totp <vault> <title> <unix time>                             (prints the code only)
 //!
-//! The master password is read from the first line of stdin; with `--new-password` the new
-//! entry password is read from the second line. Secrets are never taken from argv or printed.
+//! The master password is read from the first line of stdin. `--key-file <path>` may be given to
+//! any command. Writes print `saved` after a successful save. Secrets are never taken from argv or
+//! printed (the TOTP code of `totp` is the only exception).
 #![allow(clippy::print_stdout)]
 
 use std::io::BufRead;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use oxidevault_core::{LoginEdit, Preservation, SecretString, Vault};
+use oxidevault_core::{
+    Command, Credentials, CustomField, EntryEdit, EntryId, GroupId, LoginEdit, Outcome, Preservation, SearchScope,
+    SecretString, Vault, VaultService,
+};
 
 fn read_line(lines: &mut impl Iterator<Item = std::io::Result<String>>) -> SecretString {
     SecretString::new(lines.next().and_then(Result::ok).unwrap_or_default())
@@ -29,13 +48,57 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(args: &[String], lines: &mut impl Iterator<Item = std::io::Result<String>>) -> Result<(), String> {
-    let (cmd, path) = match args {
-        [cmd, path, ..] => (cmd.as_str(), path),
-        _ => return Err("usage: ov list|edit <vault> ...".into()),
+fn run(raw: &[String], lines: &mut impl Iterator<Item = std::io::Result<String>>) -> Result<(), String> {
+    let mut args = raw.to_vec();
+    let key_file = take_opt(&mut args, "--key-file")?.map(PathBuf::from);
+    let (cmd, path) = match args.as_slice() {
+        [cmd, path, ..] => (cmd.clone(), path.clone()),
+        _ => return Err("usage: ov <command> <vault> ...".into()),
     };
     let master = read_line(lines);
-    let mut vault = Vault::unlock(path, master).map_err(|e| e.to_string())?;
+    let creds = Credentials { password: (!master.is_empty()).then_some(master), key_file };
+    match cmd.as_str() {
+        "list" | "edit" => legacy(&cmd, &path, &args, creds, lines),
+        _ => service_command(&cmd, &path, args, creds, lines),
+    }
+}
+
+/// Removes `flag value` from `args` and returns the value.
+fn take_opt(args: &mut Vec<String>, flag: &str) -> Result<Option<String>, String> {
+    let Some(i) = args.iter().position(|a| a == flag) else { return Ok(None) };
+    if i + 1 >= args.len() {
+        return Err(format!("{flag} needs a value"));
+    }
+    let value = args.remove(i + 1);
+    args.remove(i);
+    Ok(Some(value))
+}
+
+/// Removes a bare `flag` from `args`; true if it was there.
+fn take_flag(args: &mut Vec<String>, flag: &str) -> bool {
+    match args.iter().position(|a| a == flag) {
+        Some(i) => {
+            args.remove(i);
+            true
+        }
+        None => false,
+    }
+}
+
+fn need(args: &[String], n: usize, usage: &str) -> Result<(), String> {
+    if args.len() == n { Ok(()) } else { Err(format!("usage: ov {usage}")) }
+}
+
+// ---- list and edit: direct Vault use, the original driver commands ----
+
+fn legacy(
+    cmd: &str,
+    path: &str,
+    args: &[String],
+    creds: Credentials,
+    lines: &mut impl Iterator<Item = std::io::Result<String>>,
+) -> Result<(), String> {
+    let mut vault = Vault::unlock_with(path, creds).map_err(|e| e.to_string())?;
     match vault.preservation() {
         Preservation::Writable { added } => println!("writable (writer adds {} default elements)", added.len()),
         Preservation::ReadOnly { issues } => {
@@ -53,44 +116,252 @@ fn run(args: &[String], lines: &mut impl Iterator<Item = std::io::Result<String>
             }
             Ok(())
         }
-        "edit" => {
-            let title = args.get(2).ok_or("missing entry title")?;
-            let id = vault
-                .entries()
-                .into_iter()
-                .find(|e| &e.title == title)
-                .ok_or("entry not found")?
-                .id;
-            let d = vault.entry(id).ok_or("entry not found")?;
-            let mut edit = LoginEdit {
-                title: d.summary.title.clone(),
-                username: d.summary.username.clone(),
-                password: d.password.clone(),
-                url: d.summary.url.clone(),
-                notes: d.notes.clone(),
-            };
-            let mut rest = args[3..].iter();
-            while let Some(flag) = rest.next() {
-                match flag.as_str() {
-                    "--username" => edit.username = rest.next().ok_or("--username needs a value")?.clone(),
-                    "--url" => edit.url = rest.next().ok_or("--url needs a value")?.clone(),
-                    "--append-notes" => {
-                        let more = rest.next().ok_or("--append-notes needs a value")?;
-                        edit.notes = if edit.notes.is_empty() { more.clone() } else { format!("{}\n{more}", edit.notes) };
-                    }
-                    "--new-password" => edit.password = read_line(lines),
-                    other => return Err(format!("unknown flag {other}")),
+        _ => edit_login(&mut vault, args, lines),
+    }
+}
+
+fn edit_login(
+    vault: &mut Vault,
+    args: &[String],
+    lines: &mut impl Iterator<Item = std::io::Result<String>>,
+) -> Result<(), String> {
+    let title = args.get(2).ok_or("missing entry title")?;
+    let id = vault
+        .entries()
+        .into_iter()
+        .find(|e| &e.title == title)
+        .ok_or("entry not found")?
+        .id;
+    let d = vault.entry(id).ok_or("entry not found")?;
+    let mut edit = LoginEdit {
+        title: d.summary.title.clone(),
+        username: d.summary.username.clone(),
+        password: d.password.clone(),
+        url: d.summary.url.clone(),
+        notes: d.notes.clone(),
+    };
+    let mut rest = args[3..].iter();
+    while let Some(flag) = rest.next() {
+        match flag.as_str() {
+            "--username" => edit.username = rest.next().ok_or("--username needs a value")?.clone(),
+            "--url" => edit.url = rest.next().ok_or("--url needs a value")?.clone(),
+            "--append-notes" => {
+                let more = rest.next().ok_or("--append-notes needs a value")?;
+                edit.notes = if edit.notes.is_empty() { more.clone() } else { format!("{}\n{more}", edit.notes) };
+            }
+            "--new-password" => edit.password = read_line(lines),
+            other => return Err(format!("unknown flag {other}")),
+        }
+    }
+    let changed = vault.update_login(id, &edit).map_err(|e| e.to_string())?;
+    if !changed {
+        println!("no changes");
+        return Ok(());
+    }
+    vault.save().map_err(|e| e.to_string())?;
+    println!("saved");
+    Ok(())
+}
+
+// ---- write and read commands through the command interface (VaultService::execute) ----
+
+fn service_command(
+    cmd: &str,
+    path: &str,
+    mut args: Vec<String>,
+    creds: Credentials,
+    lines: &mut impl Iterator<Item = std::io::Result<String>>,
+) -> Result<(), String> {
+    let mut svc = VaultService::unlock(Path::new(path), creds).map_err(|e| e.to_string())?;
+    match cmd {
+        "create" => {
+            let username = take_opt(&mut args, "--username")?.unwrap_or_default();
+            need(&args, 4, "create <vault> <group path or /> <title> [--username U]")?;
+            let group = group_id(&mut svc, &args[2])?;
+            let password = read_line(lines);
+            let edit = EntryEdit { title: args[3].clone(), username, password, ..EntryEdit::default() };
+            let ch = write(&mut svc, Command::CreateEntry { group, edit })?;
+            finish(&mut svc, ch)
+        }
+        "duplicate" => {
+            need(&args, 3, "duplicate <vault> <title>")?;
+            let id = entry_id(&mut svc, &args[2], SearchScope::All)?;
+            let ch = write(&mut svc, Command::DuplicateEntry(id))?;
+            finish(&mut svc, ch)
+        }
+        "move" => {
+            need(&args, 4, "move <vault> <title> <group path or />")?;
+            let id = entry_id(&mut svc, &args[2], SearchScope::All)?;
+            let to = group_id(&mut svc, &args[3])?;
+            let ch = write(&mut svc, Command::MoveEntry { id, to })?;
+            finish(&mut svc, ch)
+        }
+        "delete" => {
+            need(&args, 3, "delete <vault> <title>")?;
+            let id = entry_id(&mut svc, &args[2], SearchScope::All)?;
+            let ch = write(&mut svc, Command::DeleteEntry(id))?;
+            finish(&mut svc, ch)
+        }
+        "restore" => {
+            need(&args, 3, "restore <vault> <title>")?;
+            let id = entry_id(&mut svc, &args[2], SearchScope::RecycleBin)?;
+            let ch = write(&mut svc, Command::RestoreEntry(id))?;
+            finish(&mut svc, ch)
+        }
+        "mkgroup" => {
+            need(&args, 4, "mkgroup <vault> <parent group path or /> <name>")?;
+            let parent = group_id(&mut svc, &args[2])?;
+            let name = args[3].clone();
+            let ch = write(&mut svc, Command::CreateGroup { parent, name })?;
+            finish(&mut svc, ch)
+        }
+        "rename-group" => {
+            need(&args, 4, "rename-group <vault> <group path> <new name>")?;
+            let id = group_id(&mut svc, &args[2])?;
+            let name = args[3].clone();
+            let ch = write(&mut svc, Command::RenameGroup { id, name })?;
+            finish(&mut svc, ch)
+        }
+        "delete-group" => {
+            need(&args, 3, "delete-group <vault> <group path>")?;
+            let id = group_id(&mut svc, &args[2])?;
+            let ch = write(&mut svc, Command::DeleteGroup(id))?;
+            finish(&mut svc, ch)
+        }
+        "set-field" => {
+            let protected = take_flag(&mut args, "--protected");
+            need(&args, 4, "set-field <vault> <title> <name> [--protected]")?;
+            let value = read_line(lines);
+            let id = entry_id(&mut svc, &args[2], SearchScope::All)?;
+            let name = args[3].clone();
+            let ch = edit_entry(&mut svc, id, |e| {
+                let field = CustomField { name: name.clone(), value: value.clone(), protected };
+                match e.custom_fields.iter_mut().find(|f| f.name == name) {
+                    Some(existing) => *existing = field,
+                    None => e.custom_fields.push(field),
                 }
+                Ok(())
+            })?;
+            finish(&mut svc, ch)
+        }
+        "remove-field" => {
+            need(&args, 4, "remove-field <vault> <title> <name>")?;
+            let id = entry_id(&mut svc, &args[2], SearchScope::All)?;
+            let name = args[3].clone();
+            let ch = edit_entry(&mut svc, id, |e| {
+                let before = e.custom_fields.len();
+                e.custom_fields.retain(|f| f.name != name);
+                if e.custom_fields.len() == before {
+                    return Err(format!("no custom field named {name}"));
+                }
+                Ok(())
+            })?;
+            finish(&mut svc, ch)
+        }
+        "set-tags" => {
+            need(&args, 4, "set-tags <vault> <title> <comma-separated tags>")?;
+            let id = entry_id(&mut svc, &args[2], SearchScope::All)?;
+            let tags: Vec<String> =
+                args[3].split(',').map(str::trim).filter(|t| !t.is_empty()).map(String::from).collect();
+            let ch = edit_entry(&mut svc, id, |e| {
+                e.tags = tags;
+                Ok(())
+            })?;
+            finish(&mut svc, ch)
+        }
+        "attach" => {
+            need(&args, 5, "attach <vault> <title> <attachment name> <file>")?;
+            let id = entry_id(&mut svc, &args[2], SearchScope::All)?;
+            let data = std::fs::read(&args[4]).map_err(|e| format!("cannot read {}: {e}", args[4]))?;
+            let name = args[3].clone();
+            let ch = write(&mut svc, Command::AddAttachment { id, name, data })?;
+            finish(&mut svc, ch)
+        }
+        "detach" => {
+            need(&args, 4, "detach <vault> <title> <attachment name>")?;
+            let id = entry_id(&mut svc, &args[2], SearchScope::All)?;
+            let name = args[3].clone();
+            let ch = write(&mut svc, Command::RemoveAttachment { id, name })?;
+            finish(&mut svc, ch)
+        }
+        "totp" => {
+            need(&args, 4, "totp <vault> <title> <unix time>")?;
+            let id = entry_id(&mut svc, &args[2], SearchScope::All)?;
+            let at_unix: u64 = args[3].parse().map_err(|_| "unix time must be a number".to_string())?;
+            match exec(&mut svc, Command::Totp { id, at_unix })? {
+                Outcome::Totp(code) => {
+                    println!("{}", code.code);
+                    Ok(())
+                }
+                _ => Err(unexpected()),
             }
-            let changed = vault.update_login(id, &edit).map_err(|e| e.to_string())?;
-            if !changed {
-                println!("no changes");
-                return Ok(());
-            }
-            vault.save().map_err(|e| e.to_string())?;
-            println!("saved");
-            Ok(())
         }
         other => Err(format!("unknown command {other}")),
     }
+}
+
+fn unexpected() -> String {
+    "unexpected outcome".into()
+}
+
+fn exec(svc: &mut VaultService, command: Command) -> Result<Outcome, String> {
+    svc.execute(command).map_err(|e| e.to_string())
+}
+
+/// Runs a write command. `true` if something changed (or was created).
+fn write(svc: &mut VaultService, command: Command) -> Result<bool, String> {
+    match exec(svc, command)? {
+        Outcome::Changed(changed) => Ok(changed),
+        Outcome::Created(_) | Outcome::GroupCreated(_) => Ok(true),
+        _ => Err(unexpected()),
+    }
+}
+
+/// Saves after a change, or reports that nothing changed.
+fn finish(svc: &mut VaultService, changed: bool) -> Result<(), String> {
+    if !changed {
+        println!("no changes");
+        return Ok(());
+    }
+    exec(svc, Command::Save)?;
+    println!("saved");
+    Ok(())
+}
+
+/// Applies `change` to the entry's full editable data and saves it through `UpdateEntry`.
+fn edit_entry(
+    svc: &mut VaultService,
+    id: EntryId,
+    change: impl FnOnce(&mut EntryEdit) -> Result<(), String>,
+) -> Result<bool, String> {
+    let Outcome::Entry(detail) = exec(svc, Command::Entry(id))? else { return Err(unexpected()) };
+    let mut edit = EntryEdit::from(&*detail);
+    change(&mut edit)?;
+    write(svc, Command::UpdateEntry { id, edit })
+}
+
+fn entry_id(svc: &mut VaultService, title: &str, scope: SearchScope) -> Result<EntryId, String> {
+    let Outcome::Entries(list) = exec(svc, Command::List { scope, query: String::new() })? else {
+        return Err(unexpected());
+    };
+    let mut hits = list.iter().filter(|e| e.title == title);
+    let Some(hit) = hits.next() else { return Err(format!("entry not found: {title}")) };
+    if hits.next().is_some() {
+        return Err(format!("more than one entry titled {title}"));
+    }
+    Ok(hit.id)
+}
+
+/// Finds a group by its path below the root (`/` or empty is the root).
+fn group_id(svc: &mut VaultService, path: &str) -> Result<GroupId, String> {
+    let Outcome::Tree(root) = exec(svc, Command::Tree)? else { return Err(unexpected()) };
+    let mut node = &root;
+    for name in path.split('/').filter(|s| !s.is_empty()) {
+        node = node
+            .children
+            .iter()
+            .find(|c| c.name == name)
+            .ok_or_else(|| format!("group not found: {path}"))?;
+    }
+    Ok(node.id)
 }

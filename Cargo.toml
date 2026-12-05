@@ -16,6 +16,10 @@ publish = false
 keepass = { version = "=0.18.5", features = ["save_kdbx4"] }
 roxmltree = "0.20"
 sha2 = "0.10"
+# TOTP: RustCrypto HMAC/SHA-1 and an established base32/hex/base64 decoder.
+sha1 = "0.10"
+hmac = "0.12"
+data-encoding = "2"
 tempfile = "3"
 thiserror = "2"
 zeroize = { version = "1", features = ["zeroize_derive"] }

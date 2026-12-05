@@ -194,6 +194,11 @@ impl VaultService {
         self.vault.preservation()
     }
 
+    /// True if deleting moves items to the recycle bin; false if a delete is permanent.
+    pub fn recycle_bin_enabled(&self) -> bool {
+        groups::bin_enabled(&self.vault)
+    }
+
     pub fn is_writable(&self) -> bool {
         self.vault.is_writable()
     }

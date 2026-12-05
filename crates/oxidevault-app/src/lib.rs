@@ -7,8 +7,11 @@
 
 pub mod actions;
 pub mod app;
+pub mod dialogs;
 pub mod entry_detail;
+pub mod entry_editor;
 pub mod entry_list;
+pub mod generator;
 pub mod idle;
 pub mod prefs;
 pub mod session;

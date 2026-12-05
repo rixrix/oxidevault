@@ -3,7 +3,7 @@ afx: true
 type: JOURNAL
 owner: "@richard-sentino"
 created_at: "2026-12-04T23:13:34.000Z"
-updated_at: "2026-12-04T23:48:16.000Z"
+updated_at: "2026-12-05T00:13:54.000Z"
 tags: ["daily-driver", "journal"]
 ---
 
@@ -34,7 +34,8 @@ tags: ["daily-driver", "journal"]
 - [x] Owner approval of spec, design, tasks _(N2)_
 - [x] Phase 0 _(N3)_
 - [x] Phases 1, 2, 4 (first sub-agent wave) _(DD-D002)_
-- [ ] Phases 3, 5, 6, 7
+- [x] Phases 3, 5, 6, 7 _(DD-D003)_
+- [ ] Owner looks at the app and signs off
 
 **Decisions**:
 
@@ -77,6 +78,30 @@ tags: ["daily-driver", "journal"]
 - Still missing in the browse UI: open URL, save attachment to file.
 
 **Related Files**: crates/oxidevault-core/src/vault.rs, crates/oxidevault-core/tests/history.rs, scripts/interop-roundtrip.sh
+**Participants**: @richard-sentino
+
+---
+
+### DD-D003 - Second wave, end-to-end and review
+
+`status:active` `2026-12-05T00:13:54.000Z` `[sub-agents, totp, editor, e2e, review]`
+
+**Context**: Phases 3 (TOTP, Sonnet), 5 (editing UI, Sonnet) and 6 (fixtures and interop, Haiku) ran in parallel; the lead then did Phase 7.
+
+**Summary**: TOTP reads all four storage formats and its codes equal `keepassxc-cli show -t` (checked by the TOTP agent on 10 entries and independently by the interop script on 4). The editing UI adds the entry editor, password generator, group and entry operations, history viewer, unsaved-changes prompt, auto-save option, open URL and save attachment. The round trip grew from 32 to 102 checks covering every write feature. Phase 7 added a full acceptance flow test through the command interface and a 5,000-entry timing test (list 4 ms, search 11 ms).
+
+**Decisions**:
+
+- Deleting asks for confirmation whenever it would be permanent, including on vaults with the recycle bin disabled (`VaultService::recycle_bin_enabled`); the editing agent had it deleting straight away in that case.
+- Delete shortcut is ⌘⌫, because a bare ⌫ would take Backspace from text fields.
+- `scripts/make-fixtures.sh` no longer regenerates the two original fixtures by default (their bytes would change under the tests); `--rebuild-original` does.
+
+**Tips/Ideas**:
+
+- Review of write paths: every write goes through `VaultService::execute`; every tracked edit calls `finish_tracked_edit`; no logging in either crate; status messages carry labels only; the app has no `keepass` dependency; attachment export writes only to the user-chosen path.
+- Known gaps: the window has not been seen by anyone; a failed Done in the editor can leave the entry partly applied (update done, TOTP or attachment step failed); clicking another entry while the editor is open doesn't close it; expiry is a `YYYY-MM-DD` text field; context menus and dialog buttons are tested through their logic, not by clicking; OxideVault also reads three `TimeOtp-Secret` encodings KeePassXC ignores; plain vaults written by `keepassxc-cli` with AES-KDF are KDBX 3.1 and open read-only.
+
+**Related Files**: crates/oxidevault-core/tests/e2e_service.rs, crates/oxidevault-core/src/totp.rs, crates/oxidevault-app/src/entry_editor.rs, crates/oxidevault-app/src/dialogs.rs, scripts/interop-roundtrip.sh
 **Participants**: @richard-sentino
 
 ---

@@ -6,18 +6,44 @@
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-10] [FR-11] [NFR-5] [DES-UI]
 
 use gpui::prelude::FluentBuilder as _;
+use gpui_component::Disableable as _;
 use gpui::{
     AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement, KeyDownEvent,
     ParentElement as _, Render, ScrollStrategy, StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle,
     Window, div, px, uniform_list,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::{ActiveTheme as _, v_flex};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use oxidevault_core::SearchScope;
 
-use crate::session::Session;
+use crate::dialogs::Prompt;
+use crate::session::{EditorRequest, Session};
 
 const ROW_HEIGHT: f32 = 52.;
+
+/// Context menu of an entry row.
+fn entry_menu(menu: gpui_component::menu::PopupMenu, session: &Entity<Session>, id: oxidevault_core::EntryId, in_bin: bool, writable: bool) -> gpui_component::menu::PopupMenu {
+    let item = |label: &'static str, f: fn(&mut Session, oxidevault_core::EntryId, &mut Context<Session>)| {
+        let session = session.clone();
+        PopupMenuItem::new(label).disabled(!writable).on_click(move |_, _, cx| session.update(cx, |s, cx| f(s, id, cx)))
+    };
+    if in_bin {
+        return menu
+            .item(item("Restore", |s, id, cx| s.restore_entry(id, cx)))
+            .separator()
+            .item(item("Delete permanently…", |s, id, cx| s.delete_entry(id, cx)).danger());
+    }
+    menu.item(item("Edit", |s, id, cx| {
+        s.select(Some(id), cx);
+        s.request_editor(EditorRequest::Edit, cx);
+    }))
+    .item(item("Duplicate", |s, id, cx| s.duplicate_entry(id, cx)))
+    .item(item("Move to group…", |s, id, cx| s.set_prompt(Some(Prompt::MoveEntry { id }), cx)))
+    .separator()
+    .item(item("Delete", |s, id, cx| s.delete_entry(id, cx)).danger())
+}
 
 pub struct EntryList {
     session: Entity<Session>,
@@ -76,6 +102,7 @@ impl EntryList {
 impl Render for EntryList {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let count = self.session.read(cx).results.len();
+        let writable = self.session.read(cx).is_writable();
         let theme = cx.theme();
         let (muted_fg, accent, accent_fg, hover, border) =
             (theme.muted_foreground, theme.accent, theme.accent_foreground, theme.muted, theme.border);
@@ -96,6 +123,7 @@ impl Render for EntryList {
             uniform_list("entries", count, move |range, _window, cx| {
                 let s = session.read(cx);
                 let selected = s.selected;
+                let (in_bin, writable) = (s.scope == SearchScope::RecycleBin, s.is_writable());
                 range
                     .filter_map(|i| s.results.get(i).map(|e| (i, e)))
                     .map(|(i, e)| {
@@ -130,9 +158,13 @@ impl Render for EntryList {
                                     .when(!is_sel, move |d| d.text_color(muted_fg))
                                     .child(sub),
                             )
-                            .on_click(move |_, _, cx| {
-                                session.update(cx, |s, cx| s.select(Some(id), cx));
+                            .on_click({
+                                let session = session.clone();
+                                move |_, _, cx| {
+                                    session.update(cx, |s, cx| s.select(Some(id), cx));
+                                }
                             })
+                            .context_menu(move |menu, _, _| entry_menu(menu, &session, id, in_bin, writable))
                     })
                     .collect()
             })
@@ -161,5 +193,13 @@ impl Render for EntryList {
                 n => format!("{n} entries"),
             }))
             .child(body)
+            .child(
+                h_flex().p_2().border_t_1().border_color(border).items_center().child(
+                    Button::new("new-entry").ghost().small().label("+ New entry  ⌘N").disabled(!writable).on_click({
+                        let session = self.session.clone();
+                        move |_, _, cx| session.update(cx, |s, cx| s.request_editor(EditorRequest::New, cx))
+                    }),
+                ),
+            )
     }
 }

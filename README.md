@@ -13,10 +13,11 @@ An independent, open-source password manager for KeePass-compatible vaults (KDBX
 
 ## Roadmap
 
-- [x] Unlock with a password, browse, search, edit logins, save safely, lock
-- [ ] TOTP codes
+- [x] Unlock with a password, a key file, or both
+- [x] Browse, search, create and edit entries; groups, tags, recycle bin, attachments, history
+- [x] TOTP codes, password generator
 - [ ] Passkeys for browser sign-in
-- [ ] Key files, Touch ID unlock, new entries and groups, password generator
+- [ ] Touch ID unlock, auto-type
 - [ ] Packaged macOS app
 - [ ] Windows and Linux
 
@@ -34,6 +35,7 @@ Needs Rust 1.89+ and the Xcode Command Line Tools on macOS (full Xcode isn't req
 cargo test -p oxidevault-core
 cargo run -p oxidevault-app -- fixtures/kdbx/interop-sample.kdbx   # password: ov-fixture-password
 scripts/interop-roundtrip.sh                                         # needs keepassxc-cli
+scripts/make-dev-app.sh                                              # temporary OxideVault.app on the Desktop
 ```
 
 ## Layout

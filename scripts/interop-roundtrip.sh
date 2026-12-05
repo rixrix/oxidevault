@@ -8,6 +8,10 @@
 #      untouched entry, custom field, attachment and TOTP is byte-for-byte the same.
 #   5. A save into a read-only directory fails and leaves the vault untouched.
 #   6. KeePassXC edits the vault again and OxideVault reopens it (other direction).
+#   7-14. One section per write feature: create, group, move, rename and delete group, custom
+#      fields (plain, protected), tags, attachment add and detach, duplicate, delete (bin disabled),
+#      recycle bin delete and restore, TOTP codes for every storage format, and a key-file vault.
+#      Each has a "KeePassXC sees it" check and an "everything else identical" check.
 #
 # Decrypted data is only ever piped between processes or hashed; nothing unencrypted is written
 # to disk. The vault and password are synthetic. Usage: scripts/interop-roundtrip.sh
@@ -101,6 +105,92 @@ for g in root.iter("Group"):
 ' "Example Login" "T3ZGaXh0dXJlRW50cnkwMQ=="
 }
 
+# ---- helpers for steps 7-14 ----
+
+skipped=0
+skip() { echo "  SKIP  $*"; skipped=$((skipped + 1)); }
+XML2="$ROOT/fixtures/keys/xml2.keyx"
+
+# ov_do <label> <stdin text> <ov arguments...>: runs OxideVault. Passes if it exits 0 and prints
+# "saved"; a failure is recorded, not an abort. The stdin text is printf %b (so \n is a newline).
+ov_do() {
+  local label="$1" input="$2" out rc=0
+  shift 2
+  out="$(printf '%b' "$input" | "$OV" "$@" 2>&1)" || rc=$?
+  if [ "$rc" -eq 0 ] && [ "$(tail -n 1 <<< "$out")" = "saved" ]; then ok "$label"; else bad "$label (ov exited $rc: $out)"; fi
+}
+
+# Group path of an entry as keepassxc-cli ls -R shows it ("/" for the root), or "missing".
+where_is() {  # <vault> <title>
+  kpxc ls -R "$1" | awk -v t="$2" '
+    /\/$/ { cur = substr($0, 1, length($0) - 1); next }
+    /^  / { if (substr($0, 3) == t) { print cur; n++ }; next }
+    $0 == t { print "/"; n++ }
+    END { if (n == 0) print "missing" }'
+}
+
+# How many times a title appears in keepassxc-cli ls -R (any group, root included).
+count_listed() {  # <vault> <title>
+  kpxc ls -R "$1" | sed 's/^ *//' | grep -cxF -- "$2" || true
+}
+
+attr_in() { kpxc show -s -a "$3" "$1" "$2"; }   # <vault> <title> <attribute>
+
+# Number of KeePassXC "deleted objects" records in a vault.
+deleted_count() {
+  kpxc export -f xml "$1" | python3 -I -c '
+import sys, xml.etree.ElementTree as ET
+print(len(list(ET.parse(sys.stdin).getroot().iter("DeletedObject"))))'
+}
+
+# Hash of an entry (all attributes, attachment list) in any vault.
+hash_in() { kpxc show -s --all --show-attachments "$1" "$2" | shasum -a 256 | cut -c1-16; }
+
+# The same hash for a key-file vault (password plus key file).
+key_hash() {
+  printf '%s\n' "$PW" | keepassxc-cli show -q -s --all --show-attachments -k "$XML2" "$1" "$2" | shasum -a 256 | cut -c1-16
+}
+
+# "protected", "plain" or "absent": how KeePassXC's XML export stores a custom field.
+field_flag() {  # <vault> <title> <field name>
+  kpxc export -f xml "$1" | python3 -I -c '
+import sys, xml.etree.ElementTree as ET
+title, name = sys.argv[1], sys.argv[2]
+for e in ET.parse(sys.stdin).iter("Entry"):
+    strings = e.findall("String")
+    if any(s.findtext("Key") == "Title" and s.findtext("Value") == title for s in strings):
+        for s in strings:
+            if s.findtext("Key") == name:
+                print("protected" if s.find("Value").get("ProtectInMemory") == "True" else "plain")
+                break
+        else:
+            print("absent")
+        break
+' "$2" "$3"
+}
+
+# Tags of an entry from KeePassXC's XML export, sorted and comma-separated.
+tags_of() {  # <vault> <title>
+  kpxc export -f xml "$1" | python3 -I -c '
+import sys, xml.etree.ElementTree as ET
+title = sys.argv[1]
+for e in ET.parse(sys.stdin).iter("Entry"):
+    if any(s.findtext("Key") == "Title" and s.findtext("Value") == title for s in e.findall("String")):
+        raw = e.findtext("Tags") or ""
+        print(",".join(sorted(t.strip() for t in raw.replace(";", ",").split(",") if t.strip())))
+        break
+' "$2"
+}
+
+# Every untouched entry must still hash to its value from step 1.
+untouched_same() {  # <when>
+  local i=0
+  for e in "${UNTOUCHED[@]}"; do
+    check "$(entry_hash "$e")" "${BEFORE[$i]}" "untouched entry '$e' identical after $1"
+    i=$((i + 1))
+  done
+}
+
 echo "Building OxideVault headless driver..."
 cargo build -q --manifest-path "$ROOT/Cargo.toml" -p oxidevault-core --example ov
 OV="$ROOT/target/debug/examples/ov"
@@ -178,6 +268,119 @@ LISTED="$(printf '%s\n' "$PW" | "$OV" list "$VAULT")"
 check "$(echo "$LISTED" | grep -c $'\tExample Login\talice.kpxc@example.com')" "1" "OxideVault sees KeePassXC's edit"
 check "$(echo "$LISTED" | head -1 | cut -c1-8)" "writable" "vault re-saved by KeePassXC is still writable in OxideVault"
 
+echo "7. OxideVault creates an entry, a group and moves the entry into it"
+ov_do "OxideVault creates 'Ov Created Entry' in the root" "$PW\nov-created-password\n" \
+  create "$VAULT" / "Ov Created Entry" --username "ov-created-user"
+check "$(attr "Ov Created Entry" UserName)" "ov-created-user" "KeePassXC shows the created entry's username"
+check "$(attr "Ov Created Entry" Password)" "ov-created-password" "KeePassXC shows the created entry's password"
+ov_do "OxideVault creates group 'Ov Group'" "$PW\n" mkgroup "$VAULT" / "Ov Group"
+ov_do "OxideVault moves the entry into 'Ov Group'" "$PW\n" move "$VAULT" "Ov Created Entry" "Ov Group"
+check "$(where_is "$VAULT" "Ov Created Entry")" "Ov Group" "KeePassXC lists the moved entry under the new group"
+check "$(count_listed "$VAULT" "Ov Created Entry")" "1" "the moved entry is listed once, not in its old place too"
+ov_do "OxideVault renames 'Ov Group'" "$PW\n" rename-group "$VAULT" "Ov Group" "Ov Group Renamed"
+check "$(kpxc ls -R "$VAULT" | grep -cxF "Ov Group Renamed/" || true)" "1" "KeePassXC shows the renamed group"
+check "$(where_is "$VAULT" "Ov Created Entry")" "Ov Group Renamed" "the entry stays in the renamed group"
+ov_do "OxideVault creates empty group 'Ov Empty'" "$PW\n" mkgroup "$VAULT" / "Ov Empty"
+before_del="$(deleted_count "$VAULT")"
+ov_do "OxideVault deletes 'Ov Empty'" "$PW\n" delete-group "$VAULT" "Ov Empty"
+check "$(kpxc ls -R "$VAULT" | grep -cxF "Ov Empty/" || true)" "0" "KeePassXC no longer shows the deleted group"
+check "$(deleted_count "$VAULT")" "$((before_del + 1))" "deleted group is recorded in KeePassXC's deleted objects"
+untouched_same "group changes"
+
+echo "8. OxideVault sets custom fields (plain and protected) and tags"
+ov_do "OxideVault sets plain field 'Ov Plain'" "$PW\nov-plain-value\n" set-field "$VAULT" "Ov Created Entry" "Ov Plain"
+ov_do "OxideVault sets protected field 'Ov Secret'" "$PW\nov-secret-value\n" set-field "$VAULT" "Ov Created Entry" "Ov Secret" --protected
+ov_do "OxideVault sets tags" "$PW\n" set-tags "$VAULT" "Ov Created Entry" "beta, alpha"
+check "$(attr "Ov Created Entry" "Ov Plain")" "ov-plain-value" "KeePassXC shows the plain field value"
+check "$(attr "Ov Created Entry" "Ov Secret")" "ov-secret-value" "KeePassXC shows the protected field value"
+check "$(field_flag "$VAULT" "Ov Created Entry" "Ov Plain")" "plain" "plain field is not protected in KeePassXC's XML"
+check "$(field_flag "$VAULT" "Ov Created Entry" "Ov Secret")" "protected" "protected field is protected in KeePassXC's XML"
+check "$(tags_of "$VAULT" "Ov Created Entry")" "alpha,beta" "KeePassXC's XML export has the tags"
+ov_do "OxideVault removes field 'Ov Plain'" "$PW\n" remove-field "$VAULT" "Ov Created Entry" "Ov Plain"
+check "$(field_flag "$VAULT" "Ov Created Entry" "Ov Plain")" "absent" "removed field is gone from KeePassXC's XML"
+check "$(field_flag "$VAULT" "Ov Created Entry" "Ov Secret")" "protected" "the other field keeps its protection"
+untouched_same "field and tag edits"
+
+echo "9. OxideVault adds an attachment, KeePassXC exports it, OxideVault removes it"
+printf 'Attached by OxideVault.\nSecond line, plain ASCII.\n' > "$RUN/ov-note.txt"
+ov_do "OxideVault attaches 'ov-note.txt'" "$PW\n" attach "$VAULT" "Ov Created Entry" "ov-note.txt" "$RUN/ov-note.txt"
+check "$(kpxc show -s --all --show-attachments "$VAULT" "Ov Created Entry" | grep -cF '  ov-note.txt')" "1" "KeePassXC lists the attachment"
+# Piped, not written to disk: the export is decrypted vault content. ASCII only, see the attachment note.
+if kpxc attachment-export --stdout "$VAULT" "Ov Created Entry" "ov-note.txt" | cmp -s - "$RUN/ov-note.txt"; then
+  ok "attachment exported by KeePassXC is byte-identical to the source file"
+else
+  bad "attachment exported by KeePassXC is byte-identical to the source file"
+fi
+ov_do "OxideVault detaches 'ov-note.txt'" "$PW\n" detach "$VAULT" "Ov Created Entry" "ov-note.txt"
+check "$(kpxc show -s --all --show-attachments "$VAULT" "Ov Created Entry" | grep -cF '  ov-note.txt' || true)" "0" "KeePassXC no longer lists the detached attachment"
+untouched_same "attachment add and remove"
+
+echo "10. OxideVault duplicates an entry"
+ov_do "OxideVault duplicates 'Ov Created Entry'" "$PW\n" duplicate "$VAULT" "Ov Created Entry"
+check "$(count_listed "$VAULT" "Ov Created Entry")" "1" "KeePassXC lists the original"
+check "$(count_listed "$VAULT" "Ov Created Entry - Clone")" "1" "KeePassXC lists the duplicate"
+check "$(attr "Ov Created Entry - Clone" Password)" "ov-created-password" "the duplicate has the same password"
+untouched_same "duplicate"
+
+echo "11. OxideVault deletes an entry with the recycle bin disabled"
+before_del="$(deleted_count "$VAULT")"
+ov_do "OxideVault deletes 'Ov Created Entry - Clone'" "$PW\n" delete "$VAULT" "Ov Created Entry - Clone"
+check "$(count_listed "$VAULT" "Ov Created Entry - Clone")" "0" "KeePassXC no longer lists the deleted entry"
+check "$(kpxc ls -R "$VAULT" | grep -cxF "Recycle Bin/" || true)" "0" "no recycle bin appeared while it is disabled"
+check "$(deleted_count "$VAULT")" "$((before_del + 1))" "deletion is recorded in KeePassXC's deleted objects"
+untouched_same "permanent delete"
+
+echo "12. Recycle bin: delete moves to the bin, restore brings it back"
+RECYC="$RUN/recycle-bin.kdbx"
+cp "$ROOT/fixtures/kdbx/recycle-bin-sample.kdbx" "$RECYC"
+MAIL_PW_BEFORE="$(attr_in "$RECYC" "Email/Mail Account" Password)"
+R_UNTOUCHED="$(hash_in "$RECYC" "Untouched Entry")"
+printf '%s\n' "$PW" | keepassxc-cli ls -q -R "$RECYC" >/dev/null 2>&1 && ok "recycle-bin vault opens in KeePassXC" || bad "recycle-bin vault opens in KeePassXC"
+check "$(kpxc db-info "$RECYC" | grep -c 'Recycle bin is enabled.')" "1" "KeePassXC reports the recycle bin enabled"
+ov_do "OxideVault deletes 'Mail Account' (goes to the bin)" "$PW\n" delete "$RECYC" "Mail Account"
+check "$(where_is "$RECYC" "Mail Account")" "Recycle Bin" "KeePassXC lists the deleted entry under Recycle Bin/"
+check "$(hash_in "$RECYC" "Untouched Entry")" "$R_UNTOUCHED" "untouched entry identical after delete to the bin"
+ov_do "OxideVault restores 'Mail Account'" "$PW\n" restore "$RECYC" "Mail Account"
+check "$(where_is "$RECYC" "Mail Account")" "Email" "KeePassXC lists the restored entry back in Email/"
+check "$(attr_in "$RECYC" "Email/Mail Account" Password)" "$MAIL_PW_BEFORE" "restored entry keeps its password"
+check "$(hash_in "$RECYC" "Untouched Entry")" "$R_UNTOUCHED" "untouched entry identical after restore"
+
+echo "13. TOTP codes from OxideVault match keepassxc-cli show -t (one per storage format)"
+TOTP_VAULT="$RUN/totp.kdbx"
+cp "$ROOT/fixtures/kdbx/totp-sample.kdbx" "$TOTP_VAULT"
+totp_check() {  # <title>: retried once if the 30-second step changed between the two calls
+  local label="TOTP '$1' code equals keepassxc-cli show -t" mine theirs now rc attempt
+  for attempt in 1 2; do
+    now="$(date +%s)"
+    rc=0
+    mine="$(printf '%s\n' "$PW" | "$OV" totp "$TOTP_VAULT" "$1" "$now" 2>&1)" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      if grep -q 'Not available yet' <<< "$mine"; then skip "$label (TOTP not implemented in OxideVault yet)"; else bad "$label (ov exited $rc: $mine)"; fi
+      return
+    fi
+    theirs="$(kpxc show -t "$TOTP_VAULT" "$1" | tail -1)"
+    if [ "$mine" = "$theirs" ]; then ok "$label"; return; fi
+  done
+  bad "$label (ov '$mine', keepassxc '$theirs')"
+}
+for t in "TOTP otpauth URL" "TOTP legacy seed" "TOTP KeePass2 fields" "TOTP Steam"; do totp_check "$t"; done
+
+echo "14. Key-file vault: OxideVault edits it with the key file, KeePassXC reads the change"
+KEYV="$RUN/keyfile.kdbx"
+cp "$ROOT/fixtures/kdbx/keyfile-xml2-password.kdbx" "$KEYV"
+KEY_UNTOUCHED="$(key_hash "$KEYV" "Untouched Entry")"
+ov_do "OxideVault edits 'Example Login' with the key file" "$PW\n" \
+  edit "$KEYV" "Example Login" --key-file "$XML2" --username "ov-keyfile-user"
+check "$(printf '%s\n' "$PW" | keepassxc-cli show -q -s -k "$XML2" -a UserName "$KEYV" "Example Login" 2>/dev/null)" \
+  "ov-keyfile-user" "KeePassXC sees the key-file edit"
+if printf '%s\n' "$PW" | keepassxc-cli show -q -s "$KEYV" "Example Login" >/dev/null 2>&1; then
+  bad "KeePassXC opened the key-file vault without its key file"
+else
+  ok "KeePassXC refuses the key-file vault without its key file"
+fi
+check "$(key_hash "$KEYV" "Untouched Entry")" "$KEY_UNTOUCHED" "untouched entry identical after the key-file edit"
+
 echo
-echo "Result: $pass passed, $fail failed. Vault kept at $VAULT"
+if [ "$skipped" -gt 0 ]; then skip_note=", $skipped skipped"; else skip_note=""; fi
+echo "Result: $pass passed, $fail failed${skip_note}. Vault kept at $VAULT"
 [ "$fail" -eq 0 ]

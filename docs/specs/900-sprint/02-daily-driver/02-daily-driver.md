@@ -5,7 +5,7 @@ status: Approved
 owner: "@richard-sentino"
 version: "1.0"
 created_at: "2026-12-04T23:13:34.000Z"
-updated_at: "2026-12-04T23:48:16.000Z"
+updated_at: "2026-12-05T00:13:54.000Z"
 tags: ["daily-driver", "sprint"]
 approval:
   spec: Approved
@@ -117,21 +117,21 @@ Free for us to design: every screen, layout, wording, shortcut and workflow.
 
 ### Acceptance Criteria
 
-- [ ] Vault chosen with the file picker; relaunch offers the same vault. [FR-1]
-- [ ] Vaults keyed by password only, key file only, and both unlock; KeePassXC opens vaults OxideVault saved with each. [FR-2]
-- [ ] Create/rename/move/delete group; KeePassXC shows the same tree. [FR-3]
-- [ ] Create/duplicate/move/delete entry; KeePassXC shows the same entries. [FR-4]
-- [ ] Deleted entry appears in KeePassXC's recycle bin; permanent delete appears in its deleted objects; restore works both ways. [FR-5]
-- [ ] Custom field added, renamed, protected and removed; tags and expiry set; KeePassXC shows identical values. [FR-6]
-- [ ] Attachment added in OxideVault exports byte-identical from KeePassXC, and the reverse. [FR-7]
-- [ ] History list shows prior versions; restoring one makes it current and keeps the replaced version. [FR-8]
-- [ ] TOTP codes match `keepassxc-cli show -t` for all four formats; RFC 6238 vectors pass. [FR-9]
-- [ ] Search finds by notes and custom field name, scopes to a group, filters by tag; protected values never match. [FR-10]
-- [ ] Every primary action reachable by keyboard; light and dark both legible. [FR-11]
-- [ ] Lock/close with unsaved changes prompts; auto-save option saves after each change. [FR-12]
-- [ ] The UI crate has no `keepass` dependency; a headless test drives the same commands the UI uses. [FR-13] [NFR-4]
-- [ ] Untouched entries/fields stay identical in KeePassXC's export after every write operation. [NFR-1] [NFR-2]
-- [ ] Automated end-to-end flow passes: unlock → create → edit → attach → TOTP → delete → restore → save → lock → reopen → verify in KeePassXC. [NFR-6]
+- [x] Vault chosen with the file picker; relaunch offers the same vault. [FR-1] _(remembering is tested; the native picker itself can't be driven headlessly)_
+- [x] Vaults keyed by password only, key file only, and both unlock; KeePassXC opens vaults OxideVault saved with each. [FR-2]
+- [x] Create/rename/move/delete group; KeePassXC shows the same tree. [FR-3]
+- [x] Create/duplicate/move/delete entry; KeePassXC shows the same entries. [FR-4]
+- [x] Deleted entry appears in KeePassXC's recycle bin; permanent delete appears in its deleted objects; restore works both ways. [FR-5]
+- [x] Custom field added, renamed, protected and removed; tags and expiry set; KeePassXC shows identical values. [FR-6]
+- [x] Attachment added in OxideVault exports byte-identical from KeePassXC, and the reverse. [FR-7]
+- [x] History list shows prior versions; restoring one makes it current and keeps the replaced version. [FR-8]
+- [x] TOTP codes match `keepassxc-cli show -t` for all four formats; RFC 6238 vectors pass. [FR-9]
+- [x] Search finds by notes and custom field name, scopes to a group, filters by tag; protected values never match. [FR-10]
+- [ ] Every primary action reachable by keyboard; light and dark both legible. [FR-11] _(shortcuts wired and tested headlessly; nobody has looked at the window yet)_
+- [x] Lock/close with unsaved changes prompts; auto-save option saves after each change. [FR-12]
+- [x] The UI crate has no `keepass` dependency; a headless test drives the same commands the UI uses. [FR-13] [NFR-4]
+- [x] Untouched entries/fields stay identical in KeePassXC's export after every write operation. [NFR-1] [NFR-2]
+- [x] Automated end-to-end flow passes: unlock → create → edit → attach → TOTP → delete → restore → save → lock → reopen → verify in KeePassXC. [NFR-6]
 
 ### Non-Goals (Out of Scope)
 
@@ -534,9 +534,9 @@ Each task group lists the only files it may edit.
 <!-- files: crates/oxidevault-core/src/totp.rs, crates/oxidevault-core/tests/totp.rs, crates/oxidevault-core/Cargo.toml -->
 <!-- @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-9] [DES-DEC] -->
 
-- [ ] Parse `otp` URL, legacy seed/settings, `TimeOtp-*`, Steam; code at injected time
-- [ ] Set/replace/remove writes KeePassXC's `otp` URL form
-- [ ] RFC 6238 vectors (SHA1/256/512) and a Steam vector pass
+- [x] Parse `otp` URL, legacy seed/settings, `TimeOtp-*`, Steam; code at injected time
+- [x] Set/replace/remove writes KeePassXC's `otp` URL form
+- [x] RFC 6238 vectors (SHA1/256/512) and a Steam vector pass
 
 ### Phase 4: UI — browse
 
@@ -572,16 +572,16 @@ Each task group lists the only files it may edit.
 <!-- files: crates/oxidevault-app/src/entry_editor.rs, crates/oxidevault-app/src/generator.rs -->
 <!-- @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-4] [FR-6] [FR-7] [FR-9] [FR-14] [DES-UI] -->
 
-- [ ] New/edit with all fields, custom fields, tags, expiry, attachments, TOTP set/remove, group picker
-- [ ] Password generator (Could Have)
+- [x] New/edit with all fields, custom fields, tags, expiry, attachments, TOTP set/remove, group picker
+- [x] Password generator (Could Have)
 
 #### 5.2 Dialogs, context menus, toasts
 
 <!-- files: crates/oxidevault-app/src/dialogs.rs -->
 <!-- @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-3] [FR-5] [FR-8] [FR-12] [DES-UI] [DES-ERR] -->
 
-- [ ] Group create/rename/move/delete; entry move/duplicate/delete with Undo toast; restore; empty bin confirm
-- [ ] History viewer and restore; unsaved-changes prompt; auto-save option
+- [x] Group create/rename/move/delete; entry move/duplicate/delete with Undo toast; restore; empty bin confirm
+- [x] History viewer and restore; unsaved-changes prompt; auto-save option
 
 ### Phase 6: Fixtures, interop, docs
 
@@ -592,14 +592,14 @@ Each task group lists the only files it may edit.
 <!-- files: fixtures/xml/interop-sample.xml, fixtures/kdbx/*, fixtures/keys/*, fixtures/README.md, scripts/make-fixtures.sh -->
 <!-- @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [NFR-1] [DES-TEST] -->
 
-- [ ] Key-file vaults (each format), TOTP entries for all four formats, recycle-bin-enabled vault, 5,000-entry vault generator
+- [x] Key-file vaults (each format), TOTP entries for all four formats, recycle-bin-enabled vault, 5,000-entry vault generator
 
 #### 6.2 Interop script
 
 <!-- files: scripts/interop-roundtrip.sh, crates/oxidevault-core/examples/ov.rs -->
 <!-- @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [NFR-1] [NFR-2] [DES-TEST] -->
 
-- [ ] One section per write feature, each with "KeePassXC sees it" and "everything else identical" checks
+- [x] One section per write feature, each with "KeePassXC sees it" and "everything else identical" checks
 
 ### Phase 7: End-to-end and review
 
@@ -610,14 +610,14 @@ Each task group lists the only files it may edit.
 <!-- files: crates/oxidevault-core/tests/e2e_service.rs, crates/oxidevault-app/tests/e2e_ui.rs -->
 <!-- @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [NFR-6] [DES-TEST] -->
 
-- [ ] Full acceptance flow at service level and UI level (or fallback)
+- [x] Full acceptance flow at service level and UI level (or fallback)
 
 #### 7.2 Review and handoff
 
 <!-- files: docs/specs/900-sprint/02-daily-driver/journal.md, docs/specs/00-blueprint/blueprint.md -->
 <!-- @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [NFR-2] [NFR-3] [DES-SEC] -->
 
-- [ ] Security and data-safety review of every write path; acceptance checklist run; timeline end recorded
+- [x] Security and data-safety review of every write path; acceptance checklist run; timeline end recorded
 
 ### Cross-Reference Index
 
@@ -657,5 +657,9 @@ Each task group lists the only files it may edit.
 | 2026-12-04 | 2.1–2.3 | Coded (Sonnet sub-agent) + Verified by lead (22 tests) | crates/oxidevault-core/src/{credentials,attachments,history}.rs, tests/*, fixtures/kdbx/keyfile-*, fixtures/keys/* | [x] | [] |
 | 2026-12-04 | 4.1–4.3 | Coded (Sonnet sub-agent) + Verified by lead (4 UI tests; not seen on screen) | crates/oxidevault-app/src/{sidebar,entry_list,entry_detail}.rs, tests/browse_ui.rs | [x] | [] |
 | 2026-12-04 | fix | History order and trim; reparse after moving an entry with history; shortcuts routed via shell | crates/oxidevault-core/src/{vault,entries,attachments,history}.rs, crates/oxidevault-app/src/shell.rs, scripts/interop-roundtrip.sh | [x] | [] |
+| 2026-12-05 | 3.1 | Coded (Sonnet sub-agent) + Verified by lead (15 tests; codes equal keepassxc-cli) | crates/oxidevault-core/src/totp.rs, tests/totp.rs, Cargo.toml | [x] | [] |
+| 2026-12-05 | 5.1, 5.2 | Coded (Sonnet sub-agent) + Verified by lead (14 UI tests; not seen on screen) | crates/oxidevault-app/src/** , tests/edit_ui.rs | [x] | [] |
+| 2026-12-05 | 6.1, 6.2 | Coded (Haiku sub-agent) + Verified by lead (round trip 102/102) | scripts/*, crates/oxidevault-core/examples/ov.rs, fixtures/** | [x] | [] |
+| 2026-12-05 | 7.1, 7.2 | Coded + Verified by lead | crates/oxidevault-core/tests/e2e_service.rs, crates/oxidevault-core/src/service.rs, crates/oxidevault-app/src/session.rs, docs | [x] | [] |
 
 <!-- SPRINT-SECTION-END: SESSIONS -->

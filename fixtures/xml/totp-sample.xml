@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<!--
+  Synthetic OxideVault TOTP fixture. Contains no real credentials.
+  Imported into KeePassXC by scripts/make-fixtures.sh to produce fixtures/kdbx/totp-sample.kdbx.
+  One entry per TOTP storage format KeePassXC 2.8 reads. All secrets are documentation or invented base32.
+-->
+<KeePassFile>
+  <Meta>
+    <Generator>OxideVault fixture</Generator>
+    <DatabaseName>OxideVault TOTP Sample</DatabaseName>
+    <DatabaseNameChanged>2026-01-02T03:04:05Z</DatabaseNameChanged>
+    <DatabaseDescription>Synthetic TOTP formats</DatabaseDescription>
+    <DatabaseDescriptionChanged>2026-01-02T03:04:05Z</DatabaseDescriptionChanged>
+    <MaintenanceHistoryDays>365</MaintenanceHistoryDays>
+    <MasterKeyChanged>2026-01-02T03:04:05Z</MasterKeyChanged>
+    <MasterKeyChangeRec>-1</MasterKeyChangeRec>
+    <MasterKeyChangeForce>-1</MasterKeyChangeForce>
+    <RecycleBinEnabled>False</RecycleBinEnabled>
+    <RecycleBinUUID>AAAAAAAAAAAAAAAAAAAAAA==</RecycleBinUUID>
+    <RecycleBinChanged>2026-01-02T03:04:05Z</RecycleBinChanged>
+  </Meta>
+  <Root>
+    <Group>
+      <UUID>T3ZUb3RwUm9vdDAwMDAwMA==</UUID>
+      <Name>Root</Name>
+      <Times><CreationTime>2026-01-02T03:04:05Z</CreationTime><LastModificationTime>2026-01-02T03:04:05Z</LastModificationTime><LastAccessTime>2026-01-02T03:04:05Z</LastAccessTime><ExpiryTime>2026-01-02T03:04:05Z</ExpiryTime><Expires>False</Expires><UsageCount>0</UsageCount><LocationChanged>2026-01-02T03:04:05Z</LocationChanged></Times>
+      <IsExpanded>True</IsExpanded>
+      <DefaultAutoTypeSequence/>
+      <EnableAutoType>null</EnableAutoType>
+      <EnableSearching>null</EnableSearching>
+      <LastTopVisibleEntry>AAAAAAAAAAAAAAAAAAAAAA==</LastTopVisibleEntry>
+      <Entry><UUID>T3ZUb3RwRW50cnkwMDAwMQ==</UUID><IconID>0</IconID><PreviousParentGroup>T3ZUb3RwUm9vdDAwMDAwMA==</PreviousParentGroup><Tags>totp</Tags><Times><CreationTime>2026-01-02T03:04:05Z</CreationTime><LastModificationTime>2026-01-02T03:04:05Z</LastModificationTime><LastAccessTime>2026-01-02T03:04:05Z</LastAccessTime><ExpiryTime>2026-01-02T03:04:05Z</ExpiryTime><Expires>False</Expires><UsageCount>0</UsageCount><LocationChanged>2026-01-02T03:04:05Z</LocationChanged></Times><String><Key>Title</Key><Value>TOTP otpauth URL</Value></String><String><Key>UserName</Key><Value>synthetic-user</Value></String><String><Key>Password</Key><Value ProtectInMemory="True">ov-totp-fixture-pw</Value></String><String><Key>otp</Key><Value>otpauth://totp/OxideVault%20Synthetic:otp-url?secret=JBSWY3DPEHPK3PXP&amp;period=30&amp;digits=6&amp;algorithm=SHA1&amp;issuer=OxideVault</Value></String></Entry>
+      <Entry><UUID>T3ZUb3RwRW50cnkwMDAwMg==</UUID><IconID>0</IconID><PreviousParentGroup>T3ZUb3RwUm9vdDAwMDAwMA==</PreviousParentGroup><Tags>totp</Tags><Times><CreationTime>2026-01-02T03:04:05Z</CreationTime><LastModificationTime>2026-01-02T03:04:05Z</LastModificationTime><LastAccessTime>2026-01-02T03:04:05Z</LastAccessTime><ExpiryTime>2026-01-02T03:04:05Z</ExpiryTime><Expires>False</Expires><UsageCount>0</UsageCount><LocationChanged>2026-01-02T03:04:05Z</LocationChanged></Times><String><Key>Title</Key><Value>TOTP legacy seed</Value></String><String><Key>UserName</Key><Value>synthetic-user</Value></String><String><Key>Password</Key><Value ProtectInMemory="True">ov-totp-fixture-pw</Value></String><String><Key>TOTP Seed</Key><Value ProtectInMemory="True">GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ</Value></String><String><Key>TOTP Settings</Key><Value>30;6</Value></String></Entry>
+      <Entry><UUID>T3ZUb3RwRW50cnkwMDAwMw==</UUID><IconID>0</IconID><PreviousParentGroup>T3ZUb3RwUm9vdDAwMDAwMA==</PreviousParentGroup><Tags>totp</Tags><Times><CreationTime>2026-01-02T03:04:05Z</CreationTime><LastModificationTime>2026-01-02T03:04:05Z</LastModificationTime><LastAccessTime>2026-01-02T03:04:05Z</LastAccessTime><ExpiryTime>2026-01-02T03:04:05Z</ExpiryTime><Expires>False</Expires><UsageCount>0</UsageCount><LocationChanged>2026-01-02T03:04:05Z</LocationChanged></Times><String><Key>Title</Key><Value>TOTP KeePass2 fields</Value></String><String><Key>UserName</Key><Value>synthetic-user</Value></String><String><Key>Password</Key><Value ProtectInMemory="True">ov-totp-fixture-pw</Value></String><String><Key>TimeOtp-Secret-Base32</Key><Value ProtectInMemory="True">KRSXG5CTMVRXEZLU</Value></String><String><Key>TimeOtp-Length</Key><Value>6</Value></String><String><Key>TimeOtp-Period</Key><Value>30</Value></String></Entry>
+      <Entry><UUID>T3ZUb3RwRW50cnkwMDAwNA==</UUID><IconID>0</IconID><PreviousParentGroup>T3ZUb3RwUm9vdDAwMDAwMA==</PreviousParentGroup><Tags>totp</Tags><Times><CreationTime>2026-01-02T03:04:05Z</CreationTime><LastModificationTime>2026-01-02T03:04:05Z</LastModificationTime><LastAccessTime>2026-01-02T03:04:05Z</LastAccessTime><ExpiryTime>2026-01-02T03:04:05Z</ExpiryTime><Expires>False</Expires><UsageCount>0</UsageCount><LocationChanged>2026-01-02T03:04:05Z</LocationChanged></Times><String><Key>Title</Key><Value>TOTP Steam</Value></String><String><Key>UserName</Key><Value>synthetic-user</Value></String><String><Key>Password</Key><Value ProtectInMemory="True">ov-totp-fixture-pw</Value></String><String><Key>TOTP Seed</Key><Value ProtectInMemory="True">MFRGGZDFMZTWQ2LK</Value></String><String><Key>TOTP Settings</Key><Value>30;S</Value></String></Entry>
+    </Group>
+    <DeletedObjects/>
+  </Root>
+</KeePassFile>

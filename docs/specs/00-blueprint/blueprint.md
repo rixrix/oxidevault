@@ -33,7 +33,7 @@ It is an independent implementation: KeePassXC source is read to understand beha
 | Sprint | Goal | Status |
 | --- | --- | --- |
 | S1 `vault-first-slice` | Password unlock, browse, search, edit one login, atomic save, lock, reopen. Preservation guard. KeePassXC round-trip. | Committed — [sprint brief](../900-sprint/01-vault-first-slice/01-vault-first-slice.md) |
-| S2 `daily-driver` | Full entry and group management, recycle bin, key files, attachments, history, TOTP, simple three-pane UI, command/event service (extension seam), end-to-end tests. | Draft — [sprint brief](../900-sprint/02-daily-driver/02-daily-driver.md) |
+| S2 `daily-driver` | Full entry and group management, recycle bin, key files, attachments, history, TOTP, simple three-pane UI, command/event service (extension seam), end-to-end tests. | Built, awaiting owner sign-off — [sprint brief](../900-sprint/02-daily-driver/02-daily-driver.md) |
 | S3 browser and passkeys | Browser bridge speaking the KeePassXC-Browser protocol; passkey registration and sign-in proven on a throwaway account in both apps. | Planned — [plan](../../research/res-totp-and-passkeys.md) |
 | S4 convenience | Touch ID unlock, auto-type, password generator polish, health reports. | Planned |
 | S5 data in and out | Import/export, command-line tool, vault merge, database settings. | Planned |
@@ -69,7 +69,7 @@ Each sprint records its start when work begins and its end at handoff; per-sprin
 | Sprint | Start (UTC) | End (UTC) | Elapsed | Notes |
 | --- | --- | --- | --- | --- |
 | S1 `vault-first-slice` (agent handoff) | 2026-12-04T12:47:06Z ("start the sprint") | 2026-12-04T19:27:00Z | 6 h 40 min wall clock; **~41 min active** (12:47–13:26 and 19:25–19:27). The 359-min gap 13:26–19:25 was an unanswered macOS permission prompt. | Model: Claude Opus 5.5 in Claude Code. Owner's GUI smoke test and approvals not yet included. |
-| S2 `daily-driver` | 2026-12-04T23:13:34Z (planning) | _in progress_ | — | Lead: Claude Fable 5.2, medium effort. Sub-agents: Sonnet 5.5 / Haiku 5.5. |
+| S2 `daily-driver` (agent handoff) | 2026-12-04T23:13:34Z (planning) | 2026-12-05T00:13:54Z | about 1 h 5 min wall clock, including waits for owner go-aheads | Lead: Claude Fable 5.2, medium effort. Six sub-agent runs: five Sonnet 5.5, one Haiku 5.5. Owner's look at the app not yet included. |
 
 ## Reference
 

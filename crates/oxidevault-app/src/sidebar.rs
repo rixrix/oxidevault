@@ -12,9 +12,12 @@ use gpui::{
     AnyElement, Context, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use gpui_component::{ActiveTheme as _, v_flex};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use gpui_component::{ActiveTheme as _, Sizable as _, v_flex};
 use oxidevault_core::{Command, GroupId, GroupNode, SearchScope};
 
+use crate::dialogs::Prompt;
 use crate::session::Session;
 
 pub struct Sidebar {
@@ -64,6 +67,25 @@ fn flatten(node: &GroupNode, depth: usize, collapsed: &HashSet<GroupId>, out: &m
             flatten(child, depth + 1, collapsed, out);
         }
     }
+}
+
+/// A menu item that opens a dialog.
+fn prompt_item(label: &'static str, session: &Entity<Session>, prompt: Prompt) -> PopupMenuItem {
+    let session = session.clone();
+    PopupMenuItem::new(label)
+        .on_click(move |_, _, cx| session.update(cx, |s, cx| s.set_prompt(Some(prompt.clone()), cx)))
+}
+
+/// Context menu of a group row. The root can't be renamed, moved or deleted.
+fn group_menu(menu: PopupMenu, session: &Entity<Session>, id: GroupId, name: String, is_root: bool) -> PopupMenu {
+    let menu = menu.item(prompt_item("New subgroup", session, Prompt::NewGroup { parent: id }));
+    if is_root {
+        return menu;
+    }
+    menu.item(prompt_item("Rename", session, Prompt::RenameGroup { id, name }))
+        .item(prompt_item("Move to…", session, Prompt::MoveGroup { id }))
+        .separator()
+        .item(prompt_item("Delete", session, Prompt::ConfirmDeleteGroup(id)).danger())
 }
 
 impl Sidebar {
@@ -193,9 +215,11 @@ impl Render for Sidebar {
                             cx.notify();
                         }))
                     });
+                let (is_root, name, session) = (g.depth == 0, g.name.clone(), self.session.clone());
                 let row = self
                     .row(ElementId::NamedInteger("group".into(), i as u64), g.depth, selected, g.name, Some(g.count), Some(chevron_el.into_any_element()), cx)
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_scope(SearchScope::Group(gid), cx)));
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_scope(SearchScope::Group(gid), cx)))
+                    .context_menu(move |menu, _, _| group_menu(menu, &session, gid, name.clone(), is_root));
                 rows.push(row.into_any_element());
             }
         }
@@ -214,6 +238,13 @@ impl Render for Sidebar {
         }
 
         let bin = tree.as_ref().and_then(find_bin).map(|b| b.entry_count);
+        let new_group_parent = self.session.read(cx).target_group();
+        let bin_row = bin.map(|count| {
+            let session = self.session.clone();
+            self.row("scope-bin", 0, scope == SearchScope::RecycleBin, "Recycle bin".into(), Some(count), None, cx)
+                .on_click(cx.listener(|this, _, _, cx| this.set_scope(SearchScope::RecycleBin, cx)))
+                .context_menu(move |menu, _, _| menu.item(prompt_item("Empty recycle bin", &session, Prompt::ConfirmEmptyBin)))
+        });
         v_flex()
             .id("sidebar")
             .size_full()
@@ -221,17 +252,17 @@ impl Render for Sidebar {
             .gap_px()
             .overflow_y_scroll()
             .children(rows)
-            .when_some(bin, |el, count| {
-                el.child(div().flex_1()).child(self.row(
-                    "scope-bin",
-                    0,
-                    scope == SearchScope::RecycleBin,
-                    "Recycle bin".into(),
-                    Some(count),
-                    None,
-                    cx,
-                ))
-                .child(div())
+            .child(div().flex_1())
+            .children(bin_row)
+            .when_some(new_group_parent, |el, parent| {
+                let session = self.session.clone();
+                el.child(
+                    div().pt_1().child(
+                        Button::new("new-group").ghost().small().label("+ New group").on_click(move |_, _, cx| {
+                            session.update(cx, |s, cx| s.set_prompt(Some(Prompt::NewGroup { parent }), cx));
+                        }),
+                    ),
+                )
             })
     }
 }

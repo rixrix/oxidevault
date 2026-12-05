@@ -1,4 +1,4 @@
-//! App preferences: the last opened vault and key-file *paths*. Never passwords, key material
+//! App preferences: the last opened vault and key-file *paths*, and the auto-save toggle. Never passwords, key material
 //! or entry data.
 //!
 //! Stored as `key=value` lines in `~/Library/Application Support/OxideVault/prefs.conf`
@@ -12,6 +12,8 @@ use std::path::PathBuf;
 pub struct Prefs {
     pub last_vault: Option<PathBuf>,
     pub last_key_file: Option<PathBuf>,
+    /// Save to disk after every change (off by default).
+    pub auto_save: bool,
 }
 
 static FILE_OVERRIDE: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
@@ -42,6 +44,7 @@ impl Prefs {
             match line.split_once('=') {
                 Some(("last_vault", v)) if !v.is_empty() => prefs.last_vault = Some(PathBuf::from(v)),
                 Some(("last_key_file", v)) if !v.is_empty() => prefs.last_key_file = Some(PathBuf::from(v)),
+                Some(("auto_save", v)) => prefs.auto_save = v == "true",
                 _ => {}
             }
         }
@@ -57,6 +60,8 @@ impl Prefs {
         let line = |key: &str, value: &Option<PathBuf>| {
             format!("{key}={}\n", value.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
         };
-        let _ = std::fs::write(file, line("last_vault", &self.last_vault) + &line("last_key_file", &self.last_key_file));
+        let text = line("last_vault", &self.last_vault) + &line("last_key_file", &self.last_key_file)
+            + &format!("auto_save={}\n", self.auto_save);
+        let _ = std::fs::write(file, text);
     }
 }

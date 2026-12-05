@@ -1,0 +1,357 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<!--
+  Synthetic OxideVault recycle-bin fixture. Contains no real credentials.
+  Same structure as interop-sample.xml, with the recycle bin enabled.
+  Imported into KeePassXC by scripts/make-fixtures.sh to produce fixtures/kdbx/recycle-bin-sample.kdbx.
+  UUIDs are base64 of readable 16-byte ASCII strings (e.g. "OvFixtureEntry01").
+-->
+<KeePassFile>
+  <Meta>
+    <Generator>OxideVault fixture</Generator>
+    <DatabaseName>OxideVault Recycle Bin Sample</DatabaseName>
+    <DatabaseNameChanged>2026-01-02T03:04:05Z</DatabaseNameChanged>
+    <DatabaseDescription>Synthetic vault for round-trip tests</DatabaseDescription>
+    <DatabaseDescriptionChanged>2026-01-02T03:04:05Z</DatabaseDescriptionChanged>
+    <DefaultUserName>sample-user</DefaultUserName>
+    <DefaultUserNameChanged>2026-01-02T03:04:05Z</DefaultUserNameChanged>
+    <MaintenanceHistoryDays>365</MaintenanceHistoryDays>
+    <Color>#3366CC</Color>
+    <MasterKeyChanged>2026-01-02T03:04:05Z</MasterKeyChanged>
+    <MasterKeyChangeRec>-1</MasterKeyChangeRec>
+    <MasterKeyChangeForce>-1</MasterKeyChangeForce>
+    <MemoryProtection>
+      <ProtectTitle>False</ProtectTitle>
+      <ProtectUserName>False</ProtectUserName>
+      <ProtectPassword>True</ProtectPassword>
+      <ProtectURL>False</ProtectURL>
+      <ProtectNotes>False</ProtectNotes>
+    </MemoryProtection>
+    <RecycleBinEnabled>True</RecycleBinEnabled>
+    <RecycleBinUUID>T3ZSZWN5Y2xlQmluMDAwMQ==</RecycleBinUUID>
+    <RecycleBinChanged>2026-01-02T03:04:05Z</RecycleBinChanged>
+    <EntryTemplatesGroup>AAAAAAAAAAAAAAAAAAAAAA==</EntryTemplatesGroup>
+    <EntryTemplatesGroupChanged>2026-01-02T03:04:05Z</EntryTemplatesGroupChanged>
+    <HistoryMaxItems>10</HistoryMaxItems>
+    <HistoryMaxSize>6291456</HistoryMaxSize>
+    <LastSelectedGroup>T3ZGaXh0dXJlR3JvdXAwMQ==</LastSelectedGroup>
+    <LastTopVisibleGroup>T3ZGaXh0dXJlR3JvdXAwMQ==</LastTopVisibleGroup>
+    <Binaries>
+      <Binary ID="0" Compressed="False">U3ludGhldGljIGF0dGFjaG1lbnQgZm9yIEtlZVBhc3NDcmFmdCBpbnRlcm9wIHRlc3RzLgpObyByZWFsIGRhdGEuCg==</Binary>
+    </Binaries>
+    <CustomData>
+      <Item>
+        <Key>OxideVault.Fixture</Key>
+        <Value>meta-custom-data-survives</Value>
+        <LastModificationTime>2026-01-02T03:04:05Z</LastModificationTime>
+      </Item>
+    </CustomData>
+  </Meta>
+  <Root>
+    <Group>
+      <UUID>T3ZGaXh0dXJlR3JvdXAwMQ==</UUID>
+      <Name>Root</Name>
+      <Notes>Root group notes</Notes>
+      <IconID>48</IconID>
+      <Times>
+        <CreationTime>2026-01-02T03:04:05Z</CreationTime>
+        <LastModificationTime>2026-01-02T03:04:05Z</LastModificationTime>
+        <LastAccessTime>2026-01-02T03:04:05Z</LastAccessTime>
+        <ExpiryTime>2026-01-02T03:04:05Z</ExpiryTime>
+        <Expires>False</Expires>
+        <UsageCount>0</UsageCount>
+        <LocationChanged>2026-01-02T03:04:05Z</LocationChanged>
+      </Times>
+      <IsExpanded>True</IsExpanded>
+      <DefaultAutoTypeSequence/>
+      <EnableAutoType>null</EnableAutoType>
+      <EnableSearching>null</EnableSearching>
+      <LastTopVisibleEntry>AAAAAAAAAAAAAAAAAAAAAA==</LastTopVisibleEntry>
+      <Entry>
+        <UUID>T3ZGaXh0dXJlRW50cnkwMQ==</UUID>
+        <IconID>0</IconID>
+        <ForegroundColor/>
+        <BackgroundColor/>
+        <OverrideURL/>
+        <Tags>sample;login</Tags>
+        <Times>
+          <CreationTime>2026-01-02T03:04:05Z</CreationTime>
+          <LastModificationTime>2026-02-03T04:05:06Z</LastModificationTime>
+          <LastAccessTime>2026-02-03T04:05:06Z</LastAccessTime>
+          <ExpiryTime>2026-01-02T03:04:05Z</ExpiryTime>
+          <Expires>False</Expires>
+          <UsageCount>3</UsageCount>
+          <LocationChanged>2026-01-02T03:04:05Z</LocationChanged>
+        </Times>
+        <String>
+          <Key>Title</Key>
+          <Value>Example Login</Value>
+        </String>
+        <String>
+          <Key>UserName</Key>
+          <Value>alice@example.com</Value>
+        </String>
+        <String>
+          <Key>Password</Key>
+          <Value ProtectInMemory="True">fixture-password-v2</Value>
+        </String>
+        <String>
+          <Key>URL</Key>
+          <Value>https://login.example.com/</Value>
+        </String>
+        <String>
+          <Key>Notes</Key>
+          <Value>This entry is edited by the round-trip test.</Value>
+        </String>
+        <String>
+          <Key>Account Number</Key>
+          <Value>ACCT-0001</Value>
+        </String>
+        <String>
+          <Key>Recovery Code</Key>
+          <Value ProtectInMemory="True">RECOVERY-FAKE-1234</Value>
+        </String>
+        <AutoType>
+          <Enabled>True</Enabled>
+          <DataTransferObfuscation>0</DataTransferObfuscation>
+          <Association>
+            <Window>*Example Login*</Window>
+            <KeystrokeSequence>{USERNAME}{TAB}{PASSWORD}{ENTER}</KeystrokeSequence>
+          </Association>
+        </AutoType>
+        <History>
+          <Entry>
+            <UUID>T3ZGaXh0dXJlRW50cnkwMQ==</UUID>
+            <IconID>0</IconID>
+            <ForegroundColor/>
+            <BackgroundColor/>
+            <OverrideURL/>
+            <Tags>sample</Tags>
+            <Times>
+              <CreationTime>2026-01-02T03:04:05Z</CreationTime>
+              <LastModificationTime>2026-01-02T03:04:05Z</LastModificationTime>
+              <LastAccessTime>2026-01-02T03:04:05Z</LastAccessTime>
+              <ExpiryTime>2026-01-02T03:04:05Z</ExpiryTime>
+              <Expires>False</Expires>
+              <UsageCount>1</UsageCount>
+              <LocationChanged>2026-01-02T03:04:05Z</LocationChanged>
+            </Times>
+            <String>
+              <Key>Title</Key>
+              <Value>Example Login</Value>
+            </String>
+            <String>
+              <Key>UserName</Key>
+              <Value>alice@example.com</Value>
+            </String>
+            <String>
+              <Key>Password</Key>
+              <Value ProtectInMemory="True">fixture-password-v1</Value>
+            </String>
+            <String>
+              <Key>URL</Key>
+              <Value>https://login.example.com/</Value>
+            </String>
+            <AutoType>
+              <Enabled>True</Enabled>
+              <DataTransferObfuscation>0</DataTransferObfuscation>
+            </AutoType>
+          </Entry>
+        </History>
+      </Entry>
+      <Entry>
+        <UUID>T3ZGaXh0dXJlRW50cnkwMg==</UUID>
+        <IconID>12</IconID>
+        <ForegroundColor>#AA0000</ForegroundColor>
+        <BackgroundColor/>
+        <OverrideURL/>
+        <QualityCheck>False</QualityCheck>
+        <Tags>untouched</Tags>
+        <Times>
+          <CreationTime>2026-01-02T03:04:05Z</CreationTime>
+          <LastModificationTime>2026-01-02T03:04:05Z</LastModificationTime>
+          <LastAccessTime>2026-01-02T03:04:05Z</LastAccessTime>
+          <ExpiryTime>2030-12-31T23:59:59Z</ExpiryTime>
+          <Expires>True</Expires>
+          <UsageCount>0</UsageCount>
+          <LocationChanged>2026-01-02T03:04:05Z</LocationChanged>
+        </Times>
+        <String>
+          <Key>Title</Key>
+          <Value>Untouched Entry</Value>
+        </String>
+        <String>
+          <Key>UserName</Key>
+          <Value>bob</Value>
+        </String>
+        <String>
+          <Key>Password</Key>
+          <Value ProtectInMemory="True">untouched-fixture-secret</Value>
+        </String>
+        <String>
+          <Key>URL</Key>
+          <Value>https://untouched.example.org</Value>
+        </String>
+        <String>
+          <Key>Notes</Key>
+          <Value>Line one
+Line two with unicode: café ✓</Value>
+        </String>
+        <String>
+          <Key>otp</Key>
+          <Value ProtectInMemory="True">otpauth://totp/Example:bob?secret=JBSWY3DPEHPK3PXP&amp;period=30&amp;digits=6&amp;issuer=Example</Value>
+        </String>
+        <String>
+          <Key>Custom Plain</Key>
+          <Value>plain custom value</Value>
+        </String>
+        <Binary>
+          <Key>readme.txt</Key>
+          <Value Ref="0"/>
+        </Binary>
+        <AutoType>
+          <Enabled>False</Enabled>
+          <DataTransferObfuscation>0</DataTransferObfuscation>
+        </AutoType>
+        <CustomData>
+          <Item>
+            <Key>OxideVault.EntryData</Key>
+            <Value>entry-custom-data-survives</Value>
+            <LastModificationTime>2026-01-02T03:04:05Z</LastModificationTime>
+          </Item>
+        </CustomData>
+      </Entry>
+      <Group>
+        <UUID>T3ZGaXh0dXJlR3JvdXAwMg==</UUID>
+        <Name>Email</Name>
+        <Notes/>
+        <IconID>19</IconID>
+        <Tags>mail</Tags>
+        <Times>
+          <CreationTime>2026-01-02T03:04:05Z</CreationTime>
+          <LastModificationTime>2026-01-02T03:04:05Z</LastModificationTime>
+          <LastAccessTime>2026-01-02T03:04:05Z</LastAccessTime>
+          <ExpiryTime>2026-01-02T03:04:05Z</ExpiryTime>
+          <Expires>False</Expires>
+          <UsageCount>0</UsageCount>
+          <LocationChanged>2026-01-02T03:04:05Z</LocationChanged>
+        </Times>
+        <IsExpanded>False</IsExpanded>
+        <DefaultAutoTypeSequence/>
+        <EnableAutoType>null</EnableAutoType>
+        <EnableSearching>null</EnableSearching>
+        <LastTopVisibleEntry>AAAAAAAAAAAAAAAAAAAAAA==</LastTopVisibleEntry>
+        <Entry>
+          <UUID>T3ZGaXh0dXJlRW50cnkwMw==</UUID>
+          <IconID>19</IconID>
+          <ForegroundColor/>
+          <BackgroundColor/>
+          <OverrideURL/>
+          <Tags/>
+          <PreviousParentGroup>T3ZGaXh0dXJlR3JvdXAwMQ==</PreviousParentGroup>
+          <Times>
+            <CreationTime>2026-01-02T03:04:05Z</CreationTime>
+            <LastModificationTime>2026-01-02T03:04:05Z</LastModificationTime>
+            <LastAccessTime>2026-01-02T03:04:05Z</LastAccessTime>
+            <ExpiryTime>2026-01-02T03:04:05Z</ExpiryTime>
+            <Expires>False</Expires>
+            <UsageCount>0</UsageCount>
+            <LocationChanged>2026-01-03T03:04:05Z</LocationChanged>
+          </Times>
+          <String>
+            <Key>Title</Key>
+            <Value>Mail Account</Value>
+          </String>
+          <String>
+            <Key>UserName</Key>
+            <Value>carol@mail.example.net</Value>
+          </String>
+          <String>
+            <Key>Password</Key>
+            <Value ProtectInMemory="True">mail-fixture-secret</Value>
+          </String>
+          <String>
+            <Key>URL</Key>
+            <Value>https://mail.example.net</Value>
+          </String>
+          <AutoType>
+            <Enabled>True</Enabled>
+            <DataTransferObfuscation>0</DataTransferObfuscation>
+          </AutoType>
+        </Entry>
+        <Entry>
+          <UUID>T3ZGaXh0dXJlRW50cnkwNA==</UUID>
+          <IconID>0</IconID>
+          <ForegroundColor/>
+          <BackgroundColor/>
+          <OverrideURL/>
+          <Tags/>
+          <Times>
+            <CreationTime>2026-01-02T03:04:05Z</CreationTime>
+            <LastModificationTime>2026-01-02T03:04:05Z</LastModificationTime>
+            <LastAccessTime>2026-01-02T03:04:05Z</LastAccessTime>
+            <ExpiryTime>2026-01-02T03:04:05Z</ExpiryTime>
+            <Expires>False</Expires>
+            <UsageCount>0</UsageCount>
+            <LocationChanged>2026-01-02T03:04:05Z</LocationChanged>
+          </Times>
+          <String>
+            <Key>Title</Key>
+            <Value>Passkey Storage Sample</Value>
+          </String>
+          <String>
+            <Key>UserName</Key>
+            <Value>dave</Value>
+          </String>
+          <String>
+            <Key>Password</Key>
+            <Value ProtectInMemory="True"/>
+          </String>
+          <String>
+            <Key>URL</Key>
+            <Value>https://passkey.example.com</Value>
+          </String>
+          <String>
+            <Key>KPEX_PASSKEY_USERNAME</Key>
+            <Value>dave</Value>
+          </String>
+          <String>
+            <Key>KPEX_PASSKEY_RELYING_PARTY</Key>
+            <Value>passkey.example.com</Value>
+          </String>
+          <String>
+            <Key>KPEX_PASSKEY_CREDENTIAL_ID</Key>
+            <Value>RkFLRS1DUkVERU5USUFMLUlE</Value>
+          </String>
+          <String>
+            <Key>KPEX_PASSKEY_USER_HANDLE</Key>
+            <Value>RkFLRS1VU0VSLUhBTkRMRQ</Value>
+          </String>
+          <String>
+            <Key>KPEX_PASSKEY_PRIVATE_KEY_PEM</Key>
+            <Value ProtectInMemory="True">SYNTHETIC-NOT-A-REAL-KEY</Value>
+          </String>
+          <AutoType>
+            <Enabled>True</Enabled>
+            <DataTransferObfuscation>0</DataTransferObfuscation>
+          </AutoType>
+        </Entry>
+      </Group>
+    <Group>
+      <UUID>T3ZSZWN5Y2xlQmluMDAwMQ==</UUID>
+      <Name>Recycle Bin</Name>
+      <IconID>43</IconID>
+      <Times><CreationTime>2026-01-02T03:04:05Z</CreationTime><LastModificationTime>2026-01-02T03:04:05Z</LastModificationTime><LastAccessTime>2026-01-02T03:04:05Z</LastAccessTime><ExpiryTime>2026-01-02T03:04:05Z</ExpiryTime><Expires>False</Expires><UsageCount>0</UsageCount><LocationChanged>2026-01-02T03:04:05Z</LocationChanged></Times>
+      <IsExpanded>False</IsExpanded>
+      <DefaultAutoTypeSequence/>
+      <EnableAutoType>null</EnableAutoType>
+      <EnableSearching>null</EnableSearching>
+    </Group>
+    </Group>
+    <DeletedObjects>
+      <DeletedObject>
+        <UUID>T3ZGaXh0dXJlRGVsZXRlZA==</UUID>
+        <DeletionTime>2026-01-04T03:04:05Z</DeletionTime>
+      </DeletedObject>
+    </DeletedObjects>
+  </Root>
+</KeePassFile>

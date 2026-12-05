@@ -1,71 +1,44 @@
-//! Right pane: the selected entry.
+//! Right pane: the selected entry, read-only, or the entry editor while one is open.
 //!
-//! Read-only detail view (task 4.3). "Edit" toggles the Sprint 1 inline form, which stays until
-//! the full editor arrives with task 5.1.
+//! Editing lives in `entry_editor.rs`; this pane opens and closes it and keeps the contract the
+//! shell relies on: `has_unsaved` reports an open editor with changes, `commit` applies it.
+//! Also: open the URL in the browser, copy values, save an attachment to a chosen file, and the
+//! history viewer entry point.
 //!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-6] [FR-7] [FR-9] [DES-UI]
+//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-6] [FR-7] [FR-8] [FR-9] [DES-UI]
 
 use std::collections::HashSet;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    ElementId, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Window, div,
+    App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::tag::Tag;
-use gpui_component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
-use oxidevault_core::{Command, EntryDetail, EntryEdit, EntryId, Outcome, SecretString, TotpCode};
+use oxidevault_core::{Command, EntryDetail, EntryId, GroupId, Outcome, TotpCode};
 
 use crate::actions::{CopyPassword, CopyTotp, CopyUsername, EditEntry};
-use crate::session::Session;
+use crate::dialogs::Prompt;
+use crate::entry_editor::{EditorEvent, EntryEditor};
+use crate::session::{EditorRequest, Session};
 
-struct Form {
-    id: EntryId,
-    /// Session revision this form was built from.
-    revision: u64,
-    title: Entity<InputState>,
-    username: Entity<InputState>,
-    password: Entity<InputState>,
-    url: Entity<InputState>,
-    notes: Entity<TextareaState>,
-    password_visible: bool,
-}
-
-impl Form {
-    /// The entry's data with the form's standard fields applied.
-    fn edit(&self, detail: &EntryDetail, cx: &App) -> EntryEdit {
-        let text = |input: &Entity<InputState>| input.read(cx).value().to_string();
-        EntryEdit {
-            title: text(&self.title),
-            username: text(&self.username),
-            password: SecretString::new(text(&self.password)),
-            url: text(&self.url),
-            notes: self.notes.read(cx).value().to_string(),
-            ..EntryEdit::from(detail)
-        }
-    }
-
-    fn differs(&self, detail: &EntryDetail, cx: &App) -> bool {
-        let edit = self.edit(detail, cx);
-        edit.title != detail.summary.title
-            || edit.username != detail.summary.username
-            || edit.password != detail.password
-            || edit.url != detail.summary.url
-            || edit.notes != detail.notes
-    }
+/// What to open the editor for once a window is at hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Plan {
+    New(Option<GroupId>),
+    Edit,
 }
 
 pub struct EntryDetailView {
     session: Entity<Session>,
-    form: Option<Form>,
-    /// The entry the form was built for, kept so edits survive a selection change.
-    form_detail: Option<EntryDetail>,
-    /// Showing the inline edit form instead of the read-only view.
-    editing: bool,
-    /// Protected values currently shown in clear ("password" or a custom field name).
+    detail: Option<EntryDetail>,
+    editor: Option<Entity<EntryEditor>>,
+    plan: Option<Plan>,
+    _editor_subscription: Option<Subscription>,
+    /// Protected values currently shown in clear ("password" or "field:<name>").
     revealed: HashSet<String>,
     totp: Option<TotpCode>,
 }
@@ -75,7 +48,7 @@ fn now_unix() -> u64 {
 }
 
 /// "2 Dec 2026" (UTC) from Unix seconds.
-fn format_date(ts: i64) -> String {
+pub fn format_date(ts: i64) -> String {
     let days = ts.div_euclid(86_400);
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -90,7 +63,7 @@ fn format_date(ts: i64) -> String {
     format!("{day} {} {year}", NAMES[(month - 1) as usize])
 }
 
-fn format_size(bytes: usize) -> String {
+pub fn format_size(bytes: usize) -> String {
     if bytes < 1024 {
         format!("{bytes} B")
     } else if bytes < 1024 * 1024 {
@@ -110,9 +83,10 @@ impl EntryDetailView {
         cx.observe_in(&session, window, |this, _, window, cx| this.sync(window, cx)).detach();
         let mut this = Self {
             session,
-            form: None,
-            form_detail: None,
-            editing: false,
+            detail: None,
+            editor: None,
+            plan: None,
+            _editor_subscription: None,
             revealed: HashSet::new(),
             totp: None,
         };
@@ -130,56 +104,62 @@ impl EntryDetailView {
         this
     }
 
-    /// Rebuild the form when the selection or the vault data changed.
+    /// Follow the session: the shown entry, and requests from menus to open the editor.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (selected, revision) = {
+        let (detail, request) = {
             let s = self.session.read(cx);
-            (s.selected, s.revision)
+            (s.detail.clone(), s.editor_request)
         };
-        let current = self.form.as_ref().map(|f| (f.id, f.revision));
-        if current == selected.map(|id| (id, revision)) {
-            cx.notify();
-            return;
-        }
-        if current.map(|c| c.0) != selected {
-            self.editing = false;
+        let old_id = self.detail.as_ref().map(|d| d.summary.id);
+        if old_id != detail.as_ref().map(|d| d.summary.id) {
             self.revealed.clear();
             self.totp = None;
         }
-        // Selection moved away: keep the edits (unsaved, in memory) instead of dropping them.
-        if self.form.as_ref().is_some_and(|f| Some(f.id) != selected)
-            && let Err(message) = self.commit(cx) {
-                self.session.update(cx, |s, cx| s.set_status(message, cx));
+        self.detail = detail;
+        if let Some(request) = request {
+            self.session.update(cx, |s, _| s.editor_request = None);
+            match request {
+                EditorRequest::New => self.begin_new(cx),
+                EditorRequest::Edit => self.begin_edit(cx),
             }
-        let revision = self.session.read(cx).revision;
-        let detail = self.session.read(cx).detail.clone();
-        self.form = detail.as_ref().map(|d| {
-            let field = |value: &str, window: &mut Window, cx: &mut Context<Self>| {
-                let value = value.to_string();
-                cx.new(|cx| InputState::new(window, cx).default_value(value))
-            };
-            let password = d.password.to_string();
-            let notes = d.notes.clone();
-            Form {
-                id: d.summary.id,
-                revision,
-                title: field(&d.summary.title, window, cx),
-                username: field(&d.summary.username, window, cx),
-                url: field(&d.summary.url, window, cx),
-                password: cx.new(|cx| InputState::new(window, cx).masked(true).default_value(password)),
-                notes: cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 12).default_value(notes)),
-                password_visible: false,
-            }
-        });
-        self.form_detail = detail;
+        }
+        self.ensure_editor(window, cx);
         self.refresh_totp(cx);
         cx.notify();
+    }
+
+    /// Create the editor view once a window is available.
+    fn ensure_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editor.is_some() {
+            return;
+        }
+        let Some(plan) = self.plan.take() else { return };
+        let session = self.session.clone();
+        let editor = match plan {
+            Plan::New(group) => {
+                let Some(group) = group.or_else(|| self.session.read(cx).target_group()) else { return };
+                cx.new(|cx| EntryEditor::new_entry(session, group, window, cx))
+            }
+            Plan::Edit => {
+                let Some(detail) = self.detail.clone() else { return };
+                let id = detail.summary.id;
+                cx.new(|cx| EntryEditor::edit_entry(session, id, &detail, window, cx))
+            }
+        };
+        self._editor_subscription = Some(cx.subscribe(&editor, |this, _, event: &EditorEvent, cx| match event {
+            EditorEvent::Closed => {
+                this.editor = None;
+                this._editor_subscription = None;
+                cx.notify();
+            }
+        }));
+        self.editor = Some(editor);
     }
 
     /// Ask the core for the current code. Failures (command not available, bad secret) just
     /// leave the "TOTP configured" fallback; they never reach the status line.
     fn refresh_totp(&mut self, cx: &mut Context<Self>) {
-        let Some(d) = self.form_detail.as_ref().filter(|d| d.has_totp && d.totp.is_some()) else {
+        let Some(d) = self.detail.as_ref().filter(|d| d.has_totp && d.totp.is_some()) else {
             if self.totp.take().is_some() {
                 cx.notify();
             }
@@ -196,40 +176,52 @@ impl EntryDetailView {
         }
     }
 
-    /// True while the inline edit form is shown.
+    /// True while the editor is open (or about to open).
     pub fn is_editing(&self) -> bool {
-        self.editing
+        self.editor.is_some() || self.plan.is_some()
     }
 
-    /// Switch to the edit form (the same as pressing "Edit").
+    /// The open editor, if any.
+    pub fn editor(&self) -> Option<Entity<EntryEditor>> {
+        self.editor.clone()
+    }
+
+    /// Open the editor for the shown entry.
     pub fn begin_edit(&mut self, cx: &mut Context<Self>) {
-        if !self.editing {
-            self.toggle_edit(cx);
+        if !self.is_editing() && self.detail.is_some() && self.session.read(cx).is_writable() {
+            self.plan = Some(Plan::Edit);
+            cx.notify();
         }
     }
 
-    /// Replace the title in the edit form, as typing would. Used by headless tests.
+    /// Open the editor for a new entry in the selected group (or the root).
+    pub fn begin_new(&mut self, cx: &mut Context<Self>) {
+        if !self.is_editing() && self.session.read(cx).is_writable() {
+            self.plan = Some(Plan::New(None));
+            cx.notify();
+        }
+    }
+
+    /// Replace the title in the editor, as typing would. Used by headless tests.
     #[doc(hidden)]
     pub fn set_title_draft(&mut self, title: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(form) = &self.form {
-            let title = title.to_string();
-            form.title.update(cx, |input, cx| input.set_value(title, window, cx));
+        self.ensure_editor(window, cx);
+        if let Some(editor) = self.editor.clone() {
+            editor.update(cx, |e, cx| e.set_title(title, window, cx));
         }
     }
 
+    /// Edit button / ⌘E: open the editor, or finish it (Done) if it is open.
     pub fn toggle_edit(&mut self, cx: &mut Context<Self>) {
-        if self.form.is_none() {
+        if let Some(editor) = self.editor.clone() {
+            if let Err(message) = editor.update(cx, |e, cx| e.done(cx)) {
+                self.session.update(cx, |s, cx| s.set_status(message, cx));
+            }
             return;
         }
-        if self.editing {
-            if let Err(message) = self.commit(cx) {
-                self.session.update(cx, |s, cx| s.set_status(message, cx));
-                return;
-            }
-            // The commit bumped the revision and `sync` rebuilt the form; leave edit mode.
-            self.revealed.clear();
+        if self.plan.take().is_none() {
+            self.begin_edit(cx);
         }
-        self.editing = !self.editing;
         cx.notify();
     }
 
@@ -250,128 +242,82 @@ impl EntryDetailView {
         cx.notify();
     }
 
-    /// True if the form has edits not yet pushed into the session.
+    /// True if an open editor has changes not yet pushed into the session.
     pub fn has_unsaved(&self, cx: &App) -> bool {
-        match (&self.form, &self.form_detail) {
-            (Some(form), Some(detail)) => form.differs(detail, cx),
-            _ => false,
-        }
+        self.editor.as_ref().is_some_and(|e| e.read(cx).has_changes(cx))
     }
 
-    /// Push the form's edits into the session (in memory; saving is separate).
+    /// Push an open editor's changes into the session (in memory; saving is separate). The
+    /// editor stays open.
     pub fn commit(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        let (Some(form), Some(detail)) = (&self.form, &self.form_detail) else { return Ok(()) };
-        if !form.differs(detail, cx) {
+        let Some(editor) = self.editor.clone() else { return Ok(()) };
+        if !editor.read(cx).has_changes(cx) {
             return Ok(());
         }
-        let command = Command::UpdateEntry { id: form.id, edit: form.edit(detail, cx) };
-        self.session.update(cx, |s, cx| s.execute(command, cx)).map(|_| ()).map_err(|e| e.to_string())
+        editor.update(cx, |e, cx| e.apply(cx))
     }
 
     /// Copy the username (`false`) or password (`true`) of the shown entry.
     pub fn copy(&mut self, password: bool, cx: &mut Context<Self>) {
-        if !self.editing {
-            let Some(d) = &self.form_detail else { return };
-            let (value, label) =
-                if password { (d.password.to_string(), "Password") } else { (d.summary.username.clone(), "Username") };
-            self.copy_value(value, label, cx);
-            return;
+        let Some(d) = &self.detail else { return };
+        let (value, label) =
+            if password { (d.password.to_string(), "Password") } else { (d.summary.username.clone(), "Username") };
+        self.copy_value(value, label, cx);
+    }
+
+    /// Open the entry's URL in the default browser (http and https only).
+    pub fn open_url(&mut self, cx: &mut Context<Self>) {
+        let Some(url) = self.detail.as_ref().map(|d| d.summary.url.trim().to_string()) else { return };
+        match browser_url(&url) {
+            Some(url) => cx.open_url(&url),
+            None => self.session.update(cx, |s, cx| s.set_status("Only http and https links can be opened.", cx)),
         }
-        let Some(form) = &self.form else { return };
-        let (input, label) = if password { (&form.password, "Password") } else { (&form.username, "Username") };
-        let value = input.read(cx).value().to_string();
-        self.session.update(cx, |s, cx| s.copy_secret(value, label, cx));
+    }
+
+    /// Save an attachment to a file the user picks. Nothing is written elsewhere.
+    pub fn save_attachment(&mut self, id: EntryId, name: String, cx: &mut Context<Self>) {
+        let bytes = match self.session.update(cx, |s, cx| s.execute(Command::ReadAttachment { id, name: name.clone() }, cx)) {
+            Ok(Outcome::Bytes(bytes)) => bytes,
+            Ok(_) => return,
+            Err(err) => {
+                self.session.update(cx, |s, cx| s.set_status(err.to_string(), cx));
+                return;
+            }
+        };
+        let dir = std::env::var_os("HOME")
+            .map(|h| std::path::PathBuf::from(h).join("Downloads"))
+            .filter(|p| p.is_dir())
+            .unwrap_or_else(std::env::temp_dir);
+        let target = cx.prompt_for_new_path(&dir, Some(&name));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = target.await else { return };
+            let result = cx.background_executor().spawn(async move { std::fs::write(path, bytes) }).await;
+            this.update(cx, |this, cx| {
+                let message = match result {
+                    Ok(()) => "Attachment saved.".to_string(),
+                    Err(err) => format!("Couldn't save the attachment: {err}"),
+                };
+                this.session.update(cx, |s, cx| s.set_status(message, cx));
+            })
+            .ok();
+        })
+        .detach();
     }
 }
 
-impl EntryDetailView {
-    fn render_form(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let (Some(form), Some(d)) = (&self.form, &self.form_detail) else { return div().into_any_element() };
-        let label = |text: &'static str| div().text_sm().text_color(cx.theme().muted_foreground).child(text);
-        let badges = [
-            d.has_totp.then_some("TOTP (codes arrive later this sprint)"),
-            d.has_passkey.then_some("Passkey (sign-in arrives in a later sprint)"),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
-        let group = d.summary.group_path.join(" / ");
-        let custom = d
-            .custom_fields
-            .iter()
-            .map(|f| if f.protected { format!("{} (protected)", f.name) } else { f.name.clone() })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let attachments = d.attachments.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", ");
-        let tags = d.summary.tags.join(" · ");
-
-        v_flex()
-            .id("entry-detail")
-            .size_full()
-            .p_4()
-            .gap_2()
-            .overflow_y_scroll()
-            .on_action(cx.listener(|this, _: &CopyUsername, _, cx| this.copy(false, cx)))
-            .on_action(cx.listener(|this, _: &CopyPassword, _, cx| this.copy(true, cx)))
-            .child(
-                h_flex().justify_end().child(
-                    Button::new("done").primary().label("Done").on_click(cx.listener(|this, _, _, cx| this.toggle_edit(cx))),
-                ),
-            )
-            .when(!group.is_empty(), |el| el.child(label("Group")).child(div().child(group)))
-            .child(label("Title"))
-            .child(Input::new(&form.title))
-            .child(label("Username"))
-            .child(
-                h_flex().gap_2().child(div().flex_1().child(Input::new(&form.username))).child(
-                    Button::new("copy-user").label("Copy").on_click(cx.listener(|this, _, _, cx| this.copy(false, cx))),
-                ),
-            )
-            .child(label("Password"))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(div().flex_1().child(Input::new(&form.password)))
-                    .child(
-                        Button::new("reveal")
-                            .label(if form.password_visible { "Hide" } else { "Show" })
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                if let Some(form) = &mut this.form {
-                                    form.password_visible = !form.password_visible;
-                                    let masked = !form.password_visible;
-                                    form.password.update(cx, |input, cx| input.set_masked(masked, window, cx));
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("copy-pass")
-                            .label("Copy")
-                            .on_click(cx.listener(|this, _, _, cx| this.copy(true, cx))),
-                    ),
-            )
-            .child(label("URL"))
-            .child(Input::new(&form.url))
-            .child(label("Notes"))
-            .child(Textarea::new(&form.notes))
-            .when(!tags.is_empty(), |el| el.child(label("Tags")).child(div().text_sm().child(tags)))
-            .when(!custom.is_empty(), |el| {
-                el.child(label("Other fields (kept as-is)")).child(div().text_sm().child(custom))
-            })
-            .when(!attachments.is_empty(), |el| {
-                el.child(label("Attachments (kept as-is)")).child(div().text_sm().child(attachments))
-            })
-            .when(!badges.is_empty(), |el| {
-                el.child(div().text_sm().text_color(cx.theme().muted_foreground).child(badges))
-            })
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(format!("{} earlier versions in history", d.history_len)),
-            )
-            .into_any_element()
+/// The URL to hand to the browser: http(s) only; a bare host gets https://.
+pub fn browser_url(url: &str) -> Option<String> {
+    let url = url.trim();
+    if url.is_empty() {
+        return None;
+    }
+    let lower = url.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        Some(url.to_string())
+    } else if url.contains("://") || lower.starts_with("javascript:") || lower.starts_with("file:") {
+        None
+    } else {
+        Some(format!("https://{url}"))
     }
 }
 
@@ -395,7 +341,7 @@ impl EntryDetailView {
     }
 
     fn render_read(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let Some(d) = self.form_detail.clone() else { return div().into_any_element() };
+        let Some(d) = self.detail.clone() else { return div().into_any_element() };
         let muted = cx.theme().muted_foreground;
         let mini = |id: ElementId, text: &'static str| Button::new(id).ghost().small().label(text);
 
@@ -440,6 +386,9 @@ impl EntryDetailView {
                 "URL",
                 div().child(url.clone()).into_any_element(),
                 vec![
+                    mini("open-url".into(), "Open")
+                        .on_click(cx.listener(|this, _, _, cx| this.open_url(cx)))
+                        .into_any_element(),
                     mini("copy-url".into(), "Copy")
                         .on_click(cx.listener(move |this, _, _, cx| this.copy_value(url.clone(), "URL", cx)))
                         .into_any_element(),
@@ -515,6 +464,9 @@ impl EntryDetailView {
             );
         }
 
+        let entry_id = d.summary.id;
+        let in_bin = self.session.read(cx).scope == oxidevault_core::SearchScope::RecycleBin;
+        let history_len = d.history_len;
         let footer = {
             let mut parts = Vec::new();
             if let Some(ts) = d.modified {
@@ -548,7 +500,19 @@ impl EntryDetailView {
                         Button::new("edit")
                             .label("Edit")
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_edit(cx))),
-                    ),
+                    )
+                    .child(
+                        Button::new("delete")
+                            .label(if in_bin { "Delete…" } else { "Delete" })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.session.update(cx, |s, cx| s.delete_entry(entry_id, cx));
+                            })),
+                    )
+                    .when(in_bin, |el| {
+                        el.child(Button::new("restore").label("Restore").on_click(cx.listener(move |this, _, _, cx| {
+                            this.session.update(cx, |s, cx| s.restore_entry(entry_id, cx));
+                        })))
+                    }),
             )
             .child(v_flex().gap_1().children(rows))
             .children(notes)
@@ -561,10 +525,18 @@ impl EntryDetailView {
                 )
             })
             .when(!d.attachments.is_empty(), |el| {
+                let id = d.summary.id;
                 el.child(
                     v_flex().gap_1().child(div().text_sm().text_color(muted).child("Attachments")).children(
-                        d.attachments.iter().map(|a| {
-                            div().text_sm().child(format!("{}  ({})", a.name, format_size(a.size)))
+                        d.attachments.iter().enumerate().map(|(i, a)| {
+                            let name = a.name.clone();
+                            h_flex()
+                                .gap_2()
+                                .child(div().flex_1().min_w_0().text_sm().child(format!("{}  ({})", a.name, format_size(a.size))))
+                                .child(
+                                    mini(ElementId::NamedInteger("save-attachment".into(), i as u64), "Save as…")
+                                        .on_click(cx.listener(move |this, _, _, cx| this.save_attachment(id, name.clone(), cx))),
+                                )
                         }),
                     ),
                 )
@@ -581,14 +553,28 @@ impl EntryDetailView {
                 el.child(div().text_sm().child(format!("Expires {}", format_date(ts))))
             })
             .when(d.has_passkey, |el| el.child(div().text_sm().text_color(muted).child("Passkey stored")))
-            .child(div().text_xs().text_color(muted).child(footer))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(div().text_xs().text_color(muted).child(footer))
+                    .when(history_len > 0, |el| {
+                        el.child(mini("history".into(), "History").on_click(cx.listener(move |this, _, _, cx| {
+                            this.session.update(cx, |s, cx| s.set_prompt(Some(Prompt::History(entry_id)), cx));
+                        })))
+                    }),
+            )
             .into_any_element()
     }
 }
 
 impl Render for EntryDetailView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.form.is_none() || self.form_detail.is_none() {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ensure_editor(window, cx);
+        if let Some(editor) = &self.editor {
+            return div().size_full().child(editor.clone()).into_any_element();
+        }
+        if self.detail.is_none() {
             return v_flex()
                 .size_full()
                 .items_center()
@@ -597,14 +583,13 @@ impl Render for EntryDetailView {
                 .child("Select an entry to see its details")
                 .into_any_element();
         }
-        let body = if self.editing { self.render_form(cx) } else { self.render_read(cx) };
         div()
             .size_full()
             .on_action(cx.listener(|this, _: &CopyUsername, _, cx| this.copy(false, cx)))
             .on_action(cx.listener(|this, _: &CopyPassword, _, cx| this.copy(true, cx)))
             .on_action(cx.listener(|this, _: &CopyTotp, _, cx| this.copy_totp(cx)))
             .on_action(cx.listener(|this, _: &EditEntry, _, cx| this.toggle_edit(cx)))
-            .child(body)
+            .child(self.render_read(cx))
             .into_any_element()
     }
 }

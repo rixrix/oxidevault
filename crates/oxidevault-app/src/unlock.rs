@@ -147,7 +147,7 @@ impl UnlockView {
         self.password_input.update(cx, |input, cx| input.set_value("", window, cx));
         match result {
             Ok(service) => {
-                Prefs { last_vault: Some(service.path().to_path_buf()), last_key_file: key_file }.save();
+                Prefs { last_vault: Some(service.path().to_path_buf()), last_key_file: key_file, ..Prefs::load() }.save();
                 let _ = path;
                 self.service = Some(service);
                 cx.emit(UnlockEvent::Unlocked);

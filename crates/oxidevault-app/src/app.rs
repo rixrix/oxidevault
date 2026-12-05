@@ -9,7 +9,9 @@ use gpui::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     Styled as _, Subscription, Window, div,
 };
-use gpui_component::{ActiveTheme as _, h_flex, v_flex};
+use gpui::prelude::FluentBuilder as _;
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 
 use crate::idle::{Activity, IDLE_CHECK_EVERY};
 use crate::session::{Session, SessionEvent};
@@ -40,6 +42,14 @@ impl OxideVault {
         this.watch_screen(window, cx);
         this.start_idle_watch(window, cx);
         this
+    }
+
+    /// The shell, when unlocked. Used by tests.
+    pub fn shell(&self) -> Option<Entity<Shell>> {
+        match &self.screen {
+            Screen::Unlocked { shell, .. } => Some(shell.clone()),
+            Screen::Locked(_) => None,
+        }
     }
 
     /// The session, when unlocked. Used by tests.
@@ -105,6 +115,14 @@ impl OxideVault {
         }
     }
 
+    /// The session, if it has something to undo.
+    fn undo_session(&self, cx: &Context<Self>) -> Option<Entity<Session>> {
+        match &self.screen {
+            Screen::Unlocked { session, .. } if session.read(cx).undo.is_some() => Some(session.clone()),
+            _ => None,
+        }
+    }
+
     fn status(&self, cx: &Context<Self>) -> SharedString {
         let current = match &self.screen {
             Screen::Locked(view) => view.read(cx).status(),
@@ -135,7 +153,12 @@ impl Render for OxideVault {
                     .border_color(cx.theme().border)
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
-                    .child(self.status(cx)),
+                    .child(div().flex_1().child(self.status(cx)))
+                    .when_some(self.undo_session(cx), |el, session| {
+                        el.child(Button::new("undo").ghost().small().label("Undo").on_click(move |_, _, cx| {
+                            session.update(cx, |s, cx| s.undo(cx));
+                        }))
+                    }),
             )
     }
 }

@@ -9,11 +9,28 @@ use std::time::Duration;
 
 use gpui::{App, AppContext as _, ClipboardItem, Context, EventEmitter, SharedString};
 use oxidevault_core::{
-    Command, EntryDetail, EntryId, EntrySummary, GroupNode, Outcome, Preservation, SearchScope, SecretString,
-    VaultError, VaultService,
+    Command, EntryDetail, EntryId, EntrySummary, GroupId, GroupNode, Outcome, Preservation, SearchScope,
+    SecretString, VaultError, VaultService,
 };
 
+use crate::dialogs::Prompt;
+use crate::prefs::Prefs;
+
 pub const CLIPBOARD_CLEAR_AFTER: Duration = Duration::from_secs(30);
+
+/// What a pane asks the detail pane to open (set by menus, taken by the detail view).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditorRequest {
+    New,
+    Edit,
+}
+
+/// The last destructive action, offered as "Undo" in the status bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Undo {
+    /// An entry was moved to the recycle bin; undo restores it.
+    RestoreEntry(EntryId),
+}
 
 pub enum SessionEvent {
     /// The vault was locked; the session holds no data any more.
@@ -36,7 +53,16 @@ pub struct Session {
     pub status: Option<SharedString>,
     /// Bumped whenever vault data changes, so panes know to rebuild what they show.
     pub revision: u64,
+    /// The open confirmation / input dialog, if any (rendered by `dialogs::Dialogs`).
+    pub prompt: Option<Prompt>,
+    pub undo: Option<Undo>,
+    /// Pending request for the detail pane to open the editor.
+    pub editor_request: Option<EditorRequest>,
+    /// Save to disk after every change (preference; off by default).
+    pub auto_save: bool,
     saving: bool,
+    /// Lock as soon as the running save succeeds ("Save and lock").
+    lock_after_save: bool,
     /// Bumped on every copy, so an older clear timer doesn't wipe a newer copy.
     clipboard_generation: u64,
     last_copied: Option<SecretString>,
@@ -65,7 +91,12 @@ impl Session {
             tags: Vec::new(),
             status: None,
             revision: 0,
+            prompt: None,
+            undo: None,
+            editor_request: None,
+            auto_save: Prefs::load().auto_save,
             saving: false,
+            lock_after_save: false,
             clipboard_generation: 0,
             last_copied: None,
         };
@@ -98,13 +129,21 @@ impl Session {
     /// `revision` is bumped.
     pub fn execute(&mut self, command: Command, cx: &mut Context<Self>) -> Result<Outcome, VaultError> {
         let is_write = command.is_write();
+        let command_name = command.name();
         let service = self.service.as_mut().ok_or(VaultError::InvalidOperation("The vault is busy saving.".into()))?;
         let outcome = service.execute(command)?;
         if is_write && !matches!(outcome, Outcome::Changed(false)) {
             self.revision += 1;
+            self.undo = None;
             self.reload();
+            if self.auto_save && !matches!(command_name, "Save") {
+                self.schedule_auto_save(cx);
+            }
         }
-        cx.notify();
+        // Reads don't notify: panes read while rendering and polling (TOTP) and would loop.
+        if is_write {
+            cx.notify();
+        }
         Ok(outcome)
     }
 
@@ -169,6 +208,19 @@ impl Session {
     /// Save in the background. The vault is moved into the task and handed back, so the UI
     /// never blocks and never holds two copies.
     pub fn save(&mut self, cx: &mut Context<Self>) {
+        self.start_save(false, cx);
+    }
+
+    /// Save, then lock if (and only if) the save succeeded.
+    pub fn save_and_lock(&mut self, cx: &mut Context<Self>) {
+        if !self.is_dirty() {
+            self.lock(cx);
+            return;
+        }
+        self.start_save(true, cx);
+    }
+
+    fn start_save(&mut self, then_lock: bool, cx: &mut Context<Self>) {
         if self.saving {
             return;
         }
@@ -178,6 +230,7 @@ impl Session {
         }
         let Some(mut service) = self.service.take() else { return };
         self.saving = true;
+        self.lock_after_save = then_lock;
         self.set_status("Saving…", cx);
         let task = cx.background_spawn(async move {
             let result = service.execute(Command::Save);
@@ -188,6 +241,7 @@ impl Session {
             this.update(cx, |this, cx| {
                 this.service = Some(service);
                 this.saving = false;
+                let lock = std::mem::take(&mut this.lock_after_save) && result.is_ok();
                 this.set_status(
                     match result {
                         Ok(_) => "Saved.".to_string(),
@@ -195,10 +249,36 @@ impl Session {
                     },
                     cx,
                 );
+                if lock {
+                    this.lock(cx);
+                }
             })
             .ok();
         })
         .detach();
+    }
+
+    /// Auto-save runs after the current batch of commands (the editor sends several in a row).
+    fn schedule_auto_save(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            this.update(cx, |this, cx| {
+                if this.auto_save && this.is_dirty() && this.is_writable() {
+                    this.start_save(false, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Turn auto-save on or off and remember the choice.
+    pub fn set_auto_save(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.auto_save = on;
+        Prefs { auto_save: on, ..Prefs::load() }.save();
+        if on && self.is_dirty() {
+            self.schedule_auto_save(cx);
+        }
+        cx.notify();
     }
 
     /// Lock: drop the decrypted vault and clear anything we put on the clipboard.
@@ -215,9 +295,115 @@ impl Session {
         self.selected = None;
         self.tree = None;
         self.tags.clear();
+        self.prompt = None;
+        self.undo = None;
+        self.editor_request = None;
         self.clear_clipboard_now(cx);
         cx.emit(SessionEvent::Locked);
         cx.notify();
+    }
+
+    // ---- menu / dialog actions ----
+
+    /// The group new entries and groups go into: the selected group, else the root.
+    pub fn target_group(&self) -> Option<GroupId> {
+        match &self.scope {
+            SearchScope::Group(id) => Some(*id),
+            _ => self.tree.as_ref().map(|t| t.id),
+        }
+    }
+
+    pub fn set_prompt(&mut self, prompt: Option<Prompt>, cx: &mut Context<Self>) {
+        self.prompt = prompt;
+        cx.notify();
+    }
+
+    pub fn request_editor(&mut self, request: EditorRequest, cx: &mut Context<Self>) {
+        self.editor_request = Some(request);
+        cx.notify();
+    }
+
+    /// Delete an entry: to the recycle bin (with Undo), or after confirmation if the delete
+    /// would be permanent.
+    pub fn delete_entry(&mut self, id: EntryId, cx: &mut Context<Self>) {
+        // Ask first whenever the delete would be permanent: the entry is already in the bin,
+        // or this vault has no recycle bin.
+        let bin_enabled = self.service.as_ref().is_some_and(VaultService::recycle_bin_enabled);
+        if self.scope == SearchScope::RecycleBin || !bin_enabled {
+            self.set_prompt(Some(Prompt::ConfirmDeleteEntry(id)), cx);
+        } else {
+            self.delete_entry_now(id, cx);
+        }
+    }
+
+    /// Delete without asking. Recycles when the vault's recycle bin is enabled.
+    pub fn delete_entry_now(&mut self, id: EntryId, cx: &mut Context<Self>) {
+        if self.run(Command::DeleteEntry(id), cx).is_none() {
+            return;
+        }
+        if self.selected == Some(id) {
+            self.select(None, cx);
+        }
+        let recycled = matches!(self.execute_read(Command::Entry(id)), Some(Outcome::Entry(_)));
+        if recycled {
+            self.undo = Some(Undo::RestoreEntry(id));
+            self.set_status("Moved to the recycle bin.", cx);
+        } else {
+            self.set_status("Deleted permanently.", cx);
+        }
+    }
+
+    fn execute_read(&mut self, command: Command) -> Option<Outcome> {
+        self.service.as_mut()?.execute(command).ok()
+    }
+
+    pub fn restore_entry(&mut self, id: EntryId, cx: &mut Context<Self>) {
+        if self.run(Command::RestoreEntry(id), cx).is_some() {
+            self.set_status("Restored.", cx);
+        }
+    }
+
+    /// Undo the last delete.
+    pub fn undo(&mut self, cx: &mut Context<Self>) {
+        match self.undo.take() {
+            Some(Undo::RestoreEntry(id)) => self.restore_entry(id, cx),
+            None => {}
+        }
+    }
+
+    pub fn duplicate_entry(&mut self, id: EntryId, cx: &mut Context<Self>) {
+        if let Some(Outcome::Created(new_id)) = self.run(Command::DuplicateEntry(id), cx) {
+            self.select(Some(new_id), cx);
+            self.set_status("Duplicated.", cx);
+        }
+    }
+
+    pub fn move_entry(&mut self, id: EntryId, to: GroupId, cx: &mut Context<Self>) {
+        if self.run(Command::MoveEntry { id, to }, cx).is_some() {
+            self.set_status("Moved.", cx);
+        }
+    }
+
+    pub fn move_group(&mut self, id: GroupId, to: GroupId, cx: &mut Context<Self>) {
+        if self.run(Command::MoveGroup { id, to }, cx).is_some() {
+            self.set_status("Group moved.", cx);
+        }
+    }
+
+    pub fn empty_recycle_bin(&mut self, cx: &mut Context<Self>) {
+        if self.run(Command::EmptyRecycleBin, cx).is_some() {
+            self.set_status("Recycle bin emptied.", cx);
+        }
+    }
+
+    pub fn delete_group(&mut self, id: GroupId, cx: &mut Context<Self>) {
+        let was_scope = self.scope == SearchScope::Group(id);
+        if self.run(Command::DeleteGroup(id), cx).is_some() {
+            if was_scope {
+                self.set_scope(SearchScope::All, cx);
+            }
+            self.set_status("Group deleted.", cx);
+        }
     }
 
     // ---- clipboard ----
