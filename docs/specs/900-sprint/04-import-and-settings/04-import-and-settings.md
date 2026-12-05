@@ -5,7 +5,7 @@ status: Approved
 owner: "@richard-sentino"
 version: "1.0"
 created_at: "2026-12-05T01:57:36.000Z"
-updated_at: "2026-12-05T05:12:58.000Z"
+updated_at: "2026-12-05T05:21:39.000Z"
 tags: ["04-import-and-settings", "sprint"]
 approval:
   spec: Approved
@@ -225,33 +225,31 @@ Parser unit tests per format against synthetic exports, including hostile inputs
 <!-- files: fixtures/imports/*, scripts/interop-roundtrip.sh, crates/oxidevault-core/examples/ov.rs -->
 <!-- @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [NFR-1] [DES-TEST] -->
 
-- [ ] Richer synthetic exports per format; driver subcommands `import`, `export-csv`, `set`; round-trip steps verified with `keepassxc-cli`
+- [x] Richer synthetic exports per format; driver subcommands `import`, `export-csv`, `set`; round-trip steps verified with `keepassxc-cli`
 
 ### Phase 4: Finish
 
 #### 4.1 Run Phase 3
 
-- [ ] Run the samples and interop phase (task 3.1)
+- [x] Run the samples and interop phase (task 3.1)
 
 #### 4.2 TOTP secret validation
 
 <!-- files: crates/oxidevault-core/src/totp.rs, crates/oxidevault-core/tests/totp.rs -->
 <!-- @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-7] -->
 
-- [ ] Reject text that is not a plausible base32 secret (today "this is !!! not a secret" is accepted)
+- [x] Reject text that is not a plausible base32 secret (today "this is !!! not a secret" is accepted)
 
 #### 4.3 True discard for an import
 
 <!-- files: crates/oxidevault-core/src/service.rs, crates/oxidevault-app/src/import_ui.rs, crates/oxidevault-app/src/session.rs -->
 <!-- @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-4] -->
 
-- [ ] A vault snapshot taken before an import that "Discard import" restores exactly (today the imported items go to the recycle bin and the vault stays dirty)
+- [x] A vault snapshot taken before an import that "Discard import" restores exactly (today the imported items go to the recycle bin and the vault stays dirty)
 
 #### 4.4 Screen review and real exports
 
-- [ ] Screen review of Sprint 03 and 04 screens, dark mode and the app icon
-- [ ] Run `scripts/make-dev-app.sh` end to end with the icon
-- [ ] Samples from real exports pending: try exports from throwaway accounts (kept in the git-ignored `real-exports/`); fix what differs from the synthetic samples
+Carried into Phase 6 (tasks 6.3 and 6.5).
 
 ### Phase 5: Security hardening (doable now)
 
@@ -307,6 +305,68 @@ Parser unit tests per format against synthetic exports, including hostile inputs
 - KDBX 3.1: header bytes without meaning (minor version, end-of-header filler) are not authenticated by the format.
 - KeePassXC 2.8 folds CRLF to LF in notes when it saves; `keepassxc-cli attachment-export --stdout` alters binary data, so the round-trip script exports to a file.
 - The Argon2 warning fires below 64 MiB of memory or on a single pass; pass counts are not compared, because KeePassXC tunes them per machine.
+
+### Phase 6: Remaining work (pick up here)
+
+> Phases 1 to 5 are built and pass `scripts/check.sh --interop` (KeePassXC round trip 275 of 275). Everything below is independent; take the tasks in any order. Read `AGENTS.md` first. Every task ends with `scripts/check.sh` passing, and `--interop` for any task that changes what is written to a vault.
+
+#### 6.1 Fixture notes
+
+<!-- files: fixtures/README.md -->
+
+- [ ] List `kdbx/kdbx4-argon2id.kdbx`, `kdbx/kdbx4-aes.kdbx` and `kdbx/kdbx4-unicode.kdbx` with how each is made (`scripts/make-fixtures.sh --corpus`, sources `xml/corpus-aes.xml` and `xml/corpus-unicode.xml`), and note that the 8 MiB attachment vault is generated at test time and never committed
+
+#### 6.2 README additions
+
+<!-- files: README.md, SECURITY.md -->
+
+Keep the README's current structure and tone. KeePass is named in the first paragraph only, not in the tagline. Screenshots are added by the maintainer; leave room under the tagline but add no image.
+
+- [ ] Three short "why" lines between the first paragraph and Quick start: keeps the vault intact (read-only if a save could lose data), stays compatible (checked both ways against KeePassXC), stays local (no account, sync or telemetry)
+- [ ] A "Not yet" line beside the Roadmap: no browser extension, no auto-type, no packaged download
+- [ ] Features and Roadmap added to the navigation links under the tagline
+- [ ] Quick start begins with the `git clone` and `cd` lines so the block is complete on its own
+- [ ] `SECURITY.md` at the repository root: how to report a vulnerability privately, and a link to `docs/security/threat-model.md`
+
+#### 6.3 Screen review
+
+<!-- files: crates/oxidevault-app/src/* (fixes only) -->
+
+Run `scripts/make-dev-app.sh`, open the sample vault (`ov-fixture-password`), and check each screen in light and dark mode. Fix what is wrong; add a headless UI test for each fix where one can prove it.
+
+- [ ] Sprint 03 screens: new-vault form, change master key dialog, KDBX 3 upgrade banner (`fixtures/kdbx/kdbx31-minimal.kdbx`), history viewer
+- [ ] Sprint 04 screens: import preview and discard, CSV export warning, Vault settings (the selected preset is faint and needs a clearer selected state), passphrase generator
+- [ ] Phase 5 screens: KDBX 4.0 notice banner (`fixtures/kdbx/kdbx40-sample.kdbx`), weak key-derivation warning in Vault settings, the "Keep a backup when saving" switch
+- [ ] The "Vault" menu at the bottom of the sidebar opens and every item works; shortcuts still work after closing the editor or a dialog
+- [ ] The app icon shows in the Dock and the app switcher
+
+#### 6.4 Fixtures from the KeePassXC app (task 5.3, second item)
+
+<!-- files: fixtures/kdbx/*, fixtures/README.md, crates/oxidevault-core/tests/corpus.rs, scripts/interop-roundtrip.sh -->
+
+Needs vaults made by hand in the KeePassXC app, because `keepassxc-cli` can only create AES-256 with AES-KDF. Synthetic content only, password `ov-fixture-password`.
+
+- [ ] Once supplied: a ChaCha20 vault, a Twofish vault and an Argon2id vault are added to the corpus test (open, check cipher and KDF, edit, save, reopen, nothing lost) and to the round trip
+- [ ] If a cipher can't be read or written, the vault opens read-only or is refused with a clear message; record the result under "Findings left open"
+
+#### 6.5 Real exports
+
+<!-- files: crates/oxidevault-core/src/import/*, fixtures/imports/* -->
+
+- [ ] Exports from throwaway accounts (kept only in the git-ignored `real-exports/`, never committed or quoted) import correctly; each difference from the synthetic samples becomes a fix plus a new synthetic sample that reproduces it
+
+#### 6.6 Acceptance check
+
+<!-- files: this document -->
+
+- [ ] Each acceptance criterion in section 1 is matched to the test that proves it and ticked; any criterion without a test gets one
+
+#### 6.7 Findings to decide
+
+These are recorded under "Findings left open" in Phase 5. Each needs a decision before code:
+
+- [ ] KDBX 4 trailing bytes: keep ignoring them, or refuse the file
+- [ ] KDBX 3.1 wrong password shown as "damaged": reword the message for 3.x files so it covers both cases
 
 ### Cross-Reference Index
 
