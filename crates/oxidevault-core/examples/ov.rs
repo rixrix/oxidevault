@@ -21,7 +21,8 @@
 //!   ov rekey <vault> [--new-key-file K]                             (new credentials, then save; new password: line 2)
 //!   ov import <vault> <export file>                                 (detects the format; warnings, then `imported N`)
 //!   ov export-csv <vault> <out.csv>                                 (plaintext KeePassXC-style CSV; `exported N`)
-//!   ov set <vault> [--name N] [--recycle-bin on|off]                (vault settings, then save)
+//!   ov set <vault> [--name N] [--recycle-bin on|off] [--kdf K]      (vault settings, then save)
+//!       K is `aes:<rounds>`, `argon2d:<iterations>:<memory KiB>:<threads>` or `argon2id:...`
 //!
 //! The master password is read from the first line of stdin. `--key-file <path>` may be given to
 //! any command. Writes print `saved` after a successful save (`new` prints it after creating the
@@ -33,8 +34,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use oxidevault_core::{
-    Command, Credentials, CustomField, EntryEdit, EntryId, GroupId, LoginEdit, Outcome, Preservation, SearchScope,
-    SecretString, Vault, VaultService, detect_format, read_export,
+    Command, Credentials, CustomField, EntryEdit, EntryId, GroupId, KdfSettings, LoginEdit, Outcome, Preservation,
+    SearchScope, SecretString, Vault, VaultService, detect_format, read_export,
 };
 
 fn read_line(lines: &mut impl Iterator<Item = std::io::Result<String>>) -> SecretString {
@@ -371,9 +372,10 @@ fn service_command(
         "set" => {
             let name = take_opt(&mut args, "--name")?;
             let recycle = take_opt(&mut args, "--recycle-bin")?;
-            need(&args, 2, "set <vault> [--name N] [--recycle-bin on|off]")?;
-            if name.is_none() && recycle.is_none() {
-                return Err("set needs --name or --recycle-bin".into());
+            let kdf = take_opt(&mut args, "--kdf")?;
+            need(&args, 2, "set <vault> [--name N] [--recycle-bin on|off] [--kdf K]")?;
+            if name.is_none() && recycle.is_none() && kdf.is_none() {
+                return Err("set needs --name, --recycle-bin or --kdf".into());
             }
             let mut settings = svc.settings();
             if let Some(name) = name {
@@ -386,10 +388,42 @@ fn service_command(
                     _ => return Err("--recycle-bin takes on or off".into()),
                 };
             }
+            if let Some(kdf) = kdf {
+                settings.kdf = parse_kdf(&kdf)?;
+            }
             let changed = svc.set_settings(&settings).map_err(|e| e.to_string())?;
             finish(&mut svc, changed)
         }
         other => Err(format!("unknown command {other}")),
+    }
+}
+
+/// Parses `aes:<rounds>` or `argon2d|argon2id:<iterations>:<memory KiB>:<threads>`.
+fn parse_kdf(text: &str) -> Result<KdfSettings, String> {
+    let bad = || "--kdf takes aes:<rounds> or argon2d|argon2id:<iterations>:<memory KiB>:<threads>".to_string();
+    let parts: Vec<&str> = text.split(':').collect();
+    let num = |s: &str| s.parse::<u64>().map_err(|_| bad());
+    match parts.as_slice() {
+        ["aes", rounds] => Ok(KdfSettings::AesKdf { rounds: num(rounds)? }),
+        [kind @ ("argon2d" | "argon2id"), iterations, memory, threads] => {
+            let iterations = num(iterations)?;
+            let memory_kib = num(memory)?;
+            let parallelism = u32::try_from(num(threads)?).map_err(|_| bad())?;
+            Ok(if *kind == "argon2d" {
+                KdfSettings::Argon2d {
+                    iterations,
+                    memory_kib,
+                    parallelism,
+                }
+            } else {
+                KdfSettings::Argon2id {
+                    iterations,
+                    memory_kib,
+                    parallelism,
+                }
+            })
+        }
+        _ => Err(bad()),
     }
 }
 

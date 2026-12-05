@@ -8,6 +8,8 @@
 #                                                (their bytes change; tests depend on the committed files)
 #   scripts/make-fixtures.sh --kdbx40            rebuild kdbx40-sample.kdbx (needs cargo)
 #   scripts/make-fixtures.sh --large             write tmp-vaults/large.kdbx (5,000 entries, git-ignored)
+#   scripts/make-fixtures.sh --corpus            rebuild the compatibility corpus: kdbx4-argon2id.kdbx, kdbx4-aes.kdbx,
+#                                                kdbx4-unicode.kdbx (needs cargo; the 8 MiB attachment vault is made at test time)
 #   scripts/make-fixtures.sh --imports           write fixtures/imports/onepassword-rich.1pux (Python zipfile only)
 #
 # Needs keepassxc-cli on PATH.
@@ -123,6 +125,31 @@ make_kdbx40() {
   rm -f "$dest"
   printf '%s\n' "$PW" | cargo run -q --manifest-path "$ROOT/Cargo.toml" -p oxidevault-core --example ov -- new "$dest" "OxideVault KDBX 4.0 Sample" >/dev/null
   printf '%s\n%s\n' "$PW" "kdbx40-secret" | keepassxc-cli add -q -p -u "grace" --url "https://kdbx40.example.com" "$dest" "KDBX 4.0 Login" >/dev/null
+}
+
+# Compatibility corpus (sprint 04, step 5.3). keepassxc-cli can only write AES-KDF vaults, so:
+#   kdbx4-aes.kdbx      keepassxc-cli import of fixtures/xml/corpus-aes.xml (a group tag makes it KDBX 4; AES-KDF kept)
+#   kdbx4-unicode.kdbx  keepassxc-cli import of fixtures/xml/corpus-unicode.xml (emoji, RTL, combining, multi-line; AES-KDF, KDBX 4 via a group tag;
+#                       without a 4.x-only element KeePassXC would write KDBX 3.1)
+#   kdbx4-argon2id.kdbx OxideVault creates it and switches the KDF to Argon2id (8 MiB, 2 iterations, 2 threads);
+#                       keepassxc-cli then adds an entry, which rewrites the file in KeePassXC's own form
+make_corpus() {
+  local ov argon="$OUT/kdbx4-argon2id.kdbx"
+  cargo build -q --manifest-path "$ROOT/Cargo.toml" -p oxidevault-core --example ov
+  ov="$ROOT/target/debug/examples/ov"
+  rm -f "$OUT/kdbx4-aes.kdbx" "$OUT/kdbx4-unicode.kdbx" "$argon"
+  printf '%s\n%s\n' "$PW" "$PW" | keepassxc-cli import -q -p -t "$KDF_MS" "$ROOT/fixtures/xml/corpus-aes.xml" "$OUT/kdbx4-aes.kdbx" >/dev/null
+  printf '%s\n%s\n' "$PW" "$PW" | keepassxc-cli import -q -p -t "$KDF_MS" "$ROOT/fixtures/xml/corpus-unicode.xml" "$OUT/kdbx4-unicode.kdbx" >/dev/null
+  printf '%s\n' "$PW" | "$ov" new "$argon" "OxideVault Corpus Argon2id" >/dev/null
+  printf '%s\n' "$PW" | "$ov" set "$argon" --kdf argon2id:2:8192:2 >/dev/null
+  printf '%s\n' "$PW" | "$ov" mkgroup "$argon" / "Work" >/dev/null
+  printf '%s\ncorpus-argon2id-secret\n' "$PW" | "$ov" create "$argon" / "Argon2id Login" --username "harriet" >/dev/null
+  printf '%s\n' "$PW" | "$ov" set-tags "$argon" "Argon2id Login" "corpus,argon2id" >/dev/null
+  printf '%s\nargon2id-field-value\n' "$PW" | "$ov" set-field "$argon" "Argon2id Login" "Region" >/dev/null
+  printf '%s\ncorpus-argon2id-work\n' "$PW" | "$ov" create "$argon" "Work" "Work Login" --username "ivan" >/dev/null
+  printf '%s\n%s\n' "$PW" "kpxc-added-secret" | keepassxc-cli add -q -p -u "judy" --url "https://argon2id.example.test" "$argon" "KeePassXC Added" >/dev/null
+  rm -f "$OUT/kdbx4-argon2id.old.kdbx"   # the save path's backup of the previous file
+  echo "Corpus written to $OUT: kdbx4-aes.kdbx kdbx4-unicode.kdbx kdbx4-argon2id.kdbx"
 }
 
 # onepassword-rich.1pux: a synthetic 1Password unencrypted export (a zip with export.attributes,
@@ -249,6 +276,11 @@ fi
 
 if [ "${1:-}" = "--large" ]; then
   make_large
+  exit 0
+fi
+
+if [ "${1:-}" = "--corpus" ]; then
+  make_corpus
   exit 0
 fi
 

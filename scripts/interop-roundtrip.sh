@@ -613,6 +613,135 @@ for key in bitwarden lastpass keepassxc onepux; do
   check "$(kpxc db-info "$V" | grep -cxF "Name: Rich Sample Vault")" "1" "[$key] KeePassXC db-info shows the new name"
 done
 
+# ---- steps 22-23: the wider compatibility corpus (fixtures/kdbx/kdbx4-*.kdbx) ----
+
+# "<entry path> <hash>" for every entry of a vault, sorted (a root entry's path is its title).
+all_hashes() {  # <vault>
+  local g t path
+  kpxc_entries "$1" | while IFS='|' read -r g t; do
+    if [ "$g" = "/" ]; then path="$t"; else path="$g/$t"; fi
+    printf '%s %s\n' "$path" "$(hash_in "$1" "$path")"
+  done | sort
+}
+
+kdf_line() { kpxc db-info "$1" | grep -E '^(KDF|Cipher):' | tr '\n' ' '; }   # <vault>
+
+echo "22. Corpus fixtures: KeePassXC reads each; OxideVault adds an entry; everything else stays identical; KeePassXC adds one back"
+for name in kdbx4-argon2id kdbx4-aes kdbx4-unicode; do
+  C="$RUN/corpus-$name.kdbx"
+  cp "$ROOT/fixtures/kdbx/$name.kdbx" "$C"
+  check "$(head -c 12 "$C" | xxd -p | cut -c21-24)" "0400" "[$name] fixture is KDBX 4"
+  before_kdf="$(kdf_line "$C")"
+  before="$(all_hashes "$C")"
+  check "$(wc -l <<< "$before" | tr -d ' ')" "$(printf '%s\n' "$PW" | "$OV" list "$C" | grep -c $'\t')" "[$name] KeePassXC and OxideVault list the same number of entries"
+  ov_do "[$name] OxideVault adds an entry" "$PW\nadded-by-ov-secret\n" create "$C" / "Added By OxideVault" --username "ov.user"
+  check "$(kdf_line "$C")" "$before_kdf" "[$name] KDF and cipher unchanged after the OxideVault save"
+  check "$(attr_in "$C" "Added By OxideVault" Password)" "added-by-ov-secret" "[$name] KeePassXC reads the new entry"
+  check "$(all_hashes "$C" | grep -vF 'Added By OxideVault')" "$before" "[$name] every existing entry identical after the OxideVault save"
+  printf '%s\n%s\n' "$PW" "added-by-kpxc-secret" | keepassxc-cli add -q -p -u "kpxc.user" "$C" "Added By KeePassXC" >/dev/null 2>&1 || true
+  check "$(printf '%s\n' "$PW" | "$OV" list "$C" | grep -c $'\tAdded By KeePassXC\tkpxc.user')" "1" "[$name] OxideVault lists the entry KeePassXC added"
+  ov_do "[$name] OxideVault saves again after KeePassXC rewrote the file" "$PW\n" set "$C" --name "Corpus $name"
+  check "$(kdf_line "$C")" "$before_kdf" "[$name] KDF and cipher still unchanged"
+  check "$(attr_in "$C" "Added By KeePassXC" Password)" "added-by-kpxc-secret" "[$name] KeePassXC entry intact after OxideVault saved over it"
+done
+
+echo "23. OxideVault writes the corpus kinds; KeePassXC opens and compares them"
+# 23a/23b: Argon2id and AES-KDF on KDBX 4.
+for spec in "argon2id|argon2id:2:8192:2|Argon2id (2 rounds, 8192 KB)" "argon2d|argon2d:2:8192:2|Argon2d (2 rounds, 8192 KB)" "aes|aes:50000|AES (50000 rounds)"; do
+  key="${spec%%|*}"; rest="${spec#*|}"; kdf="${rest%%|*}"; want="${rest#*|}"
+  K="$RUN/kdf-$key.kdbx"
+  printf '%s\n' "$PW" | "$OV" new "$K" "KDF $key" >/dev/null 2>&1 || bad "[$key] OxideVault creates the vault"
+  ov_do "[$key] OxideVault sets the KDF" "$PW\n" set "$K" --kdf "$kdf"
+  ov_do "[$key] OxideVault adds a login" "$PW\nkdf-$key-secret\n" create "$K" / "KDF Login" --username "kdf.user"
+  check "$(head -c 12 "$K" | xxd -p | cut -c21-24)" "0400" "[$key] file is KDBX 4"
+  check "$(kpxc db-info "$K" | grep '^KDF:')" "KDF: $want" "[$key] KeePassXC reports the KDF"
+  check "$(attr_in "$K" "KDF Login" Password)" "kdf-$key-secret" "[$key] KeePassXC opens it and reads the password"
+  printf '%s\n%s\n' "$PW" "kpxc-in-$key" | keepassxc-cli add -q -p -u "kpxc.user" "$K" "KeePassXC Login" >/dev/null 2>&1 || true
+  check "$(kpxc db-info "$K" | grep '^KDF:')" "KDF: $want" "[$key] KeePassXC keeps the KDF when it saves the vault"
+  check "$(printf '%s\n' "$PW" | "$OV" list "$K" | grep -c $'\tKeePassXC Login\tkpxc.user')" "1" "[$key] OxideVault reads the vault KeePassXC rewrote"
+done
+
+# 23c: emoji, right-to-left, combining marks and multi-line text written by OxideVault.
+U="$RUN/corpus-unicode-ov.kdbx"
+GROUP_AR="مجموعة عربية"
+GROUP_HE="קבוצה עברית"
+GROUP_EMOJI="Emoji 🔐 Group"
+TITLE_EMOJI="🔐 Emoji Login 👨‍👩‍👧‍👦"
+TITLE_AR="حساب البنك"
+TITLE_HE="חשבון בנק"
+TITLE_COMB="Cafe$(printf '\xcc\x81') decomposed"
+TITLE_PRE="Café precomposed"
+printf '%s\n' "$PW" | "$OV" new "$U" "Unicode written by OxideVault" >/dev/null 2>&1 || bad "[unicode] OxideVault creates the vault"
+for g in "$GROUP_AR" "$GROUP_HE" "$GROUP_EMOJI"; do
+  ov_do "[unicode] OxideVault creates group '$g'" "$PW\n" mkgroup "$U" / "$g"
+done
+ov_do "[unicode] emoji entry" "$PW\np$(printf '\xcc\x81')ass🔑word✓\n" create "$U" "$GROUP_EMOJI" "$TITLE_EMOJI" --username "user🙂@example.test"
+ov_do "[unicode] Arabic entry" "$PW\nكلمةالسر١٢٣\n" create "$U" "$GROUP_AR" "$TITLE_AR" --username "مستخدم"
+ov_do "[unicode] Hebrew entry" "$PW\nסיסמהשלום\n" create "$U" "$GROUP_HE" "$TITLE_HE" --username "משתמש"
+ov_do "[unicode] decomposed entry" "$PW\npa$(printf '\xcc\x8a')ss\n" create "$U" / "$TITLE_COMB" --username "n$(printf '\xcc\x83')user"
+ov_do "[unicode] precomposed entry" "$PW\npaass\n" create "$U" / "$TITLE_PRE" --username "nüser"
+ov_do "[unicode] multi-line notes (first line)" "$PW\n" edit "$U" "$TITLE_EMOJI" --append-notes "Line one 🎉"
+ov_do "[unicode] multi-line notes (more lines)" "$PW\n" edit "$U" "$TITLE_EMOJI" --append-notes "Zeile zwei, שלום, مرحبا" --append-notes "$(printf 'CRLF a\r\nCRLF b')"
+ov_do "[unicode] Arabic protected custom field" "$PW\nمتعدد\n" set-field "$U" "$TITLE_AR" "ملاحظة" --protected
+ov_do "[unicode] Hebrew custom field" "$PW\nערך\n" set-field "$U" "$TITLE_HE" "הערה"
+ov_do "[unicode] tags" "$PW\n" set-tags "$U" "$TITLE_EMOJI" "🔐secure,עברית,عربي,cafe$(printf '\xcc\x81')"
+check "$(kpxc_entries "$U" | sort)" "$(printf '%s\n' "/|$TITLE_COMB" "/|$TITLE_PRE" "$GROUP_AR|$TITLE_AR" "$GROUP_EMOJI|$TITLE_EMOJI" "$GROUP_HE|$TITLE_HE" | sort)" "[unicode] KeePassXC lists the same groups and titles, normalisation kept"
+check "$(attr_in "$U" "$GROUP_EMOJI/$TITLE_EMOJI" UserName)" "user🙂@example.test" "[unicode] emoji username"
+check "$(attr_in "$U" "$GROUP_EMOJI/$TITLE_EMOJI" Password)" "p$(printf '\xcc\x81')ass🔑word✓" "[unicode] emoji and combining password"
+check "$(attr_in "$U" "$GROUP_AR/$TITLE_AR" UserName)" "مستخدم" "[unicode] Arabic username"
+check "$(attr_in "$U" "$GROUP_AR/$TITLE_AR" Password)" "كلمةالسر١٢٣" "[unicode] Arabic password"
+check "$(attr_in "$U" "$GROUP_HE/$TITLE_HE" Password)" "סיסמהשלום" "[unicode] Hebrew password"
+check "$(attr_in "$U" "$GROUP_AR/$TITLE_AR" "ملاحظة")" "متعدد" "[unicode] Arabic custom field name and value"
+check "$(attr_in "$U" "$GROUP_HE/$TITLE_HE" "הערה")" "ערך" "[unicode] Hebrew custom field name and value"
+check "$(attr_in "$U" "$TITLE_COMB" UserName)" "n$(printf '\xcc\x83')user" "[unicode] decomposed username (no normalisation)"
+check "$(attr_in "$U" "$TITLE_COMB" Password)" "pa$(printf '\xcc\x8a')ss" "[unicode] decomposed password"
+check "$(attr_in "$U" "$TITLE_PRE" UserName)" "nüser" "[unicode] precomposed username"
+check "$(attr_in "$U" "$GROUP_EMOJI/$TITLE_EMOJI" Notes | head -2 | tail -1)" "Zeile zwei, שלום, مرحبا" "[unicode] multi-line notes: second line"
+check "$(attr_in "$U" "$GROUP_EMOJI/$TITLE_EMOJI" Notes | head -1)" "Line one 🎉" "[unicode] multi-line notes: first line"
+check "$(attr_in "$U" "$GROUP_EMOJI/$TITLE_EMOJI" Notes | tail -n 2 | od -An -c | tr -d ' ')" "$(printf 'CRLF a\r\nCRLF b\n' | od -An -c | tr -d ' ')" "[unicode] CRLF in notes reaches KeePassXC unchanged"
+check "$(tags_of "$U" "$TITLE_EMOJI")" "$(printf '%s\n' "🔐secure" "עברית" "عربي" "cafe$(printf '\xcc\x81')" | sort | paste -sd, -)" "[unicode] KeePassXC reads the tags"
+check "$(where_is "$U" "$TITLE_AR")" "$GROUP_AR" "[unicode] KeePassXC puts the Arabic entry in the Arabic group"
+# The other direction: KeePassXC writes the vault, OxideVault must still read every value.
+# KeePassXC 2.8's own save folds the CRLF in notes to LF (OxideVault keeps it, see above), so the
+# comparison starts from KeePassXC's rewrite. This check pins that behaviour: if it ever fails,
+# KeePassXC has changed and the note in the report is stale.
+printf '%s\n%s\n' "$PW" "kpxc-unicode-secret" | keepassxc-cli add -q -p -u "kpxc.user" "$U" "Added By KeePassXC" >/dev/null 2>&1 || true
+check "$(attr_in "$U" "$GROUP_EMOJI/$TITLE_EMOJI" Notes | tail -n 2 | od -An -c | tr -d ' ')" "$(printf 'CRLF a\nCRLF b\n' | od -An -c | tr -d ' ')" "[unicode] KeePassXC's own save folds CRLF in notes to LF (known behaviour)"
+before="$(all_hashes "$U")"
+ov_do "[unicode] OxideVault saves the vault KeePassXC rewrote" "$PW\n" set "$U" --name "Unicode, saved again"
+check "$(all_hashes "$U")" "$before" "[unicode] KeePassXC sees identical entries after the OxideVault save"
+check "$(kpxc_entries "$U" | wc -l | tr -d ' ')" "6" "[unicode] all six entries still present"
+
+# 23d: an 8 MiB binary attachment, both directions. The file is deterministic synthetic data.
+# Exported to a file, not --stdout: keepassxc-cli 2.8 mangles bytes above 0x7f on stdout (see fixtures/README.md).
+echo "23d. 8 MiB attachment"
+BIG="$RUN/big.bin"
+python3 -I -c '
+import sys
+state, out = 0x9E3779B97F4A7C15, bytearray()
+M = (1 << 64) - 1
+while len(out) < 8 * 1024 * 1024:
+    state ^= (state << 13) & M; state ^= state >> 7; state ^= (state << 17) & M
+    out += state.to_bytes(8, "little")
+open(sys.argv[1], "wb").write(bytes(out))' "$BIG"
+BIG_SHA="$(shasum -a 256 "$BIG" | cut -d' ' -f1)"
+L="$RUN/corpus-large.kdbx"
+printf '%s\n' "$PW" | "$OV" new "$L" "Large attachment" >/dev/null 2>&1 || bad "[large] OxideVault creates the vault"
+ov_do "[large] OxideVault adds an entry" "$PW\nbig-secret\n" create "$L" / "Big File" --username "big.user"
+ov_do "[large] OxideVault attaches 8 MiB" "$PW\n" attach "$L" "Big File" "random.bin" "$BIG"
+kpxc attachment-export "$L" "Big File" "random.bin" "$RUN/big-out.bin" >/dev/null || true
+check "$(shasum -a 256 "$RUN/big-out.bin" 2>/dev/null | cut -d' ' -f1)" "$BIG_SHA" "[large] KeePassXC exports the attachment byte for byte (file)"
+rm -f "$RUN/big-out.bin"
+L2="$RUN/corpus-large-kpxc.kdbx"
+printf '%s\n' "$PW" | "$OV" new "$L2" "Large attachment from KeePassXC" >/dev/null 2>&1 || bad "[large-kpxc] OxideVault creates the vault"
+printf '%s\n%s\n' "$PW" "big-secret" | keepassxc-cli add -q -p -u "big.user" "$L2" "Big File" >/dev/null 2>&1 || true
+kpxc attachment-import "$L2" "Big File" "random.bin" "$BIG" >/dev/null || bad "[large-kpxc] KeePassXC imports the attachment"
+ov_do "[large-kpxc] OxideVault edits and saves the vault KeePassXC wrote" "$PW\n" edit "$L2" "Big File" --append-notes "edited by OxideVault"
+kpxc attachment-export "$L2" "Big File" "random.bin" "$RUN/big-out2.bin" >/dev/null || true
+check "$(shasum -a 256 "$RUN/big-out2.bin" 2>/dev/null | cut -d' ' -f1)" "$BIG_SHA" "[large-kpxc] attachment written by KeePassXC survives the OxideVault save"
+rm -f "$RUN/big-out2.bin"
+rm -f "$BIG"
+
 echo
 if [ "$skipped" -gt 0 ]; then skip_note=", $skipped skipped"; else skip_note=""; fi
 echo "Result: $pass passed, $fail failed${skip_note}. Vault kept at $VAULT"
