@@ -1207,7 +1207,8 @@ fn bitwarden_collection_placement_is_preserved_or_reported() {
         "folders":[{"id":"f","name":"Folder"}],
         "collections":[{"id":"c","name":"Team/Admin"},{"id":"d","name":"Unused"}],
         "items":[
-            {"type":2,"name":"Placed","collectionIds":["c"]},
+            {"type":2,"name":"Placed","collectionIds":[null,"c"]},
+            {"type":2,"name":"Unassigned","collectionIds":[null]},
             {"type":2,"name":"Multiple","collectionIds":["missing","c","d"]},
             {"type":2,"name":"Missing","collectionIds":["missing"]},
             {"type":2,"name":"Both","folderId":"f","collectionIds":["c"]}
@@ -1215,6 +1216,7 @@ fn bitwarden_collection_placement_is_preserved_or_reported() {
     );
     let plan = read_export(&path, ImportFormat::BitwardenJson, None).expect("read");
     assert_eq!(entry(&plan, "Placed").group_path, ["Team", "Admin"]);
+    assert!(entry(&plan, "Unassigned").group_path.is_empty());
     assert_eq!(entry(&plan, "Multiple").group_path, ["Team", "Admin"]);
     assert!(entry(&plan, "Missing").group_path.is_empty());
     assert_eq!(entry(&plan, "Both").group_path, ["Folder"]);

@@ -64,7 +64,7 @@ struct Item {
     kind: Option<Kind>,
     #[serde(default, rename = "folderId", deserialize_with = "loose")]
     folder_id: Option<String>,
-    #[serde(default, rename = "collectionIds", deserialize_with = "list")]
+    #[serde(default, rename = "collectionIds", deserialize_with = "collection_ids")]
     collection_ids: Vec<String>,
     #[serde(default, deserialize_with = "loose")]
     name: Option<String>,
@@ -181,6 +181,11 @@ pub(super) fn detect(bytes: &[u8]) -> bool {
     }
     serde_json::from_slice::<Probe>(bytes)
         .is_ok_and(|p| p.items.is_some() || p.folders.is_some() || p.encrypted.is_some())
+}
+
+/// Some exports put null placeholders in the collection list for unassigned items.
+fn collection_ids<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    Ok(list::<_, Option<String>>(d)?.into_iter().flatten().collect())
 }
 
 pub(super) fn read(bytes: &[u8]) -> Result<Parsed, ImportError> {
