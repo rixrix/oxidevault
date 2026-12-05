@@ -99,3 +99,7 @@ Reviewed the import changes against the crypto checklist. No dependency, cipher 
 ### IS-D007 - macOS release packaging
 
 Added a portable Apple Silicon app bundle and checksum to v0.1.0. The bundle was launched on macOS and its About panel confirmed the version and build. A GitHub Actions workflow builds and uploads unsigned bundles for future release tags. The README explains the unsigned and unnotarized status and first launch.
+
+### IS-D008 - Linux and Windows build exploration
+
+Enabled GPUI's X11 and Wayland backends on Linux, selected the Windows backend on Windows, adapted shortcuts and preference locations, and added native build-check jobs for both platforms. The Linux desktop compiles and stays running under an Xvfb virtual display for 15 seconds. The Linux core passed 207 tests as an unprivileged user. The macOS quality gate passed, and the Windows vault core cross-compiles. Windows directory sync after an atomic replacement needs native verification and platform-specific handling. Desktop packaging and platform-specific vault-save and UI verification remain before publishing binaries.

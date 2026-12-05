@@ -359,6 +359,7 @@ impl EntryDetailView {
             }
         };
         let dir = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
             .map(|h| std::path::PathBuf::from(h).join("Downloads"))
             .filter(|p| p.is_dir())
             .unwrap_or_else(std::env::temp_dir);
@@ -847,7 +848,14 @@ impl Render for EntryDetailView {
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child("Select an entry"),
                 )
-                .child(hint("Its details show up here. ⌘F searches, ⌘N adds one.", cx))
+                .child(hint(
+                    if cfg!(target_os = "macos") {
+                        "Its details show up here. ⌘F searches, ⌘N adds one."
+                    } else {
+                        "Its details show up here. Ctrl+F searches, Ctrl+N adds one."
+                    },
+                    cx,
+                ))
                 .into_any_element();
         }
         div()

@@ -22,21 +22,24 @@ oxidevault-core = { path = "../oxidevault-core" }
 # gpui-component 0.12.0 is built against; keep the two in lockstep.
 gpui = { package = "gpui-pre", version = "=0.3.15" }
 gpui-component = { version = "=0.12.0" }
-# Platform backend. `runtime_shaders` compiles Metal shaders at launch, so building
-# doesn't need Xcode's `metal` compiler (Command Line Tools are enough).
+# Platform backends use native rendering and window system integrations.
+[target.'cfg(target_os = "macos")'.dependencies]
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", default-features = false, features = ["font-kit", "runtime_shaders"] }
 
-# Secure random numbers for the password generator (OS-seeded ChaCha12; already in Cargo.lock).
-rand = "0.9"
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", default-features = false, features = ["wayland", "x11"] }
 
-# Calendar dates for the expiry picker: gpui-component's DatePicker takes `jiff::civil::Date`.
-# Already in Cargo.lock through gpui-component; permissive licence.
-jiff = "1"
+[target.'cfg(target_os = "windows")'.dependencies]
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", default-features = false }
 
-# Times one Argon2 key derivation for the vault settings dialog's unlock-time estimate. This is
-# the Argon2 implementation the KDBX library already uses (MIT, already in Cargo.lock); it never
-# touches vault data.
-rust-argon2 = "3"
+[dependencies.rand]
+version = "0.9"
+
+[dependencies.jiff]
+version = "1"
+
+[dependencies.rust-argon2]
+version = "3"
 
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.15", features = ["test-support"] }

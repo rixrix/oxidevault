@@ -34,17 +34,53 @@ actions!(
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("cmd-o", OpenVault, None),
-        KeyBinding::new("cmd-s", Save, None),
-        KeyBinding::new("cmd-l", Lock, None),
-        KeyBinding::new("cmd-f", Find, None),
-        KeyBinding::new("cmd-n", NewEntry, None),
-        KeyBinding::new("cmd-e", EditEntry, None),
-        KeyBinding::new("cmd-backspace", DeleteEntry, None),
-        KeyBinding::new("cmd-b", CopyUsername, None),
-        KeyBinding::new("cmd-shift-c", CopyPassword, None),
-        KeyBinding::new("cmd-t", CopyTotp, None),
-        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") { "cmd-o" } else { "ctrl-o" },
+            OpenVault,
+            None,
+        ),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-s" } else { "ctrl-s" }, Save, None),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-l" } else { "ctrl-l" }, Lock, None),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-f" } else { "ctrl-f" }, Find, None),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") { "cmd-n" } else { "ctrl-n" },
+            NewEntry,
+            None,
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") { "cmd-e" } else { "ctrl-e" },
+            EditEntry,
+            None,
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-backspace"
+            } else {
+                "ctrl-backspace"
+            },
+            DeleteEntry,
+            None,
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") { "cmd-b" } else { "ctrl-b" },
+            CopyUsername,
+            None,
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-shift-c"
+            } else {
+                "ctrl-shift-c"
+            },
+            CopyPassword,
+            None,
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") { "cmd-t" } else { "ctrl-t" },
+            CopyTotp,
+            None,
+        ),
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-q" } else { "ctrl-q" }, Quit, None),
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.set_menus(vec![

@@ -128,7 +128,14 @@ impl EntryList {
                 "Deleted entries wait here until you empty it.",
             )
         } else if s.is_writable() {
-            ("No entries here yet", "Press ⌘N to add one.")
+            (
+                "No entries here yet",
+                if cfg!(target_os = "macos") {
+                    "Press ⌘N to add one."
+                } else {
+                    "Press Ctrl+N to add one."
+                },
+            )
         } else {
             ("No entries here", "This vault is read-only.")
         }
@@ -333,7 +340,11 @@ impl Render for EntryList {
                         .ghost()
                         .small()
                         .icon(crate::icons::icon(Ph::Plus))
-                        .label("New entry  ⌘N")
+                        .label(if cfg!(target_os = "macos") {
+                            "New entry  ⌘N"
+                        } else {
+                            "New entry  Ctrl+N"
+                        })
                         .disabled(!writable)
                         .on_click({
                             let session = self.session.clone();

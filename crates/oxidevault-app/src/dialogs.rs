@@ -323,6 +323,7 @@ impl Dialogs {
     /// Ask where to write the CSV, then export there.
     fn choose_export_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dir = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
             .map(std::path::PathBuf::from)
             .map(|home| home.join("Documents"))
             .filter(|p| p.is_dir())

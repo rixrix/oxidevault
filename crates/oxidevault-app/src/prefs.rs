@@ -2,8 +2,8 @@
 //! the vault whose KDBX 4.1 notice was dismissed. Never passwords, key material
 //! or entry data.
 //!
-//! Stored as `key=value` lines in `~/Library/Application Support/OxideVault/prefs.conf`
-//! (override the file with `OV_PREFS`, used by tests).
+//! Stored as `key=value` lines in the platform configuration directory.
+//! Override the file with `OV_PREFS`, used by tests.
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-1] [DES-SEC]
 
@@ -50,8 +50,16 @@ fn file() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("OV_PREFS") {
         return Some(PathBuf::from(path));
     }
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join("Library/Application Support/OxideVault/prefs.conf"))
+    #[cfg(target_os = "macos")]
+    let base = PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support");
+    #[cfg(target_os = "linux")]
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|path| PathBuf::from(path).is_absolute())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
+    #[cfg(target_os = "windows")]
+    let base = PathBuf::from(std::env::var_os("APPDATA")?);
+    Some(base.join("OxideVault/prefs.conf"))
 }
 
 impl Prefs {

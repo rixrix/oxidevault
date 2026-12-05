@@ -282,6 +282,7 @@ impl UnlockView {
     /// The save dialog for the new vault's file.
     fn pick_new_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dir = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
             .map(PathBuf::from)
             .map(|home| home.join("Documents"))
             .filter(|p| p.is_dir())
