@@ -10,6 +10,7 @@
 #   scripts/make-fixtures.sh --large             write tmp-vaults/large.kdbx (5,000 entries, git-ignored)
 #   scripts/make-fixtures.sh --corpus            rebuild the compatibility corpus: kdbx4-argon2id.kdbx, kdbx4-aes.kdbx,
 #                                                kdbx4-unicode.kdbx (needs cargo; the 8 MiB attachment vault is made at test time)
+#   scripts/make-fixtures.sh --demo              rebuild Studio and Field Notes for screen reviews
 #   scripts/make-fixtures.sh --imports           write fixtures/imports/onepassword-rich.1pux (Python zipfile only)
 #
 # Needs keepassxc-cli on PATH.
@@ -268,6 +269,14 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
 PY
   echo "Written: $dest"
 }
+
+if [ "${1:-}" = "--demo" ]; then
+  for sample in studio field-notes; do
+    printf '%s\n' '@dminpw' '@dminpw' | keepassxc-cli import -q -p -t "$KDF_MS" "$ROOT/fixtures/xml/$sample.xml" "$WORK/$sample.kdbx"
+    mv "$WORK/$sample.kdbx" "$OUT/$sample.kdbx"
+  done
+  exit 0
+fi
 
 if [ "${1:-}" = "--kdbx40" ]; then
   make_kdbx40

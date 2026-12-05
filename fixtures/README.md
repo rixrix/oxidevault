@@ -2,7 +2,9 @@
 
 All fixtures are **synthetic**. They contain no real accounts, passwords, keys or personal data.
 
-- Password for every `.kdbx` here: `ov-fixture-password` (public on purpose).
+For screen reviews, open **Studio** (`kdbx/studio.kdbx`) or **Field Notes** (`kdbx/field-notes.kdbx`) with **`@dminpw`**. Studio follows a print workshop and Field Notes follows a ridge survey. Both have tagged logins, nested groups and notes. Open Letterpress calendar or Trail atlas to inspect TOTP, a custom field, history and an attached brief. Copy the vaults into `tmp-vaults/` for editing. Rebuild both from their XML sources with `scripts/make-fixtures.sh --demo`.
+
+- Default password for the other password-based fixtures: `ov-fixture-password` (public on purpose).
 - `xml/interop-sample.xml` — source for `kdbx/interop-sample.kdbx`; edit this, then run `scripts/make-fixtures.sh`.
 - `kdbx/interop-sample.kdbx` — KDBX 4.1 written by KeePassXC 2.8.0 (`keepassxc-cli import` + `attachment-import` + `add`).
 - `kdbx/kdbx31-minimal.kdbx` — KDBX 3.1 written by `keepassxc-cli db-create`; OxideVault must open it read-only.

@@ -1,0 +1,260 @@
+<?xml version='1.0' encoding='utf-8'?>
+<KeePassFile>
+  <Meta>
+    <DatabaseName>Studio</DatabaseName>
+    <DatabaseDescription>Press room reservations and maintenance days.</DatabaseDescription>
+    <RecycleBinEnabled>True</RecycleBinEnabled>
+    <Binaries>
+      <Binary ID="0" Compressed="False">UHJlc3Mgcm9vbSByZXNlcnZhdGlvbnMgYW5kIG1haW50ZW5hbmNlIGRheXMuCg==</Binary>
+    </Binaries>
+  </Meta>
+  <Root>
+    <Group>
+      <UUID>/gX4sGE5VuufMiVffZ39FA==</UUID>
+      <Name>Studio</Name>
+      <Tags>demo</Tags>
+      <Group>
+        <Name>Workshop</Name>
+        <UUID>TGUlTAt3Xd6rpF63bHV+cg==</UUID>
+        <Entry>
+          <UUID>5ZN2owpPWYqnG7aR0X7PVQ==</UUID>
+          <IconID>26</IconID>
+          <Tags>calendar;shared</Tags>
+          <String>
+            <Key>Title</Key>
+            <Value>Letterpress calendar</Value>
+          </String>
+          <String>
+            <Key>Notes</Key>
+            <Value>Press room reservations and maintenance days.</Value>
+          </String>
+          <String>
+            <Key>UserName</Key>
+            <Value>bookings@studio.example</Value>
+          </String>
+          <String>
+            <Key>URL</Key>
+            <Value>https://bookings.example</Value>
+          </String>
+          <String>
+            <Key>Password</Key>
+            <Value ProtectInMemory="True">studio-sample-1</Value>
+          </String>
+          <String>
+            <Key>otp</Key>
+            <Value ProtectInMemory="True">otpauth://totp/Demo?secret=JBSWY3DPEHPK3PXP</Value>
+          </String>
+          <String>
+            <Key>Collection</Key>
+            <Value>Studio</Value>
+          </String>
+          <Binary>
+            <Key>brief.txt</Key>
+            <Value Ref="0" />
+          </Binary>
+          <History>
+            <Entry>
+              <UUID>5ZN2owpPWYqnG7aR0X7PVQ==</UUID>
+              <IconID>26</IconID>
+              <Tags>calendar;shared</Tags>
+              <String>
+                <Key>Title</Key>
+                <Value>Letterpress calendar</Value>
+              </String>
+              <String>
+                <Key>Notes</Key>
+                <Value>First draft of the field card.</Value>
+              </String>
+              <String>
+                <Key>UserName</Key>
+                <Value>bookings@studio.example</Value>
+              </String>
+              <String>
+                <Key>URL</Key>
+                <Value>https://bookings.example</Value>
+              </String>
+              <String>
+                <Key>Password</Key>
+                <Value ProtectInMemory="True">studio-sample-1</Value>
+              </String>
+              <String>
+                <Key>otp</Key>
+                <Value ProtectInMemory="True">otpauth://totp/Demo?secret=JBSWY3DPEHPK3PXP</Value>
+              </String>
+              <String>
+                <Key>Collection</Key>
+                <Value>Studio</Value>
+              </String>
+            </Entry>
+          </History>
+        </Entry>
+        <Entry>
+          <UUID>h2D4XqB0U8yEXSqC2frmgg==</UUID>
+          <IconID>24</IconID>
+          <Tags>ceramics</Tags>
+          <String>
+            <Key>Title</Key>
+            <Value>Kiln log</Value>
+          </String>
+          <String>
+            <Key>Notes</Key>
+            <Value>Glaze test 14 • warm celadon on stoneware.</Value>
+          </String>
+          <String>
+            <Key>UserName</Key>
+            <Value>ceramics@studio.example</Value>
+          </String>
+          <String>
+            <Key>URL</Key>
+            <Value>https://ceramics.example</Value>
+          </String>
+          <String>
+            <Key>Password</Key>
+            <Value ProtectInMemory="True">studio-sample-2</Value>
+          </String>
+        </Entry>
+        <Entry>
+          <UUID>u8m+rOgMVWqdJdEHnDVA3Q==</UUID>
+          <IconID>3</IconID>
+          <Tags>shared;network</Tags>
+          <String>
+            <Key>Title</Key>
+            <Value>Studio Wi-Fi</Value>
+          </String>
+          <String>
+            <Key>Notes</Key>
+            <Value>Guest network: Indigo Guest
+The router is beside the proofing table.</Value>
+          </String>
+        </Entry>
+      </Group>
+      <Group>
+        <Name>Clients</Name>
+        <UUID>7P3wtddzVbSvNjZMO18YDQ==</UUID>
+        <Group>
+          <Name>Paper Moon</Name>
+          <UUID>FVXH/TSKUcq+/VWD4yyQ8A==</UUID>
+          <Entry>
+            <UUID>Pn5xKu+2Wm6zunLEvc+4nQ==</UUID>
+            <IconID>39</IconID>
+            <Tags>client;design</Tags>
+            <String>
+              <Key>Title</Key>
+              <Value>Proof gallery</Value>
+            </String>
+            <String>
+              <Key>Notes</Key>
+              <Value>Autumn catalogue — second proof.</Value>
+            </String>
+            <String>
+              <Key>UserName</Key>
+              <Value>proofs@studio.example</Value>
+            </String>
+            <String>
+              <Key>URL</Key>
+              <Value>https://proofs.example</Value>
+            </String>
+            <String>
+              <Key>Password</Key>
+              <Value ProtectInMemory="True">studio-sample-4</Value>
+            </String>
+          </Entry>
+          <Entry>
+            <UUID>fvFJQFerUxOn753h81Pf4w==</UUID>
+            <IconID>2</IconID>
+            <Tags>production</Tags>
+            <String>
+              <Key>Title</Key>
+              <Value>Print handoff</Value>
+            </String>
+            <String>
+              <Key>Notes</Key>
+              <Value>Stock: natural, 160 gsm
+Trim: 148 × 210 mm
+Finish: copper foil</Value>
+            </String>
+          </Entry>
+        </Group>
+      </Group>
+      <Group>
+        <Name>Operations</Name>
+        <UUID>+H4BTGlhW/60dHoAZ85Bug==</UUID>
+        <Entry>
+          <UUID>L+YKq4i3WVCYiVV9Jh0eCA==</UUID>
+          <IconID>19</IconID>
+          <Tags>mail;team</Tags>
+          <String>
+            <Key>Title</Key>
+            <Value>Northlight Mail</Value>
+          </String>
+          <String>
+            <Key>Notes</Key>
+            <Value>Shared inbox for print approvals.</Value>
+          </String>
+          <String>
+            <Key>UserName</Key>
+            <Value>editor@studio.example</Value>
+          </String>
+          <String>
+            <Key>URL</Key>
+            <Value>https://editor.example</Value>
+          </String>
+          <String>
+            <Key>Password</Key>
+            <Value ProtectInMemory="True">studio-sample-6</Value>
+          </String>
+        </Entry>
+        <Entry>
+          <UUID>5MZ7ExWLV06bFjRMkS3WUQ==</UUID>
+          <IconID>6</IconID>
+          <Tags>orders</Tags>
+          <String>
+            <Key>Title</Key>
+            <Value>Ink &amp; Grain supply</Value>
+          </String>
+          <String>
+            <Key>Notes</Key>
+            <Value>Reorder warm grey ink and uncoated stock.</Value>
+          </String>
+          <String>
+            <Key>UserName</Key>
+            <Value>orders@studio.example</Value>
+          </String>
+          <String>
+            <Key>URL</Key>
+            <Value>https://orders.example</Value>
+          </String>
+          <String>
+            <Key>Password</Key>
+            <Value ProtectInMemory="True">studio-sample-7</Value>
+          </String>
+        </Entry>
+        <Entry>
+          <UUID>owhhPobpU8mIknlCxe11xA==</UUID>
+          <IconID>18</IconID>
+          <Tags>design</Tags>
+          <String>
+            <Key>Title</Key>
+            <Value>Typeface library</Value>
+          </String>
+          <String>
+            <Key>Notes</Key>
+            <Value>Licensed families for editorial projects.</Value>
+          </String>
+          <String>
+            <Key>UserName</Key>
+            <Value>type@studio.example</Value>
+          </String>
+          <String>
+            <Key>URL</Key>
+            <Value>https://type.example</Value>
+          </String>
+          <String>
+            <Key>Password</Key>
+            <Value ProtectInMemory="True">studio-sample-8</Value>
+          </String>
+        </Entry>
+      </Group>
+    </Group>
+  </Root>
+</KeePassFile>

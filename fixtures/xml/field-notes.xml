@@ -1,0 +1,208 @@
+<?xml version='1.0' encoding='utf-8'?>
+<KeePassFile>
+  <Meta>
+    <DatabaseName>Field Notes</DatabaseName>
+    <DatabaseDescription>Offline maps for the approach from Fern Basin.</DatabaseDescription>
+    <RecycleBinEnabled>True</RecycleBinEnabled>
+    <Binaries>
+      <Binary ID="0" Compressed="False">T2ZmbGluZSBtYXBzIGZvciB0aGUgYXBwcm9hY2ggZnJvbSBGZXJuIEJhc2luLgo=</Binary>
+    </Binaries>
+  </Meta>
+  <Root>
+    <Group>
+      <UUID>J7RXkiGLULCvz1SOaPL+og==</UUID>
+      <Name>Field Notes</Name>
+      <Tags>demo</Tags>
+      <Group>
+        <Name>Expeditions</Name>
+        <UUID>un2zG7aLX9GmFZ1Gj6Hqpg==</UUID>
+        <Group>
+          <Name>Kōwhai Ridge</Name>
+          <UUID>8dE7lOu8XgO7Kb7Qerva/A==</UUID>
+          <Entry>
+            <UUID>Wg1sgLOmU96+uDoCRO86+g==</UUID>
+            <IconID>27</IconID>
+            <Tags>maps;field</Tags>
+            <String>
+              <Key>Title</Key>
+              <Value>Trail atlas</Value>
+            </String>
+            <String>
+              <Key>Notes</Key>
+              <Value>Offline maps for the approach from Fern Basin.</Value>
+            </String>
+            <String>
+              <Key>UserName</Key>
+              <Value>navigator@field-notes.example</Value>
+            </String>
+            <String>
+              <Key>URL</Key>
+              <Value>https://navigator.example</Value>
+            </String>
+            <String>
+              <Key>Password</Key>
+              <Value ProtectInMemory="True">field-notes-sample-1</Value>
+            </String>
+            <String>
+              <Key>otp</Key>
+              <Value ProtectInMemory="True">otpauth://totp/Demo?secret=JBSWY3DPEHPK3PXP</Value>
+            </String>
+            <String>
+              <Key>Collection</Key>
+              <Value>Field Notes</Value>
+            </String>
+            <Binary>
+              <Key>brief.txt</Key>
+              <Value Ref="0" />
+            </Binary>
+            <History>
+              <Entry>
+                <UUID>Wg1sgLOmU96+uDoCRO86+g==</UUID>
+                <IconID>27</IconID>
+                <Tags>maps;field</Tags>
+                <String>
+                  <Key>Title</Key>
+                  <Value>Trail atlas</Value>
+                </String>
+                <String>
+                  <Key>Notes</Key>
+                  <Value>First draft of the field card.</Value>
+                </String>
+                <String>
+                  <Key>UserName</Key>
+                  <Value>navigator@field-notes.example</Value>
+                </String>
+                <String>
+                  <Key>URL</Key>
+                  <Value>https://navigator.example</Value>
+                </String>
+                <String>
+                  <Key>Password</Key>
+                  <Value ProtectInMemory="True">field-notes-sample-1</Value>
+                </String>
+                <String>
+                  <Key>otp</Key>
+                  <Value ProtectInMemory="True">otpauth://totp/Demo?secret=JBSWY3DPEHPK3PXP</Value>
+                </String>
+                <String>
+                  <Key>Collection</Key>
+                  <Value>Field Notes</Value>
+                </String>
+              </Entry>
+            </History>
+          </Entry>
+          <Entry>
+            <UUID>dS1Vi3y9W6GfB3O1tAOI/w==</UUID>
+            <IconID>2</IconID>
+            <Tags>birds;survey</Tags>
+            <String>
+              <Key>Title</Key>
+              <Value>Dawn survey</Value>
+            </String>
+            <String>
+              <Key>Notes</Key>
+              <Value>05:40 • Set listening stations.
+06:10 • Record the first chorus.</Value>
+            </String>
+          </Entry>
+        </Group>
+        <Entry>
+          <UUID>rS1SAf/dXMKqB4B2BoKM3Q==</UUID>
+          <IconID>3</IconID>
+          <Tags>team</Tags>
+          <String>
+            <Key>Title</Key>
+            <Value>Basecamp radio</Value>
+          </String>
+          <String>
+            <Key>Notes</Key>
+            <Value>Morning check-in at the trailhead shelter.</Value>
+          </String>
+        </Entry>
+      </Group>
+      <Group>
+        <Name>Equipment</Name>
+        <UUID>IBXtp/LOXqu13bId9clZIQ==</UUID>
+        <Entry>
+          <UUID>H4bvYxlqVq6SjJDjVcj8rg==</UUID>
+          <IconID>39</IconID>
+          <Tags>gear</Tags>
+          <String>
+            <Key>Title</Key>
+            <Value>Lens locker</Value>
+          </String>
+          <String>
+            <Key>Notes</Key>
+            <Value>Macro kit and rain covers for the alpine transect.</Value>
+          </String>
+          <String>
+            <Key>UserName</Key>
+            <Value>optics@field-notes.example</Value>
+          </String>
+          <String>
+            <Key>URL</Key>
+            <Value>https://optics.example</Value>
+          </String>
+          <String>
+            <Key>Password</Key>
+            <Value ProtectInMemory="True">field-notes-sample-4</Value>
+          </String>
+        </Entry>
+        <Entry>
+          <UUID>fpOpFGPTVV67OHdGyrivkQ==</UUID>
+          <IconID>4</IconID>
+          <Tags>weather;field</Tags>
+          <String>
+            <Key>Title</Key>
+            <Value>Weather station</Value>
+          </String>
+          <String>
+            <Key>Notes</Key>
+            <Value>Wind, rain and barometric readings from the ridge.</Value>
+          </String>
+          <String>
+            <Key>UserName</Key>
+            <Value>observer@field-notes.example</Value>
+          </String>
+          <String>
+            <Key>URL</Key>
+            <Value>https://observer.example</Value>
+          </String>
+          <String>
+            <Key>Password</Key>
+            <Value ProtectInMemory="True">field-notes-sample-5</Value>
+          </String>
+        </Entry>
+      </Group>
+      <Group>
+        <Name>Library</Name>
+        <UUID>BhZ2NMz3UdSnoejl6fVT5w==</UUID>
+        <Entry>
+          <UUID>L1pPz+1hUT2jO6nlRz+Edw==</UUID>
+          <IconID>18</IconID>
+          <Tags>archive</Tags>
+          <String>
+            <Key>Title</Key>
+            <Value>Moss index</Value>
+          </String>
+          <String>
+            <Key>Notes</Key>
+            <Value>Annotated plates from the fern gully survey.</Value>
+          </String>
+          <String>
+            <Key>UserName</Key>
+            <Value>curator@field-notes.example</Value>
+          </String>
+          <String>
+            <Key>URL</Key>
+            <Value>https://curator.example</Value>
+          </String>
+          <String>
+            <Key>Password</Key>
+            <Value ProtectInMemory="True">field-notes-sample-6</Value>
+          </String>
+        </Entry>
+      </Group>
+    </Group>
+  </Root>
+</KeePassFile>
