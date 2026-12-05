@@ -49,7 +49,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/release"
           ARCH="${{ matrix.arch }}"
-          lipo -verify_arch "$ARCH" OxideVault.app/Contents/MacOS/OxideVault
+          lipo OxideVault.app/Contents/MacOS/OxideVault -verify_arch "$ARCH"
           ditto -c -k --keepParent OxideVault.app "OxideVault-$RELEASE_TAG-macos-$ARCH.zip"
           shasum -a 256 "OxideVault-$RELEASE_TAG-macos-$ARCH.zip" > "OxideVault-$RELEASE_TAG-macos-$ARCH.zip.sha256"
           gh release upload "$RELEASE_TAG" "OxideVault-$RELEASE_TAG-macos-$ARCH.zip" "OxideVault-$RELEASE_TAG-macos-$ARCH.zip.sha256" --repo "$GITHUB_REPOSITORY"
