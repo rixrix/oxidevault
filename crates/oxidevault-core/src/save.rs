@@ -63,3 +63,32 @@ pub(crate) fn replace_atomically(
     File::open(dir)?.sync_all()?;
     Ok(())
 }
+
+/// Write a brand-new vault file. Same temp-file, sync and read-back steps as
+/// [`replace_atomically`], but the final step refuses to replace anything: if `target` exists
+/// (even if it appears while we write) nothing is changed and `AlreadyExists` is returned.
+pub(crate) fn create_new(target: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    let dir = match target.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    };
+    let file_name = target
+        .file_name()
+        .ok_or_else(|| SaveError::Missing(target.to_path_buf()))?
+        .to_string_lossy()
+        .into_owned();
+    let mut tmp = tempfile::Builder::new()
+        .prefix(&format!(".{file_name}.ov-new-"))
+        .suffix(".tmp")
+        .tempfile_in(dir)?;
+    tmp.write_all(bytes)?;
+    tmp.as_file().sync_all()?;
+    let mut written = Vec::with_capacity(bytes.len());
+    File::open(tmp.path())?.read_to_end(&mut written)?;
+    if written != bytes {
+        return Err(SaveError::VerificationFailed);
+    }
+    tmp.persist_noclobber(target).map_err(|e| SaveError::Io(e.error))?;
+    File::open(dir)?.sync_all()?;
+    Ok(())
+}

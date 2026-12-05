@@ -59,6 +59,10 @@ pub struct EntrySummary {
     /// Group names from the root's child down, e.g. `["Email"]`. Empty for root entries.
     pub group_path: Vec<String>,
     pub tags: Vec<String>,
+    /// True if the entry has a TOTP attribute in any supported storage format.
+    pub has_totp: bool,
+    /// True if the entry stores a passkey.
+    pub has_passkey: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]

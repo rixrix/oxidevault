@@ -91,6 +91,9 @@ pub enum Command {
     },
     DeleteGroup(GroupId),
     EmptyRecycleBin,
+    /// Run several write commands as one change: all of them apply, or none do.
+    /// May not contain `Save` or another `Batch`.
+    Batch(Vec<Command>),
     Save,
 }
 
@@ -127,6 +130,7 @@ impl Command {
             MoveGroup { .. } => "MoveGroup",
             DeleteGroup(_) => "DeleteGroup",
             EmptyRecycleBin => "EmptyRecycleBin",
+            Command::Batch(_) => "Batch",
             Save => "Save",
         }
     }
@@ -164,6 +168,8 @@ pub enum Outcome {
     GroupCreated(GroupId),
     /// A write succeeded. `false` means it was a no-op (nothing differed).
     Changed(bool),
+    /// One outcome per command of a `Batch`, in order.
+    Batch(Vec<Outcome>),
     Saved,
 }
 
@@ -180,6 +186,7 @@ impl fmt::Debug for Outcome {
             Outcome::Created(_) => "Created",
             Outcome::GroupCreated(_) => "GroupCreated",
             Outcome::Changed(_) => "Changed",
+            Outcome::Batch(_) => "Batch",
             Outcome::Saved => "Saved",
         };
         write!(f, "Outcome::{name}")
@@ -232,11 +239,38 @@ impl VaultService {
             C::MoveGroup { id, to } => Outcome::Changed(groups::move_to(v, id, to)?),
             C::DeleteGroup(id) => Outcome::Changed(groups::delete(v, id)?),
             C::EmptyRecycleBin => Outcome::Changed(groups::empty_recycle_bin(v)?),
+            C::Batch(commands) => return self.execute_batch(commands),
             C::Save => {
                 v.save()?;
                 Outcome::Saved
             }
         })
+    }
+
+    /// All-or-nothing: validate first, then run in order, and on the first error put back the
+    /// exact database and dirty flag from before the batch.
+    ///
+    /// The snapshot is a full clone of the in-memory vault, taken once per batch (an editor's
+    /// Done, not per keystroke). The caller's `Session` counts the batch as one write.
+    fn execute_batch(&mut self, commands: Vec<Command>) -> Result<Outcome, VaultError> {
+        if let Some(bad) = commands.iter().find(|c| matches!(c, Command::Save | Command::Batch(_))) {
+            return Err(VaultError::InvalidOperation(format!(
+                "A batch can't contain {}.",
+                bad.name()
+            )));
+        }
+        let snapshot = self.vault.snapshot();
+        let mut outcomes = Vec::with_capacity(commands.len());
+        for command in commands {
+            match self.execute(command) {
+                Ok(outcome) => outcomes.push(outcome),
+                Err(e) => {
+                    self.vault.restore(snapshot);
+                    return Err(e);
+                }
+            }
+        }
+        Ok(Outcome::Batch(outcomes))
     }
 
     pub fn name(&self) -> String {
@@ -249,6 +283,32 @@ impl VaultService {
 
     pub fn preservation(&self) -> &Preservation {
         self.vault.preservation()
+    }
+
+    /// Create a new, empty KDBX 4 vault at `path` and open it. Refuses to overwrite an existing
+    /// file. Runs key derivation; call off the UI thread.
+    pub fn create(path: &Path, credentials: Credentials, name: &str) -> Result<Self, VaultError> {
+        Ok(Self {
+            vault: Vault::create(path, credentials, name)?,
+        })
+    }
+
+    /// True if this vault is read-only only because of its file format (KDBX 3.x) and
+    /// [`VaultService::upgrade_format`] can make it writable.
+    pub fn can_upgrade(&self) -> bool {
+        self.vault.can_upgrade()
+    }
+
+    /// Upgrade a KDBX 3.x vault to KDBX 4 in memory and make it writable if nothing would be
+    /// lost. Nothing is written until `Save`. Runs key derivation; call off the UI thread.
+    pub fn upgrade_format(&mut self) -> Result<(), VaultError> {
+        self.vault.upgrade_format()
+    }
+
+    /// Replace the master password and/or key file. Takes effect at the next `Save`; until
+    /// then the file on disk still opens with the old credentials.
+    pub fn change_credentials(&mut self, new: Credentials) -> Result<(), VaultError> {
+        self.vault.change_credentials(new)
     }
 
     /// True if deleting moves items to the recycle bin; false if a delete is permanent.
@@ -267,5 +327,45 @@ impl VaultService {
     /// Lock: drop the decrypted vault and the credentials.
     pub fn lock(self) {
         self.vault.lock();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::EntryEdit;
+
+    /// The strongest form of "exactly as before": the whole in-memory database is equal.
+    #[test]
+    fn failed_batch_restores_the_database_model_and_dirty_flag() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kdbx/interop-sample.kdbx");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let copy = dir.path().join("v.kdbx");
+        std::fs::copy(path, &copy).expect("copy");
+        let mut service = VaultService::unlock(
+            &copy,
+            Credentials::password(SecretString::new("ov-fixture-password".into())),
+        )
+        .expect("unlock");
+        let id = service.vault.entries()[0].id;
+        let root = service.vault.db.root().id();
+        let before = service.vault.db.clone();
+
+        let edit = EntryEdit {
+            title: "changed".into(),
+            ..EntryEdit::default()
+        };
+        let result = service.execute(Command::Batch(vec![
+            Command::UpdateEntry { id, edit },
+            Command::DeleteEntry(id),
+            Command::CreateGroup {
+                parent: root,
+                name: "g".into(),
+            },
+            Command::MoveEntry { id, to: GroupId::new() },
+        ]));
+        assert!(result.is_err());
+        assert!(service.vault.db == before, "database model differs after rollback");
+        assert!(!service.vault.is_dirty());
     }
 }

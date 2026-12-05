@@ -87,6 +87,17 @@ impl fmt::Display for PreservationIssue {
 
 /// Run the preservation check for a freshly unlocked, unmodified vault.
 pub(crate) fn check(original: &[u8], key: &dyn Fn() -> DatabaseKey, db: &Database) -> Preservation {
+    check_with(original, key, db, false)
+}
+
+/// Run the preservation check for a KDBX 3 vault that has been upgraded in memory (`db` is
+/// already KDBX 4, `original` is the KDBX 3 file). Identical to [`check`] except for the one
+/// structural difference between the formats that is safe to accept; see [`FORMAT_ONLY`].
+pub(crate) fn check_upgrade(original: &[u8], key: &dyn Fn() -> DatabaseKey, db: &Database) -> Preservation {
+    check_with(original, key, db, true)
+}
+
+fn check_with(original: &[u8], key: &dyn Fn() -> DatabaseKey, db: &Database, upgrading: bool) -> Preservation {
     if !matches!(db.config.version, DatabaseVersion::KDB4(_)) {
         return Preservation::ReadOnly {
             issues: vec![PreservationIssue {
@@ -95,7 +106,7 @@ pub(crate) fn check(original: &[u8], key: &dyn Fn() -> DatabaseKey, db: &Databas
             }],
         };
     }
-    match probe(original, key, db) {
+    match probe(original, key, db, upgrading) {
         Ok(p) => p,
         Err(reason) => Preservation::ReadOnly {
             issues: vec![PreservationIssue {
@@ -106,7 +117,12 @@ pub(crate) fn check(original: &[u8], key: &dyn Fn() -> DatabaseKey, db: &Databas
     }
 }
 
-fn probe(original: &[u8], key: &dyn Fn() -> DatabaseKey, db: &Database) -> Result<Preservation, String> {
+fn probe(
+    original: &[u8],
+    key: &dyn Fn() -> DatabaseKey,
+    db: &Database,
+    upgrading: bool,
+) -> Result<Preservation, String> {
     let original_xml =
         Zeroizing::new(Database::get_xml(&mut &original[..], key()).map_err(|e| format!("decrypt: {e}"))?);
 
@@ -120,7 +136,16 @@ fn probe(original: &[u8], key: &dyn Fn() -> DatabaseKey, db: &Database) -> Resul
         Zeroizing::new(Database::get_xml(&mut &written[..], key()).map_err(|e| format!("re-read: {e}"))?);
     let reloaded = Database::parse(&written, key()).map_err(|e| format!("re-parse: {e}"))?;
 
-    let mut issues = compare_xml(&original_xml, &rewritten_xml)?;
+    let mut issues = if upgrading {
+        compare_xml_with(&original_xml, &rewritten_xml, values_equal_across_formats)?
+    } else {
+        compare_xml(&original_xml, &rewritten_xml)?
+    };
+    if upgrading {
+        // Safe only because the model comparison below (and `Vault::save`'s read-back) still
+        // proves every attachment's bytes, name and protection flag survive.
+        issues.retain(|i| !is_format_only(i));
+    }
     if reloaded != probe_db {
         issues.push(PreservationIssue {
             kind: PreservationIssueKind::ModelMismatch,
@@ -142,6 +167,25 @@ const IGNORED: &[&str] = &[
     "KeePassFile/Meta/HeaderHash", // KDBX 3 integrity hash, recomputed on every write
 ];
 
+/// The one subtree allowed to disappear when a KDBX 3 vault is upgraded to KDBX 4 (open
+/// question 1 of sprint 03).
+///
+/// KDBX 3 keeps attachment bytes in the inner XML under `Meta/Binaries`, and entries point at
+/// them with `Ref` ids. KDBX 4 moves the bytes to the binary pool in the file's inner header,
+/// so the writer never emits `Meta/Binaries`. Nothing is lost: the `keepass` crate loads both
+/// layouts into the same attachment model, and the model comparison in [`probe`] proves each
+/// attachment's content and flags are identical after the rewrite. Every other element,
+/// attribute or value that the rewrite would drop, change or reorder still blocks the
+/// upgrade, as it would block a save. (`Meta/HeaderHash`, the other KDBX 3-only element, is
+/// already in [`IGNORED`].) The only other representation change, timestamp encoding, is
+/// handled by [`values_equal_across_formats`], which still requires the same instant.
+const FORMAT_ONLY: &str = "KeePassFile/Meta/Binaries";
+
+fn is_format_only(issue: &PreservationIssue) -> bool {
+    issue.kind == PreservationIssueKind::Missing
+        && (issue.location == FORMAT_ONLY || issue.location.starts_with("KeePassFile/Meta/Binaries/"))
+}
+
 /// Canonical, order-insensitive view of the inner XML plus the order of groups and entries.
 #[derive(Default)]
 struct Canon {
@@ -151,6 +195,14 @@ struct Canon {
 
 /// Compare two inner XML documents. Exposed to the crate for unit tests.
 pub(crate) fn compare_xml(original: &[u8], rewritten: &[u8]) -> Result<Vec<PreservationIssue>, String> {
+    compare_xml_with(original, rewritten, values_equal)
+}
+
+fn compare_xml_with(
+    original: &[u8],
+    rewritten: &[u8],
+    equal: fn(&str, &str) -> bool,
+) -> Result<Vec<PreservationIssue>, String> {
     let a = canonicalize(original)?;
     let b = canonicalize(rewritten)?;
     let mut issues = Vec::new();
@@ -162,7 +214,7 @@ pub(crate) fn compare_xml(original: &[u8], rewritten: &[u8]) -> Result<Vec<Prese
     for (path, value) in &a.leaves {
         match b.leaves.get(path) {
             None => issues.push(issue(PreservationIssueKind::Missing, path)),
-            Some(other) if !values_equal(value, other) => issues.push(issue(PreservationIssueKind::Changed, path)),
+            Some(other) if !equal(value, other) => issues.push(issue(PreservationIssueKind::Changed, path)),
             Some(_) => {}
         }
     }
@@ -180,6 +232,27 @@ pub(crate) fn compare_xml(original: &[u8], rewritten: &[u8]) -> Result<Vec<Prese
 fn values_equal(a: &str, b: &str) -> bool {
     // KeePass booleans are case-insensitive ("True" / "true").
     a == b || (is_bool(a) && is_bool(b) && a.eq_ignore_ascii_case(b))
+}
+
+/// [`values_equal`], plus the second KDBX 3 / KDBX 4 difference: how timestamps are written.
+/// KDBX 3 writes ISO 8601 text (`2024-05-01T10:00:00Z`); KDBX 4 writes the seconds since
+/// 0001-01-01 UTC as a little-endian 64-bit integer, base64 encoded. Two values are equal
+/// only if they decode to the same second; anything that doesn't parse as both stays unequal.
+fn values_equal_across_formats(a: &str, b: &str) -> bool {
+    values_equal(a, b) || matches!((iso_seconds(a), kdbx4_seconds(b)), (Some(x), Some(y)) if x == y)
+}
+
+/// Seconds between 0001-01-01 and 1970-01-01 UTC.
+const UNIX_EPOCH_OFFSET: i64 = 62_135_596_800;
+
+fn iso_seconds(text: &str) -> Option<i64> {
+    let parsed = chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%SZ").ok()?;
+    Some(parsed.and_utc().timestamp() + UNIX_EPOCH_OFFSET)
+}
+
+fn kdbx4_seconds(text: &str) -> Option<i64> {
+    let bytes = data_encoding::BASE64.decode(text.as_bytes()).ok()?;
+    Some(i64::from_le_bytes(bytes.try_into().ok()?))
 }
 
 fn is_bool(v: &str) -> bool {
@@ -383,5 +456,39 @@ mod tests {
                 "KeePassFile/Root/Group[g]/UsageCount".to_string()
             )]
         );
+    }
+
+    #[test]
+    fn only_the_kdbx3_binary_pool_counts_as_format_only() {
+        let a = r#"<KeePassFile><Meta><Binaries><Binary ID="0">AAAA</Binary></Binaries></Meta><Root><Group><UUID>g</UUID>
+            <Entry><UUID>e</UUID><Binary><Key>f.txt</Key><Value Ref="0"/></Binary></Entry></Group></Root></KeePassFile>"#;
+        let b = r#"<KeePassFile><Meta/><Root><Group><UUID>g</UUID>
+            <Entry><UUID>e</UUID><Binary><Key>f.txt</Key><Value Ref="0"/></Binary></Entry></Group></Root></KeePassFile>"#;
+        let found = compare_xml(a.as_bytes(), b.as_bytes()).expect("valid xml");
+        assert!(!found.is_empty() && found.iter().all(is_format_only), "{found:?}");
+
+        // Losing an entry's attachment reference or any other element is still a blocker.
+        let c = b.replace(r#"<Binary><Key>f.txt</Key><Value Ref="0"/></Binary>"#, "");
+        let found = compare_xml(a.as_bytes(), c.as_bytes()).expect("valid xml");
+        assert!(found.iter().any(|i| !is_format_only(i)), "{found:?}");
+    }
+
+    #[test]
+    fn timestamps_match_across_kdbx3_text_and_kdbx4_binary_only_for_the_same_instant() {
+        // 2024-05-01T10:00:00Z is 63849814800 s after 0001-01-01; base64 of that as little-endian i64.
+        let iso = "2024-05-01T10:00:00Z";
+        let secs: i64 = chrono::NaiveDateTime::parse_from_str(iso, "%Y-%m-%dT%H:%M:%SZ")
+            .expect("parse")
+            .and_utc()
+            .timestamp()
+            + UNIX_EPOCH_OFFSET;
+        let binary = data_encoding::BASE64.encode(&secs.to_le_bytes());
+        let other = data_encoding::BASE64.encode(&(secs + 1).to_le_bytes());
+        assert!(values_equal_across_formats(iso, &binary));
+        assert!(!values_equal_across_formats(iso, &other));
+        assert!(!values_equal_across_formats(iso, "not a time"));
+        assert!(!values_equal_across_formats("Title", "Other"));
+        // Outside an upgrade the two spellings are different values.
+        assert!(!values_equal(iso, &binary));
     }
 }

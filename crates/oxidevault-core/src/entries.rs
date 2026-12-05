@@ -55,6 +55,8 @@ pub(crate) fn summary(entry: &EntryRef<'_>) -> EntrySummary {
         url: entry.get_url().unwrap_or_default().to_string(),
         group_path,
         tags: entry.tags.clone(),
+        has_totp: OTP_FIELDS.iter().any(|f| entry.fields.contains_key(*f)),
+        has_passkey: entry.fields.contains_key(PASSKEY_FIELD),
     }
 }
 

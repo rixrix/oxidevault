@@ -7,14 +7,16 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use keepass::Database;
+use keepass::config::{DatabaseConfig, InnerCipherConfig, KdfConfig};
+use keepass::db::{MemoryProtection, Times};
 use keepass::error::{DatabaseKeyError, DatabaseOpenError};
+use keepass::{Database, DatabaseVersion};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::credentials::KeyParts;
 use crate::error::{SaveError, UnlockError, VaultError};
-use crate::guard::{self, Preservation};
+use crate::guard::{self, Preservation, PreservationIssue};
 use crate::model::{Credentials, EntryDetail, EntryEdit, EntryId, EntrySummary, LoginEdit, SearchScope};
 use crate::{SecretString, entries, search};
 
@@ -42,11 +44,170 @@ impl fmt::Debug for Vault {
     }
 }
 
+fn summarize_issues(issues: &[PreservationIssue]) -> String {
+    match issues.first() {
+        None => "unknown reason".into(),
+        Some(first) if issues.len() == 1 => first.to_string(),
+        Some(first) => format!("{first} (and {} more)", issues.len() - 1),
+    }
+}
+
 fn sha256(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
+/// The `keepass` crate's defaults (KDBX 4, AES-256, GZip, ChaCha20 inner stream, Argon2d) with
+/// KeePassXC's Argon2 cost (10 iterations, 64 MiB, 4 lanes): the crate's own default asks for
+/// 1 GiB, which is too heavy to unlock on modest machines.
+fn new_vault_config() -> DatabaseConfig {
+    let mut config = DatabaseConfig::default();
+    if let KdfConfig::Argon2 {
+        iterations,
+        memory,
+        parallelism,
+        ..
+    } = &mut config.kdf_config
+    {
+        *iterations = 10;
+        *memory = 64 * 1024 * 1024;
+        *parallelism = 4;
+    }
+    config
+}
+
+fn credentials_error(e: &UnlockError) -> VaultError {
+    VaultError::InvalidOperation(e.to_string())
+}
+
 impl Vault {
+    /// Create a new, empty KDBX 4 vault at `path`, then open it through the normal unlock path
+    /// so the preservation guard runs on it. Never replaces an existing file. Runs key
+    /// derivation several times; call off the UI thread.
+    ///
+    /// Defaults follow KeePassXC: AES-256, GZip, ChaCha20 inner stream, Argon2d, recycle bin
+    /// enabled, 10 history items of at most 6 MiB, only passwords memory-protected.
+    pub(crate) fn create(path: &Path, credentials: Credentials, name: &str) -> Result<Vault, VaultError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(VaultError::InvalidOperation("Give the vault a name.".into()));
+        }
+        // Fails before any file is touched if there is neither a password nor a key file.
+        let keys = KeyParts::load(credentials.clone()).map_err(|e| credentials_error(&e))?;
+        if fs::symlink_metadata(path).is_ok() {
+            return Err(VaultError::InvalidOperation(
+                "A file already exists at that location. Choose another name or folder.".into(),
+            ));
+        }
+
+        let now = Times::now();
+        let mut db = Database::with_config(new_vault_config());
+        db.root_mut().name = "Root".into();
+        db.meta.generator = Some("OxideVault".into());
+        db.meta.database_name = Some(name.to_string());
+        db.meta.database_name_changed = Some(now);
+        db.meta.settings_changed = Some(now);
+        db.meta.master_key_changed = Some(now);
+        db.meta.recyclebin_enabled = Some(true);
+        db.meta.history_max_items = Some(10);
+        db.meta.history_max_size = Some(6 * 1024 * 1024);
+        db.meta.memory_protection = Some(MemoryProtection::default());
+
+        let mut bytes = Zeroizing::new(Vec::new());
+        db.save(&mut *bytes, keys.database_key())
+            .map_err(|e| SaveError::Serialize(e.to_string()))?;
+        // Same read-back check as `save`: never write a file we couldn't read back as written.
+        let reread = Database::parse(&bytes, keys.database_key()).map_err(|_| SaveError::VerificationFailed)?;
+        if reread != db {
+            return Err(SaveError::VerificationFailed.into());
+        }
+        crate::save::create_new(path, &bytes).map_err(|e| match e {
+            SaveError::Io(io) if io.kind() == std::io::ErrorKind::AlreadyExists => VaultError::InvalidOperation(
+                "A file already exists at that location. Choose another name or folder.".into(),
+            ),
+            other => other.into(),
+        })?;
+
+        let vault = Self::unlock_with(path, credentials).map_err(|e| VaultError::InvalidOperation(e.to_string()))?;
+        if !vault.is_writable() {
+            return Err(VaultError::InvalidOperation(
+                "The new vault was created but can't be saved to. Please report this.".into(),
+            ));
+        }
+        Ok(vault)
+    }
+
+    /// True if the vault is read-only only because it is KDBX 3.x, which can be upgraded.
+    pub(crate) fn can_upgrade(&self) -> bool {
+        matches!(self.db.config.version, DatabaseVersion::KDB3(_)) && !self.is_writable()
+    }
+
+    /// Upgrade a KDBX 3.x vault to KDBX 4 in memory. The guard re-compares the file as it is on
+    /// disk against what the KDBX 4 writer would produce; if anything but the KDBX 3 binary
+    /// pool (see `guard::FORMAT_ONLY`) would be lost, the vault is left exactly as it was.
+    /// Only the version and inner stream cipher change: KDF, outer cipher and compression are
+    /// kept so the master key keeps its strength and the file stays as fast to open as before.
+    pub(crate) fn upgrade_format(&mut self) -> Result<(), VaultError> {
+        if !self.can_upgrade() {
+            return Err(VaultError::InvalidOperation(
+                "This vault can't be upgraded: it isn't KDBX 3.x.".into(),
+            ));
+        }
+        let on_disk = Zeroizing::new(fs::read(&self.path).map_err(SaveError::Io)?);
+        if sha256(&on_disk) != self.disk_hash {
+            return Err(SaveError::ChangedOnDisk.into());
+        }
+
+        let mut upgraded = self.db.clone();
+        upgraded.config.version = DatabaseConfig::default().version;
+        // KeePassXC always writes ChaCha20 for protected values in KDBX 4 (KDBX 3 used Salsa20).
+        upgraded.config.inner_cipher_config = InnerCipherConfig::ChaCha20;
+        // The upgrade must only touch the format: the vault model without its config is the same.
+        let mut before = self.db.clone();
+        before.config = upgraded.config.clone();
+        if before != upgraded {
+            return Err(VaultError::InvalidOperation(
+                "Couldn't upgrade the vault safely.".into(),
+            ));
+        }
+
+        let keys = &self.keys;
+        match guard::check_upgrade(&on_disk, &|| keys.database_key(), &upgraded) {
+            Preservation::ReadOnly { issues } => Err(VaultError::InvalidOperation(format!(
+                "Upgrading would lose data: {}",
+                summarize_issues(&issues)
+            ))),
+            writable @ Preservation::Writable { .. } => {
+                self.db = upgraded;
+                self.preservation = writable;
+                self.dirty = true;
+                Ok(())
+            }
+        }
+    }
+
+    /// Swap the master key. Needs a writable vault. Nothing reaches disk until `save`, which
+    /// encrypts with the new key and verifies the result by reading it back with that key; if
+    /// the save fails the file on disk is untouched and still opens with the old key.
+    pub(crate) fn change_credentials(&mut self, new: Credentials) -> Result<(), VaultError> {
+        if !self.is_writable() {
+            return Err(VaultError::ReadOnly);
+        }
+        let keys = KeyParts::load(new).map_err(|e| credentials_error(&e))?;
+        self.keys = keys;
+        self.db.meta.master_key_changed = Some(Times::now());
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// A copy of everything a command can change, to undo a failed batch.
+    pub(crate) fn snapshot(&self) -> (Database, bool) {
+        (self.db.clone(), self.dirty)
+    }
+
+    pub(crate) fn restore(&mut self, snapshot: (Database, bool)) {
+        (self.db, self.dirty) = snapshot;
+    }
+
     /// Unlock with a password only. See [`Vault::unlock_with`].
     pub fn unlock(path: impl AsRef<Path>, password: SecretString) -> Result<Vault, UnlockError> {
         Self::unlock_with(path, Credentials::password(password))
@@ -65,7 +226,7 @@ impl Vault {
         let path = fs::canonicalize(given).map_err(io_err)?;
         let bytes = Zeroizing::new(fs::read(&path).map_err(io_err)?);
 
-        let db = Database::parse(&bytes, keys.database_key()).map_err(|e| match e {
+        let mut db = Database::parse(&bytes, keys.database_key()).map_err(|e| match e {
             DatabaseOpenError::Key(DatabaseKeyError::IncorrectKey) => UnlockError::WrongPassword,
             DatabaseOpenError::Key(other) => keys.key_file_error(other.to_string()),
             DatabaseOpenError::Io(source) => UnlockError::Io {
@@ -77,6 +238,15 @@ impl Vault {
             }
             other => UnlockError::Corrupt(other.to_string()),
         })?;
+
+        // KeePassXC writes KDBX 4.0 whenever a vault uses no 4.1-only feature, and the `keepass`
+        // crate can only write 4.1. A 4.1 file without 4.1 features holds the same data and is
+        // read by KeePassXC 2.7 and later, so a 4.0 vault is saved as 4.1 instead of being
+        // opened read-only. The guard below still has to prove nothing is lost. If the version
+        // can't be raised, the guard reports the vault as read-only.
+        if matches!(db.config.version, DatabaseVersion::KDB4(_)) && db.upgrade().is_err() {
+            db = Database::parse(&bytes, keys.database_key()).map_err(|e| UnlockError::Corrupt(e.to_string()))?;
+        }
 
         let preservation = guard::check(&bytes, &|| keys.database_key(), &db);
         Ok(Vault {
@@ -277,5 +447,30 @@ mod tests {
         vault.fault = None;
         vault.save().expect("retry");
         assert_ne!(fs::read(&path).expect("read"), original);
+    }
+
+    #[test]
+    fn failed_save_after_key_change_keeps_the_old_key_working_and_a_retry_uses_the_new_one() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kdbx/interop-sample.kdbx");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("vault.kdbx");
+        fs::copy(&src, &path).expect("copy");
+        let original = fs::read(&path).expect("read");
+
+        let mut vault = Vault::unlock(&path, Zeroizing::new("ov-fixture-password".into())).expect("unlock");
+        vault
+            .change_credentials(Credentials::password(Zeroizing::new("replacement".into())))
+            .expect("change");
+
+        vault.fault = Some(Fault::BeforeRename);
+        assert!(matches!(vault.save(), Err(SaveError::Io(_))));
+        assert_eq!(fs::read(&path).expect("read"), original, "original intact");
+        assert!(vault.is_dirty());
+        Vault::unlock(&path, Zeroizing::new("ov-fixture-password".into())).expect("old key opens the file");
+
+        vault.fault = None;
+        vault.save().expect("retry");
+        assert!(Vault::unlock(&path, Zeroizing::new("ov-fixture-password".into())).is_err());
+        Vault::unlock(&path, Zeroizing::new("replacement".into())).expect("new key opens the file");
     }
 }
