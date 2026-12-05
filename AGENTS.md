@@ -3,6 +3,12 @@
 Local-only, open-source desktop password manager for KeePass-compatible (KDBX) vaults, built in Rust with GPUI. Not affiliated with KeePass or KeePassXC. See `docs/specs/00-blueprint/blueprint.md`.
 This file is the single source of agent instructions; `CLAUDE.md` only imports it.
 
+## Workspace boundary
+
+- This checkout is the public project root. Its parent is a private workspace, and the parent's `docs/` is a separate private Git repository.
+- Draft internal documents, sprint plans, research and other private working material in the private workspace first. Copy or adapt material into this checkout only when the maintainer authorizes publication, after checking it for private details.
+- Keep private workspace content, secrets, local paths and personal details out of this repository and its remote. Check the correct repository and its status before staging, committing or pushing.
+
 ## Project rules
 
 - Work on `main`. Don't commit or push unless the maintainer asks.
