@@ -17,17 +17,24 @@ mod error;
 mod groups;
 mod guard;
 mod history;
+mod import;
 mod model;
 mod save;
 mod search;
 mod service;
+mod settings;
 mod totp;
+mod transfer;
 mod vault;
 
 pub use error::{SaveError, UnlockError, VaultError};
 pub use guard::{Preservation, PreservationIssue, PreservationIssueKind};
+pub use import::{
+    CsvMapping, ImportEntry, ImportError, ImportFormat, ImportPlan, csv_headers, detect_format, read_export,
+};
 pub use model::*;
 pub use service::{Command, Outcome, VaultService};
+pub use settings::{KdfSettings, VaultSettings};
 pub use vault::Vault;
 
 /// Secret text that is wiped from memory when dropped.

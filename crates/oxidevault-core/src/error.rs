@@ -59,8 +59,6 @@ pub enum VaultError {
     ReadOnly,
     #[error("{0}")]
     InvalidOperation(String),
-    #[error("Not available yet: {0}.")]
-    NotImplemented(&'static str),
     #[error(transparent)]
     Save(#[from] SaveError),
 }

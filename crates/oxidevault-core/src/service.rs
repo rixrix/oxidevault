@@ -13,11 +13,13 @@ use std::path::Path;
 
 use crate::error::{UnlockError, VaultError};
 use crate::guard::Preservation;
+use crate::import::ImportPlan;
 use crate::model::{
     Credentials, EntryDetail, EntryEdit, EntryId, EntrySummary, GroupId, GroupNode, HistoryItem, SearchScope, TotpCode,
 };
+use crate::settings::{self, VaultSettings};
 use crate::vault::Vault;
-use crate::{SecretString, attachments, entries, groups, history, search, totp};
+use crate::{SecretString, attachments, entries, groups, history, search, totp, transfer};
 
 pub enum Command {
     // ---- read ----
@@ -91,6 +93,14 @@ pub enum Command {
     },
     DeleteGroup(GroupId),
     EmptyRecycleBin,
+    /// Create an entry together with its TOTP and attachments as one change: all of it, or
+    /// nothing. `totp` is an `otpauth://` URL or a bare secret.
+    CreateEntryFull {
+        group: GroupId,
+        edit: EntryEdit,
+        totp: Option<SecretString>,
+        attachments: Vec<(String, Vec<u8>)>,
+    },
     /// Run several write commands as one change: all of them apply, or none do.
     /// May not contain `Save` or another `Batch`.
     Batch(Vec<Command>),
@@ -130,6 +140,7 @@ impl Command {
             MoveGroup { .. } => "MoveGroup",
             DeleteGroup(_) => "DeleteGroup",
             EmptyRecycleBin => "EmptyRecycleBin",
+            Command::CreateEntryFull { .. } => "CreateEntryFull",
             Command::Batch(_) => "Batch",
             Save => "Save",
         }
@@ -239,6 +250,18 @@ impl VaultService {
             C::MoveGroup { id, to } => Outcome::Changed(groups::move_to(v, id, to)?),
             C::DeleteGroup(id) => Outcome::Changed(groups::delete(v, id)?),
             C::EmptyRecycleBin => Outcome::Changed(groups::empty_recycle_bin(v)?),
+            C::CreateEntryFull {
+                group,
+                edit,
+                totp,
+                attachments,
+            } => Outcome::Created(entries::create_full(
+                v,
+                group,
+                &edit,
+                totp.as_deref().map(String::as_str),
+                &attachments,
+            )?),
             C::Batch(commands) => return self.execute_batch(commands),
             C::Save => {
                 v.save()?;
@@ -309,6 +332,34 @@ impl VaultService {
     /// then the file on disk still opens with the old credentials.
     pub fn change_credentials(&mut self, new: Credentials) -> Result<(), VaultError> {
         self.vault.change_credentials(new)
+    }
+
+    /// Apply an import plan under the group `into`: creates missing groups, then the entries.
+    /// All of it applies or none of it. Returns the number of entries created. In memory only.
+    pub fn import(&mut self, plan: &ImportPlan, into: GroupId) -> Result<usize, VaultError> {
+        if !self.vault.is_writable() {
+            return Err(VaultError::ReadOnly);
+        }
+        transfer::apply(&mut self.vault, plan, into)
+    }
+
+    /// Write the vault's entries as plaintext KeePassXC-style CSV to `path`, which must not
+    /// exist. Returns the number of entries written. The caller warns the user first.
+    pub fn export_csv(&self, path: &Path) -> Result<usize, VaultError> {
+        transfer::export_csv(&self.vault, path)
+    }
+
+    /// The vault's current settings.
+    pub fn settings(&self) -> VaultSettings {
+        settings::read(&self.vault)
+    }
+
+    /// Change the vault's settings. Returns `false` if nothing differed. Takes effect at Save.
+    pub fn set_settings(&mut self, settings: &VaultSettings) -> Result<bool, VaultError> {
+        if !self.vault.is_writable() {
+            return Err(VaultError::ReadOnly);
+        }
+        settings::apply(&mut self.vault, settings)
     }
 
     /// True if deleting moves items to the recycle bin; false if a delete is permanent.

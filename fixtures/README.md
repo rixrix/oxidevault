@@ -19,3 +19,13 @@ All fixtures are **synthetic**. They contain no real accounts, passwords, keys o
 
 The TOTP secret `JBSWY3DPEHPK3PXP` is the common documentation example. The other TOTP secrets are invented base32 strings. Passkey attributes hold placeholder text, not a key.
 - `kdbx/kdbx40-sample.kdbx` — KDBX 4.0 as KeePassXC writes it for a vault with Argon2 and no 4.1-only features: created by the `ov` driver (`new`), then an entry added with `keepassxc-cli add`, which rewrites the file as 4.0. OxideVault opens it writable and saves it as 4.1. Regenerate with `scripts/make-fixtures.sh --kdbx40`.
+
+## Import samples (`imports/`)
+
+Invented exports for the importer tests; every name, address and secret is made up, and the TOTP secret `JBSWY3DPEHPK3PXP` is the common documentation example. They follow the vendors' published export formats; whether real exports match is an open question of sprint 04.
+
+- `imports/bitwarden-sample.json` — Bitwarden "Export vault data" JSON (unencrypted): folders `Email` and `Work/Projects` (nested), a login with two URIs, TOTP, and text/hidden/boolean custom fields, a secure note, a card, an identity, and one item of an unknown type (`type` 5) that the importer skips with a warning.
+- `imports/onepassword-sample.1pux` — 1Password 1PUX (a zip): one account with two vaults (`Personal`, `Work`); a login with tags, two URLs, a section with a concealed field, an email, a date and a TOTP; a document item with the attachment `notes.txt` (64 bytes of ASCII); a card item with section fields; a secure note; and one trashed item the importer skips. Built with Python's `zipfile` from the same structure as the format description.
+- `imports/lastpass-sample.csv` — LastPass CSV (`url,username,password,totp,extra,name,grouping,fav`): a login with TOTP, a login in the nested folder `Finance\Banks` with a multi-line note, a secure note (`http://sn`), and a row without a name.
+- `imports/keepassxc-sample.csv` — KeePassXC CSV export columns: entries in the root, in `Email` and in `Work/Projects`, one with an `otpauth://` TOTP and a multi-line note.
+- `imports/generic-sample.csv` — a CSV with no known header, to be imported through a column mapping (`Name`, `Account`, `Secret`, `Address`, `Comment`, `Folder`, `OneTime`).

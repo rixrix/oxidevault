@@ -1,0 +1,202 @@
+//! Moving data in and out of a vault: applying an import plan, and the plaintext CSV export.
+//!
+//! Applying a plan is all-or-nothing and in memory only: it changes the vault the same way
+//! other edits do (dirty until `Save`, which goes through the preservation guard and the
+//! atomic save path). The CSV export writes only to the path the caller chose.
+//!
+//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [FR-4] [NFR-2] [DES-API]
+
+use std::collections::HashMap;
+use std::fs::{self, OpenOptions};
+use std::path::Path;
+
+use crate::entries;
+use crate::error::VaultError;
+use crate::groups;
+use crate::import::{ImportPlan, MAX_ITEMS, clean_group_path};
+use crate::model::{GroupId, SearchScope};
+use crate::search;
+use crate::totp;
+use crate::vault::Vault;
+
+/// Finds or creates the groups an import needs, remembering what it found.
+struct GroupIndex {
+    base: GroupId,
+    bin: Option<GroupId>,
+    by_path: HashMap<Vec<String>, GroupId>,
+    children: HashMap<GroupId, HashMap<String, GroupId>>,
+}
+
+impl GroupIndex {
+    fn new(vault: &Vault, base: GroupId) -> Self {
+        Self {
+            base,
+            bin: vault.db.recycle_bin().map(|b| b.id()),
+            by_path: HashMap::new(),
+            children: HashMap::new(),
+        }
+    }
+
+    /// The group at `path` below the base group, created if missing. An existing group is
+    /// reused by name; the recycle bin never is.
+    fn resolve(&mut self, vault: &mut Vault, path: &[String]) -> Result<GroupId, VaultError> {
+        let Some((name, parent_path)) = path.split_last() else {
+            return Ok(self.base);
+        };
+        if let Some(id) = self.by_path.get(path) {
+            return Ok(*id);
+        }
+        let parent = self.resolve(vault, parent_path)?;
+        if !self.children.contains_key(&parent) {
+            let mut named = HashMap::new();
+            if let Some(group) = vault.db.group(parent) {
+                for child in group.groups().filter(|c| Some(c.id()) != self.bin) {
+                    named.entry(child.name.clone()).or_insert(child.id());
+                }
+            }
+            self.children.insert(parent, named);
+        }
+        let existing = self.children.get(&parent).and_then(|c| c.get(name)).copied();
+        let id = match existing {
+            Some(id) => id,
+            None => {
+                let id = groups::create(vault, parent, name)?;
+                self.children.entry(parent).or_default().insert(name.clone(), id);
+                id
+            }
+        };
+        self.by_path.insert(path.to_vec(), id);
+        Ok(id)
+    }
+}
+
+/// Apply `plan` below `into`. On any error the vault, including its dirty flag, is put back
+/// exactly as it was.
+pub(crate) fn apply(vault: &mut Vault, plan: &ImportPlan, into: GroupId) -> Result<usize, VaultError> {
+    if vault.db.group(into).is_none() {
+        return Err(VaultError::GroupNotFound);
+    }
+    if groups::in_recycle_bin(vault, into) {
+        return Err(VaultError::InvalidOperation(
+            "Choose a group outside the recycle bin to import into.".into(),
+        ));
+    }
+    if plan.entries.len() > MAX_ITEMS {
+        return Err(VaultError::InvalidOperation(
+            "This import has too many items (the limit is 100,000).".into(),
+        ));
+    }
+    if plan.entries.is_empty() {
+        return Ok(0);
+    }
+    let snapshot = vault.snapshot();
+    let mut index = GroupIndex::new(vault, into);
+    let result = plan.entries.iter().try_for_each(|entry| {
+        let path = clean_group_path(&entry.group_path);
+        let group = index.resolve(vault, &path)?;
+        entries::create_full(
+            vault,
+            group,
+            &entry.edit,
+            entry.totp.as_deref().map(String::as_str),
+            &entry.attachments,
+        )
+        .map(drop)
+    });
+    match result {
+        Ok(()) => Ok(plan.entries.len()),
+        Err(e) => {
+            vault.restore(snapshot);
+            Err(e)
+        }
+    }
+}
+
+const CSV_HEADER: [&str; 10] = [
+    "Group",
+    "Title",
+    "Username",
+    "Password",
+    "URL",
+    "Notes",
+    "TOTP",
+    "Icon",
+    "Last Modified",
+    "Created",
+];
+
+fn iso(time: Option<chrono::NaiveDateTime>) -> String {
+    time.map(|t| format!("{}Z", t.to_string().replace(' ', "T")))
+        .unwrap_or_default()
+}
+
+fn write_failed(e: &std::io::Error) -> VaultError {
+    VaultError::InvalidOperation(format!("Couldn't write the file ({}).", e.kind()))
+}
+
+/// Write every entry outside the recycle bin as KeePassXC-style CSV. The file is created new
+/// (an existing path, including a symlink, is refused) and readable by the owner only; a
+/// partly written file is removed. Custom fields and attachments have no column and are left
+/// out.
+pub(crate) fn export_csv(vault: &Vault, path: &Path) -> Result<usize, VaultError> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => {
+            VaultError::InvalidOperation("A file already exists at that location. Choose another name.".into())
+        }
+        _ => write_failed(&e),
+    })?;
+    match write_rows(vault, file) {
+        Ok(count) => Ok(count),
+        Err(e) => {
+            // The file was created above, so it is ours to remove; nothing else is touched.
+            let _ = fs::remove_file(path);
+            Err(e)
+        }
+    }
+}
+
+fn write_rows(vault: &Vault, file: fs::File) -> Result<usize, VaultError> {
+    let root = vault.db.root().name.clone();
+    let mut writer = csv::WriterBuilder::new()
+        .quote_style(csv::QuoteStyle::Always)
+        .from_writer(file);
+    writer.write_record(CSV_HEADER).map_err(|e| write_failed(&e.into()))?;
+    let summaries = search::list(vault, &SearchScope::All, "")?;
+    for summary in &summaries {
+        let detail = entries::detail(vault, summary.id).ok_or(VaultError::EntryNotFound)?;
+        let times = vault
+            .db
+            .entry(summary.id)
+            .map(|e| (e.times.last_modification, e.times.creation));
+        let (modified, created) = times.unwrap_or((None, None));
+        let group = std::iter::once(root.as_str())
+            .chain(summary.group_path.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join("/");
+        let otp = totp::export_url(vault, summary.id);
+        writer
+            .write_record([
+                group.as_str(),
+                summary.title.as_str(),
+                summary.username.as_str(),
+                detail.password.as_str(),
+                summary.url.as_str(),
+                detail.notes.as_str(),
+                otp.as_deref().map_or("", String::as_str),
+                "0",
+                iso(modified).as_str(),
+                iso(created).as_str(),
+            ])
+            .map_err(|e| write_failed(&e.into()))?;
+    }
+    let file = writer.into_inner().map_err(|e| write_failed(&e.into_error()))?;
+    file.sync_all().map_err(|e| write_failed(&e))?;
+    Ok(summaries.len())
+}

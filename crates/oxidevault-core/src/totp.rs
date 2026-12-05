@@ -13,6 +13,7 @@ use sha1::Sha1;
 use sha2::{Sha256, Sha512};
 use zeroize::Zeroizing;
 
+use crate::SecretString;
 use crate::error::VaultError;
 use crate::model::{EntryId, TotpCode, TotpFormat, TotpInfo};
 use crate::vault::Vault;
@@ -380,16 +381,38 @@ fn write_url(s: &Settings, title: &str, username: &str) -> String {
     url
 }
 
-pub(crate) fn set(vault: &mut Vault, id: EntryId, otpauth_or_secret: &str) -> Result<bool, VaultError> {
+/// Parse the user's input: an `otpauth://` URL or a bare base32 secret.
+fn parse_input(otpauth_or_secret: &str) -> Result<Settings, VaultError> {
     let input = otpauth_or_secret.trim();
     let invalid = || VaultError::InvalidOperation("That is not a valid TOTP secret or otpauth:// URL.".into());
-    let settings = if input.len() >= 10 && input[..10].eq_ignore_ascii_case("otpauth://") {
+    Ok(if input.len() >= 10 && input[..10].eq_ignore_ascii_case("otpauth://") {
         let mut s = parse_settings(input, "").ok_or_else(invalid)?;
         s.format = TotpFormat::OtpUrl;
         s
     } else {
         base_settings(decode_base32(input).ok_or_else(invalid)?, TotpFormat::OtpUrl)
-    };
+    })
+}
+
+/// The `otp` attribute value for a new entry, or an error if the input isn't a usable TOTP
+/// secret. Lets callers check the input before they change anything.
+pub(crate) fn otp_value(otpauth_or_secret: &str, title: &str, username: &str) -> Result<String, VaultError> {
+    Ok(write_url(&parse_input(otpauth_or_secret)?, title, username))
+}
+
+/// The entry's TOTP as an `otpauth://` URL, whatever format it is stored in.
+pub(crate) fn export_url(vault: &Vault, id: EntryId) -> Option<SecretString> {
+    let settings = settings_of(vault, id)?;
+    let entry = vault.db.entry(id)?;
+    Some(Zeroizing::new(write_url(
+        &settings,
+        entry.get(fields::TITLE).unwrap_or(""),
+        entry.get(fields::USERNAME).unwrap_or(""),
+    )))
+}
+
+pub(crate) fn set(vault: &mut Vault, id: EntryId, otpauth_or_secret: &str) -> Result<bool, VaultError> {
+    let settings = parse_input(otpauth_or_secret)?;
     let entry = vault.db.entry(id).ok_or(VaultError::EntryNotFound)?;
     let url = write_url(
         &settings,

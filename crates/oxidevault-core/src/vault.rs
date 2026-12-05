@@ -449,6 +449,61 @@ mod tests {
         assert_ne!(fs::read(&path).expect("read"), original);
     }
 
+    /// The `keepass` crate can't write KDBX 3, so a KDBX 3 file that holds data the KDBX 4
+    /// writer would drop can't be built here. The guard only compares the file's inner XML
+    /// with what the writer would produce from the model, so the same situation is made by
+    /// taking a real KDBX 3.1 file (written by KeePassXC) and removing data from the loaded
+    /// model: the file then holds something the upgraded vault no longer has.
+    ///
+    /// @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-11]
+    #[test]
+    fn upgrading_a_kdbx3_file_that_would_lose_data_is_refused_and_it_stays_kdbx3() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kdbx/kdbx31-attachment.kdbx");
+        type Loss = fn(&mut Vault);
+        let losses: [(&str, Loss); 3] = [
+            ("attachment", |v| {
+                let id = v.entries()[0].id;
+                v.db.entry_mut(id)
+                    .expect("entry")
+                    .remove_attachment_by_name("notes.txt");
+            }),
+            ("title", |v| {
+                let id = v.entries()[0].id;
+                v.db.entry_mut(id).expect("entry").set(
+                    keepass::db::fields::TITLE,
+                    keepass::db::Value::unprotected("not in the file"),
+                );
+            }),
+            ("entry", |v| {
+                let id = v.entries()[0].id;
+                v.db.entry_mut(id).expect("entry").remove();
+            }),
+        ];
+        for (what, lose) in losses {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let path = dir.path().join("v3.kdbx");
+            fs::copy(&src, &path).expect("copy");
+            let original = fs::read(&path).expect("read");
+            let mut vault = Vault::unlock(&path, Zeroizing::new("ov-fixture-password".into())).expect("unlock");
+            assert!(vault.can_upgrade(), "{what}: a clean KDBX 3 file can be upgraded");
+            lose(&mut vault);
+
+            let error = vault.upgrade_format().expect_err(what);
+            assert!(
+                matches!(&error, VaultError::InvalidOperation(m) if m.contains("lose data") || m.contains("safely")),
+                "{what}: {error:?}"
+            );
+            assert!(!vault.is_writable(), "{what}");
+            assert!(vault.can_upgrade(), "{what}: still a KDBX 3 vault");
+            assert!(matches!(vault.db.config.version, DatabaseVersion::KDB3(_)), "{what}");
+            assert_eq!(
+                fs::read(&path).expect("read"),
+                original,
+                "{what}: the file is untouched"
+            );
+        }
+    }
+
     #[test]
     fn failed_save_after_key_change_keeps_the_old_key_working_and_a_retry_uses_the_new_one() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kdbx/interop-sample.kdbx");

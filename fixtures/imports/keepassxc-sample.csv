@@ -1,0 +1,5 @@
+"Group","Title","Username","Password","URL","Notes","TOTP","Icon","Last Modified","Created"
+"Root","Root Entry","dave","kx-root-pass-001","https://root.example.com","","","0","2026-01-02T03:04:05Z","2026-01-01T00:00:00Z"
+"Root/Email","Example Mail","dave@example.com","kx-mail-pass-002","https://mail.example.com","Line one
+Line two","otpauth://totp/Example:dave?secret=JBSWY3DPEHPK3PXP&period=30&digits=6&issuer=Example","0","2026-01-02T03:04:05Z","2026-01-01T00:00:00Z"
+"Root/Work/Projects","Tracker","dave","kx-tracker-pass-003","https://tracker.example.com","","","0","2026-01-02T03:04:05Z","2026-01-01T00:00:00Z"

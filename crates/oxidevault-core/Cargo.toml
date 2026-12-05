@@ -10,15 +10,19 @@ repository.workspace = true
 
 [dependencies]
 chrono = { version = "0.4", default-features = false }
+csv.workspace = true
 data-encoding.workspace = true
 hmac.workspace = true
 keepass.workspace = true
 roxmltree.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 sha1.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 zeroize.workspace = true
+zip.workspace = true
 
 [lints]
 workspace = true

@@ -1,0 +1,6 @@
+url,username,password,totp,extra,name,grouping,fav
+https://shop.example.com/login,carol,lp-shop-pass-001,JBSWY3DPEHPK3PXP,Order notes: none,Example Shop,Shopping,0
+https://bank.example.com,carol.b,lp-bank-pass-002,,"Two lines
+of notes",Example Bank,Finance\Banks,1
+http://sn,,,,Safe code is written on the card,Example Secure Note,,0
+https://news.example.com,carol,lp-news-pass-003,,,,Reading,0

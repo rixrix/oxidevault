@@ -21,6 +21,8 @@ const OTP_FIELDS: &[&str] = &[
     "TimeOtp-Secret-Hex",
     "TimeOtp-Secret-Base64",
 ];
+/// Largest single attachment accepted from an import or a one-step create.
+pub(crate) const MAX_ATTACHMENT_BYTES: usize = 16 * 1024 * 1024;
 const PASSKEY_FIELD: &str = "KPEX_PASSKEY_PRIVATE_KEY_PEM";
 pub(crate) const STANDARD_FIELDS: &[&str] = &[
     fields::TITLE,
@@ -255,6 +257,48 @@ pub(crate) fn create(vault: &mut Vault, group: GroupId, edit: &EntryEdit) -> Res
         entry.times.expiry = when;
     }
     vault.dirty = true;
+    Ok(id)
+}
+
+/// Add a new entry with its TOTP and attachments as one change. Everything is checked before
+/// the first write, so an invalid TOTP secret or attachment creates nothing.
+///
+/// @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-7] [DES-API]
+pub(crate) fn create_full(
+    vault: &mut Vault,
+    group: GroupId,
+    edit: &EntryEdit,
+    totp: Option<&str>,
+    attachments: &[(String, Vec<u8>)],
+) -> Result<EntryId, VaultError> {
+    validate(edit)?;
+    let otp = totp
+        .map(|t| totp::otp_value(t, &edit.title, &edit.username))
+        .transpose()?;
+    let mut names = std::collections::HashSet::new();
+    for (name, data) in attachments {
+        if name.trim().is_empty() {
+            return Err(VaultError::InvalidOperation("An attachment needs a name.".into()));
+        }
+        if !names.insert(name.as_str()) {
+            return Err(VaultError::InvalidOperation(format!(
+                "There is already an attachment named \"{name}\"."
+            )));
+        }
+        if data.len() > MAX_ATTACHMENT_BYTES {
+            return Err(VaultError::InvalidOperation(format!(
+                "The attachment \"{name}\" is too large."
+            )));
+        }
+    }
+    let id = create(vault, group, edit)?;
+    let mut entry = vault.db.entry_mut(id).ok_or(VaultError::EntryNotFound)?;
+    if let Some(otp) = otp {
+        entry.set("otp", Value::protected(otp));
+    }
+    for (name, data) in attachments {
+        entry.add_attachment(name.clone(), Value::unprotected(data.clone()));
+    }
     Ok(id)
 }
 

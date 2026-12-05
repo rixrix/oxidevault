@@ -250,3 +250,140 @@ fn an_empty_batch_changes_nothing_and_a_read_only_vault_refuses_batches() {
     let err = read_only.execute(Command::Batch(vec![])).expect_err("read-only");
     assert!(matches!(err, VaultError::ReadOnly), "{err:?}");
 }
+
+// ---- CreateEntryFull: an entry with TOTP and attachments in one step ----
+
+fn count_entries(service: &mut VaultService) -> usize {
+    match service
+        .execute(Command::List {
+            scope: SearchScope::All,
+            query: String::new(),
+        })
+        .expect("list")
+    {
+        Outcome::Entries(rows) => rows.len(),
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+fn full(root: GroupId, title: &str, totp: Option<&str>, attachments: Vec<(String, Vec<u8>)>) -> Command {
+    Command::CreateEntryFull {
+        group: root,
+        edit: edit(title, "pw-full"),
+        totp: totp.map(password),
+        attachments,
+    }
+}
+
+#[test]
+fn create_entry_full_makes_the_entry_with_totp_and_attachments_without_history() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (mut service, root, ..) = vault_with_content(dir.path());
+    let before = fingerprint(&mut service);
+    let Outcome::Created(id) = service
+        .execute(full(
+            root,
+            "Full",
+            Some("JBSWY3DPEHPK3PXP"),
+            vec![("a.bin".into(), vec![0, 1, 255]), ("b.txt".into(), b"hello".to_vec())],
+        ))
+        .expect("create")
+    else {
+        panic!("created")
+    };
+    assert!(service.is_dirty());
+    let Outcome::Entry(d) = service.execute(Command::Entry(id)).expect("entry") else {
+        panic!("entry")
+    };
+    assert_eq!(d.history_len, 0);
+    assert!(d.has_totp && d.totp.is_some());
+    assert_eq!(d.attachments.len(), 2);
+    let Outcome::Bytes(bytes) = service
+        .execute(Command::ReadAttachment {
+            id,
+            name: "a.bin".into(),
+        })
+        .expect("read")
+    else {
+        panic!("bytes")
+    };
+    assert_eq!(bytes, [0, 1, 255]);
+    assert_ne!(fingerprint(&mut service), before);
+
+    // It also works inside a Batch, and rolls back with it.
+    let result = service.execute(Command::Batch(vec![
+        full(root, "In batch", Some("JBSWY3DPEHPK3PXP"), vec![]),
+        Command::DeleteGroup(GroupId::new()),
+    ]));
+    assert!(result.is_err());
+    assert_eq!(count_entries(&mut service), 3, "the batch's entry was rolled back");
+}
+
+#[test]
+fn create_entry_full_with_an_invalid_part_creates_nothing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (mut service, root, ..) = vault_with_content(dir.path());
+    let before = fingerprint(&mut service);
+    let attachment = || ("ok.txt".to_string(), vec![1u8]);
+    let bad = [
+        full(root, "bad totp", Some("!!!"), vec![attachment()]),
+        full(root, "bad totp url", Some("otpauth://totp/x?secret="), vec![]),
+        full(root, "nameless", None, vec![(String::new(), vec![1])]),
+        full(root, "twice", None, vec![attachment(), attachment()]),
+        full(
+            root,
+            "too big",
+            Some("JBSWY3DPEHPK3PXP"),
+            vec![("big".into(), vec![0; 16 * 1024 * 1024 + 1])],
+        ),
+        full(GroupId::new(), "no group", Some("JBSWY3DPEHPK3PXP"), vec![attachment()]),
+    ];
+    for command in bad {
+        assert!(service.execute(command).is_err());
+        assert_eq!(
+            fingerprint(&mut service),
+            before,
+            "nothing was created and the vault is still clean"
+        );
+    }
+}
+
+#[test]
+fn create_entry_full_survives_save_and_reopen() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (mut service, root, ..) = vault_with_content(dir.path());
+    service
+        .execute(full(
+            root,
+            "Saved",
+            Some("JBSWY3DPEHPK3PXP"),
+            vec![("f.bin".into(), vec![9; 1000])],
+        ))
+        .expect("create");
+    service.execute(Command::Save).expect("save");
+    let path = service.path().to_path_buf();
+    service.lock();
+    let mut reopened = VaultService::unlock(&path, Credentials::password(password("ov-batch-pw"))).expect("unlock");
+    assert!(reopened.is_writable());
+    let Outcome::Entries(rows) = reopened
+        .execute(Command::List {
+            scope: SearchScope::All,
+            query: "Saved".into(),
+        })
+        .expect("list")
+    else {
+        panic!("list")
+    };
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].has_totp);
+    let Outcome::Bytes(bytes) = reopened
+        .execute(Command::ReadAttachment {
+            id: rows[0].id,
+            name: "f.bin".into(),
+        })
+        .expect("read")
+    else {
+        panic!("bytes")
+    };
+    assert_eq!(bytes, vec![9; 1000]);
+}
