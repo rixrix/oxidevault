@@ -1095,6 +1095,50 @@ async fn a_custom_field_may_not_take_a_passkey_name(cx: &mut TestAppContext) {
     assert!(editor.update(cx, EntryEditor::done).is_err());
 }
 
+#[gpui::test]
+async fn vault_health_opens_a_finding_without_losing_editor_changes(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (app, cx) = open_app(path, cx);
+    let (session, shell) = unlock(&app, cx);
+    let find = |title| session.read_with(cx, |s, _| s.results.iter().find(|e| e.title == title).expect(title).id);
+    let first = find("Example Login");
+    let second = find("CLI Added Entry");
+    let editing = find("Untouched Entry");
+    for id in [first, second] {
+        let mut edit = EntryEdit::from(&entry_detail(&session, id, cx));
+        edit.password = SecretString::new("password123".into());
+        session
+            .update(cx, |s, cx| s.execute(Command::UpdateEntry { id, edit }, cx))
+            .expect("update");
+    }
+    let editor = edit_editor_for(editing, &session, &shell, cx);
+    cx.update(|window, cx| editor.update(cx, |e, cx| e.set_title("Unsaved draft", window, cx)));
+    session.update(cx, |s, cx| s.set_query("no visible results".into(), cx));
+    shell.update(cx, Shell::vault_health);
+    cx.run_until_parked();
+    assert_eq!(
+        session.read_with(cx, |s, _| s.prompt.clone()),
+        Some(Prompt::VaultHealth)
+    );
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("health-open-0").is_some(), "reuse finding");
+    let weak_tab = cx.debug_bounds("health-category-Weak").expect("weak category");
+    cx.simulate_click(weak_tab.center(), gpui::Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let button = cx.debug_bounds("health-open-0").expect("first weak finding");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        session.read_with(cx, |s, _| s.prompt.clone()),
+        Some(Prompt::UnsavedOnSwitch { to: first })
+    );
+    assert_eq!(session.read_with(cx, |s, _| s.selected), Some(editing));
+    shell.update(cx, |s, cx| s.answer_switch_prompt(SwitchChoice::Apply, first, cx));
+    cx.run_until_parked();
+    assert_eq!(session.read_with(cx, |s, _| s.selected), Some(first));
+    assert_eq!(entry_detail(&session, editing, cx).summary.title, "Unsaved draft");
+}
+
 // ---- duplicate with an open editor ----
 
 #[gpui::test]

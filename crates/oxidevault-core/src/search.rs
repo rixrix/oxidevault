@@ -23,6 +23,13 @@ fn collect_all(group: &GroupRef<'_>, out: &mut Vec<EntryId>) {
     collect(group, None, out);
 }
 
+/// Current entries in group order, with the recycle bin excluded.
+pub(crate) fn active_ids(vault: &Vault) -> Vec<EntryId> {
+    let mut ids = Vec::new();
+    collect(&vault.db.root(), vault.db.recycle_bin().map(|g| g.id()), &mut ids);
+    ids
+}
+
 /// All tags in use outside the recycle bin, sorted, without duplicates.
 pub(crate) fn tags(vault: &Vault) -> Result<Vec<String>, VaultError> {
     let mut tags: Vec<String> = list(vault, &SearchScope::All, "")?
@@ -43,7 +50,7 @@ pub(crate) fn list(vault: &Vault, scope: &SearchScope, query: &str) -> Result<Ve
     let bin = vault.db.recycle_bin().map(|g| g.id());
     let mut ids = Vec::new();
     match scope {
-        SearchScope::All | SearchScope::Tag(_) => collect(&vault.db.root(), bin, &mut ids),
+        SearchScope::All | SearchScope::Tag(_) => ids = active_ids(vault),
         SearchScope::Group(id) => {
             let group = vault.db.group(*id).ok_or(VaultError::GroupNotFound)?;
             if groups::in_recycle_bin(vault, *id) {

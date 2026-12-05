@@ -24,6 +24,7 @@ use gpui_component::{ActiveTheme as _, Disableable as _, Selectable as _, Sizabl
 use oxidevault_core::{Command, EntryDetail, EntryId, GroupId, GroupNode, HistoryItem, Outcome, SearchScope};
 
 use crate::entry_detail::format_date;
+use crate::health_ui::HealthView;
 use crate::icons::{Ph, icon};
 use crate::import_ui::{ImportView, Step};
 use crate::key_form::{KeyForm, KeyFormEvent};
@@ -71,6 +72,8 @@ pub enum Prompt {
     ExportCsv,
     /// Vault name, recycle bin, history and key derivation.
     VaultSettings,
+    /// Password findings for the active vault.
+    VaultHealth,
 }
 
 /// The answer to the unsaved-changes prompt.
@@ -169,6 +172,7 @@ pub struct Dialogs {
     import_view: Option<Entity<ImportView>>,
     /// The settings form while the vault settings dialog is open.
     settings_form: Option<Entity<SettingsForm>>,
+    health_view: Option<Entity<HealthView>>,
     _settings_subscription: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
@@ -209,6 +213,7 @@ impl Dialogs {
             _key_form_subscription: None,
             import_view: None,
             settings_form: None,
+            health_view: None,
             _settings_subscription: None,
             _subscriptions: subscriptions,
         }
@@ -229,6 +234,7 @@ impl Dialogs {
         self._key_form_subscription = None;
         self.import_view = None;
         self.settings_form = None;
+        self.health_view = None;
         self._settings_subscription = None;
         let text = match &prompt {
             Some(Prompt::RenameGroup { name, .. }) => name.clone(),
@@ -258,6 +264,11 @@ impl Dialogs {
                 window.focus(&self.focus, cx);
             }
             Some(Prompt::VaultSettings) => self.open_settings(window, cx),
+            Some(Prompt::VaultHealth) => {
+                let session = self.session.clone();
+                self.health_view = Some(cx.new(|cx| HealthView::new(session, cx)));
+                window.focus(&self.focus, cx);
+            }
             Some(_) => window.focus(&self.focus, cx),
             None if self.session.read(cx).current_path().is_some() && self.focus.contains_focused(window, cx) => {
                 window.focus(&self.shell_focus, cx);
@@ -482,6 +493,7 @@ impl Dialogs {
             Prompt::MoveGroup { .. }
             | Prompt::MoveEntry { .. }
             | Prompt::History(_)
+            | Prompt::VaultHealth
             | Prompt::UnsavedOnVaultSwitch(_)
             | Prompt::UnsavedOnLock
             | Prompt::UnsavedOnSwitch { .. }
@@ -561,6 +573,7 @@ fn title_of(prompt: &Prompt) -> &'static str {
         Prompt::Import => "Import",
         Prompt::ExportCsv => "Export as CSV",
         Prompt::VaultSettings => "Vault settings",
+        Prompt::VaultHealth => "Vault Health",
     }
 }
 
@@ -857,6 +870,14 @@ impl Render for Dialogs {
                             .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx))),
                     );
             }
+            Prompt::VaultHealth => {
+                body = body.children(self.health_view.clone());
+                buttons = buttons.child(
+                    Button::new("health-close")
+                        .label("Close")
+                        .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                );
+            }
             Prompt::VaultSettings => {
                 if let Some(form) = &self.settings_form {
                     body = body.child(form.clone());
@@ -1089,6 +1110,7 @@ fn dialog_icon(prompt: &Prompt) -> Ph {
         Prompt::Import => Ph::DownloadSimple,
         Prompt::ExportCsv => Ph::ArrowSquareOut,
         Prompt::VaultSettings => Ph::SlidersHorizontal,
+        Prompt::VaultHealth => Ph::ShieldCheck,
     }
 }
 

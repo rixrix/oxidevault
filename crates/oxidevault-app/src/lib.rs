@@ -14,6 +14,7 @@ pub mod entry_detail;
 pub mod entry_editor;
 pub mod entry_list;
 pub mod generator;
+mod health_ui;
 pub mod icons;
 pub mod idle;
 pub mod import_ui;

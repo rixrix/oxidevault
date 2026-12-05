@@ -28,6 +28,7 @@ actions!(
         ImportVault,
         ExportCsv,
         VaultSettings,
+        VaultHealth,
         Quit
     ]
 );
@@ -103,6 +104,7 @@ pub fn init(cx: &mut App) {
                 MenuItem::separator(),
                 MenuItem::action("Change Master Key…", ChangeMasterKey),
                 MenuItem::action("Vault Settings…", VaultSettings),
+                MenuItem::action("Vault Health…", VaultHealth),
                 MenuItem::action("Upgrade to KDBX 4", UpgradeFormat),
                 MenuItem::separator(),
                 MenuItem::action("Import…", ImportVault),

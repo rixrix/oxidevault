@@ -15,6 +15,7 @@ use keepass::Database;
 
 use crate::error::{UnlockError, VaultError};
 use crate::guard::Preservation;
+use crate::health::HealthScan;
 use crate::import::ImportPlan;
 use crate::model::{
     Credentials, EntryDetail, EntryEdit, EntryId, EntrySummary, GroupId, GroupNode, HistoryItem, SearchScope, TotpCode,
@@ -314,6 +315,11 @@ impl VaultService {
 
     pub fn preservation(&self) -> &Preservation {
         self.vault.preservation()
+    }
+
+    /// Prepare password health analysis without modifying the vault.
+    pub fn health_scan(&self) -> HealthScan {
+        HealthScan::new(&self.vault)
     }
 
     /// Create a new, empty KDBX 4 vault at `path` and open it. Refuses to overwrite an existing

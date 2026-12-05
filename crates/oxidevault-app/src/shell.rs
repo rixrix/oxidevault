@@ -26,7 +26,7 @@ use oxidevault_core::EntryId;
 
 use crate::actions::{
     ChangeMasterKey, CopyPassword, CopyTotp, CopyUsername, DeleteEntry, EditEntry, ExportCsv, Find, ImportVault, Lock,
-    NewEntry, OpenVault, Save, UpgradeFormat, VaultSettings,
+    NewEntry, OpenVault, Save, UpgradeFormat, VaultHealth, VaultSettings,
 };
 use crate::dialogs::{DialogEvent, Dialogs, LockChoice, Prompt, SwitchChoice};
 use crate::entry_detail::EntryDetailView;
@@ -239,6 +239,14 @@ impl Shell {
         self.open_editing_prompt(Prompt::VaultSettings, "Change the settings", cx);
     }
 
+    /// Open the read-only Vault Health report.
+    pub fn vault_health(&mut self, cx: &mut Context<Self>) {
+        if !self.session.read(cx).is_busy() {
+            self.session
+                .update(cx, |s, cx| s.set_prompt(Some(Prompt::VaultHealth), cx));
+        }
+    }
+
     /// Dismiss the KDBX 4.1 notice for this vault.
     pub fn dismiss_kdbx40_notice(&mut self, cx: &mut Context<Self>) {
         self.session.update(cx, Session::dismiss_kdbx40_notice);
@@ -342,11 +350,12 @@ impl Render for Shell {
             .ghost()
             .icon(icon(Ph::SlidersHorizontal))
             .label("Vault")
-            .tooltip("Settings, master key, import and export")
+            .tooltip("Vault settings, health, import and export")
             .dropdown_menu(move |menu, _, _| {
                 let switcher = me.clone();
                 let (key, upgrade) = (me.clone(), me.clone());
                 let (settings, import, export) = (me.clone(), me.clone(), me.clone());
+                let health = me.clone();
                 let menu = menu
                     .item(
                         PopupMenuItem::new("Switch Vault…")
@@ -357,6 +366,11 @@ impl Render for Shell {
                         PopupMenuItem::new("Vault settings…")
                             .disabled(!writable || busy)
                             .on_click(move |_, _, cx| settings.update(cx, Shell::vault_settings)),
+                    )
+                    .item(
+                        PopupMenuItem::new("Vault Health…")
+                            .disabled(busy)
+                            .on_click(move |_, _, cx| health.update(cx, Shell::vault_health)),
                     )
                     .item(
                         PopupMenuItem::new("Change master key…")
@@ -552,6 +566,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &ImportVault, _, cx| this.import(cx)))
             .on_action(cx.listener(|this, _: &ExportCsv, _, cx| this.export_csv(cx)))
             .on_action(cx.listener(|this, _: &VaultSettings, _, cx| this.vault_settings(cx)))
+            .on_action(cx.listener(|this, _: &VaultHealth, _, cx| this.vault_health(cx)))
             .on_action(cx.listener(|this, _: &Find, window, cx| {
                 this.list.update(cx, |list, cx| list.focus_search(window, cx));
             }))

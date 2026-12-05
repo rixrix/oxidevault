@@ -145,6 +145,10 @@ impl Session {
         self.service.as_ref().is_some_and(VaultService::is_dirty)
     }
 
+    pub(crate) fn health_scan(&self) -> Option<oxidevault_core::HealthScan> {
+        self.service.as_ref().map(VaultService::health_scan)
+    }
+
     pub fn is_saving(&self) -> bool {
         self.saving
     }

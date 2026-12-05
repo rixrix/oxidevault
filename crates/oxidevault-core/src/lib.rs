@@ -16,6 +16,7 @@ mod entries;
 mod error;
 mod groups;
 mod guard;
+mod health;
 mod history;
 mod import;
 mod kdf_limit;
@@ -30,6 +31,7 @@ mod vault;
 
 pub use error::{SaveError, UnlockError, VaultError};
 pub use guard::{Preservation, PreservationIssue, PreservationIssueKind};
+pub use health::{HealthEntry, HealthReport, HealthScan};
 pub use import::{
     CsvMapping, ImportEntry, ImportError, ImportFormat, ImportPlan, csv_headers, detect_format, read_export,
 };
