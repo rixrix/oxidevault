@@ -12,6 +12,9 @@ mod common;
 use std::fs;
 use std::path::Path;
 
+use keepass::config::OuterCipherConfig;
+use keepass::{Database, DatabaseKey};
+
 use common::*;
 use oxidevault_core::{
     Command, Credentials, CustomField, EntryEdit, EntryId, GroupNode, KdfSettings, Outcome, SearchScope, VaultService,
@@ -433,6 +436,39 @@ fn argon2id_vault_survives_edit_save_reopen_with_same_kdf() {
     );
     assert_eq!(header_info(service.path()).0, 4);
     assert_eq!(snapshot(&mut service).len(), 4);
+}
+
+#[test]
+fn keepassxc_cipher_fixtures_keep_their_cipher_and_kdf_after_save() {
+    for (name, cipher) in [
+        ("kdbx4-keepassxc-chacha20.kdbx", OuterCipherConfig::ChaCha20),
+        ("kdbx4-keepassxc-twofish.kdbx", OuterCipherConfig::Twofish),
+        ("kdbx4-keepassxc-argon2id.kdbx", OuterCipherConfig::AES256),
+    ] {
+        let (_dir, mut service) = edit_save_reopen(name, "Argon2id Login");
+        assert_eq!(
+            service.settings().kdf,
+            KdfSettings::Argon2id {
+                iterations: 2,
+                memory_kib: 8192,
+                parallelism: 2,
+            },
+            "{name}"
+        );
+        let read_cipher = |path: &Path| {
+            let bytes = fs::read(path).expect("read fixture");
+            Database::parse(&bytes, DatabaseKey::new().with_password(FIXTURE_PASSWORD))
+                .expect("parse fixture")
+                .config
+                .outer_cipher_config
+        };
+        assert_eq!(read_cipher(&fixture(name)), cipher, "{name}");
+        assert_eq!(read_cipher(service.path()), cipher, "{name}");
+        assert_eq!(
+            find(&snapshot(&mut service), "KeePassXC Fixture Entry").password,
+            "synthetic-cli-entry"
+        );
+    }
 }
 
 // ---- AES-KDF on KDBX 4 ----

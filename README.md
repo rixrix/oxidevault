@@ -96,14 +96,14 @@ Read about the limits of clipboard clearing, memory handling, and backups in the
 
 ### End-to-end checks
 
-For v0.1.0, **all 285 KeePassXC interoperability checks passed**. The suite edits real KDBX files using the OxideVault core and `keepassxc-cli`. All test data is synthetic. Run `scripts/check.sh --interop` to repeat the checks alongside the 294 standard Rust and headless UI tests.
+The latest run on Apple Silicon macOS passed **320 interoperability checks** with KeePassXC 2.8.0 and 296 Rust and headless UI tests. The suite edits KDBX files with the OxideVault core and `keepassxc-cli` using synthetic data. Run `scripts/check.sh --interop` to repeat it.
 
 | Workflow | What the suite verifies |
 | --- | --- |
-| Open, edit and save | Each app reopens the other's edits. Untouched entries retain their contents, and a failed save leaves the original vault intact. |
+| Open, edit and save | Each app reopens the other's edits. The corpus covers AES, ChaCha20 and Twofish. Untouched entries retain their contents, and a failed save leaves the original vault intact. |
 | Unlock and upgrade | Passwords, key files and combined credentials work across apps. A KDBX 3.1 upgrade preserves entries and attachment bytes. |
 | Entry data | Groups, protected custom fields, tags, the recycle bin, four TOTP formats, Unicode text and an 8 MiB binary attachment survive the relevant round trips. |
-| Import and export | KeePassXC reads the vaults created from sample exports. Checks cover empty groups, additional URLs, protected custom fields with colliding names and the archive marker. The CSV round trip checks entry titles after export and reimport. |
+| Import and export | KeePassXC reads the vaults created from sample exports. Checks cover empty groups, additional URLs, protected custom fields with colliding names and the archive marker. A KeePassXC-generated CSV round trip compares supported fields, including nested groups, built-in icons, timestamps, multiline notes and TOTP. |
 
 In a separate macOS app check, the import preview showed five entries across four item types and flagged an unsupported item. After saving and locking the vault, KeePassXC reopened it. The optional core tests also passed for live TOTP comparison, search over 5,000 entries and fixture preservation diagnostics.
 

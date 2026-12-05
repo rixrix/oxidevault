@@ -232,7 +232,9 @@ impl Vault {
 
         kdf_limit::check(&bytes)?;
 
+        let legacy = matches!(DatabaseVersion::parse(&bytes), Ok(DatabaseVersion::KDB3(_)));
         let mut db = Database::parse(&bytes, keys.database_key()).map_err(|e| match e {
+            DatabaseOpenError::Key(DatabaseKeyError::IncorrectKey) if legacy => UnlockError::LegacyUnlockFailed,
             DatabaseOpenError::Key(DatabaseKeyError::IncorrectKey) => UnlockError::WrongPassword,
             DatabaseOpenError::Key(other) => keys.key_file_error(other.to_string()),
             DatabaseOpenError::Io(source) => UnlockError::Io {
@@ -242,6 +244,7 @@ impl Vault {
             DatabaseOpenError::UnsupportedVersion | DatabaseOpenError::VersionParse(_) => {
                 UnlockError::UnsupportedFormat(e.to_string())
             }
+            _ if legacy => UnlockError::LegacyUnlockFailed,
             other => UnlockError::Corrupt(other.to_string()),
         })?;
 

@@ -13,6 +13,8 @@ use crate::guard::PreservationIssue;
 pub enum UnlockError {
     #[error("Wrong password or key file.")]
     WrongPassword,
+    #[error("Couldn't unlock this KeePass vault. The password or key file may be wrong, or the vault may be damaged.")]
+    LegacyUnlockFailed,
     #[error("Enter a password or choose a key file.")]
     NoCredentials,
     #[error("Couldn't read the key file {path}: {reason}")]

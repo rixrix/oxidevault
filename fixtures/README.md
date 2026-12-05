@@ -31,6 +31,7 @@ From the repository root, run `scripts/make-fixtures.sh --corpus` to regenerate 
 | [kdbx4-aes.kdbx](kdbx/kdbx4-aes.kdbx) | `keepassxc-cli import` reads [corpus-aes.xml](xml/corpus-aes.xml) to produce a vault with AES-KDF. |
 | [kdbx4-unicode.kdbx](kdbx/kdbx4-unicode.kdbx) | `keepassxc-cli import` reads [corpus-unicode.xml](xml/corpus-unicode.xml), which exercises emoji, right-to-left text and combining marks. |
 | [kdbx4-argon2id.kdbx](kdbx/kdbx4-argon2id.kdbx) | The OxideVault example driver creates the vault, selects Argon2id and writes tagged entries and a custom field. `keepassxc-cli add` then adds one more login to the same file. |
+| `kdbx4-keepassxc-{chacha20,twofish,argon2id}.kdbx` | Synthetic Argon2id vaults with ChaCha20, Twofish and AES respectively. The ChaCha20 and Twofish seeds use the same data as `kdbx4-argon2id.kdbx` with a different outer cipher. KeePassXC 2.8.0 CLI added `KeePassXC Fixture Entry` and rewrote all three files. Corpus and interoperability tests verify that edits and saves keep the cipher, KDF and existing entries. |
 
 The [attachment round-trip test](../crates/oxidevault-core/tests/corpus.rs) creates an 8 MiB binary attachment and its vault in a temporary directory at test time. Both stay out of version control.
 

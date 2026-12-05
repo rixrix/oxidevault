@@ -693,7 +693,8 @@ all_hashes() {  # <vault>
 kdf_line() { kpxc db-info "$1" | grep -E '^(KDF|Cipher):' | tr '\n' ' '; }   # <vault>
 
 echo "22. Corpus fixtures: KeePassXC reads each; OxideVault adds an entry; everything else stays identical; KeePassXC adds one back"
-for name in kdbx4-argon2id kdbx4-aes kdbx4-unicode; do
+for name in kdbx4-argon2id kdbx4-aes kdbx4-unicode \
+  kdbx4-keepassxc-chacha20 kdbx4-keepassxc-twofish kdbx4-keepassxc-argon2id; do
   C="$RUN/corpus-$name.kdbx"
   cp "$ROOT/fixtures/kdbx/$name.kdbx" "$C"
   check "$(head -c 12 "$C" | xxd -p | cut -c21-24)" "0400" "[$name] fixture is KDBX 4"
@@ -759,8 +760,10 @@ check "$(attr_in "$U" "$GROUP_AR/$TITLE_AR" Password)" "كلمةالسر١٢٣" 
 check "$(attr_in "$U" "$GROUP_HE/$TITLE_HE" Password)" "סיסמהשלום" "[unicode] Hebrew password"
 check "$(attr_in "$U" "$GROUP_AR/$TITLE_AR" "ملاحظة")" "متعدد" "[unicode] Arabic custom field name and value"
 check "$(attr_in "$U" "$GROUP_HE/$TITLE_HE" "הערה")" "ערך" "[unicode] Hebrew custom field name and value"
-check "$(attr_in "$U" "$TITLE_COMB" UserName)" "n$(printf '\xcc\x83')user" "[unicode] decomposed username (no normalisation)"
-check "$(attr_in "$U" "$TITLE_COMB" Password)" "pa$(printf '\xcc\x8a')ss" "[unicode] decomposed password"
+DECOMPOSED_USERNAME="n$(printf '\xcc\x83')user"
+DECOMPOSED_PASSWORD="pa$(printf '\xcc\x8a')ss"
+check "$(attr_in "$U" "$TITLE_COMB" UserName)" "$DECOMPOSED_USERNAME" "[unicode] decomposed username (no normalisation)"
+check "$(attr_in "$U" "$TITLE_COMB" Password)" "$DECOMPOSED_PASSWORD" "[unicode] decomposed password"
 check "$(attr_in "$U" "$TITLE_PRE" UserName)" "nüser" "[unicode] precomposed username"
 check "$(attr_in "$U" "$GROUP_EMOJI/$TITLE_EMOJI" Notes | head -2 | tail -1)" "Zeile zwei, שלום, مرحبا" "[unicode] multi-line notes: second line"
 check "$(attr_in "$U" "$GROUP_EMOJI/$TITLE_EMOJI" Notes | head -1)" "Line one 🎉" "[unicode] multi-line notes: first line"

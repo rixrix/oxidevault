@@ -325,7 +325,10 @@ fn empty_and_tiny_files_are_not_a_wrong_password() {
             assert!(
                 matches!(
                     e,
-                    UnlockError::Corrupt(_) | UnlockError::UnsupportedFormat(_) | UnlockError::Io { .. }
+                    UnlockError::Corrupt(_)
+                        | UnlockError::LegacyUnlockFailed
+                        | UnlockError::UnsupportedFormat(_)
+                        | UnlockError::Io { .. }
                 ),
                 "{name} cut at {cut}: {e:?}"
             );
@@ -445,13 +448,8 @@ fn wrong_password_on_intact_file_is_distinct_from_damage() {
         if layout(&fs::read(&path).expect("read copy")).major >= 4 {
             assert!(matches!(err, UnlockError::WrongPassword), "{name}: {err:?}");
         } else {
-            // Gap: a wrong key on KDBX 3.1 can fail the padding check of the first cipher block
-            // instead of the stream-start marker, so it reads as `Corrupt` ("Padding error").
-            // The format has no header MAC to settle which it was.
-            assert!(
-                matches!(err, UnlockError::WrongPassword | UnlockError::Corrupt(_)),
-                "{name}: {err:?}"
-            );
+            // KDBX 3 cannot reliably distinguish a wrong key from corrupted ciphertext.
+            assert!(matches!(err, UnlockError::LegacyUnlockFailed), "{name}: {err:?}");
         }
     }
 }
