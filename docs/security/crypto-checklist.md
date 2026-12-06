@@ -20,7 +20,7 @@ Apply this to any change in `credentials.rs`, `vault.rs`, `save.rs`, `guard.rs`,
 
 - [ ] Every write goes through the verified atomic save; no direct writes to the vault path.
 - [ ] The preservation check still runs before a vault becomes editable, and still refuses when data would be lost.
-- [ ] A failed save leaves the original file byte for byte; there is a test for the failure.
+- [ ] Test that a failure before replacement preserves every original byte. For failures after replacement, check the file on disk and the recovery behavior.
 - [ ] The changed-on-disk refusal still holds.
 
 ## Parsing untrusted input

@@ -1,9 +1,12 @@
 # Testing and local development
 
-- Cover every behavior change at the lowest level that can prove it: unit, service, UI, or KeePassXC round trip. Assert outcomes and make time-dependent tests independent of the real clock.
+- Use a separate Cargo target directory for each checkout. Tests resolve fixture paths at compile time, so a reused binary can point at another checkout.
+- Cover every behavior change at the lowest level that can prove it: unit, service, UI, or KeePassXC round trip. Assert observable outcomes.
 - Run the relevant test target while iterating. Use only [synthetic fixtures](../../fixtures/README.md).
 - For visible GPUI changes, run the affected flow with a synthetic vault. Capture before-and-after screenshots when they help verify layout or visual state.
-- Before each commit, run `scripts/check.sh` for workspace formatting, Clippy with warnings treated as errors, and workspace tests. The pre-commit hook covers formatting and linting. Enable it with `git config core.hooksPath .githooks`.
+- Reproduce a regression before fixing it where practical. Assert the user-visible outcome, including the expected error and preserved state on failure. Fixture setup failures must fail the test. Mark genuine environment dependencies with a reason on `#[ignore]` and record separate runs. Use fixed clocks or inputs for deterministic cases.
+- For parsers, cover malformed, truncated and boundary inputs. For writes, check reopen, preservation and failure before replacement. For sensitive output, assert that a synthetic marker stays out of errors and debug text. Record the platform and any untested paths.
+- Before each commit, run `scripts/check.sh` for workspace formatting, Clippy, API documentation and tests against the lockfile. Clippy and rustdoc warnings fail the check. The pre-commit hook covers formatting and linting. Enable it with `git config core.hooksPath .githooks`.
 - After any change that writes vault data, run `scripts/check.sh --interop` with `keepassxc-cli` available. It runs the full checks plus the KeePassXC round trip.
 
 | Task | Command |
@@ -14,3 +17,25 @@
 | Build a temporary unsigned macOS app on the Desktop | `scripts/make-dev-app.sh` |
 
 Bare `cargo build` and `cargo test` target `oxidevault-core` by default. Use `--workspace` when you need both crates.
+
+## Opt-in core tests
+
+With Python 3 and `keepassxc-cli` on the path, run the following commands for live TOTP comparison, the 5,000-entry search test and preservation diagnostics. The macOS quality workflow runs these separately from `scripts/check.sh --interop`.
+
+```sh
+scripts/make-fixtures.sh --large
+cargo test --locked -p oxidevault-core -- --ignored
+```
+
+## v0.2.0 interoperability evidence
+
+The [v0.2.0 release record](https://github.com/rixrix/oxidevault/blob/v0.2.0/README.md) reports that Apple Silicon macOS passed **327 interoperability checks** with KeePassXC 2.8.0 and 299 Rust and headless UI tests. The suite edits KDBX files with the OxideVault core and `keepassxc-cli` using synthetic data. Run `scripts/check.sh --interop` for the current suite. Check ignored tests separately with their prerequisites.
+
+| Workflow | What the suite verifies |
+| --- | --- |
+| Open, edit and save | Each app reopens the other's edits. The corpus covers AES, ChaCha20 and Twofish. Untouched entries retain their contents, and a simulated failure before replacement leaves the original vault intact. |
+| Unlock and upgrade | Passwords, key files and combined credentials work across apps. A KDBX 3.1 upgrade preserves entries and attachment bytes. |
+| Entry data | Groups, protected custom fields, tags, the recycle bin, four TOTP formats, Unicode text and an 8 MiB binary attachment survive the relevant round trips. |
+| Import and export | KeePassXC reads the vaults created from sample exports. Checks cover empty groups, additional URLs, protected custom fields with colliding names and the archive marker. A KeePassXC-generated CSV round trip compares supported fields, including nested groups, built-in icons, timestamps, multiline notes and TOTP. |
+
+In a separate macOS app check, the import preview showed five entries across four item types and flagged an unsupported item. After saving and locking the vault, KeePassXC reopened it. The optional core tests also passed for live TOTP comparison, search over 5,000 entries and fixture preservation diagnostics.
