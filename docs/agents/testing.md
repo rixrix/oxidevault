@@ -29,7 +29,23 @@ scripts/make-fixtures.sh --large
 cargo test --locked -p oxidevault-core -- --ignored
 ```
 
-## v0.2.0 interoperability evidence
+## Vault core line coverage
+
+On 7 December 2026 the default core tests covered **92.1%** of instrumented source lines (3,580 of 3,885) at [d796937](https://github.com/rixrix/oxidevault/commit/d796937c7a921439dceb7f9deb672e38e6291b95). The local run passed 211 tests on Apple Silicon macOS with Rust 1.100.1 and LLVM 23.1.7. The measurement used `-C instrument-coverage` for workspace code and merged profiles from the core unit and integration test binaries with `llvm-profdata`.
+
+The calculation sums covered and instrumented lines reported by `llvm-cov export` under `crates/oxidevault-core/src/`, including inline unit tests. Integration tests exercise the core, but their own source lines are outside the denominator. The desktop UI, scripts, dependencies and opt-in tests are outside this measurement.
+
+The [coverage workflow](../../.github/workflows/coverage.yml) computes a separate result for each run on Linux and writes the counts to the job summary. Platform-specific paths and toolchain versions can change the denominator. The README badge shows whether the workflow passed. It has no percentage threshold.
+
+To inspect coverage locally with a rustup-managed toolchain, run the following from the repository root. In the report, use only the core source directory for the badge calculation.
+
+```sh
+rustup component add llvm-tools-preview
+cargo install --locked cargo-llvm-cov --version '=0.9.2'
+cargo llvm-cov --locked -p oxidevault-core --lib --tests
+```
+
+## Interoperability evidence
 
 The [v0.2.0 release record](https://github.com/rixrix/oxidevault/blob/v0.2.0/README.md) reports that Apple Silicon macOS passed **327 interoperability checks** with KeePassXC 2.8.0 and 299 Rust and headless UI tests. The suite edits KDBX files with the OxideVault core and `keepassxc-cli` using synthetic data. Run `scripts/check.rs --interop` for the current suite. Check ignored tests separately with their prerequisites.
 

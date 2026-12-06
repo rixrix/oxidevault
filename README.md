@@ -4,51 +4,56 @@
 
 <h1 align="center">OxideVault</h1>
 
-<p align="center">A desktop password manager for KeePass-compatible vaults.</p>
+<p align="center">
+  A desktop password manager for KeePass vaults.
+</p>
 
 <p align="center">
-  <a href="https://github.com/rixrix/oxidevault/releases/latest">Download</a> ·
-  <a href="#quick-start">Quick start</a> ·
+  <a href="https://github.com/rixrix/oxidevault/releases/latest"><img alt="Latest release" src="https://img.shields.io/badge/download-latest-176b63"></a>
+  <a href="https://github.com/rixrix/oxidevault/actions/workflows/platform-builds.yml"><img alt="CI on main" src="https://github.com/rixrix/oxidevault/actions/workflows/platform-builds.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/rixrix/oxidevault/actions/workflows/coverage.yml"><img alt="Vault core coverage workflow on main" src="https://github.com/rixrix/oxidevault/actions/workflows/coverage.yml/badge.svg?branch=main"></a>
+  <a href="https://agenticflowx.github.io/"><img alt="Built with AgenticFlowX" src="https://img.shields.io/badge/built%20with-AgenticFlowX-a9441a"></a>
+  <a href="AI-DECLARATION.md"><img alt="AI declaration, auto" src="https://img.shields.io/badge/AI%20declaration-auto-6554a4"></a>
+  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/license-MIT-52606d"></a>
+</p>
+
+<p align="center">
+  <a href="#getting-started">Get started</a> ·
   <a href="#vault-compatibility">Compatibility</a> ·
+  <a href="#how-vaults-are-saved">How saves work</a> ·
+  <a href="#development-stack">Build requirements</a> ·
   <a href="SECURITY.md">Report a vulnerability</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-OxideVault opens and saves standard [KDBX files](https://keepass.info/help/kb/kdbx.html). You can keep using the same vault with other compatible apps. It runs offline, requires no account, and collects no analytics or telemetry. The desktop app is built with [Rust](https://www.rust-lang.org/) and [GPUI](https://www.gpui.rs/).
+OxideVault is an open-source password manager built in [Rust](https://rust-lang.org/) with [GPUI](https://gpui.rs/) and developed using [AgenticFlowX](https://agenticflowx.github.io/), an open-source workflow for spec-driven development with coding agents.
+
+Open your existing [KDBX](https://keepass.info/help/kb/kdbx.html) vault, the format used by KeePass and compatible apps, and keep using it elsewhere. OxideVault works offline, requires no account and collects no analytics or telemetry.
 
 > [!IMPORTANT]
-> OxideVault is in early development. The v0.2.0 builds are unsigned and the project has yet to undergo an independent security audit. Try the sample vault first and keep a separate backup before editing an existing vault.
+> OxideVault is in early development and has not undergone an independent security audit. Try the sample vault first and keep a separate backup before editing an existing vault.
 
 ![The Studio demo vault in OxideVault, with groups, entries and a selected login.](docs/assets/vault-view.png)
 
-## Platform status
+## Getting started
 
-The [v0.2.0 release](https://github.com/rixrix/oxidevault/releases/tag/v0.2.0) lists archives and SHA-256 checksums. Compare the downloaded archive with its published checksum before unpacking it. The checksum detects a mismatch but cannot authenticate the publisher.
+[Download the latest release](https://github.com/rixrix/oxidevault/releases/latest) and check the archive against its published SHA-256 checksum. Check the release notes for signing information and known limitations. On macOS, unzip the archive and move OxideVault to Applications. Gatekeeper may block unsigned builds.
 
-| Platform | Verification for v0.2.0 |
-| --- | --- |
-| macOS, Apple Silicon | Desktop tested with the Studio fixture and KeePassXC |
-| macOS, Intel | Release build available |
-| Linux, x86-64 | Experimental. Core tests and compilation passed. Requires X11 or Wayland and Vulkan |
-| Windows, x86-64 | Experimental. Core tests and compilation passed. Crash durability after file replacement is unverified |
+To explore the app, download the [Studio sample vault](https://github.com/rixrix/oxidevault/raw/main/fixtures/kdbx/studio.kdbx) and unlock it with `@dminpw`. The password is public. Use Studio only for sample data.
 
-Desktop workflows on Intel macOS, Linux and Windows have no recorded verification for this release.
+### Build from source
 
-## Quick start
+With the [build tools](#development-stack) installed, run these commands in a POSIX shell to build the current checkout and open a disposable copy of Studio.
 
-On macOS, unzip the archive and move OxideVault to Applications. macOS may block the first launch because the app is unsigned and lacks notarization.
-
-To try a disposable sample on macOS, install stable Rust and the Xcode Command Line Tools. The following commands build v0.2.0 and open a temporary copy of Studio.
-
-```bash
-git clone --branch v0.2.0 https://github.com/rixrix/oxidevault.git
+```sh
+git clone https://github.com/rixrix/oxidevault.git
 cd oxidevault
-oxidevault_demo="$(mktemp -d)"
-cp fixtures/kdbx/studio.kdbx "$oxidevault_demo/studio.kdbx"
-cargo run --locked -p oxidevault-app -- "$oxidevault_demo/studio.kdbx"
+demo_dir="$(mktemp -d)" || exit 1
+cp fixtures/kdbx/studio.kdbx "$demo_dir/studio.kdbx"
+cargo run --locked -p oxidevault-app -- "$demo_dir/studio.kdbx"
 ```
 
-Unlock Studio with `@dminpw`. To start at the unlock screen and choose your own vault, run `cargo run --locked -p oxidevault-app` without a file argument.
+Run `cargo run --locked -p oxidevault-app` without a file argument to open the vault picker.
 
 <details>
 <summary>See the unlock screen</summary>
@@ -59,12 +64,12 @@ Unlock Studio with `@dminpw`. To start at the unlock screen and choose your own 
 
 ## Features
 
-- Create and switch vaults, change the master key, and tune key derivation. Unlock with a password, a key file, or both.
-- Search and organise entries with groups and tags. Manage custom fields, attachments, entry history, and the recycle bin.
-- Generate passwords and passphrases, and view time-based one-time passwords (TOTP).
-- Open **Health** in the footer to find weak or reused passwords, review expired entries, and see entry, group, password and passkey counts. Edit an affected entry to fix it or exclude it from health checks.
-- Import Bitwarden JSON, 1Password 1PUX, LastPass CSV, KeePassXC CSV, or generic CSV. Preview item counts, groups and warnings before applying an import. Export entries to plaintext CSV.
-- Automatically clear copied secrets from the clipboard and lock the vault after inactivity.
+- **Vaults** — Create and switch vaults, change credentials and tune key derivation. Unlock with a password, a key file or both.
+- **Entries** — Search by text, group or tag. Manage custom fields, attachments, history and deleted entries.
+- **Credentials** — Generate passwords and passphrases, and display time-based one-time passwords (TOTP).
+- **Vault health** — Find weak or reused passwords and expired entries. Review affected entries and exclude individual entries from checks.
+- **Migration** — Preview imports from Bitwarden JSON, 1Password 1PUX, LastPass CSV, KeePassXC CSV or generic CSV. Export entries to plaintext CSV.
+- **Session controls** — Lock after inactivity and clear copied secrets from the clipboard.
 
 ## Vault compatibility
 
@@ -74,28 +79,66 @@ Unlock Studio with `@dminpw`. To start at the unlock screen and choose your own 
 | KDBX 4.0 | Read. Saving writes KDBX 4.1, with notice in the app.    |
 | KDBX 3.x | Read-only, with an explicit upgrade to KDBX 4 available. |
 
-OxideVault checks whether it can preserve the vault contents before allowing edits. When that check fails, the vault opens read-only. The [interoperability tests](docs/agents/testing.md#v020-interoperability-evidence) exercise edits in both directions with KeePassXC, including attachments, history and key files.
+The [interoperability tests](docs/agents/testing.md#interoperability-evidence) exercise edits in both directions with KeePassXC, including attachments, history and key files.
+
+## How vaults are saved
+
+The [GPUI desktop app](crates/oxidevault-app/) sends edits to `VaultService` in the [Rust core](crates/oxidevault-core/). The core owns the unlocked vault, checks compatibility and writes the encrypted file.
+
+```mermaid
+flowchart TD
+    Open["Unlock a local KDBX file"] --> Guard{"Can the core preserve this vault on save?"}
+    Guard -->|No| Read["Open read-only"]
+    Guard -->|Yes| Edit["Edit in memory"]
+    Edit -->|Save| Changed{"External change detected?"}
+    Changed -->|Yes| Stop["Stop and report the conflict"]
+    Changed -->|No| Write["Write and verify an encrypted temporary file"]
+    Write --> Backup["Back up the previous file if enabled"]
+    Backup --> Replace["Replace the original file"]
+```
+
+The [preservation check](crates/oxidevault-core/src/guard.rs) compares the data after an in-memory round trip. The [save path](crates/oxidevault-core/src/save.rs) verifies the encrypted bytes before replacement. A failed check stops the save. Another process can still write between the external change check and replacement.
 
 ## Privacy and security
 
 - **Storage.** Vaults stay in the location you choose. OxideVault has no built-in sync. Other software can copy files from a synced folder.
-- **Saving.** OxideVault checks for external edits, writes encrypted data to a temporary file beside the vault, and verifies the bytes before replacing the original. By default it keeps one encrypted backup as `<name>.old.kdbx`.
-- **Exposure.** An unlocked vault holds decrypted data in memory. Clipboard managers can retain copied values. CSV exports contain plaintext. Old backups retain the credentials used when they were created.
+- **Backups.** By default, saving keeps one encrypted copy of the previous vault as `<name>.old.kdbx`. Older copies retain their original credentials.
+- **Exposure.** An unlocked vault holds decrypted data in memory. Clipboard managers can retain copied values. CSV exports contain plaintext.
 
 Read the [threat model](docs/security/threat-model.md) for platform limits and the [security policy](SECURITY.md) for supported releases and private reporting.
 
-## Development
+## Development stack
 
-The [contributor guide](CONTRIBUTING.md) covers setup, Rust conventions, tests and review. See the [project blueprint](docs/specs/00-blueprint/blueprint.md) for architecture, [GitHub Issues](https://github.com/rixrix/oxidevault/issues) for public work, [Projects](https://github.com/rixrix/oxidevault/projects) for planning, and the [changelog](CHANGELOG.md) for shipped changes.
+Use stable Rust and Cargo to build from source. See [Cargo.lock](Cargo.lock) for the exact dependency versions. If you download a release, you can skip the development tools.
 
-Development follows the [AgenticFlowX](https://agenticflowx.github.io/) workflow. The [AI declaration](AI-DECLARATION.md) describes how coding agents contribute.
+| Purpose | Tools and libraries |
+| --- | --- |
+| Application | [Rust](https://rust-lang.org/), [GPUI](https://gpui.rs/) and [GPUI Component](https://crates.io/crates/gpui-component) |
+| Vault files | [keepass](https://github.com/sseemayer/keepass-rs) for KDBX parsing and encryption. See the [workspace manifest](Cargo.toml) for dependencies. |
+| Native build | Xcode Command Line Tools on macOS, MSVC build tools and Windows SDK on Windows, or the [Linux build packages](.github/workflows/platform-builds.yml). Linux desktops need X11 or Wayland and Vulkan. |
+| Contributor checks | rustfmt, Clippy, [rust-script](https://rust-script.org/), [ShellCheck](https://www.shellcheck.net/) and [rumdl](https://github.com/rvben/rumdl). macOS also uses Swift for packaging and swift-format for linting. |
+| KeePassXC tests | Bash, Python and `keepassxc-cli` |
+
+## Testing
+
+```sh
+scripts/check.rs --quick    # Format and lint checks
+scripts/check.rs            # Also build API docs and run workspace tests
+scripts/check.rs --interop  # Also test round trips with KeePassXC
+```
+
+The [quality workflow](https://github.com/rixrix/oxidevault/actions/workflows/platform-builds.yml) runs Rust checks, headless UI tests and KeePassXC round trips. The coverage badge shows the workflow status. Open a [coverage run](https://github.com/rixrix/oxidevault/actions/workflows/coverage.yml) for the measured percentage, or see [what the measurement includes](docs/agents/testing.md#vault-core-line-coverage).
+
+## Contributing
+
+Start with the [contributor guide](CONTRIBUTING.md) for Git hooks, checks and VS Code debugging. The [blueprint](docs/specs/00-blueprint/blueprint.md) describes the architecture. See [Issues](https://github.com/rixrix/oxidevault/issues) and [Projects](https://github.com/rixrix/oxidevault/projects) for proposed work, and the [changelog](CHANGELOG.md) for shipped changes.
+
+The [AgenticFlowX specifications](docs/specs/) record requirements, design decisions and verification results. The [AI declaration](AI-DECLARATION.md) describes how coding agents contribute.
 
 ## Acknowledgements
 
 Thanks to Dominik Reichl and [KeePass](https://keepass.info) for the KDBX format, and to the [KeePassXC](https://keepassxc.org) contributors for their open-source work, which serves as a reference for interoperability.
 
-OxideVault uses the [`keepass` Rust crate](https://github.com/sseemayer/keepass-rs) for vault parsing and encryption. The desktop UI uses [GPUI](https://www.gpui.rs), gpui-component, and [Phosphor icons](https://phosphoricons.com).
-
 ## Licence
 
-OxideVault is licensed under the [MIT Licence](LICENSE). Third-party components retain their own licences. See the [third-party notices](THIRD_PARTY_NOTICES.txt), including the Phosphor and Lucide icon licences. Regenerate and review these notices whenever dependencies change.
+OxideVault is licensed under the [MIT Licence](LICENSE). Third-party components retain their own licences. See the [third-party notices](THIRD_PARTY_NOTICES.txt), including the [Phosphor](https://phosphoricons.com) and Lucide icon licences.
