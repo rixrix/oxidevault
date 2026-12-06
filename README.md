@@ -26,9 +26,9 @@
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-OxideVault is an open-source password manager built in [Rust](https://rust-lang.org/) with [GPUI](https://gpui.rs/) and developed using [AgenticFlowX](https://agenticflowx.github.io/), an open-source workflow for spec-driven development with coding agents.
+OxideVault is an open-source password manager built in [Rust](https://rust-lang.org/) with [GPUI](https://gpui.rs/). We use [AgenticFlowX](https://agenticflowx.github.io/) for spec-driven development, with [AI coding assistance](AI-DECLARATION.md) from [Anthropic’s Claude Code](https://claude.com/product/claude-code) and [OpenAI’s Codex](https://openai.com/codex/).
 
-Open your existing [KDBX](https://keepass.info/help/kb/kdbx.html) vault, the format used by KeePass and compatible apps, and keep using it elsewhere. OxideVault works offline, requires no account and collects no analytics or telemetry.
+Open your existing [KDBX](https://keepass.info/help/kb/kdbx.html) vault, the format used by KeePass and compatible apps, and keep using it elsewhere. OxideVault works offline without an account or AI service and collects no analytics or telemetry.
 
 > [!IMPORTANT]
 > OxideVault is in early development and has not undergone an independent security audit. Try the sample vault first and keep a separate backup before editing an existing vault.
@@ -164,7 +164,7 @@ For a reproducible bug, include your operating system, the affected release and 
 
 Start with the [contributor guide](CONTRIBUTING.md) for Git hooks, checks and VS Code debugging. The [blueprint](docs/specs/00-blueprint/blueprint.md) describes the architecture. See [Issues](https://github.com/rixrix/oxidevault/issues) and [Projects](https://github.com/rixrix/oxidevault/projects) for proposed work, and the [changelog](CHANGELOG.md) for shipped changes.
 
-The [AgenticFlowX specifications](docs/specs/) record requirements, design decisions and verification results. The [AI declaration](AI-DECLARATION.md) describes how coding agents contribute.
+The [AgenticFlowX specifications](docs/specs/) record requirements, design decisions and verification results.
 
 ## Acknowledgements
 
