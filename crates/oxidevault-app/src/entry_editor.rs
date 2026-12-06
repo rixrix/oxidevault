@@ -240,7 +240,10 @@ impl EntryEditor {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The editor is built from one snapshot and the two GPUI contexts"
+    )]
     fn build(
         session: Entity<Session>,
         target: Target,

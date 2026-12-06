@@ -1,5 +1,5 @@
 # Stable rustfmt only. Imports are sorted within each block; keep the blocks in the
-# order std, external crates, this workspace (see AGENTS.md).
+# order std, external crates, this workspace (see docs/agents/rust.md).
 max_width = 120
 reorder_imports = true
 reorder_modules = true

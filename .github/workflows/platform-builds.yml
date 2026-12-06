@@ -1,4 +1,4 @@
-name: Linux and Windows build checks
+name: Quality and platform checks
 
 on:
   push:
@@ -6,10 +6,29 @@ on:
   pull_request:
   workflow_dispatch:
 
+env:
+  RUSTUP_TOOLCHAIN: stable
+
 permissions:
   contents: read
 
 jobs:
+  quality:
+    name: Rust and KeePassXC
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - run: brew install --cask keepassxc
+      - run: keepassxc-cli --version
+      - run: scripts/check.sh --interop
+      - name: Exercise opt-in core tests with synthetic data
+        run: |
+          scripts/make-fixtures.sh --large
+          cargo test --locked -p oxidevault-core -- --ignored
+
   build:
     strategy:
       fail-fast: false
@@ -17,8 +36,10 @@ jobs:
         os: [ubuntu-24.04, windows-2022]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - name: Install Linux graphics dependencies
         if: runner.os == 'Linux'
         run: |

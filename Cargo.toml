@@ -49,6 +49,9 @@ print_stdout = "warn"
 print_stderr = "warn"
 # Errors are handled, not unwrapped (tests may; see clippy.toml).
 unwrap_used = "warn"
+mem_forget = "deny"
+allow_attributes_without_reason = "deny"
+unnecessary_safety_comment = "warn"
 # Imports: explicit names, no globs.
 wildcard_imports = "warn"
 enum_glob_use = "warn"

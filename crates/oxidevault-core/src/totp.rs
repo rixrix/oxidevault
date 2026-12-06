@@ -135,6 +135,10 @@ fn sanitize_base32(input: &str) -> String {
     s
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "The fixed alphabet has 32 distinct symbols and separate padding"
+)]
 fn base32() -> Encoding {
     let mut spec = Specification::new();
     spec.symbols.push_str("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567");
@@ -343,10 +347,9 @@ fn generate(s: &Settings, at_unix: u64) -> TotpCode {
         pos += 1;
     }
     let seconds_left = (u64::from(s.step) - at_unix % u64::from(s.step)) as u32;
-    TotpCode {
-        code: String::from_utf8(out).expect("ascii alphabet"),
-        seconds_left,
-    }
+    #[allow(clippy::expect_used, reason = "Both code alphabets contain only ASCII bytes")]
+    let code = String::from_utf8(out).expect("ascii alphabet");
+    TotpCode { code, seconds_left }
 }
 
 /// Settings of the entry's TOTP, if it has one that can be parsed.

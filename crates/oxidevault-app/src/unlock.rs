@@ -55,7 +55,7 @@ impl std::fmt::Debug for NewVaultPlan {
 /// Check the new-vault form and turn it into a plan, or say what is wrong. A path without an
 /// extension gets `.kdbx`; an empty name falls back to the file name. An existing file is
 /// refused here as well as in the core, so the user hears about it before the slow key setup.
-/// `credentials` is the outcome of the key form (see [`validate_new_key`]); it is reported last.
+/// Report the result of [key validation](crate::key_form::validate_new_key) last.
 pub fn plan_new_vault(
     file: &str,
     name: &str,

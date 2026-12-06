@@ -42,7 +42,7 @@ pub struct EntryDetailView {
     editor: Option<Entity<EntryEditor>>,
     plan: Option<Plan>,
     _editor_subscription: Option<Subscription>,
-    /// Protected values currently shown in clear ("password" or "field:<name>").
+    /// Protected values currently shown in clear (`password` or `field:<name>`).
     revealed: HashSet<String>,
     totp: Option<TotpCode>,
 }

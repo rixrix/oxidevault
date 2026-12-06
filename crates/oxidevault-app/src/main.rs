@@ -4,6 +4,8 @@
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [DES-UI]
 
+#![cfg_attr(not(test), deny(clippy::expect_used, clippy::panic))]
+
 use std::path::PathBuf;
 
 use gpui::{App, AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
@@ -28,8 +30,10 @@ fn main() {
                 cx.new(|cx| gpui_component::Root::new(view, window, cx))
             });
             if let Err(err) = opened {
-                // No window means no UI to report in; stderr is the only channel left.
-                #[allow(clippy::print_stderr)]
+                #[allow(
+                    clippy::print_stderr,
+                    reason = "Window creation failed, so the UI cannot report the error"
+                )]
                 {
                     eprintln!("OxideVault: couldn't open a window: {err}");
                 }

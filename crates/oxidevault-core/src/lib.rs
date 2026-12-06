@@ -10,6 +10,8 @@
 //! @see docs/specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md [DES-ARCH]
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [DES-ARCH]
 
+#![cfg_attr(not(test), deny(clippy::expect_used, clippy::panic))]
+
 mod attachments;
 mod credentials;
 mod entries;

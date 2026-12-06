@@ -149,7 +149,10 @@ impl Sidebar {
     }
 
     /// A clickable row: label on the left, optional count on the right.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The row renderer takes the visible fields and GPUI context together"
+    )]
     fn row(
         &self,
         id: impl Into<ElementId>,

@@ -7,6 +7,8 @@
 //! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [DES-UI]
 //! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [DES-UI]
 
+#![cfg_attr(not(test), deny(clippy::expect_used, clippy::panic))]
+
 pub mod actions;
 pub mod app;
 pub mod dialogs;
