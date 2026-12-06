@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/rixrix/oxidevault/releases/latest"><img alt="Latest release" src="https://img.shields.io/badge/download-latest-176b63"></a>
   <a href="https://github.com/rixrix/oxidevault/actions/workflows/platform-builds.yml"><img alt="CI on main" src="https://github.com/rixrix/oxidevault/actions/workflows/platform-builds.yml/badge.svg?branch=main"></a>
-  <a href="https://github.com/rixrix/oxidevault/actions/workflows/coverage.yml"><img alt="Vault core coverage workflow on main" src="https://github.com/rixrix/oxidevault/actions/workflows/coverage.yml/badge.svg?branch=main"></a>
+  <a href="docs/agents/testing.md#vault-core-line-coverage"><img alt="Vault core coverage report" src="docs/assets/core-coverage.svg"></a>
   <a href="https://agenticflowx.github.io/"><img alt="Built with AgenticFlowX" src="https://img.shields.io/badge/built%20with-AgenticFlowX-a9441a"></a>
   <a href="AI-DECLARATION.md"><img alt="AI declaration, auto" src="https://img.shields.io/badge/AI%20declaration-auto-6554a4"></a>
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/license-MIT-52606d"></a>
@@ -41,19 +41,13 @@ Open your existing [KDBX](https://keepass.info/help/kb/kdbx.html) vault, the for
 
 To explore the app, download the [Studio sample vault](https://github.com/rixrix/oxidevault/raw/main/fixtures/kdbx/studio.kdbx) and unlock it with `@dminpw`. The password is public. Use Studio only for sample data.
 
-### Build from source
+### Open an existing KeePass vault
 
-With the [build tools](#development-stack) installed, run these commands in a POSIX shell to build the current checkout and open a disposable copy of Studio.
+You can open a `.kdbx` file directly. No export or import is needed.
 
-```sh
-git clone https://github.com/rixrix/oxidevault.git
-cd oxidevault
-demo_dir="$(mktemp -d)" || exit 1
-cp fixtures/kdbx/studio.kdbx "$demo_dir/studio.kdbx"
-cargo run --locked -p oxidevault-app -- "$demo_dir/studio.kdbx"
-```
-
-Run `cargo run --locked -p oxidevault-app` without a file argument to open the vault picker.
+1. Keep a separate backup of your vault and retain any key file it requires.
+2. Open a working copy in OxideVault with your usual credentials. Check the [format notes](#vault-compatibility) before saving.
+3. To test compatibility, add a temporary entry to the copy, save it and close the vault. Reopen the copy in your usual KeePass app and check the entry and any fields or attachments you rely on.
 
 <details>
 <summary>See the unlock screen</summary>
@@ -81,6 +75,27 @@ Run `cargo run --locked -p oxidevault-app` without a file argument to open the v
 
 The [interoperability tests](docs/agents/testing.md#interoperability-evidence) exercise edits in both directions with KeePassXC, including attachments, history and key files.
 
+<details>
+<summary>Why did my vault open read-only?</summary>
+
+Older KDBX files need an explicit upgrade before editing. A newer vault can also open read-only if OxideVault detects data it cannot preserve. Keep the original and use a copy when testing an upgrade.
+
+</details>
+
+<details>
+<summary>Can I edit the same vault on multiple devices?</summary>
+
+Use one writer at a time. If you sync the file yourself, close the vault and let the sync finish before opening it elsewhere. OxideVault checks for external changes before saving. It has no built-in sync service.
+
+</details>
+
+<details>
+<summary>What is the .old.kdbx file beside my vault?</summary>
+
+Backups are enabled by default. Saving `work.kdbx` keeps the previous encrypted file as `work.old.kdbx`. The next save can replace that backup. To inspect it, copy it to a new name and open the copy with the credentials in use when that version was saved.
+
+</details>
+
 ## How vaults are saved
 
 The [GPUI desktop app](crates/oxidevault-app/) sends edits to `VaultService` in the [Rust core](crates/oxidevault-core/). The core owns the unlocked vault, checks compatibility and writes the encrypted file.
@@ -101,8 +116,8 @@ The [preservation check](crates/oxidevault-core/src/guard.rs) compares the data 
 
 ## Privacy and security
 
-- **Storage.** Vaults stay in the location you choose. OxideVault has no built-in sync. Other software can copy files from a synced folder.
-- **Backups.** By default, saving keeps one encrypted copy of the previous vault as `<name>.old.kdbx`. Older copies retain their original credentials.
+- **Storage.** Vaults stay in the location you choose. Other software can copy files from a synced folder.
+- **Key changes.** Changing the master password leaves existing backups encrypted with their previous credentials.
 - **Exposure.** An unlocked vault holds decrypted data in memory. Clipboard managers can retain copied values. CSV exports contain plaintext.
 
 Read the [threat model](docs/security/threat-model.md) for platform limits and the [security policy](SECURITY.md) for supported releases and private reporting.
@@ -119,6 +134,20 @@ Use stable Rust and Cargo to build from source. See [Cargo.lock](Cargo.lock) for
 | Contributor checks | rustfmt, Clippy, [rust-script](https://rust-script.org/), [ShellCheck](https://www.shellcheck.net/) and [rumdl](https://github.com/rvben/rumdl). macOS also uses Swift for packaging and swift-format for linting. |
 | KeePassXC tests | Bash, Python and `keepassxc-cli` |
 
+### Build from source
+
+Run these commands in a POSIX shell to build the app and open a disposable copy of Studio. The sample password is `@dminpw`.
+
+```sh
+git clone https://github.com/rixrix/oxidevault.git
+cd oxidevault
+demo_dir="$(mktemp -d)" || exit 1
+cp fixtures/kdbx/studio.kdbx "$demo_dir/studio.kdbx"
+cargo run --locked -p oxidevault-app -- "$demo_dir/studio.kdbx"
+```
+
+Run `cargo run --locked -p oxidevault-app` without a file argument to open the vault picker.
+
 ## Testing
 
 ```sh
@@ -127,9 +156,11 @@ scripts/check.rs            # Also build API docs and run workspace tests
 scripts/check.rs --interop  # Also test round trips with KeePassXC
 ```
 
-The [quality workflow](https://github.com/rixrix/oxidevault/actions/workflows/platform-builds.yml) runs Rust checks, headless UI tests and KeePassXC round trips. The coverage badge shows the workflow status. Open a [coverage run](https://github.com/rixrix/oxidevault/actions/workflows/coverage.yml) for the measured percentage, or see [what the measurement includes](docs/agents/testing.md#vault-core-line-coverage).
+The [quality workflow](https://github.com/rixrix/oxidevault/actions/workflows/platform-builds.yml) runs Rust checks, headless UI tests and KeePassXC round trips. The [vault core coverage report](docs/agents/testing.md#vault-core-line-coverage) gives the measured percentage, revision and scope. For individual CI results, open a [coverage run](https://github.com/rixrix/oxidevault/actions/workflows/coverage.yml) and read the job summary.
 
 ## Contributing
+
+For a reproducible bug, include your operating system, the affected release and steps using synthetic data. Keep real vaults, key files and exports out of public issues. Report suspected vulnerabilities through the [security policy](SECURITY.md).
 
 Start with the [contributor guide](CONTRIBUTING.md) for Git hooks, checks and VS Code debugging. The [blueprint](docs/specs/00-blueprint/blueprint.md) describes the architecture. See [Issues](https://github.com/rixrix/oxidevault/issues) and [Projects](https://github.com/rixrix/oxidevault/projects) for proposed work, and the [changelog](CHANGELOG.md) for shipped changes.
 

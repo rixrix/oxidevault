@@ -35,9 +35,9 @@ On 7 December 2026 the default core tests covered **92.1%** of instrumented sour
 
 The calculation sums covered and instrumented lines reported by `llvm-cov export` under `crates/oxidevault-core/src/`, including inline unit tests. Integration tests exercise the core, but their own source lines are outside the denominator. The desktop UI, scripts, dependencies and opt-in tests are outside this measurement.
 
-The [coverage workflow](../../.github/workflows/coverage.yml) computes a separate result for each run on Linux and writes the counts to the job summary. Platform-specific paths and toolchain versions can change the denominator. The README badge shows whether the workflow passed. It has no percentage threshold.
+The [coverage workflow](../../.github/workflows/coverage.yml) computes a separate result for each run on Linux and writes the counts to the job summary. Platform-specific paths and toolchain versions can change the denominator. The workflow has no percentage threshold.
 
-To inspect coverage locally with a rustup-managed toolchain, run the following from the repository root. In the report, use only the core source directory for the badge calculation.
+To inspect coverage locally with a rustup-managed toolchain, run the following from the repository root. Use only the core source directory when comparing results.
 
 ```sh
 rustup component add llvm-tools-preview
