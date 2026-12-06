@@ -3,6 +3,7 @@
 ## Crate boundaries
 
 - Keep `oxidevault-core` independent of GPUI. Keep the `keepass` crate out of `oxidevault-app` and route all app vault access through `VaultService`.
+- Before changing a core or service interface, read its callers and tests. Use the existing service or GPUI patterns for the affected flow.
 - Pin `gpui-pre`, `gpui-pre-platform`, and `gpui-component` to exact versions. Before adding a dependency, record why it is needed, verify its permissive license, and get the maintainer's agreement.
 
 ## Rust conventions
