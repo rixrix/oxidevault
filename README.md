@@ -5,7 +5,7 @@
 <h1 align="center">OxideVault</h1>
 
 <p align="center">
-  A desktop password manager for KeePass vaults.
+  A local vault for passwords and secrets, built on the KeePass KDBX format.
 </p>
 
 <p align="center">
@@ -26,9 +26,11 @@
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-OxideVault is an open-source password manager built in [Rust](https://rust-lang.org/) with [GPUI](https://gpui.rs/). We use [AgenticFlowX](https://agenticflowx.github.io/) for spec-driven development, with [AI coding assistance](AI-DECLARATION.md) from [Anthropic’s Claude Code](https://claude.com/product/claude-code) and [OpenAI’s Codex](https://openai.com/codex/).
+OxideVault is an open-source credential manager written in [Rust](https://rust-lang.org/). Its [GPUI](https://gpui.rs/) desktop app lets you manage passwords, one-time codes, notes and attachments offline. It requires no account or AI service and collects no analytics or telemetry.
 
-Open your existing [KDBX](https://keepass.info/help/kb/kdbx.html) vault, the format used by KeePass and compatible apps, and keep using it elsewhere. OxideVault works offline without an account or AI service and collects no analytics or telemetry.
+[KeePass](https://keepass.info/) introduced the [KDBX vault format](https://keepass.info/help/kb/kdbx.html). You can open an existing vault in OxideVault and keep using the same file with KeePass, KeePassXC and other compatible apps. See [vault compatibility](#vault-compatibility) for format limits.
+
+We use [AgenticFlowX](https://agenticflowx.github.io/) for spec-driven development, with [AI coding assistance](AI-DECLARATION.md) from [Anthropic’s Claude Code](https://claude.com/product/claude-code) and [OpenAI’s Codex](https://openai.com/codex/).
 
 > [!IMPORTANT]
 > OxideVault is in early development and has not undergone an independent security audit. Try the sample vault first and keep a separate backup before editing an existing vault.
