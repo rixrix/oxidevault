@@ -170,7 +170,7 @@ Widen the vault core from "edit a login" to full vault operations behind a singl
 
 ### [DES-ARCH] Architecture
 
-```
+```text
 ┌──────────────────────────── oxidevault-app (GPUI) ────────────────────────────┐
 │  unlock ─ shell ─┬─ sidebar ─ entry_list ─ entry_detail ─ entry_editor ─ dialogs │
 │                  └─ actions/menus ─ clipboard ─ idle ─ prefs ─ theme             │
@@ -199,7 +199,7 @@ Widen the vault core from "edit a login" to full vault operations behind a singl
 
 Main window:
 
-```
+```text
 ┌───────────────────────────────────────────────────────────────────────────────────┐
 │ ● ● ●   Personal Vault                         [ 🔍 Search…  ⌘F ]   ● Save   Lock │
 ├───────────────┬──────────────────────────────┬────────────────────────────────────┤
@@ -227,7 +227,7 @@ Main window:
 
 Unlock screen:
 
-```
+```text
 ┌───────────────────────────────────────────────┐
 │                 OxideVault                  │
 │                                               │
@@ -242,7 +242,7 @@ Unlock screen:
 
 Entry editor (replaces the detail pane; one scrolling form, no tabs):
 
-```
+```text
 ┌ Edit entry ──────────────────────────── [Cancel] [Done] ┐
 │ Title     [ Example Login                             ] │
 │ Username  [ alice@example.com                         ] │
@@ -375,7 +375,7 @@ Existing pins only, plus (Phase 3, if own TOTP parser) `hmac`, `sha1`, `sha2`, `
 
 ### [DES-TEST] Testing Strategy
 
-```
+```text
 unit (per module) ─► service flows (headless, Command-level) ─► interop script (KeePassXC) ─► UI e2e (GPUI)
 ```
 
@@ -387,7 +387,7 @@ unit (per module) ─► service flows (headless, Command-level) ─► interop 
 
 ### [DES-AGENTS] Phase Execution Plan
 
-```
+```text
 Phase 0 ──┬─► Phase 1 core: entries/groups ─┐
                  ├─► Phase 2 core: keys/attach/hist ├─► Phase 5 UI: editing ─┐
                  ├─► Phase 3 core: TOTP ────────────┤                        ├─► Phase 7: e2e + review

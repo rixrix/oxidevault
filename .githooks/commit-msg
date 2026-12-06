@@ -1,0 +1,2 @@
+#!/bin/sh
+exec rust-script scripts/title.rs "$1"

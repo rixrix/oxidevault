@@ -31,7 +31,7 @@ Apply this to any change in `credentials.rs`, `vault.rs`, `save.rs`, `guard.rs`,
 
 ## Compatibility
 
-- [ ] The KeePassXC round trip (`scripts/check.sh --interop`) passes, and a vault written by this change opens in KeePassXC.
+- [ ] The KeePassXC round trip (`scripts/check.rs --interop`) passes, and a vault written by this change opens in KeePassXC.
 - [ ] Existing fixtures still open; nothing they contain is lost on save.
 
 ## Dependencies

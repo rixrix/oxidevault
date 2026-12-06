@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/oxidevault-core", "crates/oxidevault-app"]
+members = ["crates/oxidevault-core", "crates/oxidevault-app", "scripts"]
 # The vault core builds and tests without GPUI or Xcode.
 default-members = ["crates/oxidevault-core"]
 

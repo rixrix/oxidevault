@@ -42,10 +42,11 @@ jobs:
           VERSION=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "oxidevault-app"))')
           test "$RELEASE_TAG" = "v$VERSION"
           test "$(uname -m)" = "${{ matrix.arch }}"
+      - uses: ./.github/actions/check-tools
       - name: Run quality checks
-        run: scripts/check.sh
+        run: rust-script scripts/check.rs
       - name: Build portable bundle
-        run: scripts/make-release-app.sh "$RUNNER_TEMP/release"
+        run: rust-script scripts/mac-bundle.rs release "$RUNNER_TEMP/release"
       - name: Package and publish
         env:
           GH_TOKEN: ${{ github.token }}

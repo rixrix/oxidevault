@@ -6,21 +6,23 @@
 - For visible GPUI changes, run the affected flow with a synthetic vault. Capture before-and-after screenshots when they help verify layout or visual state.
 - Reproduce a regression before fixing it where practical. Assert the user-visible outcome, including the expected error and preserved state on failure. Fixture setup failures must fail the test. Mark genuine environment dependencies with a reason on `#[ignore]` and record separate runs. Use fixed clocks or inputs for deterministic cases.
 - For parsers, cover malformed, truncated and boundary inputs. For writes, check reopen, preservation and failure before replacement. For sensitive output, assert that a synthetic marker stays out of errors and debug text. Record the platform and any untested paths.
-- Before each commit, run `scripts/check.sh` for workspace formatting, Clippy, API documentation and tests against the lockfile. Clippy and rustdoc warnings fail the check. The pre-commit hook covers formatting and linting. Enable it with `git config core.hooksPath .githooks`.
-- After any change that writes vault data, run `scripts/check.sh --interop` with `keepassxc-cli` available. It runs the full checks plus the KeePassXC round trip.
+- Before each commit, run `scripts/check.rs` for workspace formatting, Clippy, API documentation and tests against the lockfile. Clippy and rustdoc warnings fail the check. The pre-commit hook covers formatting and linting. Enable it with `git config core.hooksPath .githooks`.
+- After any change that writes vault data, run `scripts/check.rs --interop` with `keepassxc-cli` available. It runs the full checks plus the KeePassXC round trip.
 
 | Task | Command |
 | --- | --- |
 | Run the app with a synthetic KDBX file | `cargo run -p oxidevault-app -- fixtures/kdbx/interop-sample.kdbx` |
 | Run the core service integration tests | `cargo test -p oxidevault-core --test service` |
 | Run the GPUI entry editor tests | `cargo test -p oxidevault-app --test edit_ui` |
-| Build a temporary unsigned macOS app on the Desktop | `scripts/make-dev-app.sh` |
+| Build a temporary unsigned macOS app on the Desktop | `scripts/mac-bundle.rs dev` |
 
 Bare `cargo build` and `cargo test` target `oxidevault-core` by default. Use `--workspace` when you need both crates.
 
+The Rust commands replace the shell commands recorded in older sprint journals. Use `scripts/check.rs` for the former check script and `scripts/mac-bundle.rs dev [directory]` or `scripts/mac-bundle.rs release <directory>` for macOS packaging. The development bundle uses a working copy of Studio unless `OV_VAULT` selects another file. A release build requires a destination without an existing OxideVault app.
+
 ## Opt-in core tests
 
-With Python 3 and `keepassxc-cli` on the path, run the following commands for live TOTP comparison, the 5,000-entry search test and preservation diagnostics. The macOS quality workflow runs these separately from `scripts/check.sh --interop`.
+With Python 3 and `keepassxc-cli` on the path, run the following commands for live TOTP comparison, the 5,000-entry search test and preservation diagnostics. The macOS quality workflow runs these separately from `scripts/check.rs --interop`.
 
 ```sh
 scripts/make-fixtures.sh --large
@@ -29,7 +31,7 @@ cargo test --locked -p oxidevault-core -- --ignored
 
 ## v0.2.0 interoperability evidence
 
-The [v0.2.0 release record](https://github.com/rixrix/oxidevault/blob/v0.2.0/README.md) reports that Apple Silicon macOS passed **327 interoperability checks** with KeePassXC 2.8.0 and 299 Rust and headless UI tests. The suite edits KDBX files with the OxideVault core and `keepassxc-cli` using synthetic data. Run `scripts/check.sh --interop` for the current suite. Check ignored tests separately with their prerequisites.
+The [v0.2.0 release record](https://github.com/rixrix/oxidevault/blob/v0.2.0/README.md) reports that Apple Silicon macOS passed **327 interoperability checks** with KeePassXC 2.8.0 and 299 Rust and headless UI tests. The suite edits KDBX files with the OxideVault core and `keepassxc-cli` using synthetic data. Run `scripts/check.rs --interop` for the current suite. Check ignored tests separately with their prerequisites.
 
 | Workflow | What the suite verifies |
 | --- | --- |

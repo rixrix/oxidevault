@@ -9,7 +9,7 @@ OxideVault is an open-source, local-only desktop password manager for KeePass-co
 ## Build and verification
 
 - Use Cargo and run commands from the root of the active worktree.
-- Run `scripts/check.sh` before each commit to check formatting, lint all targets, build API docs, and test both crates. On macOS, `scripts/make-dev-app.sh` builds a temporary unsigned app.
+- Install the [contributor tools](CONTRIBUTING.md) and run `scripts/check.rs` before each commit. It checks Rust, shell and Markdown, builds API docs and runs workspace tests. On macOS, `scripts/mac-bundle.rs dev` builds a temporary unsigned app.
 
 ## Security and Git
 

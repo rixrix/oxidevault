@@ -1,0 +1,23 @@
+[package]
+name = "oxidevault-tools"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+license.workspace = true
+
+[lints]
+workspace = true
+
+# Keep the same entry points executable with rust-script and covered by workspace checks.
+[[bin]]
+name = "check"
+path = "check.rs"
+
+[[bin]]
+name = "title"
+path = "title.rs"
+
+[[bin]]
+name = "mac-bundle"
+path = "mac-bundle.rs"

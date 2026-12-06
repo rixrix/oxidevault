@@ -142,7 +142,7 @@ A UI-free vault crate wraps the `keepass` crate with three safety layers — a p
 
 ### [DES-ARCH] Architecture
 
-```
+```text
 oxidevault-app (bin "oxidevault", GPUI)
   ├─ UnlockView ──(background task)──▶ Vault::unlock
   ├─ VaultView: search box, entry list, detail/edit form, save, lock

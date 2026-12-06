@@ -71,7 +71,7 @@ Sprint 1 already keeps these attributes intact on save (fixture entry "Passkey S
 
 #### How a browser passkey request reaches KeePassXC on macOS
 
-```
+```text
 Web page ─ navigator.credentials.create/get
    │  (KeePassXC-Browser extension content script replaces these calls)
    ▼

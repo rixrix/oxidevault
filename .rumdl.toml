@@ -1,0 +1,11 @@
+[global]
+# Prose uses soft wrapping. Tables, URLs and AFX references can span a full line.
+disable = ["MD013"]
+exclude = ["target", "tmp-vaults"]
+
+[per-file-ignores]
+"CLAUDE.md" = ["MD041"]
+"README.md" = ["MD041"]
+
+[MD033]
+allowed-elements = ["a", "details", "h1", "img", "p", "summary"]

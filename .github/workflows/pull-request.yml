@@ -1,0 +1,28 @@
+name: Pull request conventions
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  titles:
+    name: Conventional PR title and commits
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate the title and submitted commit messages
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # A PR must satisfy the policy already on its target branch.
+          git show "$BASE_SHA:scripts/title.rs" > "$RUNNER_TEMP/title.rs"
+          rustc --edition 2024 "$RUNNER_TEMP/title.rs" -o "$RUNNER_TEMP/title"
+          "$RUNNER_TEMP/title" --pr

@@ -231,8 +231,12 @@ echo "3. OxideVault edits 'Example Login' and saves"
 SHA_BEFORE_EDIT="$(shasum -a 256 "$VAULT" | cut -c1-16)"
 printf '%s\n%s\n' "$PW" "edited-by-oxidevault" | "$OV" edit "$VAULT" "Example Login" \
   --username "alice.ov@example.com" --append-notes "Edited by OxideVault." --new-password | sed 's/^/    ov: /'
-[ "$(shasum -a 256 "$VAULT" | cut -c1-16)" != "$SHA_BEFORE_EDIT" ] && ok "file was rewritten" || bad "file unchanged"
-check "$(ls -A "$RUN" | grep -c 'ov-save' || true)" "0" "no temp files left"
+if [ "$(shasum -a 256 "$VAULT" | cut -c1-16)" != "$SHA_BEFORE_EDIT" ]; then
+  ok "file was rewritten"
+else
+  bad "file unchanged"
+fi
+check "$(find "$RUN" -name '*ov-save*' -print)" "" "no temp files left"
 
 echo "4. KeePassXC reopens and checks"
 check "$(attr "Example Login" Password)" "edited-by-oxidevault" "edited password"
@@ -342,7 +346,11 @@ RECYC="$RUN/recycle-bin.kdbx"
 cp "$ROOT/fixtures/kdbx/recycle-bin-sample.kdbx" "$RECYC"
 MAIL_PW_BEFORE="$(attr_in "$RECYC" "Email/Mail Account" Password)"
 R_UNTOUCHED="$(hash_in "$RECYC" "Untouched Entry")"
-printf '%s\n' "$PW" | keepassxc-cli ls -q -R "$RECYC" >/dev/null 2>&1 && ok "recycle-bin vault opens in KeePassXC" || bad "recycle-bin vault opens in KeePassXC"
+if printf '%s\n' "$PW" | keepassxc-cli ls -q -R "$RECYC" >/dev/null 2>&1; then
+  ok "recycle-bin vault opens in KeePassXC"
+else
+  bad "recycle-bin vault opens in KeePassXC"
+fi
 check "$(kpxc db-info "$RECYC" | grep -c 'Recycle bin is enabled.')" "1" "KeePassXC reports the recycle bin enabled"
 ov_do "OxideVault deletes 'Mail Account' (goes to the bin)" "$PW\n" delete "$RECYC" "Mail Account"
 check "$(where_is "$RECYC" "Mail Account")" "Recycle Bin" "KeePassXC lists the deleted entry under Recycle Bin/"
@@ -356,8 +364,8 @@ echo "13. TOTP codes from OxideVault match keepassxc-cli show -t (one per storag
 TOTP_VAULT="$RUN/totp.kdbx"
 cp "$ROOT/fixtures/kdbx/totp-sample.kdbx" "$TOTP_VAULT"
 totp_check() {  # <title>: retried once if the 30-second step changed between the two calls
-  local label="TOTP '$1' code equals keepassxc-cli show -t" mine theirs now rc attempt
-  for attempt in 1 2; do
+  local label="TOTP '$1' code equals keepassxc-cli show -t" mine theirs now rc _attempt
+  for _attempt in 1 2; do
     now="$(date +%s)"
     rc=0
     mine="$(printf '%s\n' "$PW" | "$OV" totp "$TOTP_VAULT" "$1" "$now" 2>&1)" || rc=$?

@@ -1,0 +1,10 @@
+name: Install contributor tools
+description: Install the command-line checks used by the macOS quality and release jobs.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        cargo install --locked rust-script --version '=0.36.0'
+        cargo install --locked rumdl --version '=0.3.11'
+        command -v shellcheck >/dev/null || brew install shellcheck
