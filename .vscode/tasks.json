@@ -1,0 +1,157 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "OxideVault: build debug app",
+      "type": "process",
+      "command": "cargo",
+      "args": [
+        "build",
+        "--locked",
+        "--target-dir",
+        "target",
+        "-p",
+        "oxidevault-app",
+        "--bin",
+        "oxidevault"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": "$rustc",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "OxideVault: run desktop app",
+      "type": "process",
+      "command": "cargo",
+      "args": [
+        "run",
+        "--locked",
+        "-p",
+        "oxidevault-app",
+        "--bin",
+        "oxidevault"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": "$rustc"
+    },
+    {
+      "label": "OxideVault: test workspace",
+      "type": "process",
+      "command": "cargo",
+      "args": [
+        "test",
+        "--locked",
+        "--workspace"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": "$rustc",
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "OxideVault: test core",
+      "type": "process",
+      "command": "cargo",
+      "args": [
+        "test",
+        "--locked",
+        "-p",
+        "oxidevault-core"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": "$rustc"
+    },
+    {
+      "label": "OxideVault: quick checks",
+      "type": "process",
+      "command": "rust-script",
+      "args": [
+        "scripts/check.rs",
+        "--quick"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": "$rustc"
+    },
+    {
+      "label": "OxideVault: full checks",
+      "type": "process",
+      "command": "rust-script",
+      "args": [
+        "scripts/check.rs"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": "$rustc"
+    },
+    {
+      "label": "OxideVault: KeePassXC checks",
+      "type": "process",
+      "command": "rust-script",
+      "args": [
+        "scripts/check.rs",
+        "--interop"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": "$rustc"
+    },
+    {
+      "label": "OxideVault: format Rust",
+      "type": "process",
+      "command": "cargo",
+      "args": [
+        "fmt",
+        "--all"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "OxideVault: format Markdown",
+      "type": "process",
+      "command": "rumdl",
+      "args": [
+        "fmt",
+        "."
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "OxideVault: enable Git hooks",
+      "type": "process",
+      "command": "git",
+      "args": [
+        "config",
+        "--local",
+        "core.hooksPath",
+        ".githooks"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    }
+  ]
+}

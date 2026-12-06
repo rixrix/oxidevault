@@ -1,0 +1,30 @@
+{
+  "rust-analyzer.check.command": "clippy",
+  "rust-analyzer.check.allTargets": true,
+  "rust-analyzer.check.extraArgs": [
+    "--locked"
+  ],
+  "rust-analyzer.checkOnSave": true,
+  "[rust]": {
+    "editor.defaultFormatter": "rust-lang.rust-analyzer",
+    "editor.formatOnSave": true
+  },
+  "rumdl.lint.run": "onSave",
+  "[markdown]": {
+    "editor.defaultFormatter": "rvben.rumdl",
+    "editor.formatOnSave": true,
+    "editor.wordWrap": "on"
+  },
+  "shellcheck.run": "onSave",
+  "files.associations": {
+    "**/.githooks/*": "shellscript"
+  },
+  "files.watcherExclude": {
+    "**/target/**": true,
+    "**/tmp-vaults/**": true
+  },
+  "search.exclude": {
+    "**/target": true,
+    "**/tmp-vaults": true
+  }
+}

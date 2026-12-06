@@ -28,6 +28,12 @@ The pre-commit hook checks the working tree and leaves the index alone. Review p
 
 The scripts are also Cargo workspace targets, so formatting, Clippy and tests cover the tooling. On systems without executable shebang support, invoke scripts with `rust-script scripts/check.rs`. The interoperability and fixture scripts use Bash for CLI pipelines. The macOS bundle uses Swift for native icon rendering.
 
+## VS Code
+
+Open the repository folder and select **Extensions → Show Recommended Extensions**. Install rust-analyzer for Rust, CodeLLDB for debugging, rumdl for Markdown and ShellCheck for shell diagnostics. The TOML and GitHub Actions extensions provide configuration editing support. Make sure the terminal tools are on the editor's path.
+
+Saving Rust runs rustfmt and requests Clippy diagnostics. Saving Markdown formats and lints the file. ShellCheck reports shell problems on save. Press **F5** to build and debug the desktop app at the unlock screen, or select the attach configuration for a running instance. Use synthetic vaults because a debugger can expose decrypted values. **Tasks → Run Task** lists verification commands. Open each worktree in its own window to target its checkout.
+
 ## Plan the change
 
 Track public bugs, tasks and proposals in [GitHub Issues](https://github.com/rixrix/oxidevault/issues). Use [GitHub Projects](https://github.com/rixrix/oxidevault/projects) for priority and scheduling. Include the intended outcome and the platforms affected. Discuss changes to the file format, dependencies or security boundaries with the maintainer before implementation. For planned features, link the relevant [specification](docs/specs/) and requirement IDs.

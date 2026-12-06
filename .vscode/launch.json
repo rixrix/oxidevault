@@ -1,0 +1,23 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "OxideVault: debug desktop app",
+      "type": "lldb",
+      "request": "launch",
+      "preLaunchTask": "OxideVault: build debug app",
+      "program": "${workspaceFolder}/target/debug/oxidevault",
+      "windows": {
+        "program": "${workspaceFolder}/target/debug/oxidevault.exe"
+      },
+      "cwd": "${workspaceFolder}",
+      "args": []
+    },
+    {
+      "name": "OxideVault: attach to running app",
+      "type": "lldb",
+      "request": "attach",
+      "pid": "${command:pickMyProcess}"
+    }
+  ]
+}

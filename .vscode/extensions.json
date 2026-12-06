@@ -1,0 +1,10 @@
+{
+  "recommendations": [
+    "rust-lang.rust-analyzer",
+    "vadimcn.vscode-lldb",
+    "rvben.rumdl",
+    "timonwong.shellcheck",
+    "tamasfe.even-better-toml",
+    "github.vscode-github-actions"
+  ]
+}
