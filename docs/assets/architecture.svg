@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="554" viewBox="0 0 1000 554" role="img" aria-labelledby="title desc">
+  <title id="title">OxideVault architecture</title>
+  <desc id="desc">The desktop app uses the Rust vault core. Dashed lines show planned browser, command-line and agent interfaces. The core reads and writes an encrypted KDBX file and can keep the previous encrypted copy as a backup.</desc>
+  <defs>
+    <linearGradient id="background" x2="0" y2="1">
+      <stop stop-color="#1c232b"/>
+      <stop offset="1" stop-color="#10161d"/>
+    </linearGradient>
+    <linearGradient id="copper" x2="1" y2="0.4">
+      <stop stop-color="#43291f"/>
+      <stop offset="1" stop-color="#251f20"/>
+    </linearGradient>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; fill: #f5f7fa; }
+      .label { font-size: 15px; font-weight: 700; letter-spacing: 2px; }
+      .name { font-size: 21px; font-weight: 600; }
+      .detail { font-size: 18px; fill: #c4ced8; }
+      .icon { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+  </defs>
+
+  <rect width="1000" height="554" rx="20" fill="url(#background)"/>
+
+  <!-- Solid and dashed lines distinguish current and proposed interfaces without relying on colour. -->
+  <g class="label">
+    <circle cx="46" cy="39" r="5" fill="#67d6bb"/>
+    <text x="60" y="45" style="fill:#8ee3cc">AVAILABLE</text>
+    <path d="M181 39H258" stroke="#41766d"/>
+    <circle cx="280" cy="39" r="4.5" fill="none" stroke="#b7c4d2" stroke-width="2"/>
+    <text x="294" y="45" style="fill:#c4ced8">PLANNED</text>
+    <path d="M398 39H960" stroke="#667484" stroke-dasharray="5 5"/>
+  </g>
+  <g fill="none" stroke-width="2">
+    <path d="M149 177V240" stroke="#67d6bb"/>
+    <path d="M383 177V240 M617 177V240 M851 177V240" stroke="#9daec0" stroke-dasharray="6 6"/>
+    <path d="M298 364V424 M702 364V424" stroke="#df9568"/>
+  </g>
+
+  <rect x="40" y="69" width="218" height="108" rx="12" fill="#173430" stroke="#67d6bb" stroke-width="2"/>
+  <g fill="#222b35" stroke="#899bad" stroke-width="1.5" stroke-dasharray="6 5">
+    <rect x="274" y="69" width="218" height="108" rx="12"/>
+    <rect x="508" y="69" width="218" height="108" rx="12"/>
+    <rect x="742" y="69" width="218" height="108" rx="12"/>
+  </g>
+  <g class="icon" stroke="#c4d1df">
+    <g stroke="#80e0c6">
+      <rect x="130" y="90" width="38" height="26" rx="3"/>
+      <path d="M149 116v7m-10 0h20"/>
+    </g>
+    <rect x="364" y="90" width="38" height="32" rx="4"/>
+    <path d="M364 100h38m-31-5h1m5 0h1m1 16 3 3 6-7"/>
+    <rect x="598" y="90" width="38" height="32" rx="4"/>
+    <path d="m606 100 6 6-6 6m11 0h9"/>
+    <rect x="835" y="96" width="32" height="25" rx="7"/>
+    <path d="M851 90v6m-20 9v7m40-7v7m-27-6v4m14-4v4m-10 5h6"/>
+    <circle cx="851" cy="88" r="2"/>
+  </g>
+  <g class="name" text-anchor="middle">
+    <text x="149" y="154">Desktop app</text>
+    <text x="383" y="154">Browser extension</text>
+    <text x="617" y="154">CLI</text>
+    <text x="851" y="154">Agent integration</text>
+  </g>
+
+  <!-- The desktop app runs the core in the same process. -->
+  <rect x="108" y="240" width="784" height="124" rx="14" fill="url(#copper)" stroke="#e58a5c" stroke-width="2"/>
+  <g transform="translate(143 265) scale(.66)">
+    <defs>
+      <linearGradient id="silver" x1="0" y1="0" x2=".8" y2="1">
+        <stop offset="0" stop-color="#A5B5B8" />
+        <stop offset="1" stop-color="#627377" />
+      </linearGradient>
+      <linearGradient id="bright-copper" x1="0" y1="0" x2=".8" y2="1">
+        <stop offset="0" stop-color="#F6BB97" />
+        <stop offset="0.48" stop-color="#E58A5C" />
+        <stop offset="1" stop-color="#BE5D36" />
+      </linearGradient>
+      <clipPath id="angular-facets">
+        <path d="M50 12 85.2 26.2 82.5 56.3 73.5 75.7 50 97.5 26.5 75.7 17.5 56.3 14.8 26.2Z" fill="#FFF" />
+      </clipPath>
+    </defs>
+    <path d="M50 5 92 22 89 58 79 80 50 107 21 80 11 58 8 22Z" fill="url(#silver)" />
+    <path d="M50 12 85.2 26.2 82.5 56.3 73.5 75.7 50 97.5 26.5 75.7 17.5 56.3 14.8 26.2Z" fill="#263035" />
+    <g clip-path="url(#angular-facets)">
+      <path d="M50 10H89V67L50 102Z" fill="#232D31" />
+      <path d="M10 25 50 10V102L12 66Z" fill="#37464C" />
+    </g>
+    <g transform="translate(1.5 .5) rotate(-17 50 55)">
+      <path d="M26.5 72.1C31.6 68.6 36 64.1 39.3 58.8C34.8 53.2 34.2 45.6 37.7 39.1C44.7 26.4 58.8 21.8 72.1 25.8C63.2 27.4 57.4 31.7 54.4 37.6L56.4 40.1L53.1 42.3C52.8 45.6 54.1 48.4 56.2 50.5C62.5 50 67.5 46 69.3 40.2C74.5 44.6 76.4 51.1 73.6 57.3C70.4 64.5 62.1 69.4 52.6 69.5C47.4 71.5 42.6 76.2 39.5 81.8C34.6 79.4 30.3 76.1 26.5 72.1Z" fill="url(#bright-copper)" />
+    </g>
+  </g>
+  <text x="235" y="299" style="font-size:30px;font-weight:700">OxideVault Core</text>
+  <text x="235" y="328" style="font-size:19px;fill:#ffc49e">Rust · VaultService</text>
+  <path d="M514 262v80" stroke="#84573f"/>
+  <g style="font-size:19px">
+    <text x="555" y="282">Unlock and edit in memory</text>
+    <text x="555" y="309">Check data preservation</text>
+    <text x="555" y="336">Verify encrypted writes</text>
+  </g>
+  <g fill="#e7a278">
+    <circle cx="540" cy="275" r="3"/>
+    <circle cx="540" cy="302" r="3"/>
+    <circle cx="540" cy="329" r="3"/>
+  </g>
+
+  <g fill="#1c252e" stroke="#596879">
+    <rect x="108" y="424" width="380" height="90" rx="12"/>
+    <rect x="512" y="424" width="380" height="90" rx="12"/>
+  </g>
+  <g class="icon" stroke="#efab83">
+    <rect x="140" y="463" width="30" height="24" rx="4"/>
+    <path d="M146 463v-5a9 9 0 0 1 18 0v5m-9 10v5"/>
+    <path d="M545 464a16 16 0 1 1 1 13m-1-23v11h11m5-5v10l7 4"/>
+  </g>
+  <g class="name">
+    <text x="198" y="463">Local KDBX vault</text>
+    <text x="602" y="463">Encrypted backup</text>
+  </g>
+  <g class="detail">
+    <text x="198" y="489">Read and write</text>
+    <text x="602" y="489">Previous copy, if enabled</text>
+  </g>
+  <g fill="#f3ac80">
+    <circle cx="298" cy="424" r="4"/>
+    <circle cx="702" cy="424" r="4"/>
+  </g>
+</svg>

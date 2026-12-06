@@ -2,7 +2,7 @@
 
 ## What it is
 
-OxideVault is a local-only, open-source desktop password manager for KeePass-compatible vaults, built in Rust with GPUI.
+OxideVault is an open-source credential manager with a Rust core for local KDBX vaults and a GPUI desktop app.
 It opens an existing KDBX vault and keeps it usable in other compatible apps. Vault operations stay on the device. OxideVault works offline and collects no analytics or telemetry.
 The desktop app targets macOS, Linux and Windows. See the [development stack](../../../README.md#development-stack) for build requirements and the [release notes](https://github.com/rixrix/oxidevault/releases) for version-specific limitations.
 
@@ -49,6 +49,8 @@ See the [README](../../../README.md) for current features and compatibility. Use
 The service tests exercise unlock, edit, save and reopen through the same vault API as the desktop app. Headless GPUI tests exercise user actions on the unlock screen, editor, import preview and settings. The cross-application suite exchanges synthetic vaults with KeePassXC and checks group paths, field values, one-time codes, attachments and history after saving. See the [test commands and coverage](../../agents/testing.md).
 
 ## Architecture at a glance
+
+The [architecture diagram](../../../README.md#architecture) distinguishes the desktop app from planned interfaces. The integration and permission models for those interfaces remain open.
 
 The GPUI app calls `VaultService` in `oxidevault-core` for unlock, search, edits and saves. The core wraps the `keepass` crate for KDBX parsing and writing. The app handles clipboard access and idle locking.
 

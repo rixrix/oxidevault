@@ -1,6 +1,6 @@
 # OxideVault
 
-OxideVault is an open-source, local-only desktop password manager for KeePass-compatible KDBX vaults, built in Rust with GPUI.
+OxideVault is an open-source credential manager with a Rust core for local KDBX vaults and a GPUI desktop app.
 
 ## Project layout
 

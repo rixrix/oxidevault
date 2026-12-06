@@ -5,7 +5,7 @@
 <h1 align="center">OxideVault</h1>
 
 <p align="center">
-  A local vault for passwords and secrets, built on the KeePass KDBX format.
+  A local vault for passwords and secrets, built on KDBX.
 </p>
 
 <p align="center">
@@ -20,13 +20,13 @@
 <p align="center">
   <a href="#getting-started">Get started</a> ·
   <a href="#vault-compatibility">Compatibility</a> ·
-  <a href="#how-vaults-are-saved">How saves work</a> ·
+  <a href="#architecture">Architecture</a> ·
   <a href="#development-stack">Build requirements</a> ·
   <a href="SECURITY.md">Report a vulnerability</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-OxideVault is an open-source credential manager written in [Rust](https://rust-lang.org/). Its [GPUI](https://gpui.rs/) desktop app lets you manage passwords, one-time codes, notes and attachments offline. It requires no account or AI service and collects no analytics or telemetry.
+OxideVault is an open-source credential manager written in [Rust](https://rust-lang.org/). Its [vault core](crates/oxidevault-core/) manages encrypted KDBX files independently of the user interface. The [GPUI](https://gpui.rs/) desktop app gives you access to passwords, one-time codes, notes and attachments. OxideVault works offline, requires no account or AI service and collects no analytics or telemetry.
 
 [KeePass](https://keepass.info/) introduced the [KDBX vault format](https://keepass.info/help/kb/kdbx.html). You can open an existing vault in OxideVault and keep using the same file with KeePass, KeePassXC and other compatible apps. See [vault compatibility](#vault-compatibility) for format limits.
 
@@ -98,23 +98,37 @@ Backups are enabled by default. Saving `work.kdbx` keeps the previous encrypted 
 
 </details>
 
-## How vaults are saved
+## Architecture
 
-The [GPUI desktop app](crates/oxidevault-app/) sends edits to `VaultService` in the [Rust core](crates/oxidevault-core/). The core owns the unlocked vault, checks compatibility and writes the encrypted file.
+![The desktop app uses the Rust core to read and write a local KDBX vault and keep an optional encrypted backup. The browser extension, CLI and agent integration are planned.](docs/assets/architecture.svg)
+
+The [desktop app](crates/oxidevault-app/) calls [`VaultService`](crates/oxidevault-core/src/service.rs) in the same process. The [Rust core](crates/oxidevault-core/) holds the unlocked vault in memory. The app manages windows, clipboard access and idle locking.
+
+Dashed lines show planned interfaces. How they connect to the core and what permissions they receive are still open questions. Follow the discussion in [GitHub Issues](https://github.com/rixrix/oxidevault/issues) and [Projects](https://github.com/rixrix/oxidevault/projects). The existing [command-line test driver](crates/oxidevault-core/examples/ov.rs) is for interoperability tests with KeePassXC.
+
+### Saving an existing vault
+
+When you open a vault, the [preservation check](crates/oxidevault-core/src/guard.rs) tests whether its data survives an in-memory round trip. If the data differs, the vault opens read-only.
 
 ```mermaid
 flowchart TD
-    Open["Unlock a local KDBX file"] --> Guard{"Can the core preserve this vault on save?"}
-    Guard -->|No| Read["Open read-only"]
-    Guard -->|Yes| Edit["Edit in memory"]
-    Edit -->|Save| Changed{"External change detected?"}
-    Changed -->|Yes| Stop["Stop and report the conflict"]
-    Changed -->|No| Write["Write and verify an encrypted temporary file"]
-    Write --> Backup["Back up the previous file if enabled"]
-    Backup --> Replace["Replace the original file"]
+    Check{"File changed on disk?"}
+    Check -->|Yes| Stop("Stop and report the conflict")
+    Check -->|No| Write("Write and verify an encrypted temporary file")
+    Write --> Backup("Back up the original if enabled")
+    Backup --> Replace("Replace the vault file")
+
+    classDef check fill:#43291f,stroke:#e58a5c,color:#fff
+    classDef step fill:#222b35,stroke:#899bad,color:#fff
+    classDef saved fill:#173430,stroke:#67d6bb,color:#fff
+    classDef conflict fill:#48272b,stroke:#ef9696,color:#fff
+    class Check check
+    class Write,Backup step
+    class Replace saved
+    class Stop conflict
 ```
 
-The [preservation check](crates/oxidevault-core/src/guard.rs) compares the data after an in-memory round trip. The [save path](crates/oxidevault-core/src/save.rs) verifies the encrypted bytes before replacement. A failed check stops the save. Another process can still write between the external change check and replacement.
+The [save routine](crates/oxidevault-core/src/save.rs) reads the temporary file back and compares its bytes with the encrypted data in memory. If verification or backup fails, the original stays in place. Another process can still write between the change check and replacement, so edit the vault in one app at a time.
 
 ## Privacy and security
 
@@ -164,7 +178,7 @@ The [quality workflow](https://github.com/rixrix/oxidevault/actions/workflows/pl
 
 For a reproducible bug, include your operating system, the affected release and steps using synthetic data. Keep real vaults, key files and exports out of public issues. Report suspected vulnerabilities through the [security policy](SECURITY.md).
 
-Start with the [contributor guide](CONTRIBUTING.md) for Git hooks, checks and VS Code debugging. The [blueprint](docs/specs/00-blueprint/blueprint.md) describes the architecture. See [Issues](https://github.com/rixrix/oxidevault/issues) and [Projects](https://github.com/rixrix/oxidevault/projects) for proposed work, and the [changelog](CHANGELOG.md) for shipped changes.
+Start with the [contributor guide](CONTRIBUTING.md) for Git hooks, checks and VS Code debugging. The [blueprint](docs/specs/00-blueprint/blueprint.md) describes the architecture. See the [changelog](CHANGELOG.md) for shipped changes.
 
 The [AgenticFlowX specifications](docs/specs/) record requirements, design decisions and verification results.
 
