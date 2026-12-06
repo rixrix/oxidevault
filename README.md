@@ -131,13 +131,13 @@ scripts/check.sh --interop # Also run the KeePassXC round trip (requires keepass
 
 Run `scripts/make-dev-app.sh` to build a temporary, unsigned `OxideVault.app` for local use. The bundle opens a working copy of **Studio** with the demo password `@dminpw`. The footer shows the version and UTC build number. A second demo vault, [Field Notes](fixtures/kdbx/field-notes.kdbx), uses the same password.
 
+Development follows the [AgenticFlowX](https://agenticflowx.github.io/) workflow. See the [AI declaration](AI-DECLARATION.md) for how the project uses AI during development.
+
 ## Acknowledgements
 
 Thanks to Dominik Reichl and [KeePass](https://keepass.info) for the KDBX format, and to the [KeePassXC](https://keepassxc.org) contributors for their open-source work, which serves as a reference for interoperability.
 
 OxideVault uses the [`keepass` Rust crate](https://github.com/sseemayer/keepass-rs) for vault parsing and encryption. The desktop UI uses [GPUI](https://www.gpui.rs), gpui-component, and [Phosphor icons](https://phosphoricons.com).
-
-Development follows the [AgenticFlowX](https://agenticflowx.github.io/) workflow and uses AI-assisted tooling under maintainer direction.
 
 ## Licence
 

@@ -50,4 +50,4 @@ OxideVault contains no cryptography of its own. Encryption, key derivation and i
 
 ## Reporting a problem
 
-Report suspected vulnerabilities privately to the repository maintainer, not in a public issue.
+Use the [security policy](../../SECURITY.md) to report suspected vulnerabilities privately.
