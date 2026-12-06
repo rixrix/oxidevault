@@ -50,7 +50,7 @@ The service tests exercise unlock, edit, save and reopen through the same vault 
 
 ## Architecture at a glance
 
-The [architecture diagram](../../../README.md#architecture) distinguishes the desktop app from planned interfaces. The integration and permission models for those interfaces remain open.
+The [architecture diagram](../../../README.md#architecture) shows the desktop app available today and the planned browser extension and CLI. A mobile app and agent integration are under consideration.
 
 The GPUI app calls `VaultService` in `oxidevault-core` for unlock, search, edits and saves. The core wraps the `keepass` crate for KDBX parsing and writing. The app handles clipboard access and idle locking.
 

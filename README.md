@@ -100,11 +100,15 @@ Backups are enabled by default. Saving `work.kdbx` keeps the previous encrypted 
 
 ## Architecture
 
-![The desktop app uses the Rust core to read and write a local KDBX vault and keep an optional encrypted backup. The browser extension, CLI and agent integration are planned.](docs/assets/architecture.svg)
+![The desktop app uses the Rust core to read and write a local KDBX vault and keep an optional encrypted backup. A browser extension and CLI are planned. A mobile app and agent integration are under consideration.](docs/assets/architecture.svg)
 
 The [desktop app](crates/oxidevault-app/) calls [`VaultService`](crates/oxidevault-core/src/service.rs) in the same process. The [Rust core](crates/oxidevault-core/) holds the unlocked vault in memory. The app manages windows, clipboard access and idle locking.
 
-Dashed lines show planned interfaces. How they connect to the core and what permissions they receive are still open questions. Follow the discussion in [GitHub Issues](https://github.com/rixrix/oxidevault/issues) and [Projects](https://github.com/rixrix/oxidevault/projects). The existing [command-line test driver](crates/oxidevault-core/examples/ov.rs) is for interoperability tests with KeePassXC.
+We plan to add a browser extension for autofill and a command-line interface for use in terminals and scripts. The existing [command-line test driver](crates/oxidevault-core/examples/ov.rs) is for interoperability tests with KeePassXC.
+
+We are also exploring a mobile app for vault access on the go and a way for coding agents to request limited access to credentials. How users would grant and revoke that access is still an open question.
+
+Follow planning in [GitHub Issues](https://github.com/rixrix/oxidevault/issues) and [Projects](https://github.com/rixrix/oxidevault/projects).
 
 ### Saving an existing vault
 

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="554" viewBox="0 0 1000 554" role="img" aria-labelledby="title desc">
   <title id="title">OxideVault architecture</title>
-  <desc id="desc">The desktop app uses the Rust vault core. Dashed lines show planned browser, command-line and agent interfaces. The core reads and writes an encrypted KDBX file and can keep the previous encrypted copy as a backup.</desc>
+  <desc id="desc">The desktop app uses the Rust vault core. A browser extension and CLI are planned. A mobile app and agent integration are under consideration. The core reads and writes an encrypted KDBX file and can keep the previous encrypted copy as a backup.</desc>
   <defs>
     <linearGradient id="background" x2="0" y2="1">
       <stop stop-color="#1c232b"/>
@@ -21,49 +21,63 @@
 
   <rect width="1000" height="554" rx="20" fill="url(#background)"/>
 
-  <!-- Solid and dashed lines distinguish current and proposed interfaces without relying on colour. -->
+  <!-- Labels and line patterns distinguish the three groups even in greyscale. -->
   <g class="label">
     <circle cx="46" cy="39" r="5" fill="#67d6bb"/>
     <text x="60" y="45" style="fill:#8ee3cc">AVAILABLE</text>
-    <path d="M181 39H258" stroke="#41766d"/>
-    <circle cx="280" cy="39" r="4.5" fill="none" stroke="#b7c4d2" stroke-width="2"/>
-    <text x="294" y="45" style="fill:#c4ced8">PLANNED</text>
-    <path d="M398 39H960" stroke="#667484" stroke-dasharray="5 5"/>
+    <path d="M181 39H204" stroke="#67d6bb"/>
+    <circle cx="226" cy="39" r="4.5" fill="none" stroke="#b7c4d2" stroke-width="2"/>
+    <text x="240" y="45" style="fill:#c4ced8">PLANNED</text>
+    <path d="M345 39H568" stroke="#899bad" stroke-dasharray="6 5"/>
+    <path d="m590 33 6 6-6 6-6-6Z" fill="none" stroke="#c4aff0" stroke-width="2"/>
+    <text x="606" y="45" style="fill:#d4c4f6">EXPLORING</text>
+    <path d="M736 39H960" stroke="#b49adf" stroke-width="2" stroke-linecap="round" stroke-dasharray="1 6"/>
   </g>
   <g fill="none" stroke-width="2">
-    <path d="M149 177V240" stroke="#67d6bb"/>
-    <path d="M383 177V240 M617 177V240 M851 177V240" stroke="#9daec0" stroke-dasharray="6 6"/>
+    <path d="M122 177V240" stroke="#67d6bb"/>
+    <path d="M322 177V240 M504 177V240" stroke="#9daec0" stroke-dasharray="6 6"/>
+    <path d="M662 177V240 M858 177V240" stroke="#b49adf" stroke-linecap="round" stroke-dasharray="1 6"/>
     <path d="M298 364V424 M702 364V424" stroke="#df9568"/>
   </g>
 
-  <rect x="40" y="69" width="218" height="108" rx="12" fill="#173430" stroke="#67d6bb" stroke-width="2"/>
+  <rect x="40" y="69" width="164" height="108" rx="12" fill="#173430" stroke="#67d6bb" stroke-width="2"/>
   <g fill="#222b35" stroke="#899bad" stroke-width="1.5" stroke-dasharray="6 5">
-    <rect x="274" y="69" width="218" height="108" rx="12"/>
-    <rect x="508" y="69" width="218" height="108" rx="12"/>
-    <rect x="742" y="69" width="218" height="108" rx="12"/>
+    <rect x="220" y="69" width="204" height="108" rx="12"/>
+    <rect x="440" y="69" width="128" height="108" rx="12"/>
   </g>
-  <g class="icon" stroke="#c4d1df">
+  <g fill="#2b273b" stroke="#b49adf" stroke-width="2" stroke-linecap="round" stroke-dasharray="1 6">
+    <rect x="584" y="69" width="156" height="108" rx="12"/>
+    <rect x="756" y="69" width="204" height="108" rx="12"/>
+  </g>
+  <g class="icon">
     <g stroke="#80e0c6">
-      <rect x="130" y="90" width="38" height="26" rx="3"/>
-      <path d="M149 116v7m-10 0h20"/>
+      <rect x="103" y="90" width="38" height="26" rx="3"/>
+      <path d="M122 116v7m-10 0h20"/>
     </g>
-    <rect x="364" y="90" width="38" height="32" rx="4"/>
-    <path d="M364 100h38m-31-5h1m5 0h1m1 16 3 3 6-7"/>
-    <rect x="598" y="90" width="38" height="32" rx="4"/>
-    <path d="m606 100 6 6-6 6m11 0h9"/>
-    <rect x="835" y="96" width="32" height="25" rx="7"/>
-    <path d="M851 90v6m-20 9v7m40-7v7m-27-6v4m14-4v4m-10 5h6"/>
-    <circle cx="851" cy="88" r="2"/>
+    <g stroke="#c4d1df">
+      <rect x="303" y="90" width="38" height="32" rx="4"/>
+      <path d="M303 100h38m-31-5h1m5 0h1m1 16 3 3 6-7"/>
+      <rect x="485" y="90" width="38" height="32" rx="4"/>
+      <path d="m493 100 6 6-6 6m11 0h9"/>
+    </g>
+    <g stroke="#d4c4f6">
+      <rect x="651" y="87" width="22" height="38" rx="4"/>
+      <path d="M660 92h4m-6 28h8"/>
+      <rect x="842" y="96" width="32" height="25" rx="7"/>
+      <path d="M858 90v6m-20 9v7m40-7v7m-27-6v4m14-4v4m-10 5h6"/>
+      <circle cx="858" cy="88" r="2"/>
+    </g>
   </g>
-  <g class="name" text-anchor="middle">
-    <text x="149" y="154">Desktop app</text>
-    <text x="383" y="154">Browser extension</text>
-    <text x="617" y="154">CLI</text>
-    <text x="851" y="154">Agent integration</text>
+  <g style="font-size:19px;font-weight:600" text-anchor="middle">
+    <text x="122" y="154">Desktop app</text>
+    <text x="322" y="154">Browser extension</text>
+    <text x="504" y="154">CLI</text>
+    <text x="662" y="154">Mobile app</text>
+    <text x="858" y="154">Agent integration</text>
   </g>
 
   <!-- The desktop app runs the core in the same process. -->
-  <rect x="108" y="240" width="784" height="124" rx="14" fill="url(#copper)" stroke="#e58a5c" stroke-width="2"/>
+  <rect x="84" y="240" width="832" height="124" rx="14" fill="url(#copper)" stroke="#e58a5c" stroke-width="2"/>
   <g transform="translate(143 265) scale(.66)">
     <defs>
       <linearGradient id="silver" x1="0" y1="0" x2=".8" y2="1">
