@@ -279,10 +279,10 @@ async fn recycle_bin_delete_restore_and_permanent_confirm(cx: &mut TestAppContex
     let id = session.read_with(cx, |s, _| s.results[0].id);
     session.update(cx, |s, cx| s.delete_entry(id, cx));
     assert_eq!(session.read_with(cx, |s, _| s.results.len()), before - 1);
-    if session.read_with(cx, |s, _| s.undo.is_none()) {
-        // This fixture has the bin disabled: the delete was permanent, nothing more to test.
-        return;
-    }
+    assert!(
+        session.read_with(cx, |s, _| s.undo.is_some()),
+        "deletion must be reversible"
+    );
     // In the bin: visible there, restorable, and a second delete asks first.
     session.update(cx, |s, cx| s.set_scope(SearchScope::RecycleBin, cx));
     assert!(session.read_with(cx, |s, _| s.results.iter().any(|e| e.id == id)));

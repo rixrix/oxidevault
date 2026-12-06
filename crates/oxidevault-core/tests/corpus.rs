@@ -15,11 +15,12 @@ use std::path::Path;
 use keepass::config::OuterCipherConfig;
 use keepass::{Database, DatabaseKey};
 
-use common::*;
 use oxidevault_core::{
     Command, Credentials, CustomField, EntryEdit, EntryId, GroupNode, KdfSettings, Outcome, SearchScope, VaultService,
 };
 use sha2::{Digest, Sha256};
+
+use common::{FIXTURE_PASSWORD, fixture, password, scratch_copy};
 
 const ATTACHMENT_SIZE: usize = 8 * 1024 * 1024;
 

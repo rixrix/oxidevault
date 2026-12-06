@@ -9,12 +9,13 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use common::*;
 use oxidevault_core::{
     Command, Credentials, CsvMapping, EntryDetail, EntryId, EntrySummary, GroupId, GroupNode, ImportEntry, ImportError,
     ImportFormat, ImportPlan, Outcome, SearchScope, VaultError, VaultService, csv_headers, detect_format, read_export,
 };
 use zip::write::SimpleFileOptions;
+
+use common::{FIXTURE_PASSWORD, password, scratch_copy};
 
 fn sample(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

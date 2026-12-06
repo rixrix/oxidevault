@@ -6,9 +6,10 @@ mod common;
 
 use std::fs;
 
-use common::*;
 use keepass::{Database, DatabaseKey};
 use oxidevault_core::{LoginEdit, Preservation, SaveError, UnlockError, Vault};
+
+use common::{FIXTURE_PASSWORD, fixture, password, scratch_copy};
 
 const SAMPLE: &str = "interop-sample.kdbx";
 

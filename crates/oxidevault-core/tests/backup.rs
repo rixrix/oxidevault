@@ -7,8 +7,9 @@ mod common;
 use std::fs;
 use std::path::Path;
 
-use common::*;
 use oxidevault_core::{Credentials, KdfSettings, LoginEdit, SaveError, Vault, VaultService, VaultWarning};
+
+use common::{FIXTURE_PASSWORD, fixture, password, scratch_copy};
 
 const SAMPLE: &str = "interop-sample.kdbx";
 

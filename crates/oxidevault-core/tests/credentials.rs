@@ -7,8 +7,9 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use common::*;
 use oxidevault_core::{Command, Credentials, EntryEdit, Outcome, SearchScope, UnlockError, VaultService};
+
+use common::{FIXTURE_PASSWORD, password, scratch_copy};
 
 fn key(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

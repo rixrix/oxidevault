@@ -1,7 +1,8 @@
 mod common;
 
-use common::*;
 use oxidevault_core::{Preservation, Vault};
+
+use common::{FIXTURE_PASSWORD, fixture, password};
 
 #[test]
 #[ignore = "diagnostic: prints the preservation report for each fixture"]

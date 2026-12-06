@@ -4,8 +4,9 @@
 
 mod common;
 
-use common::*;
 use oxidevault_core::{Command, Credentials, EntryDetail, EntryId, Outcome, SearchScope, VaultError, VaultService};
+
+use common::{FIXTURE_PASSWORD, fixture, password, scratch_copy};
 
 fn unlock(path: &std::path::Path) -> VaultService {
     VaultService::unlock(path, Credentials::password(password(FIXTURE_PASSWORD))).expect("unlock")

@@ -7,12 +7,13 @@ mod common;
 use std::fs;
 use std::path::Path;
 
-use common::*;
 use keepass::{Database, DatabaseKey, config::KdfConfig};
 use oxidevault_core::{
     Command, Credentials, EntryEdit, EntryId, KdfSettings, Outcome, SearchScope, VaultError, VaultService,
     VaultSettings,
 };
+
+use common::{FIXTURE_PASSWORD, password, scratch_copy};
 
 const PW: &str = "ov-settings-pw";
 

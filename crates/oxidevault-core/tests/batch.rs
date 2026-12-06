@@ -6,10 +6,11 @@ mod common;
 
 use std::path::Path;
 
-use common::*;
 use oxidevault_core::{
     Command, Credentials, EntryEdit, EntryId, GroupId, GroupNode, Outcome, SearchScope, VaultError, VaultService,
 };
+
+use common::{FIXTURE_PASSWORD, password, scratch_copy};
 
 fn edit(title: &str, secret: &str) -> EntryEdit {
     EntryEdit {

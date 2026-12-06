@@ -2,15 +2,14 @@
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-9] [DES-DEC]
 
-#![allow(clippy::unwrap_used, clippy::print_stdout, clippy::type_complexity)]
-
 mod common;
 
-use common::*;
 use data_encoding::BASE32;
 use oxidevault_core::{
     Command, Credentials, CustomField, EntryEdit, EntryId, Outcome, SearchScope, TotpFormat, VaultError, VaultService,
 };
+
+use common::{FIXTURE_PASSWORD, password, scratch_copy};
 
 fn unlock(path: &std::path::Path) -> VaultService {
     VaultService::unlock(path, Credentials::password(password(FIXTURE_PASSWORD))).expect("unlock")
@@ -691,7 +690,7 @@ fn codes_pinned_from_keepassxc_cli() {
     let (_d, _p, mut s) = scratch();
     let sec = "JBSWY3DPEHPK3PXP";
     let t = 1_796_428_529;
-    let cases: [(&str, Vec<(&str, String, bool)>, &str); 5] = [
+    let cases = [
         (
             "p-url",
             vec![("otp", format!("otpauth://totp/a:b?secret={sec}"), true)],

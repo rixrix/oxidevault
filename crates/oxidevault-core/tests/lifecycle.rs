@@ -7,10 +7,11 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use common::*;
 use oxidevault_core::{
     Command, Credentials, EntryEdit, EntrySummary, Outcome, SearchScope, UnlockError, VaultError, VaultService,
 };
+
+use common::{FIXTURE_PASSWORD, password, scratch_copy};
 
 const NEW_PASSWORD: &str = "ov-test-new-password";
 

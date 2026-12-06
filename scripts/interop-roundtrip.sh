@@ -113,8 +113,6 @@ for g in root.iter("Group"):
 
 # ---- helpers for steps 7-14 ----
 
-skipped=0
-skip() { echo "  SKIP  $*"; skipped=$((skipped + 1)); }
 XML2="$ROOT/fixtures/keys/xml2.keyx"
 
 # ov_do <label> <stdin text> <ov arguments...>: runs OxideVault. Passes if it exits 0 and prints
@@ -199,8 +197,10 @@ untouched_same() {  # <when>
 }
 
 echo "Building OxideVault headless driver..."
-cargo build -q --manifest-path "$ROOT/Cargo.toml" -p oxidevault-core --example ov
-OV="$ROOT/target/debug/examples/ov"
+cargo build --locked -q --manifest-path "$ROOT/Cargo.toml" -p oxidevault-core --example ov
+TARGET_DIR="$(cargo metadata --locked --no-deps --format-version 1 --manifest-path "$ROOT/Cargo.toml" |
+    python3 -I -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"
+OV="$TARGET_DIR/debug/examples/ov"
 
 echo "Run directory: $RUN"
 echo "KeePassXC: $(keepassxc-cli --version)"
@@ -362,13 +362,13 @@ totp_check() {  # <title>: retried once if the 30-second step changed between th
     rc=0
     mine="$(printf '%s\n' "$PW" | "$OV" totp "$TOTP_VAULT" "$1" "$now" 2>&1)" || rc=$?
     if [ "$rc" -ne 0 ]; then
-      if grep -q 'Not available yet' <<< "$mine"; then skip "$label (TOTP not implemented in OxideVault yet)"; else bad "$label (ov exited $rc: $mine)"; fi
+      bad "$label (ov exited $rc)"
       return
     fi
     theirs="$(kpxc show -t "$TOTP_VAULT" "$1" | tail -1)"
-    if [ "$mine" = "$theirs" ]; then ok "$label"; return; fi
+    if [ -n "$mine" ] && [ "$mine" = "$theirs" ]; then ok "$label"; return; fi
   done
-  bad "$label (ov '$mine', keepassxc '$theirs')"
+  bad "$label"
 }
 for t in "TOTP otpauth URL" "TOTP legacy seed" "TOTP KeePass2 fields" "TOTP Steam"; do totp_check "$t"; done
 
@@ -834,6 +834,5 @@ ov_do "OxideVault includes the entry again" "$PW\n" health-exclusion "$Q" "Examp
 check "$(quality_check "$Q" "Example Login")" "true" "KeePassXC sees the entry included again"
 
 echo
-if [ "$skipped" -gt 0 ]; then skip_note=", $skipped skipped"; else skip_note=""; fi
-echo "Result: $pass passed, $fail failed${skip_note}. Vault kept at $VAULT"
+echo "Result: $pass passed, $fail failed. Vault kept at $VAULT"
 [ "$fail" -eq 0 ]

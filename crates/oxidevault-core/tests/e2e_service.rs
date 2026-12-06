@@ -7,11 +7,12 @@
 
 mod common;
 
-use common::*;
 use oxidevault_core::{
     Command, Credentials, CustomField, EntryDetail, EntryEdit, EntryId, EntrySummary, GroupNode, Outcome, SearchScope,
     VaultService,
 };
+
+use common::{FIXTURE_PASSWORD, password, scratch_copy};
 
 fn unlock(path: &std::path::Path) -> VaultService {
     VaultService::unlock(path, Credentials::password(password(FIXTURE_PASSWORD))).expect("unlock")

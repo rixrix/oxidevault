@@ -2,20 +2,16 @@
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-10]
 
-#![allow(dead_code)]
-
 mod common;
 
-use common::*;
-use oxidevault_core::CustomField;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use keepass::{Database, DatabaseKey};
 use oxidevault_core::{
-    Command, Credentials, EntryDetail, EntryEdit, EntryId, EntrySummary, GroupId, GroupNode, Outcome, SearchScope,
+    Command, Credentials, CustomField, EntryEdit, EntryId, EntrySummary, GroupId, GroupNode, Outcome, SearchScope,
     VaultError, VaultService,
 };
+
+use common::{FIXTURE_PASSWORD, password, scratch_copy, vault_with_recycle_bin};
 
 fn unlock(path: &Path) -> VaultService {
     VaultService::unlock(path, Credentials::password(password(FIXTURE_PASSWORD))).expect("unlock")
@@ -32,25 +28,6 @@ fn reopen(service: VaultService) -> VaultService {
 
 fn save(service: &mut VaultService) {
     assert!(matches!(service.execute(Command::Save).expect("save"), Outcome::Saved));
-}
-
-/// The interop fixture with the recycle bin switched on (the fixture itself has it off), in a
-/// scratch directory. Rewritten with the `keepass` crate, so it is a valid KDBX 4.x vault.
-fn fresh_vault() -> Option<(tempfile::TempDir, PathBuf)> {
-    let (dir, path) = scratch_copy("interop-sample.kdbx");
-    let key = || DatabaseKey::new().with_password(FIXTURE_PASSWORD);
-    let mut db = Database::open(&mut fs::File::open(&path).ok()?, key()).ok()?;
-    db.meta.recyclebin_enabled = Some(true);
-    db.save(&mut fs::File::create(&path).ok()?, key()).ok()?;
-    Some((dir, path))
-}
-
-fn raw_db(path: &Path) -> Database {
-    Database::open(
-        &mut fs::File::open(path).expect("open"),
-        DatabaseKey::new().with_password(FIXTURE_PASSWORD),
-    )
-    .expect("parse")
 }
 
 fn tree(service: &mut VaultService) -> GroupNode {
@@ -96,25 +73,6 @@ fn entry_id(service: &mut VaultService, title: &str) -> EntryId {
         .id
 }
 
-fn detail(service: &mut VaultService, id: EntryId) -> EntryDetail {
-    match service.execute(Command::Entry(id)).expect("entry") {
-        Outcome::Entry(d) => *d,
-        other => panic!("unexpected {other:?}"),
-    }
-}
-
-fn new_entry(service: &mut VaultService, group: GroupId, title: &str) -> EntryId {
-    let edit = EntryEdit {
-        title: title.into(),
-        password: password("pw-secret"),
-        ..EntryEdit::default()
-    };
-    match service.execute(Command::CreateEntry { group, edit }).expect("create") {
-        Outcome::Created(id) => id,
-        other => panic!("unexpected {other:?}"),
-    }
-}
-
 fn new_group(service: &mut VaultService, parent: GroupId, name: &str) -> GroupId {
     match service
         .execute(Command::CreateGroup {
@@ -133,10 +91,6 @@ fn changed(service: &mut VaultService, command: Command) -> bool {
         Outcome::Changed(c) => c,
         other => panic!("unexpected {other:?}"),
     }
-}
-
-fn err(service: &mut VaultService, command: Command) -> VaultError {
-    service.execute(command).expect_err("must fail")
 }
 
 fn add(service: &mut VaultService, group: GroupId, edit: EntryEdit) -> EntryId {
@@ -261,9 +215,7 @@ fn notes_and_custom_field_names_are_searched_but_values_and_passwords_are_not() 
 
 #[test]
 fn recycle_bin_scope_lists_only_binned_entries_and_the_other_scopes_skip_them() {
-    let Some((_dir, path)) = fresh_vault() else {
-        return eprintln!("fixture setup failed");
-    };
+    let (_dir, path) = vault_with_recycle_bin();
     let mut service = unlock(&path);
     let root = tree(&mut service).id;
     let work = new_group(&mut service, root, "Work");

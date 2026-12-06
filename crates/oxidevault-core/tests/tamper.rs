@@ -25,8 +25,9 @@ use std::sync::{Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use common::*;
 use oxidevault_core::{Command, Credentials, Outcome, SearchScope, UnlockError, Vault, VaultService};
+
+use common::{FIXTURE_PASSWORD, fixture, password, scratch_copy};
 
 const FIXTURES: [&str; 3] = ["interop-sample.kdbx", "kdbx40-sample.kdbx", "kdbx31-minimal.kdbx"];
 

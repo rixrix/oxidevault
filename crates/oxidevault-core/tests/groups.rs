@@ -2,19 +2,18 @@
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-3] [FR-5]
 
-#![allow(dead_code)]
-
 mod common;
 
-use common::*;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use keepass::{Database, DatabaseKey};
 use oxidevault_core::{
     Command, Credentials, EntryDetail, EntryEdit, EntryId, EntrySummary, GroupId, GroupNode, Outcome, SearchScope,
     VaultError, VaultService,
 };
+
+use common::{FIXTURE_PASSWORD, fixture, password, scratch_copy, vault_with_recycle_bin};
 
 fn unlock(path: &Path) -> VaultService {
     VaultService::unlock(path, Credentials::password(password(FIXTURE_PASSWORD))).expect("unlock")
@@ -31,17 +30,6 @@ fn reopen(service: VaultService) -> VaultService {
 
 fn save(service: &mut VaultService) {
     assert!(matches!(service.execute(Command::Save).expect("save"), Outcome::Saved));
-}
-
-/// The interop fixture with the recycle bin switched on (the fixture itself has it off), in a
-/// scratch directory. Rewritten with the `keepass` crate, so it is a valid KDBX 4.x vault.
-fn fresh_vault() -> Option<(tempfile::TempDir, PathBuf)> {
-    let (dir, path) = scratch_copy("interop-sample.kdbx");
-    let key = || DatabaseKey::new().with_password(FIXTURE_PASSWORD);
-    let mut db = Database::open(&mut fs::File::open(&path).ok()?, key()).ok()?;
-    db.meta.recyclebin_enabled = Some(true);
-    db.save(&mut fs::File::create(&path).ok()?, key()).ok()?;
-    Some((dir, path))
 }
 
 fn raw_db(path: &Path) -> Database {
@@ -308,9 +296,7 @@ fn delete_group_with_recycle_bin_disabled_records_every_object() {
 
 #[test]
 fn delete_group_with_recycle_bin_enabled_moves_it_into_the_bin() {
-    let Some((_dir, path)) = fresh_vault() else {
-        return eprintln!("fixture setup failed");
-    };
+    let (_dir, path) = vault_with_recycle_bin();
     let mut service = unlock(&path);
     let root = tree(&mut service).id;
     let work = new_group(&mut service, root, "Work");
@@ -355,9 +341,7 @@ fn delete_group_with_recycle_bin_enabled_moves_it_into_the_bin() {
 
 #[test]
 fn empty_recycle_bin_deletes_everything_in_it_but_keeps_the_bin() {
-    let Some((_dir, path)) = fresh_vault() else {
-        return eprintln!("fixture setup failed");
-    };
+    let (_dir, path) = vault_with_recycle_bin();
     let mut service = unlock(&path);
     let root = tree(&mut service).id;
     assert!(!changed(&mut service, Command::EmptyRecycleBin), "no bin yet");

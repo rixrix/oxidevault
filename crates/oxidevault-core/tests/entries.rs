@@ -2,20 +2,18 @@
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-4] [FR-5]
 
-#![allow(dead_code)]
-
 mod common;
 
-use common::*;
-use oxidevault_core::CustomField;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use keepass::{Database, DatabaseKey};
 use oxidevault_core::{
-    Command, Credentials, EntryDetail, EntryEdit, EntryId, EntrySummary, GroupId, GroupNode, Outcome, SearchScope,
-    VaultError, VaultService,
+    Command, Credentials, CustomField, EntryDetail, EntryEdit, EntryId, EntrySummary, GroupId, GroupNode, Outcome,
+    SearchScope, VaultError, VaultService,
 };
+
+use common::{FIXTURE_PASSWORD, fixture, password, scratch_copy, vault_with_recycle_bin};
 
 fn unlock(path: &Path) -> VaultService {
     VaultService::unlock(path, Credentials::password(password(FIXTURE_PASSWORD))).expect("unlock")
@@ -32,17 +30,6 @@ fn reopen(service: VaultService) -> VaultService {
 
 fn save(service: &mut VaultService) {
     assert!(matches!(service.execute(Command::Save).expect("save"), Outcome::Saved));
-}
-
-/// The interop fixture with the recycle bin switched on (the fixture itself has it off), in a
-/// scratch directory. Rewritten with the `keepass` crate, so it is a valid KDBX 4.x vault.
-fn fresh_vault() -> Option<(tempfile::TempDir, PathBuf)> {
-    let (dir, path) = scratch_copy("interop-sample.kdbx");
-    let key = || DatabaseKey::new().with_password(FIXTURE_PASSWORD);
-    let mut db = Database::open(&mut fs::File::open(&path).ok()?, key()).ok()?;
-    db.meta.recyclebin_enabled = Some(true);
-    db.save(&mut fs::File::create(&path).ok()?, key()).ok()?;
-    Some((dir, path))
 }
 
 fn raw_db(path: &Path) -> Database {
@@ -317,9 +304,7 @@ fn move_entry_updates_location_and_previous_parent() {
 /// save-time read-back comparison fails and the save is refused (the file stays untouched).
 #[test]
 fn move_and_recycle_entry_with_history_can_be_saved() {
-    let Some((_dir, path)) = fresh_vault() else {
-        return eprintln!("fixture setup failed");
-    };
+    let (_dir, path) = vault_with_recycle_bin();
     let mut service = unlock(&path);
     let email = group(&mut service, "Email");
     let root = tree(&mut service).id;
@@ -394,9 +379,7 @@ fn delete_with_recycle_bin_disabled_is_permanent_and_recorded() {
 
 #[test]
 fn delete_with_recycle_bin_enabled_recycles_then_deletes_permanently() {
-    let Some((_dir, path)) = fresh_vault() else {
-        return eprintln!("fixture setup failed");
-    };
+    let (_dir, path) = vault_with_recycle_bin();
     let mut service = unlock(&path);
     assert!(service.is_writable(), "{:?}", service.preservation());
     let root = tree(&mut service).id;
@@ -442,9 +425,7 @@ fn delete_with_recycle_bin_enabled_recycles_then_deletes_permanently() {
 
 #[test]
 fn restore_falls_back_to_root_when_the_previous_group_is_gone() {
-    let Some((_dir, path)) = fresh_vault() else {
-        return eprintln!("fixture setup failed");
-    };
+    let (_dir, path) = vault_with_recycle_bin();
     let mut service = unlock(&path);
     let root = tree(&mut service).id;
     let work = new_group(&mut service, root, "Work");
@@ -474,9 +455,7 @@ fn restore_falls_back_to_root_when_the_previous_group_is_gone() {
 
 #[test]
 fn restore_goes_back_to_the_previous_group_when_it_still_exists() {
-    let Some((_dir, path)) = fresh_vault() else {
-        return eprintln!("fixture setup failed");
-    };
+    let (_dir, path) = vault_with_recycle_bin();
     let mut service = unlock(&path);
     let root = tree(&mut service).id;
     let work = new_group(&mut service, root, "Work");
