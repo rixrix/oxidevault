@@ -30,18 +30,38 @@ fn lint_scripts() -> Result<()> {
             lint.arg(path);
         }
     }
-    for hook in [".githooks/pre-commit", ".githooks/commit-msg"] {
+    for hook in [".githooks/pre-commit", ".githooks/commit-msg", ".githooks/pre-push"] {
         run(Command::new("sh").arg("-n").arg(hook))?;
         lint.arg(hook);
     }
     run(&mut lint)
 }
 
+fn interop() -> Result<()> {
+    // Keep detailed fixture output out of shared logs.
+    let report = Command::new("bash")
+        .arg("scripts/interop-roundtrip.sh")
+        .stderr(Stdio::inherit())
+        .output()?;
+    for line in std::str::from_utf8(&report.stdout)?.lines() {
+        if line.starts_with("  FAIL ") || line.starts_with("Result: ") {
+            println!("{line}");
+        }
+    }
+    if !report.status.success() {
+        return Err("KeePassXC checks failed. Run scripts/interop-roundtrip.sh for details".into());
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let mode = args.next();
-    if args.next().is_some() || !matches!(mode.as_deref(), None | Some("--quick" | "--interop")) {
-        return Err("usage: scripts/check.rs [--quick | --interop]".into());
+    if args.next().is_some() || !matches!(mode.as_deref(), None | Some("--quick" | "--interop" | "--interop-only")) {
+        return Err("usage: scripts/check.rs [--quick | --interop | --interop-only]".into());
+    }
+    if mode.as_deref() == Some("--interop-only") {
+        return interop();
     }
     run(Command::new("cargo").args(["fmt", "--all", "--", "--check"]))?;
     lint_scripts()?;
@@ -70,18 +90,7 @@ fn main() -> Result<()> {
     ]))?;
     run(Command::new("cargo").args(["test", "--locked", "--workspace", "--quiet"]))?;
     if mode.as_deref() == Some("--interop") {
-        // Keep detailed fixture output out of shared CI logs.
-        let report = Command::new("scripts/interop-roundtrip.sh")
-            .stderr(Stdio::inherit())
-            .output()?;
-        for line in std::str::from_utf8(&report.stdout)?.lines() {
-            if line.starts_with("  FAIL ") || line.starts_with("Result: ") {
-                println!("{line}");
-            }
-        }
-        if !report.status.success() {
-            return Err("KeePassXC checks failed. Run scripts/interop-roundtrip.sh for details".into());
-        }
+        interop()?;
     }
     Ok(())
 }

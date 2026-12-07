@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   quality:
-    name: Rust and KeePassXC
+    name: Rust workspace checks
     runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -22,10 +22,14 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - uses: ./.github/actions/check-tools
-      - run: brew install --cask keepassxc
-      - run: keepassxc-cli --version
-      - run: rust-script scripts/check.rs --interop
+      - run: rust-script scripts/check.rs
+      - name: Check KeePassXC interoperability
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          brew install --cask keepassxc
+          rust-script scripts/check.rs --interop-only
       - name: Exercise opt-in core tests with synthetic data
+        if: github.event_name == 'workflow_dispatch'
         run: |
           scripts/make-fixtures.rs --large
           cargo test --locked -p oxidevault-core -- --ignored

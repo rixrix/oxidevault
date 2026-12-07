@@ -192,7 +192,7 @@ scripts/check.rs            # Also build API docs and run workspace tests
 scripts/check.rs --interop  # Also test round trips with KeePassXC
 ```
 
-The [quality workflow](https://github.com/rixrix/oxidevault/actions/workflows/platform-builds.yml) runs Rust checks, headless UI tests and KeePassXC round trips. The [vault core coverage report](docs/agents/testing.md#vault-core-line-coverage) gives the measured percentage, revision and scope. For individual CI results, open a [coverage run](https://github.com/rixrix/oxidevault/actions/workflows/coverage.yml) and read the job summary.
+The [quality workflow](https://github.com/rixrix/oxidevault/actions/workflows/platform-builds.yml) runs Rust checks, headless UI tests and native installer checks. KeePassXC round trips run in the local pre-push hook and on manual CI runs. The [vault core coverage report](docs/agents/testing.md#vault-core-line-coverage) gives the measured percentage, revision and scope. For individual CI results, open a [coverage run](https://github.com/rixrix/oxidevault/actions/workflows/coverage.yml) and read the job summary.
 
 ## Contributing
 

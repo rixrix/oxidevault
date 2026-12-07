@@ -6,7 +6,7 @@
 - For visible GPUI changes, run the affected flow with a synthetic vault. Capture before-and-after screenshots when they help verify layout or visual state.
 - Reproduce a regression before fixing it where practical. Assert the user-visible outcome, including the expected error and preserved state on failure. Fixture setup failures must fail the test. Mark genuine environment dependencies with a reason on `#[ignore]` and record separate runs. Use fixed clocks or inputs for deterministic cases.
 - For parsers, cover malformed, truncated and boundary inputs. For writes, check reopen, preservation and failure before replacement. For sensitive output, assert that a synthetic marker stays out of errors and debug text. Record the platform and any untested paths.
-- Before each commit, run `scripts/check.rs` for workspace formatting, Clippy, API documentation and tests against the lockfile. Clippy and rustdoc warnings fail the check. The pre-commit hook covers formatting and linting. Enable it with `git config core.hooksPath .githooks`.
+- Before each commit, run `scripts/check.rs` for workspace formatting, Clippy, API documentation and tests against the lockfile. Clippy and rustdoc warnings fail the check. Enable the repository hooks with `git config core.hooksPath .githooks`. The pre-commit hook covers formatting and linting. The pre-push hook runs `scripts/check.rs --interop-only` with KeePassXC.
 - After any change that writes vault data, run `scripts/check.rs --interop` with `keepassxc-cli` available. It runs the full checks plus the KeePassXC round trip.
 
 | Task | Command |
@@ -29,7 +29,7 @@ Push a version tag to start [Publish desktop release](https://github.com/rixrix/
 
 ## Opt-in core tests
 
-With Python 3 and `keepassxc-cli` on the path, run the following commands for live TOTP comparison, the 5,000-entry search test and preservation diagnostics. The macOS quality workflow runs these separately from `scripts/check.rs --interop`.
+With Python 3 and `keepassxc-cli` on the path, run the following commands for live TOTP comparison, the 5,000-entry search test and preservation diagnostics. Manually run the [quality workflow](../../.github/workflows/platform-builds.yml) to run these tests and the KeePassXC round trip in CI.
 
 ```sh
 scripts/make-fixtures.rs --large

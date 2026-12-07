@@ -19,16 +19,17 @@ git config --local core.hooksPath .githooks
 cargo run --locked -p oxidevault-app
 ```
 
-The pre-commit hook checks the working tree and leaves the index alone. Review partially staged changes with `git diff --cached`. The commit message hook applies the same [title rules](docs/agents/git.md) as the pull request check.
+The pre-commit hook checks the working tree and leaves the index alone. Review partially staged changes with `git diff --cached`. The commit message hook applies the same [title rules](docs/agents/git.md) as the pull request check. The pre-push hook runs the KeePassXC round trip using Bash, Python 3 and `keepassxc-cli` from your path.
 
 | Command | Purpose |
 | --- | --- |
-| `scripts/check.rs --quick` | Check Rust formatting, Clippy, shell syntax, ShellCheck, Markdown lint and formatting, and Swift style on macOS |
+| `scripts/check.rs --quick` | Check Rust formatting, Clippy, shell syntax, ShellCheck, and Markdown lint and formatting |
 | `scripts/check.rs` | Also build API documentation with warnings treated as errors and run workspace tests |
 | `scripts/check.rs --interop` | Also exercise vault exchange with KeePassXC |
+| `scripts/check.rs --interop-only` | Run only the KeePassXC round trip |
 | `cargo fmt --all` and `rumdl fmt .` | Apply Rust and Markdown formatting locally. Review the diff before staging. |
 
-The scripts are also Cargo workspace targets, so formatting, Clippy and tests cover the tooling. On systems without executable shebang support, invoke scripts with `rust-script scripts/check.rs`. The interoperability and fixture scripts use Bash for CLI pipelines. The macOS bundle uses Swift for native icon rendering.
+The Rust scripts are also Cargo workspace targets, so formatting, Clippy and tests cover the tooling. On systems without executable shebang support, invoke scripts with `rust-script scripts/check.rs`.
 
 ## VS Code
 

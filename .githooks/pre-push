@@ -1,0 +1,2 @@
+#!/bin/sh
+exec rust-script scripts/check.rs --interop-only
