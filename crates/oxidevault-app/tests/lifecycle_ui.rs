@@ -275,6 +275,30 @@ async fn new_vault_form_goes_back_to_unlock(cx: &mut TestAppContext) {
 // ---- upgrade ----
 
 #[gpui::test]
+fn read_only_notice_sits_above_the_footer_and_opens_details(cx: &mut TestAppContext) {
+    let s = scratch();
+    let path = copy_fixture(&s, "interop-sample.kdbx");
+    let (app, cx) = open_app(Some(path), cx);
+    let session = unlock(&app, FIXTURE_PASSWORD, cx).expect("unlocked");
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("vault-read-only-notice").is_none());
+
+    // Simulate a failed preservation check without tying this UI test to a writer bug.
+    session.update(cx, |s, cx| {
+        s.read_only_reason = Some("Group[g]/EnableAutoType — would change".into());
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let notice = cx.debug_bounds("vault-read-only-notice").expect("read-only notice");
+    let footer = cx.debug_bounds("footer-about").expect("app footer");
+    assert!(notice.bottom() <= footer.top());
+    let details = cx.debug_bounds("vault-read-only-details").expect("Details button");
+    cx.simulate_click(details.center(), gpui::Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("vault-read-only-diagnostic").is_some());
+}
+
+#[gpui::test]
 async fn kdbx3_vault_offers_an_upgrade_that_makes_it_writable(cx: &mut TestAppContext) {
     let s = scratch();
     let path = copy_fixture(&s, "kdbx31-minimal.kdbx");
@@ -286,6 +310,10 @@ async fn kdbx3_vault_offers_an_upgrade_that_makes_it_writable(cx: &mut TestAppCo
 
     assert!(!session.read_with(cx, |s, _| s.is_writable()), "KDBX 3 opens read-only");
     assert!(session.read_with(cx, |s, _| s.can_upgrade()), "and offers the upgrade");
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let notice = cx.debug_bounds("vault-upgrade-notice").expect("upgrade notice");
+    let footer = cx.debug_bounds("footer-about").expect("app footer");
+    assert!(notice.bottom() <= footer.top());
 
     shell.update(cx, Shell::upgrade_format);
     cx.run_until_parked();
@@ -295,6 +323,8 @@ async fn kdbx3_vault_offers_an_upgrade_that_makes_it_writable(cx: &mut TestAppCo
     );
     assert!(!session.read_with(cx, |s, _| s.can_upgrade()));
     assert!(session.read_with(cx, |s, _| s.is_dirty()), "nothing written until Save");
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("vault-upgrade-notice").is_none());
     assert_eq!(std::fs::read(&path).expect("read"), on_disk, "the file is untouched");
     assert_eq!(titles(&session, cx), before, "same entries");
 

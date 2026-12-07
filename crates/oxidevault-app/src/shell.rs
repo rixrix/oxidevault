@@ -21,7 +21,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::switch::Switch;
-use gpui_component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use oxidevault_core::EntryId;
 
 use crate::actions::{
@@ -326,8 +326,9 @@ impl Render for Shell {
         let busy = session.is_busy();
         let writable = session.is_writable();
         let can_upgrade = session.can_upgrade();
+        let upgrading = session.is_upgrading();
         let upgrade_argon2 = self.upgrade_argon2;
-        let kdbx40_notice = session.kdbx40_notice();
+        let kdbx40_notice = writable && session.kdbx40_notice();
         let name = session.name.clone();
         let read_only = session.read_only_reason.clone();
         let auto_save = session.auto_save;
@@ -408,94 +409,83 @@ impl Render for Shell {
         } else {
             save
         };
-        let top =
-            h_flex()
-                .px_4()
-                .h(px(52.))
-                .flex_none()
-                .gap_3()
-                .items_center()
-                .border_b_1()
-                .border_color(border)
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_2p5()
-                        .items_center()
-                        .child(brand_tile(30.))
-                        .child(
+        let top = h_flex()
+            .px_4()
+            .h(px(52.))
+            .flex_none()
+            .gap_3()
+            .items_center()
+            .border_b_1()
+            .border_color(border)
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2p5()
+                    .items_center()
+                    .child(brand_tile(30.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_base()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(name),
+                    )
+                    .when(dirty, |el| {
+                        el.child(
                             div()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_base()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(name),
+                                .flex_none()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded_md()
+                                .text_xs()
+                                .bg(cx.theme().accent)
+                                .text_color(cx.theme().accent_foreground)
+                                .child("Unsaved changes"),
                         )
-                        .when(dirty, |el| {
-                            el.child(
-                                div()
-                                    .flex_none()
-                                    .px_1p5()
-                                    .py_0p5()
-                                    .rounded_md()
-                                    .text_xs()
-                                    .bg(cx.theme().accent)
-                                    .text_color(cx.theme().accent_foreground)
-                                    .child("Unsaved changes"),
-                            )
+                    }),
+            )
+            .child({
+                let session = self.session.clone();
+                div().text_color(muted).child(
+                    Switch::new("auto-save")
+                        .checked(auto_save)
+                        .label("Auto-save")
+                        .disabled(!writable)
+                        .on_click(move |on, _, cx| {
+                            let on = *on;
+                            session.update(cx, |s, cx| s.set_auto_save(on, cx));
                         }),
                 )
-                .when_some(read_only.filter(|_| !can_upgrade), |el, reason| {
-                    el.child(
-                        h_flex()
-                            .gap_1p5()
-                            .items_center()
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(warning)
-                            .text_xs()
-                            .text_color(warning)
-                            .child(icon_sm(Ph::Warning, warning).size(px(14.)))
-                            .child(reason),
-                    )
-                })
-                .child({
-                    let session = self.session.clone();
-                    div().text_color(muted).child(
-                        Switch::new("auto-save")
-                            .checked(auto_save)
-                            .label("Auto-save")
-                            .on_click(move |on, _, cx| {
-                                let on = *on;
-                                session.update(cx, |s, cx| s.set_auto_save(on, cx));
-                            }),
-                    )
-                })
-                .child(save)
-                .child(
-                    Button::new("lock")
-                        .icon(icon(Ph::Lock))
-                        .label("Lock")
-                        .disabled(busy)
-                        .on_click(cx.listener(|this, _, _, cx| this.lock(cx))),
-                );
+            })
+            .child(save)
+            .child(
+                Button::new("lock")
+                    .icon(icon(Ph::Lock))
+                    .label("Lock")
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _, _, cx| this.lock(cx))),
+            );
 
-        let banner = can_upgrade.then(|| {
+        let footer_notice = || {
             h_flex()
                 .flex_none()
                 .px_4()
                 .py_2p5()
                 .gap_3()
                 .items_center()
-                .border_b_1()
+                .border_t_1()
                 .border_color(border)
                 .bg(tint(warning, WARNING_TINT, background))
                 .text_color(foreground)
-                .child(icon_sm(Ph::Warning, warning))
+                .child(div().flex_none().child(icon_sm(Ph::Warning, warning)))
+        };
+
+        let upgrade_notice = (can_upgrade || upgrading).then(|| {
+            footer_notice()
+                .debug_selector(|| "vault-upgrade-notice".into())
                 .child(
                     v_flex()
                         .flex_1()
@@ -525,24 +515,44 @@ impl Render for Shell {
                     Button::new("upgrade")
                         .primary()
                         .icon(icon(Ph::ArrowsClockwise))
-                        .label(if busy { "Upgrading…" } else { "Upgrade to KDBX 4" })
+                        .label(if upgrading { "Upgrading…" } else { "Upgrade to KDBX 4" })
                         .disabled(busy)
                         .on_click(cx.listener(|this, _, _, cx| this.upgrade_format(cx))),
                 )
         });
 
+        let read_only_notice =
+            read_only.filter(|_| !can_upgrade && !upgrading).map(|reason| {
+                footer_notice()
+                .debug_selector(|| "vault-read-only-notice".into())
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child("Vault is read-only"))
+                        .child(div().text_xs().child(
+                            "OxideVault couldn’t verify that saving would preserve all vault data. You can still view \
+                             your entries. To edit them, use the app that last saved this vault, then reopen it here.",
+                        )),
+                )
+                .child(div().flex_none().debug_selector(|| "vault-read-only-details".into()).child(
+                    Button::new("read-only-details")
+                        .small()
+                        .label("Details")
+                        .on_click(move |_, window, cx| {
+                            let reason = reason.clone();
+                            window.open_dialog(cx, move |dialog, _, _| {
+                                dialog.title("Why this vault is read-only").child(
+                                    div().debug_selector(|| "vault-read-only-diagnostic".into()).child(reason.clone()),
+                                )
+                            });
+                        }),
+                ))
+            });
+
         let notice = kdbx40_notice.then(|| {
-            h_flex()
-                .flex_none()
-                .px_4()
-                .py_2p5()
-                .gap_3()
-                .items_center()
-                .border_b_1()
-                .border_color(border)
-                .bg(tint(warning, WARNING_TINT, background))
-                .text_color(foreground)
-                .child(icon_sm(Ph::Warning, warning))
+            footer_notice()
                 .child(div().flex_1().min_w_0().text_sm().child(
                     "This vault is in KDBX 4.0 format. Saving will write KDBX 4.1, which current \
                      KeePass-compatible apps read.",
@@ -583,8 +593,6 @@ impl Render for Shell {
                 this.detail.update(cx, super::entry_detail::EntryDetailView::copy_totp);
             }))
             .child(top)
-            .children(banner)
-            .children(notice)
             .child(
                 h_flex()
                     .flex_1()
@@ -619,6 +627,9 @@ impl Render for Shell {
                     )
                     .child(div().flex_1().h_full().min_w_0().child(self.detail.clone())),
             )
+            .children(upgrade_notice)
+            .children(read_only_notice)
+            .children(notice)
             .child(self.dialogs.clone())
     }
 }

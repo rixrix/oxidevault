@@ -160,6 +160,10 @@ impl Session {
         self.saving || self.upgrading
     }
 
+    pub(crate) fn is_upgrading(&self) -> bool {
+        self.upgrading
+    }
+
     /// True if the vault is read-only only because it is KDBX 3.x and can be upgraded.
     pub fn can_upgrade(&self) -> bool {
         !self.is_busy() && self.service.as_ref().is_some_and(VaultService::can_upgrade)
@@ -759,17 +763,14 @@ fn has_group(tree: &GroupNode, id: GroupId) -> bool {
     tree.id == id || tree.children.iter().any(|child| has_group(child, id))
 }
 
-/// Why the vault can't be edited, if it can't, as one line for the top bar.
+/// The first failed preservation check to show in the read-only notice's details.
 fn read_only_reason(service: &VaultService) -> Option<SharedString> {
     match service.preservation() {
         Preservation::Writable { .. } => None,
-        Preservation::ReadOnly { issues } => Some(
-            issues
-                .first()
-                .map(|i| format!("Read-only: {i}"))
-                .unwrap_or_else(|| "Read-only".into())
-                .into(),
-        ),
+        Preservation::ReadOnly { issues } => Some(issues.first().map_or_else(
+            || "The save check did not provide a reason.".into(),
+            |issue| issue.to_string().into(),
+        )),
     }
 }
 
