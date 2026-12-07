@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.2.1] - 2026-12-07
+
+### Added
+
+- Add a Windows x64 installer and Linux x86-64 and ARM64 Debian packages alongside the portable archives.
+- Add downloadable preview builds, SHA-256 checksum files, and a standalone desktop download page.
+
+### Fixed
+
+- Launch the Windows app without a console and embed its icon and executable version information.
+- Show About in an in-app dialog before and after unlock.
+
+### Changed
+
+- Move desktop packaging and fixture generation to Rust scripts. Use the native executable and bundled icon directly in the macOS app bundle.
+- Enforce Rust lint, documentation, title and compatibility checks in CI. Document release verification, vault-save behavior and the project’s security and contributor standards.
+
+### Known limitations
+
+- Windows builds are unsigned. Native Windows and Raspberry Pi desktop testing is pending.
+
 ## [0.2.0] - 2026-12-05
 
 ### Added
@@ -64,3 +85,4 @@
 [0.1.0]: https://github.com/rixrix/oxidevault/releases/tag/v0.1.0
 [0.1.1]: https://github.com/rixrix/oxidevault/releases/tag/v0.1.1
 [0.2.0]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.0
+[0.2.1]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.1
