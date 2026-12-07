@@ -7,17 +7,18 @@ use std::path::PathBuf;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Window, div,
+    AppContext as _, Context, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{ActiveTheme as _, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 
 use crate::actions::About;
 use crate::icons::{Ph, icon};
 use crate::idle::{Activity, IDLE_CHECK_EVERY};
 use crate::session::{Session, SessionEvent, Undo};
 use crate::shell::Shell;
+use crate::theme::brand_tile;
 use crate::unlock::{UnlockEvent, UnlockView};
 
 enum Screen {
@@ -30,6 +31,8 @@ enum Screen {
 
 pub struct OxideVault {
     screen: Screen,
+    about_open: bool,
+    about_focus: FocusHandle,
     /// Message carried across a screen change, e.g. "Locked."
     notice: Option<SharedString>,
     activity: Activity,
@@ -40,6 +43,8 @@ impl OxideVault {
     pub fn new(initial_path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
             screen: Screen::Locked(cx.new(|cx| UnlockView::new(initial_path, window, cx))),
+            about_open: false,
+            about_focus: cx.focus_handle(),
             notice: None,
             activity: Activity::default(),
             _subscriptions: Vec::new(),
@@ -84,6 +89,7 @@ impl OxideVault {
                     let session = cx.new(|cx| Session::new(service, cx));
                     let shell = cx.new(|cx| Shell::new(session.clone(), window, cx));
                     this.screen = Screen::Unlocked { session, shell };
+                    this.about_open = false;
                     this.notice = None;
                     this.activity.touch();
                     this.watch_screen(window, cx);
@@ -99,6 +105,7 @@ impl OxideVault {
                         SessionEvent::SwitchTo(path) => Some(path.clone()),
                     };
                     this.screen = Screen::Locked(cx.new(|cx| UnlockView::new(path, window, cx)));
+                    this.about_open = false;
                     this.notice.get_or_insert("Locked.".into());
                     this.watch_screen(window, cx);
                     cx.notify();
@@ -156,6 +163,100 @@ impl OxideVault {
             .or_else(|| self.notice.clone())
             .unwrap_or_else(|| "OxideVault".into())
     }
+
+    fn open_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.about_open = true;
+        window.focus(&self.about_focus, cx);
+        cx.notify();
+    }
+
+    fn close_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.about_open = false;
+        match &self.screen {
+            Screen::Locked(view) => view.update(cx, |view, cx| view.focus_primary_input(window, cx)),
+            Screen::Unlocked { shell, .. } => {
+                let focus = shell.read(cx).focus_handle().clone();
+                window.focus(&focus, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn about_view(&self, cx: &Context<Self>) -> Div {
+        let theme = cx.theme();
+        let (border, sidebar, muted) = (theme.border, theme.sidebar, theme.muted_foreground);
+        v_flex()
+            .size_full()
+            .track_focus(&self.about_focus)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    this.close_about(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(
+                h_flex()
+                    .flex_none()
+                    .items_center()
+                    .p_3()
+                    .border_b_1()
+                    .border_color(border)
+                    .child(div().debug_selector(|| "about-back".into()).child(
+                        Button::new("about-back")
+                            .small()
+                            .label("Back")
+                            .on_click(cx.listener(|this, _, window, cx| this.close_about(window, cx))),
+                    )),
+            )
+            .child(
+                div().id("about-scroll").flex_1().min_h_0().overflow_y_scroll().child(
+                    v_flex().w_full().items_center().p_6().child(
+                        v_flex()
+                            .debug_selector(|| "about-content".into())
+                            .w_full()
+                            .max_w(px(620.))
+                            .gap_5()
+                            .child(
+                                v_flex()
+                                    .gap_4()
+                                    .p_6()
+                                    .rounded_xl()
+                                    .border_1()
+                                    .border_color(border)
+                                    .bg(sidebar)
+                                    .child(h_flex().items_center().gap_4().child(brand_tile(64.)).child(
+                                        v_flex()
+                                            .min_w_0()
+                                            .gap_1()
+                                            .child(div().text_2xl().font_weight(gpui::FontWeight::BOLD).child("OxideVault"))
+                                            .child(div().text_sm().text_color(muted).child(build_label())),
+                                    ))
+                                    .child(div().text_sm().child("Open and manage KDBX vaults"))
+                                    .child(h_flex().flex_wrap().gap_2()
+                                        .child(Button::new("about-source").small().icon(icon(Ph::ArrowSquareOut))
+                                            .label("Source code")
+                                            .on_click(|_, _, cx| cx.open_url(env!("CARGO_PKG_REPOSITORY"))))
+                                        .child(Button::new("about-releases").small().icon(icon(Ph::ArrowSquareOut))
+                                            .label("Release notes")
+                                            .on_click(|_, _, cx| cx.open_url(concat!(env!("CARGO_PKG_REPOSITORY"), "/releases"))))),
+                            )
+                            .child(
+                                v_flex()
+                                    .gap_2()
+                                    .px_2()
+                                    .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child("Credits"))
+                                    .child(div().text_sm().text_color(muted).child(
+                                        "Created by Richard Sentino with Rust and GPUI using the AgenticFlowX development workflow.",
+                                    ))
+                                    .child(div().text_sm().text_color(muted).child(
+                                        "Thanks to Dominik Reichl for the KDBX format, the KeePassXC contributors for their interoperability reference, \
+                                         and the maintainers of the keepass Rust crate, gpui-component, and Phosphor Icons.",
+                                    )),
+                            ),
+                    ),
+                ),
+            )
+    }
 }
 
 fn build_label() -> SharedString {
@@ -166,29 +267,19 @@ fn build_label() -> SharedString {
     }
 }
 
-fn show_about(window: &mut Window, cx: &mut App) {
-    window.open_dialog(cx, |dialog, _, _| {
-        dialog.title("About OxideVault").child(
-            v_flex()
-                .debug_selector(|| "about-content".into())
-                .gap_3()
-                .child(build_label())
-                .child("Created by Richard Sentino. Built with Rust and GPUI using the AgenticFlowX development workflow.")
-                .child(
-                    v_flex()
-                        .gap_1()
-                        .child("Acknowledgements")
-                        .child(
-                            "Thanks to Dominik Reichl and KeePass for the KDBX format, and to the KeePassXC contributors for their interoperability reference. \
-                             Thanks also to the maintainers of the keepass Rust crate, gpui-component and Phosphor Icons.",
-                        ),
-                ),
-        )
-    });
-}
-
 impl Render for OxideVault {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = v_flex()
+            .size_full()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .on_action(cx.listener(|this, _: &About, window, cx| this.open_about(window, cx)))
+            .capture_key_down(cx.listener(|this, _, _, _| this.activity.touch()))
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.activity.touch()));
+        if self.about_open {
+            return page.child(self.about_view(cx));
+        }
+
         // Closing the editor or a dialog drops the focused element. With nothing focused, actions
         // have no dispatch path: shortcuts stop working and the menu bar greys out. While a vault
         // is open, fall back to the shell itself.
@@ -202,68 +293,60 @@ impl Render for OxideVault {
             Screen::Locked(view) => view.clone().into_any_element(),
             Screen::Unlocked { shell, .. } => shell.clone().into_any_element(),
         };
-        v_flex()
-            .size_full()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .on_action(|_: &About, window, cx| show_about(window, cx))
-            .capture_key_down(cx.listener(|this, _, _, _| this.activity.touch()))
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.activity.touch()))
-            .child(div().flex_1().min_h_0().child(body))
-            .child(
-                h_flex()
-                    .px_3()
-                    .py_1()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .bg(cx.theme().sidebar)
-                    .items_center()
-                    .gap_2()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .child(self.status(cx)),
-                    )
-                    .when_some(self.shell(), |el, shell| {
-                        el.child(
-                            div().debug_selector(|| "footer-health".into()).child(
-                                Button::new("footer-health")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(icon(Ph::ShieldCheck))
-                                    .label("Health")
-                                    .on_click(move |_, _, cx| shell.update(cx, Shell::vault_health)),
-                            ),
-                        )
-                    })
-                    .child(
-                        div().debug_selector(|| "footer-about".into()).child(
-                            Button::new("about")
+        page.child(div().flex_1().min_h_0().child(body)).child(
+            h_flex()
+                .px_3()
+                .py_1()
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().sidebar)
+                .items_center()
+                .gap_2()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .child(self.status(cx)),
+                )
+                .when_some(self.shell(), |el, shell| {
+                    el.child(
+                        div().debug_selector(|| "footer-health".into()).child(
+                            Button::new("footer-health")
                                 .ghost()
                                 .xsmall()
-                                .label("About")
-                                .on_click(|_, window, cx| show_about(window, cx)),
+                                .icon(icon(Ph::ShieldCheck))
+                                .label("Health")
+                                .on_click(move |_, _, cx| shell.update(cx, Shell::vault_health)),
                         ),
                     )
-                    .child(div().flex_none().text_xs().child(build_label()))
-                    .when_some(self.undo_session(cx), |el, session| {
-                        let label = session.read(cx).undo.as_ref().map_or("Undo", Undo::label);
-                        el.child(
-                            Button::new("undo")
-                                .ghost()
-                                .xsmall()
-                                .icon(icon(Ph::ArrowCounterClockwise))
-                                .label(label)
-                                .on_click(move |_, _, cx| {
-                                    session.update(cx, super::session::Session::undo);
-                                }),
-                        )
-                    }),
-            )
+                })
+                .child(
+                    div().debug_selector(|| "footer-about".into()).child(
+                        Button::new("about")
+                            .ghost()
+                            .xsmall()
+                            .label("About")
+                            .on_click(cx.listener(|this, _, window, cx| this.open_about(window, cx))),
+                    ),
+                )
+                .child(div().flex_none().text_xs().child(build_label()))
+                .when_some(self.undo_session(cx), |el, session| {
+                    let label = session.read(cx).undo.as_ref().map_or("Undo", Undo::label);
+                    el.child(
+                        Button::new("undo")
+                            .ghost()
+                            .xsmall()
+                            .icon(icon(Ph::ArrowCounterClockwise))
+                            .label(label)
+                            .on_click(move |_, _, cx| {
+                                session.update(cx, super::session::Session::undo);
+                            }),
+                    )
+                }),
+        )
     }
 }

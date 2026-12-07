@@ -1353,19 +1353,23 @@ async fn switching_protects_drafts_and_imports_when_save_fails(cx: &mut TestAppC
 fn about_is_available_before_and_after_unlock(cx: &mut TestAppContext) {
     let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
     let (app, cx) = open_app(path, cx);
-    let check_about = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.debug_bounds("about-content").is_some(), "About opened");
-        cx.simulate_keystrokes("escape");
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.debug_bounds("about-content").is_none(), "About closed");
-    };
     cx.dispatch_action(actions::About);
-    check_about(cx);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("about-content").is_some(), "About page opened");
+    assert!(cx.debug_bounds("footer-about").is_none(), "About replaces the screen");
+    cx.simulate_keystrokes("escape");
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("about-content").is_none(), "Escape returns to unlock");
+
     let (session, _) = unlock(&app, cx);
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let footer = cx.debug_bounds("footer-about").expect("footer About button");
     cx.simulate_click(footer.center(), gpui::Modifiers::none());
-    check_about(cx);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("about-content").is_some());
+    let back = cx.debug_bounds("about-back").expect("Back button");
+    cx.simulate_click(back.center(), gpui::Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("about-content").is_none(), "Back returns to the vault");
     assert_eq!(app.read_with(cx, |a, _| a.session()), Some(session));
 }

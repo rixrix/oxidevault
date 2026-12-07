@@ -195,6 +195,14 @@ impl UnlockView {
         self.mode == Mode::NewVault
     }
 
+    pub(crate) fn focus_primary_input(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = match self.mode {
+            Mode::Unlock => &self.password_input,
+            Mode::NewVault => &self.new_file_input,
+        };
+        input.update(cx, |input, cx| input.focus(window, cx));
+    }
+
     /// The new-master-key form of the new-vault card. Used by headless tests.
     #[doc(hidden)]
     pub fn key_form(&self) -> Entity<KeyForm> {
