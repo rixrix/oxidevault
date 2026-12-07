@@ -776,7 +776,8 @@ check "$(attr_in "$U" "$TITLE_PRE" UserName)" "nüser" "[unicode] precomposed us
 check "$(attr_in "$U" "$GROUP_EMOJI/$TITLE_EMOJI" Notes | head -2 | tail -1)" "Zeile zwei, שלום, مرحبا" "[unicode] multi-line notes: second line"
 check "$(attr_in "$U" "$GROUP_EMOJI/$TITLE_EMOJI" Notes | head -1)" "Line one 🎉" "[unicode] multi-line notes: first line"
 check "$(attr_in "$U" "$GROUP_EMOJI/$TITLE_EMOJI" Notes | tail -n 2 | od -An -c | tr -d ' ')" "$(printf 'CRLF a\r\nCRLF b\n' | od -An -c | tr -d ' ')" "[unicode] CRLF in notes reaches KeePassXC unchanged"
-check "$(tags_of "$U" "$TITLE_EMOJI")" "$(printf '%s\n' "🔐secure" "עברית" "عربي" "cafe$(printf '\xcc\x81')" | sort | paste -sd, -)" "[unicode] KeePassXC reads the tags"
+# Match the Unicode ordering of Python's sorted() in tags_of, regardless of the runner locale.
+check "$(tags_of "$U" "$TITLE_EMOJI")" "$(printf '%s\n' "🔐secure" "עברית" "عربي" "cafe$(printf '\xcc\x81')" | LC_ALL=C sort | paste -sd, -)" "[unicode] KeePassXC reads the tags"
 check "$(where_is "$U" "$TITLE_AR")" "$GROUP_AR" "[unicode] KeePassXC puts the Arabic entry in the Arabic group"
 # The other direction: KeePassXC writes the vault, OxideVault must still read every value.
 # KeePassXC 2.8's own save folds the CRLF in notes to LF (OxideVault keeps it, see above), so the
