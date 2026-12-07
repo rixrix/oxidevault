@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.4] - 2026-12-07
+
+### Fixed
+
+- Standardize and verify desktop downloads
+
+### Changed
+
+- Move fixture tools into test support
+- Publish from conventional commit history
+
 ## [0.2.3] - 2026-12-07
 
 ### Changed
@@ -115,3 +126,4 @@
 [0.2.1]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.1
 [0.2.2]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.2
 [0.2.3]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.3
+[0.2.4]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.4
