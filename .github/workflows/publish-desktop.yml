@@ -1,6 +1,10 @@
 name: Publish desktop release
 
 on:
+  workflow_run:
+    workflows: ["Quality and platform checks"]
+    branches: [main]
+    types: [completed]
   push:
     tags: ["v*"]
   workflow_dispatch:
@@ -14,23 +18,127 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-release-${{ inputs.tag || github.ref_name }}
-  cancel-in-progress: false
-
-env:
-  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-  GH_TOKEN: ${{ github.token }}
+  group: desktop-release
+  queue: max
 
 jobs:
-  draft:
+  prepare:
+    # Trust only a successful push run on this repository's main branch.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    outputs:
+      tag: ${{ steps.requested.outputs.tag || steps.version.outputs.tag }}
+    steps:
+      - name: Use the requested tag
+        id: requested
+        if: github.event_name != 'workflow_run'
+        shell: bash
+        env:
+          REQUESTED_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          [[ "$REQUESTED_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          printf 'tag=%s\n' "$REQUESTED_TAG" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'workflow_run'
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+      - name: Check the tested commit is still main
+        id: baseline
+        if: github.event_name == 'workflow_run'
+        shell: bash
+        run: |
+          git fetch --no-tags origin main
+          if [[ "$(git rev-parse HEAD)" != "$(git rev-parse FETCH_HEAD)" ]]; then
+            echo "A newer main commit has its own CI run."
+            exit 0
+          fi
+          echo 'current=true' >> "$GITHUB_OUTPUT"
+      - name: Install pinned git-cliff
+        if: steps.baseline.outputs.current == 'true'
+        shell: bash
+        run: |
+          archive=git-cliff-2.14.2-x86_64-unknown-linux-gnu.tar.gz
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/orhun/git-cliff/releases/download/v2.14.2/$archive" -o "$archive"
+          printf '%s  %s\n' '24f397c733add5390fdceee3a2088588ab0d5f944ce00d34cb7029b888cf2db4' "$archive" | sha256sum --check
+          tar -xzf "$archive"
+          printf '%s\n' "$RUNNER_TEMP/git-cliff-2.14.2" >> "$GITHUB_PATH"
+      - name: Select the next version
+        id: bump
+        if: steps.baseline.outputs.current == 'true'
+        shell: bash
+        run: |
+          git-cliff --unreleased --context > "$RUNNER_TEMP/release-context.json"
+          should_release=$(jq 'any(.[].commits[]; .breaking or (.group | test(" --> (Added|Fixed|Performance)$")))' \
+            "$RUNNER_TEMP/release-context.json")
+          if [[ "$should_release" == false ]]; then
+            echo "No release-worthy commits since the last tag."
+            exit 0
+          fi
+          tag=$(git-cliff --unreleased --bumped-version)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+      - name: Install pinned cargo-edit
+        if: steps.bump.outputs.tag != ''
+        run: cargo install --locked --version '=0.13.13' --no-default-features --features set-version cargo-edit
+      - name: Commit and tag the next version
+        id: version
+        if: steps.bump.outputs.tag != ''
+        shell: bash
+        env:
+          NEXT_TAG: ${{ steps.bump.outputs.tag }}
+        run: |
+          version="${NEXT_TAG#v}"
+          git-cliff --unreleased --tag "$NEXT_TAG" --strip all > "$RUNNER_TEMP/new-release.md"
+          {
+            printf '# Changelog\n\n'
+            cat "$RUNNER_TEMP/new-release.md"
+            printf '\n'
+            tail -n +3 CHANGELOG.md
+            printf '[%s]: https://github.com/%s/releases/tag/%s\n' "$version" "$GITHUB_REPOSITORY" "$NEXT_TAG"
+          } > "$RUNNER_TEMP/CHANGELOG.md"
+          mv "$RUNNER_TEMP/CHANGELOG.md" CHANGELOG.md
+          cargo set-version --workspace "$version"
+          cargo metadata --locked --format-version 1 | jq -e --arg version "$version" '
+            .workspace_members as $members |
+            [.packages[] | select(.id as $id | $members | index($id))] |
+            length == ($members | length) and all(.version == $version)
+          '
+          git add -- Cargo.toml Cargo.lock CHANGELOG.md
+          git diff --exit-code
+          git diff --cached --check
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "chore(release): $NEXT_TAG"
+          git tag -a "$NEXT_TAG" -m "OxideVault $NEXT_TAG"
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/$NEXT_TAG"
+          printf 'tag=%s\n' "$NEXT_TAG" >> "$GITHUB_OUTPUT"
+
+  draft:
+    needs: prepare
+    if: needs.prepare.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ needs.prepare.outputs.tag }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ inputs.tag || github.ref_name }}
+          ref: ${{ needs.prepare.outputs.tag }}
       - name: Prepare draft from the tagged changelog
         shell: bash
         run: |
@@ -59,7 +167,7 @@ jobs:
       contents: write
     uses: ./.github/workflows/release-experimental.yml
     with:
-      tag: ${{ inputs.tag || github.ref_name }}
+      tag: ${{ needs.draft.outputs.tag }}
 
   macos:
     needs: draft
@@ -67,13 +175,16 @@ jobs:
       contents: write
     uses: ./.github/workflows/release-macos.yml
     with:
-      tag: ${{ inputs.tag || github.ref_name }}
+      tag: ${{ needs.draft.outputs.tag }}
 
   publish:
-    needs: [windows-linux, macos]
+    needs: [draft, windows-linux, macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ needs.draft.outputs.tag }}
     steps:
       - name: Download and verify every attached package
         shell: bash

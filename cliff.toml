@@ -1,0 +1,33 @@
+[changelog]
+header = "# Changelog\n\n"
+body = """
+{%- if version -%}
+## [{{ version | trim_start_matches(pat="v") }}] - {{ timestamp | date(format="%Y-%m-%d") }}{{ "\n" }}
+{%- endif -%}
+{%- for group, changes in commits | group_by(attribute="group") -%}
+{{ "\n### " }}{{ group | striptags | trim }}{{ "\n\n" }}
+{%- for change in changes -%}
+{{ "- " }}{% if change.breaking %}**Breaking:** {% endif %}{{ change.message | split(pat="\n") | first | upper_first }}{{ "\n" }}
+{%- endfor -%}
+{%- endfor -%}
+"""
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+filter_commits = false
+protect_breaking_commits = true
+tag_pattern = "^v[0-9]+\\.[0-9]+\\.[0-9]+$"
+commit_parsers = [
+  { message = "^chore\\(release\\):", skip = true },
+  { message = "^feat", group = "<!-- 0 --> Added" },
+  { message = "^fix", group = "<!-- 1 --> Fixed" },
+  { message = "^perf", group = "<!-- 2 --> Performance" },
+  { message = "^revert", group = "<!-- 3 --> Reverted" },
+  { message = ".*", group = "<!-- 4 --> Changed" },
+]
+
+[bump]
+initial_tag = "v0.1.0"
+features_always_bump_minor = true
+breaking_always_bump_major = true

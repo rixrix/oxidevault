@@ -17,4 +17,4 @@ Use one imperative [Conventional Commits](https://www.conventionalcommits.org/) 
 
 Other accepted types are `build`, `chore`, `ci`, `docs`, `refactor`, `revert`, `style` and `test`. Without `!`, these are maintenance changes. Choose the type for the effect on users. Reviewers check the wording and classification.
 
-The [validator](../../scripts/title.rs) checks the PR title and each submitted commit. Carry any breaking marker into the PR title. For squash merges, review the final title and clear the generated body and trailers. Release versions and changelog entries remain maintainer decisions. The check does not publish, bump versions or edit the changelog.
+The [validator](../../scripts/title.rs) checks the PR title and each submitted commit. Carry any breaking marker into the PR title. For squash merges, review the final title and clear the generated body and trailers. After platform checks pass on `main`, the [release workflow](../../.github/workflows/publish-desktop.yml) uses the titles in the resulting commit history to choose the next version and generate changelog entries.
