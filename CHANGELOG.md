@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.5] - 2026-12-07
+
+### Fixed
+
+- Preserve equivalent group setting values
+- Explain read-only vaults above the footer
+- Give About a dedicated screen
+
+### Changed
+
+- Add a local desktop release fallback
+
 ## [0.2.4] - 2026-12-07
 
 ### Fixed
@@ -127,3 +139,4 @@
 [0.2.2]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.2
 [0.2.3]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.3
 [0.2.4]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.4
+[0.2.5]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.5

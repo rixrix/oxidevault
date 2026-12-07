@@ -5,7 +5,7 @@ members = ["crates/oxidevault-core", "crates/oxidevault-app", "scripts"]
 default-members = ["crates/oxidevault-core"]
 
 [workspace.package]
-version = "0.2.4"
+version = "0.2.5"
 edition = "2024"
 rust-version = "1.89"
 publish = false
