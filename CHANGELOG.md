@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.6] - 2026-12-07
+
+### Fixed
+
+- Reserve space for the universal disk image
+- Verify all packages before creating a draft
+
 ## [0.2.5] - 2026-12-07
 
 ### Fixed
@@ -140,3 +147,4 @@
 [0.2.3]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.3
 [0.2.4]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.4
 [0.2.5]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.5
+[0.2.6]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.6
