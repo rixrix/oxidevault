@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing draft release tag. Leave blank for a preview build.
+        description: Existing version tag to build. Leave blank for a preview build.
         required: false
         type: string
 
@@ -60,6 +60,7 @@ jobs:
           path: target/desktop-downloads/oxidevault-*
           if-no-files-found: error
           compression-level: 0
+          overwrite: true
       - name: Upload download page preview
         if: inputs.tag == '' && runner.os == 'Windows'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -67,34 +68,3 @@ jobs:
           name: OxideVault-downloads-page
           path: docs/downloads.html
           if-no-files-found: error
-
-  publish:
-    if: inputs.tag != ''
-    needs: build
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: OxideVault-*
-          path: desktop-downloads
-          merge-multiple: true
-      - name: Check and upload release files
-        working-directory: desktop-downloads
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag }}
-        run: |
-          test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
-          suffixes=(
-            windows-x64-setup.exe windows-x64-portable.zip
-            linux-amd64.deb linux-arm64.deb linux-x86_64-portable.tar.gz linux-aarch64-portable.tar.gz
-          )
-          assets=()
-          for suffix in "${suffixes[@]}"; do
-            file="oxidevault-${RELEASE_TAG#v}-$suffix"
-            sha256sum --check "$file.sha256"
-            assets+=("$file" "$file.sha256")
-          done
-          gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber

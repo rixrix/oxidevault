@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing draft release tag
+        description: Existing version tag to build
         required: true
         type: string
 
@@ -64,12 +64,11 @@ jobs:
           path: ${{ runner.temp }}/release/native-${{ matrix.arch }}.zip
           if-no-files-found: error
           compression-level: 0
+          overwrite: true
 
   universal:
     needs: macos
     runs-on: macos-15
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -88,13 +87,10 @@ jobs:
           ditto -x -k "$dir/native-x86_64.zip" "$dir/x86_64"
           cargo run --locked -p oxidevault-tools --bin mac-bundle -- universal \
             "$dir/arm64/OxideVault.app" "$dir/x86_64/OxideVault.app" "$RUNNER_TEMP/release"
-      - name: Attach files to the draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag }}
-        run: |
-          test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
-          cd "$RUNNER_TEMP/release"
-          archive="oxidevault-${RELEASE_TAG#v}-macos-universal.dmg"
-          shasum -a 256 --check "$archive.sha256"
-          gh release upload "$RELEASE_TAG" "$archive" "$archive.sha256" --repo "$GITHUB_REPOSITORY" --clobber
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: OxideVault-macos-universal
+          path: ${{ runner.temp }}/release/oxidevault-*
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
