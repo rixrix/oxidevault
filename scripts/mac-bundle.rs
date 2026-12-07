@@ -192,9 +192,28 @@ fn universal(arm: &Path, intel: &Path, destination: &Path) -> Result<()> {
         run(Command::new("ln")
             .args(["-s", "/Applications"])
             .arg(image.join("Applications")))?;
+        // Size the image from the staged payload's logical size. APFS compression can make the
+        // source occupy fewer blocks than the copy, and the target filesystem also needs room.
+        let usage = output(Command::new("du").args(["-A", "-s", "-k"]).arg(&image))?;
+        let kib = usage
+            .split_whitespace()
+            .next()
+            .ok_or("missing disk image payload size")?
+            .parse::<u64>()?;
+        let mib = kib.div_ceil(1024);
+        let capacity = mib.checked_add((mib / 4).max(128)).ok_or("disk image size overflow")?;
         let dmg = work.join(&filename);
         run(Command::new("hdiutil")
-            .args(["create", "-volname", "OxideVault", "-format", "UDZO", "-srcfolder"])
+            .args([
+                "create",
+                "-volname",
+                "OxideVault",
+                "-format",
+                "UDZO",
+                "-megabytes",
+                &capacity.to_string(),
+                "-srcfolder",
+            ])
             .arg(&image)
             .arg(&dmg))?;
         run(Command::new("hdiutil").arg("verify").arg(&dmg))?;
