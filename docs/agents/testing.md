@@ -25,7 +25,7 @@ Build the Windows or Linux executable with `cargo build --locked --release -p ox
 
 Run [Build Windows and Linux downloads](https://github.com/rixrix/oxidevault/actions/workflows/release-experimental.yml) manually to download a setup file or package and its portable counterpart from the workflow artifacts. Open [downloads.html](../downloads.html) in a browser to preview the public download page against published GitHub releases.
 
-Create a GitHub draft release for the version tag before running the Windows, Linux, and macOS release workflows with that tag. Verify all eight packages and their checksum files on the draft before publishing. GitHub locks release assets on publication.
+Push a version tag to start [Publish desktop release](https://github.com/rixrix/oxidevault/actions/workflows/publish-desktop.yml). It creates a draft from the tagged changelog, builds the packages, and downloads and verifies all eight packages against their uploaded checksum files before publishing. GitHub locks release assets on publication.
 
 ## Opt-in core tests
 

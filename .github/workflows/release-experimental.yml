@@ -1,6 +1,11 @@
 name: Build Windows and Linux downloads
 
 on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       tag:

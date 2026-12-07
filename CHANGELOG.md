@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.2.2] - 2026-12-07
+
+### Fixed
+
+- Build, attach and verify the desktop downloads before publishing an immutable GitHub release. This replaces the v0.2.1 download release.
+
+### Included from v0.2.1
+
+- Windows x64 installer and portable ZIP, plus Debian installers and portable archives for Linux x86-64 and ARM64.
+- Windows graphical startup without a console, executable and window icons, version metadata, and an in-app About dialog.
+- Standalone download page, downloadable CI previews, and Rust tooling for installer packaging, macOS bundling, and fixture generation.
+
+### Known limitations
+
+- Windows builds are unsigned. Native Windows and Raspberry Pi desktop testing is pending.
+
 ## [0.2.1] - 2026-12-07
 
 ### Added
@@ -86,3 +102,4 @@
 [0.1.1]: https://github.com/rixrix/oxidevault/releases/tag/v0.1.1
 [0.2.0]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.0
 [0.2.1]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.1
+[0.2.2]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.2

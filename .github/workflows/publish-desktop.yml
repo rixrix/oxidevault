@@ -1,0 +1,97 @@
+name: Publish desktop release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to release or resume
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  draft:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.tag || github.ref_name }}
+      - name: Prepare draft from the tagged changelog
+        shell: bash
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if state=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
+            if [[ "$state" != true ]]; then
+              echo "::error::Release $RELEASE_TAG has already been published"
+              exit 1
+            fi
+          else
+            heading="## [${RELEASE_TAG#v}] - "
+            awk -v heading="$heading" '
+              index($0, heading) == 1 { section = 1; next }
+              section && /^## / { exit }
+              section { print }
+            ' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
+            test -s "$RUNNER_TEMP/release-notes.md"
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "OxideVault $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
+          fi
+
+  windows-linux:
+    needs: draft
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-experimental.yml
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+
+  macos:
+    needs: draft
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-macos.yml
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+
+  publish:
+    needs: [windows-linux, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download and verify every attached package
+        shell: bash
+        run: |
+          test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          mkdir "$RUNNER_TEMP/downloads"
+          cd "$RUNNER_TEMP/downloads"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "OxideVault-$RELEASE_TAG-*"
+          files=(
+            windows-x86_64-setup.exe windows-x86_64.zip
+            linux-amd64.deb linux-arm64.deb linux-x86_64.tar.gz linux-aarch64.tar.gz
+            macos-arm64.zip macos-x86_64.zip
+          )
+          for suffix in "${files[@]}"; do
+            file="OxideVault-$RELEASE_TAG-$suffix"
+            test -s "$file"
+            test -s "$file.sha256"
+            read -r digest checksum_name < "$file.sha256"
+            [[ "$digest" =~ ^[[:xdigit:]]{64}$ && "$checksum_name" == "$file" ]]
+            sha256sum --check "$file.sha256"
+          done
+      - name: Publish the verified release
+        run: gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false
