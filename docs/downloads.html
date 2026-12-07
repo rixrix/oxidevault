@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Download OxideVault for Windows, Linux, and macOS.">
+  <title>Download OxideVault</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --background: #faf7f1;
+      --surface: #fffdf8;
+      --text: #28241f;
+      --muted: #625951;
+      --line: #dbd1c5;
+      --accent: #a9441a;
+      --link: #783112;
+      --button: #176b63;
+      --button-text: #fff;
+      font: 1rem/1.5 system-ui, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --background: #181614;
+        --surface: #211f1b;
+        --text: #f4ebe2;
+        --muted: #c4b6ab;
+        --line: #493f37;
+        --accent: #e58a5c;
+        --link: #ffb78c;
+        --button: #92d6c6;
+        --button-text: #132923;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--background); color: var(--text); }
+    main { max-width: 69rem; margin: auto; padding: clamp(1rem, 4vw, 3.5rem); }
+    header { margin-bottom: 2.5rem; border-bottom: 1px solid var(--line); padding-bottom: 2rem; }
+    header svg { display: block; width: 3rem; color: var(--accent); }
+    h1 { margin: 0.65rem 0 0; font-size: clamp(2.35rem, 6vw, 4.5rem); line-height: 1; letter-spacing: -0.055em; }
+    h2 { margin: 0 0 0.75rem; font-size: 1.45rem; }
+    h3 { margin: 0; font-size: 1rem; }
+    p { margin: 0.75rem 0; }
+    a { color: var(--link); text-underline-offset: 0.18em; }
+    a:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+    .status, .note, .file { color: var(--muted); }
+    #platforms { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); }
+    .platform { padding: 1.25rem; border: 1px solid var(--line); border-radius: 0.9rem; background: var(--surface); }
+    .platform ul { margin: 0; padding: 0; list-style: none; }
+    .platform li { padding-block: 0.85rem; border-top: 1px solid var(--line); }
+    .platform p { margin-block: 0.35rem; }
+    .file { font: 0.78rem/1.45 ui-monospace, monospace; overflow-wrap: anywhere; }
+    .links { display: flex; align-items: center; flex-wrap: wrap; gap: 0.7rem; margin-top: 0.65rem; }
+    .download { padding: 0.45rem 0.7rem; border-radius: 0.35rem; background: var(--button); color: var(--button-text); font-weight: 650; text-decoration: none; }
+    .download:hover { text-decoration: underline; }
+    .links a:not(.download) { font-size: 0.88rem; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <svg viewBox="-6 0 112 112" aria-hidden="true">
+      <path fill="currentColor" fill-rule="evenodd" d="M50 7C63 12 77 16 91 16V48C91 70 77 90 50 104C23 90 9 70 9 48V16C23 16 37 12 50 7ZM26.5 72.1C31.6 68.6 36 64.1 39.3 58.8C34.8 53.2 34.2 45.6 37.7 39.1C44.7 26.4 58.8 21.8 72.1 25.8C63.2 27.4 57.4 31.7 54.4 37.6L56.4 40.1L53.1 42.3C52.8 45.6 54.1 48.4 56.2 50.5C62.5 50 67.5 46 69.3 40.2C74.5 44.6 76.4 51.1 73.6 57.3C70.4 64.5 62.1 69.4 52.6 69.5C47.4 71.5 42.6 76.2 39.5 81.8C34.6 79.4 30.3 76.2 26.5 72.1Z"/>
+    </svg>
+    <h1>Download OxideVault</h1>
+    <p>Choose an installer for desktop integration or a portable archive to extract and run.</p>
+    <a href="https://github.com/rixrix/oxidevault/releases">All releases on GitHub</a>
+  </header>
+  <p id="status" class="status" role="status"></p>
+  <noscript><p>Use the GitHub releases link to choose a download.</p></noscript>
+  <div id="platforms"></div>
+</main>
+<script>
+  const repo = "https://github.com/rixrix/oxidevault";
+  const catalogue = [
+    ["Windows", "The Windows downloads are unsigned.", [
+      ["Installer", "x64", "windows-x86_64-setup.exe", "Run the setup file to install for your user account."],
+      ["Portable", "x64", "windows-x86_64.zip", "Extract the ZIP and open oxidevault.exe."],
+    ]],
+    ["Linux", "Run from a desktop session with Vulkan. ARM64 targets 64-bit Raspberry Pi OS on Pi 4 and 5.", [
+      ["Installer", "x86-64", "linux-amd64.deb", "Install the package with apt or your package manager."],
+      ["Portable", "x86-64", "linux-x86_64.tar.gz", "Extract the archive and open oxidevault."],
+      ["Installer", "ARM64", "linux-arm64.deb", "Install the package with apt or your package manager."],
+      ["Portable", "ARM64", "linux-aarch64.tar.gz", "Extract the archive and open oxidevault."],
+    ]],
+    ["macOS", "", [
+      ["App bundle", "Apple silicon", "macos-arm64.zip", "Unzip and move OxideVault to Applications."],
+      ["App bundle", "Intel", "macos-x86_64.zip", "Unzip and move OxideVault to Applications."],
+    ]],
+  ];
+
+  function filesFor(release) {
+    const prefix = "OxideVault-" + release.tag_name + "-";
+    const assets = new Set(release.assets.filter(asset => asset.state === "uploaded").map(asset => asset.name));
+    return catalogue.map(([platform, note, entries]) => [
+      platform,
+      note,
+      entries.flatMap(([kind, arch, suffix, help]) => {
+        const name = prefix + suffix;
+        return assets.has(name) && assets.has(name + ".sha256") ? [{ kind, arch, name, help }] : [];
+      }),
+    ]);
+  }
+
+  function element(tag, text, className) {
+    const result = document.createElement(tag);
+    if (text) result.textContent = text;
+    if (className) result.className = className;
+    return result;
+  }
+
+  function link(url, label, title, className) {
+    const result = element("a", label, className);
+    result.href = url;
+    result.setAttribute("aria-label", title);
+    return result;
+  }
+
+  async function showDownloads() {
+    const status = document.querySelector("#status");
+    status.textContent = "Loading release downloads…";
+    try {
+      const response = await fetch("https://api.github.com/repos/rixrix/oxidevault/releases?per_page=20", {
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok) throw new Error("Release request failed");
+      const releases = (await response.json()).filter(release => !release.draft && !release.prerelease);
+      releases.sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
+      const choices = releases.map(release => ({ release, files: filesFor(release) }));
+      const complete = choices.find(({ files }) =>
+        files.every(([, , entries], index) => entries.length === catalogue[index][2].length)
+      );
+      const current = complete || choices.find(({ files }) => files.some(([, , entries]) => entries.length));
+      if (!current) throw new Error("No verified asset pairs are available");
+      const { release, files } = current;
+      const version = encodeURIComponent(release.tag_name);
+      status.replaceChildren("Release ", link(repo + "/releases/tag/" + version, release.tag_name, "Release notes for " + release.tag_name));
+      if (!complete) status.append(" · Some download options are still unavailable.");
+      const platforms = document.querySelector("#platforms");
+      for (const [platform, note, entries] of files) {
+        if (!entries.length) continue;
+        const section = element("section", "", "platform");
+        section.append(element("h2", platform));
+        if (note) section.append(element("p", note, "note"));
+        const list = element("ul");
+        for (const { kind, arch, name, help } of entries) {
+          const entry = element("li");
+          const heading = kind + " · " + arch;
+          const url = repo + "/releases/download/" + version + "/" + encodeURIComponent(name);
+          const links = element("div", "", "links");
+          links.append(
+            link(url, "Download", "Download " + platform + " " + heading, "download"),
+            link(url + ".sha256", "SHA-256", "SHA-256 for " + platform + " " + heading),
+          );
+          entry.append(element("h3", heading), element("p", name, "file"), element("p", help), links);
+          list.append(entry);
+        }
+        section.append(list);
+        platforms.append(section);
+      }
+    } catch {
+      status.textContent = "Couldn’t load the download list. Open GitHub releases to view the available files.";
+    }
+  }
+
+  showDownloads();
+</script>
+</body>
+</html>

@@ -15,10 +15,15 @@
 | Run the core service integration tests | `cargo test -p oxidevault-core --test service` |
 | Run the GPUI entry editor tests | `cargo test -p oxidevault-app --test edit_ui` |
 | Build a temporary unsigned macOS app on the Desktop | `scripts/mac-bundle.rs dev` |
+| Package a native Windows or Linux release build | `rust-script scripts/package-desktop.rs <cargo-version> <output-directory>` |
 
 Bare `cargo build` and `cargo test` target `oxidevault-core` by default. Use `--workspace` when you need both crates.
 
 The Rust commands replace the shell commands recorded in older sprint journals. Use `scripts/check.rs` for the former check script and `scripts/mac-bundle.rs dev [directory]` or `scripts/mac-bundle.rs release <directory>` for macOS packaging. The development bundle uses a working copy of Studio unless `OV_VAULT` selects another file. A release build requires a destination without an existing OxideVault app.
+
+Build the Windows or Linux executable with `cargo build --locked --release -p oxidevault-app` before running the packager. Windows needs Inno Setup 6.3 or later. Linux needs `dpkg-dev` and `desktop-file-utils`. The macOS bundle copies the checked-in `AppIcon.icns` from the app's packaging directory. Update that asset when the source artwork in `docs/assets/oxidevault-icon.svg` changes.
+
+Run [Build Windows and Linux downloads](https://github.com/rixrix/oxidevault/actions/workflows/release-experimental.yml) manually to download a setup file or package and its portable counterpart from the workflow artifacts. Open [downloads.html](../downloads.html) in a browser to preview the public download page against published GitHub releases.
 
 ## Opt-in core tests
 

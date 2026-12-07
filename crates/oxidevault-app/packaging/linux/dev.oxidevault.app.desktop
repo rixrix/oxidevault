@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OxideVault
+Comment=Open and manage KBDX vaults
+Exec=oxidevault %f
+Icon=dev.oxidevault.app
+Terminal=false
+Categories=Utility;
+StartupWMClass=dev.oxidevault.app

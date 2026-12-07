@@ -43,6 +43,22 @@ We use [AgenticFlowX](https://agenticflowx.github.io/) for spec-driven developme
 
 To explore the app, download the [Studio sample vault](https://github.com/rixrix/oxidevault/raw/main/fixtures/kdbx/studio.kdbx) and unlock it with `@dminpw`. The password is public. Use Studio only for sample data.
 
+### Windows and Linux downloads
+
+Recent Windows and Linux releases are experimental. When a release includes both options, choose the installer for a desktop shortcut or the portable archive to extract and run.
+
+| Platform | Installer | Portable |
+| --- | --- | --- |
+| Windows x64 | Run `*-windows-x86_64-setup.exe` for a per-user installation with a Start menu shortcut. | Extract the `*-windows-x86_64.zip` and run `oxidevault.exe`. |
+| Linux x86-64 | Run `sudo apt install ./<filename>.deb` with the `*-linux-amd64.deb` file on a compatible Debian-based desktop. | Extract the `*-linux-x86_64.tar.gz` and run `./oxidevault-linux/oxidevault`. |
+| Linux ARM64 | Follow the same instructions with the `*-linux-arm64.deb` file. | Extract the `*-linux-aarch64.tar.gz` and run `./oxidevault-linux/oxidevault`. |
+
+### Linux ARM64 and Raspberry Pi
+
+Run OxideVault from a graphical desktop session. The app needs Wayland or X11 and a working Vulkan driver.
+
+Raspberry Pi 4 and 5 with 64-bit Raspberry Pi OS Desktop (Trixie) are the initial hardware targets. The ARM64 build is configured in CI. Launching on physical Raspberry Pi hardware still needs verification. [Raspberry Pi OS downloads](https://www.raspberrypi.com/software/operating-systems/) · [Mesa Vulkan driver for Raspberry Pi](https://docs.mesa3d.org/drivers/v3d.html)
+
 ### Open an existing KeePass vault
 
 You can open a `.kdbx` file directly. No export or import is needed.
