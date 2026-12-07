@@ -25,7 +25,7 @@ Build the Windows or Linux executable with `cargo build --locked --release -p ox
 
 Run [Build Windows and Linux downloads](https://github.com/rixrix/oxidevault/actions/workflows/release-experimental.yml) manually to download a setup file or package and its portable counterpart from the workflow artifacts. Open [downloads.html](../downloads.html) in a browser to preview the public download page against published GitHub releases.
 
-After the quality and platform checks pass on `main`, [Publish desktop release](https://github.com/rixrix/oxidevault/actions/workflows/publish-desktop.yml) uses git-cliff to read the commits since the last tag. A breaking commit title marked with `!` bumps the major version, `feat` bumps the minor version, and `fix` or `perf` bumps the patch version. Maintenance-only pushes skip the release. The workflow uses cargo-edit to update the workspace version and lockfile, commits the changelog and version, and pushes that commit and its tag together.
+After the quality and platform checks pass on `main`, [Publish desktop release](https://github.com/rixrix/oxidevault/actions/workflows/publish-desktop.yml) uses git-cliff to read the commits since the last release. A breaking commit title marked with `!` bumps the major version, `feat` bumps the minor version, and `fix` or `perf` bumps the patch version. Maintenance-only pushes skip the release. The workflow uses cargo-edit to update the workspace version and lockfile in a detached checkout. It hands the version and changelog commit to the build jobs as a Git bundle. The publish job pushes the tag only after verifying the complete package set. Release automation leaves `main` unchanged.
 
 The same run builds the packages as workflow artifacts and verifies all seven downloads before opening a draft. The universal macOS disk image combines the Apple silicon and Intel executables after verifying that their bundle metadata and resources match. The publish job attaches the verified packages and `SHA256SUMS.txt`, downloads the attachments to check them against the originals, then publishes. Let the workflow publish the release. GitHub locks release assets on publication. To resume a failed workflow or draft, rerun its failed jobs or run **Publish desktop release** manually with the existing tag.
 
@@ -44,10 +44,18 @@ gh variable set OXIDEVAULT_RELEASE_MODE --repo rixrix/oxidevault --body local
 rust-script scripts/release-local.rs prepare
 ```
 
-`prepare` updates the workspace and changelog in a temporary checkout, then pushes the title-only release commit and tag together. For an existing release tag, start with the builds. Replace `v0.2.5` below with the tag you plan to release.
+`prepare` updates the workspace and changelog in a temporary checkout and creates a local tag. For a new candidate, copy the bundle to each builder. Replace `v0.2.5` below with the tag you plan to release.
 
 ```sh
-git fetch origin --tags
+mkdir -p target
+git bundle create target/release-candidate.bundle refs/tags/v0.2.5 'v0.2.5^1..v0.2.5'
+```
+
+In each builder's checkout, fetch the normal repository history first, then load the candidate tag from the bundle. For a tag already on GitHub, fetch tags from `origin` and skip the bundle fetch.
+
+```sh
+git fetch origin main
+git fetch /path/to/release-candidate.bundle refs/tags/v0.2.5:refs/tags/v0.2.5
 git switch --detach v0.2.5
 rust-script scripts/release-local.rs build v0.2.5 target/release-assets
 ```
@@ -60,7 +68,7 @@ rust-script scripts/release-local.rs verify v0.2.5 target/release-assets
 rust-script scripts/release-local.rs publish v0.2.5 target/release-assets
 ```
 
-`assemble` combines the two macOS builds into the universal DMG. `publish` requires all seven packages to pass checksum verification before creating or updating a draft. It attaches `SHA256SUMS.txt`, downloads the attached files to verify them, and then publishes. Set `OXIDEVAULT_RELEASE_GPG_FINGERPRINT` in the local environment to sign with the corresponding key in the coordinator's GPG keyring. Rerun `publish` with the same tag and assets if it stops while the release is a draft. Remove the repository variable to restore automatic GitHub-hosted runs.
+`assemble` combines the two macOS builds into the universal DMG. `publish` requires all seven packages to pass checksum verification before pushing the tag and creating or updating a draft. It attaches `SHA256SUMS.txt`, downloads the attached files to verify them, and then publishes. Set `OXIDEVAULT_RELEASE_GPG_FINGERPRINT` in the local environment to sign with the corresponding key in the coordinator's GPG keyring. Rerun `publish` with the same tag and assets if it stops while the release is a draft. Remove the repository variable to restore automatic GitHub-hosted runs.
 
 ## Opt-in core tests
 

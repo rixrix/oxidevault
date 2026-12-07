@@ -1,0 +1,23 @@
+name: Check out release candidate
+description: Load the unpublished release tag from this run's build artifact
+inputs:
+  tag:
+    description: Version tag contained in the candidate bundle
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: release-candidate
+        path: ${{ runner.temp }}/release-candidate
+    - shell: bash
+      env:
+        RELEASE_TAG: ${{ inputs.tag }}
+      run: |
+        [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+        source=$(git rev-parse HEAD)
+        tag="refs/tags/$RELEASE_TAG"
+        git fetch --no-tags "$RUNNER_TEMP/release-candidate/release.bundle" "$tag:$tag"
+        test "$(git rev-parse "$tag^1")" = "$source"
+        git switch --detach "$tag"

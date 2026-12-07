@@ -89,26 +89,113 @@ fn verify_tag_checkout(tag: &str) -> Result<()> {
     Ok(())
 }
 
-fn next_tag() -> Result<Option<String>> {
-    let context = output(Command::new("git-cliff").args(["--unreleased", "--context"]))?;
-    let releases: Vec<Value> = serde_json::from_str(&context)?;
-    let commits = releases
-        .iter()
-        .flat_map(|release| release["commits"].as_array().into_iter().flatten());
-    if !commits.into_iter().any(|commit| {
-        commit["breaking"] == true
-            || commit["group"].as_str().is_some_and(|group| {
-                matches!(
-                    group.split_once(" --> ").map(|(_, label)| label),
-                    Some("Added" | "Fixed" | "Performance")
-                )
-            })
-    }) {
-        return Ok(None);
+struct ReleaseBase {
+    tag: String,
+    commit: String,
+}
+
+struct ReleasePlan {
+    tag: String,
+    previous: Option<ReleaseBase>,
+}
+
+fn on_checkout_history(tree: &Path, commit: &str) -> Result<bool> {
+    let status = Command::new("git")
+        .args(["merge-base", "--is-ancestor", commit, "HEAD"])
+        .current_dir(tree)
+        .status()?;
+    match status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(format!("could not check whether {commit} is in the release history").into()),
     }
-    let tag = output(Command::new("git-cliff").args(["--unreleased", "--bumped-version"]))?;
+}
+
+fn previous_release(tree: &Path) -> Result<Option<ReleaseBase>> {
+    let tags = output(
+        Command::new("git")
+            .args(["tag", "--list", "--sort=-version:refname"])
+            .current_dir(tree),
+    )?;
+    for tag in tags.lines().filter(|tag| version(tag).is_ok()) {
+        let reference = format!("refs/tags/{tag}");
+        let commit = output(
+            Command::new("git")
+                .args(["rev-parse", &format!("{reference}^{{commit}}")])
+                .current_dir(tree),
+        )?;
+        if on_checkout_history(tree, &commit)? {
+            return Ok(Some(ReleaseBase {
+                tag: tag.into(),
+                commit,
+            }));
+        }
+        // A tag-only release adds one metadata commit above the tested source commit.
+        let subject = output(
+            Command::new("git")
+                .args(["show", "-s", "--format=%s", &commit])
+                .current_dir(tree),
+        )?;
+        if subject == format!("chore(release): {tag}") {
+            let parent = output(
+                Command::new("git")
+                    .args(["rev-parse", &format!("{commit}^1")])
+                    .current_dir(tree),
+            )?;
+            if on_checkout_history(tree, &parent)? {
+                return Ok(Some(ReleaseBase {
+                    tag: tag.into(),
+                    commit: parent,
+                }));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn cliff(tree: &Path, previous: Option<&ReleaseBase>) -> Command {
+    let mut command = Command::new("git-cliff");
+    command.current_dir(tree).args(["--tag-pattern", "^$"]);
+    if let Some(base) = previous {
+        command.arg(format!("{}..HEAD", base.commit));
+    }
+    command
+}
+
+fn plan_release(tree: &Path) -> Result<Option<ReleasePlan>> {
+    let previous = previous_release(tree)?;
+    let context = output(cliff(tree, previous.as_ref()).arg("--context"))?;
+    let releases: Vec<Value> = serde_json::from_str(&context)?;
+    let bump = releases
+        .iter()
+        .flat_map(|release| release["commits"].as_array().into_iter().flatten())
+        .filter_map(|commit| {
+            if commit["breaking"] == true {
+                return Some(0);
+            }
+            match commit["group"].as_str()?.split_once(" --> ")?.1 {
+                "Added" => Some(1),
+                "Fixed" | "Performance" => Some(2),
+                _ => None,
+            }
+        })
+        .min();
+    let Some(index) = bump else {
+        return Ok(None);
+    };
+    let tag = if let Some(base) = &previous {
+        let mut parts = [0u64; 3];
+        for (part, value) in parts.iter_mut().zip(version(&base.tag)?.split('.')) {
+            *part = value.parse()?;
+        }
+        parts[index] = parts[index].checked_add(1).ok_or("release version overflow")?;
+        parts[index + 1..].fill(0);
+        format!("v{}.{}.{}", parts[0], parts[1], parts[2])
+    } else {
+        output(cliff(tree, None).arg("--bumped-version"))?
+    };
     version(&tag)?;
-    Ok(Some(tag))
+    Ok(Some(ReleasePlan { tag, previous }))
 }
 
 fn require_local_mode() -> Result<()> {
@@ -137,6 +224,33 @@ fn prepare() -> Result<()> {
         return Err("prepare a release on main".into());
     }
     require_local_mode()?;
+    check_origin()?;
+    run(Command::new("git").args(["fetch", "--tags", "origin", "main"]))?;
+    let remote_main = output(Command::new("git").args(["rev-parse", "FETCH_HEAD"]))?;
+    let head = output(Command::new("git").args(["rev-parse", "HEAD"]))?;
+    if head != remote_main {
+        return Err("sync local main with origin/main before preparing the release".into());
+    }
+    let Some(plan) = plan_release(Path::new("."))? else {
+        println!("No release-worthy commits since the last tag.");
+        return Ok(());
+    };
+    // Keep an unsuccessful version bump out of the maintainer's checkout.
+    let scratch = tempfile::tempdir()?;
+    let tree = scratch.path().join("release");
+    run(Command::new("git")
+        .args(["worktree", "add", "--detach"])
+        .arg(&tree)
+        .arg(&head))?;
+    let result = prepare_tag(&tree, &plan);
+    let cleanup = run(Command::new("git").args(["worktree", "remove", "--force"]).arg(&tree));
+    result?;
+    cleanup?;
+    println!("{}", plan.tag);
+    Ok(())
+}
+
+fn check_origin() -> Result<()> {
     let origin = output(Command::new("git").args(["remote", "get-url", "--push", "origin"]))?;
     if !matches!(
         origin.as_str(),
@@ -146,58 +260,26 @@ fn prepare() -> Result<()> {
     ) {
         return Err("origin must push to github.com/rixrix/oxidevault".into());
     }
-    run(Command::new("git").args(["fetch", "--tags", "origin", "main"]))?;
-    let remote_main = output(Command::new("git").args(["rev-parse", "FETCH_HEAD"]))?;
-    let head = output(Command::new("git").args(["rev-parse", "HEAD"]))?;
-    if head != remote_main {
-        return Err("sync local main with origin/main before preparing the release".into());
-    }
-    let Some(tag) = next_tag()? else {
-        println!("No release-worthy commits since the last tag.");
-        return Ok(());
-    };
-    let version = version(&tag)?;
-    // Keep an unsuccessful version bump out of the maintainer's checkout.
-    let scratch = tempfile::tempdir()?;
-    let tree = scratch.path().join("release");
-    run(Command::new("git")
-        .args(["worktree", "add", "--detach"])
-        .arg(&tree)
-        .arg(&head))?;
-    let result = prepare_tag(&tree, &tag, version).and_then(|()| push_tag(&tree, &tag));
-    let cleanup = run(Command::new("git").args(["worktree", "remove", "--force"]).arg(&tree));
-    let commit = result?;
-    cleanup?;
-    run(Command::new("git").args(["merge", "--ff-only", &commit]))?;
-    println!("{tag}");
     Ok(())
 }
 
-fn push_tag(tree: &Path, tag: &str) -> Result<String> {
-    let tag_ref = format!("refs/tags/{tag}");
-    let tag_object = output(Command::new("git").args(["rev-parse", &tag_ref]).current_dir(tree))?;
-    let commit = output(Command::new("git").args(["rev-parse", "HEAD"]).current_dir(tree))?;
-    let pushed = run(Command::new("git")
-        .args(["push", "--atomic", "origin", "HEAD:refs/heads/main", &tag_ref])
-        .current_dir(tree));
-    if pushed.is_err() {
-        // A retry fetches the remote state again. Drop only the tag this invocation created.
-        run(Command::new("git")
-            .args(["update-ref", "-d", &tag_ref, &tag_object])
-            .current_dir(tree))?;
+fn prepare_tag(tree: &Path, plan: &ReleasePlan) -> Result<()> {
+    let tag = plan.tag.as_str();
+    let version = version(tag)?;
+    let notes = output(cliff(tree, plan.previous.as_ref()).args(["--tag", tag, "--strip", "all"]))?;
+    if !notes.starts_with(&format!("## [{version}] - ")) {
+        return Err("git-cliff did not render the expected release heading".into());
     }
-    pushed?;
-    Ok(commit)
-}
-
-fn prepare_tag(tree: &Path, tag: &str, version: &str) -> Result<()> {
-    let notes = output(
-        Command::new("git-cliff")
-            .args(["--unreleased", "--tag", tag, "--strip", "all"])
-            .current_dir(tree),
-    )?;
     let changelog = tree.join("CHANGELOG.md");
-    let old = fs::read_to_string(&changelog)?;
+    let old = if let Some(base) = &plan.previous {
+        output(
+            Command::new("git")
+                .args(["show", &format!("refs/tags/{}:CHANGELOG.md", base.tag)])
+                .current_dir(tree),
+        )?
+    } else {
+        fs::read_to_string(&changelog)?
+    };
     let old = old
         .strip_prefix("# Changelog\n\n")
         .or_else(|| old.strip_prefix("# Changelog\r\n\r\n"))
@@ -375,12 +457,6 @@ fn release_notes(tag: &str) -> Result<String> {
 fn publish(tag: &str, dir: &Path) -> Result<()> {
     verify_tag_checkout(tag)?;
     require_local_mode()?;
-    let head = output(Command::new("git").args(["rev-parse", "HEAD"]))?;
-    let github =
-        output(Command::new("gh").args(["api", &format!("repos/{REPOSITORY}/commits/{tag}"), "--jq", ".sha"]))?;
-    if head != github {
-        return Err(format!("GitHub's {tag} points to a different commit").into());
-    }
     let (mut assets, manifest) = verify(tag, dir)?;
     let scratch = tempfile::tempdir()?;
     let notes = scratch.path().join("notes.md");
@@ -398,6 +474,7 @@ fn publish(tag: &str, dir: &Path) -> Result<()> {
         }
     }
 
+    ensure_remote_tag(tag)?;
     match output(hosted_release("view", tag).args(["--json", "isDraft", "--jq", ".isDraft"])) {
         Ok(state) if state == "true" => {}
         Ok(_) => return Err(format!("{tag} has already been published").into()),
@@ -432,6 +509,21 @@ fn publish(tag: &str, dir: &Path) -> Result<()> {
         }
     }
     run(hosted_release("edit", tag).arg("--draft=false"))
+}
+
+fn ensure_remote_tag(tag: &str) -> Result<()> {
+    check_origin()?;
+    let reference = format!("refs/tags/{tag}");
+    if output(Command::new("git").args(["ls-remote", "--refs", "origin", &reference]))?.is_empty() {
+        run(Command::new("git").args(["push", "origin", &reference]))?;
+    }
+    let head = output(Command::new("git").args(["rev-parse", "HEAD"]))?;
+    let github =
+        output(Command::new("gh").args(["api", &format!("repos/{REPOSITORY}/commits/{tag}"), "--jq", ".sha"]))?;
+    if head != github {
+        return Err(format!("GitHub's {tag} points to a different commit").into());
+    }
+    Ok(())
 }
 
 fn sign_manifest(dir: &Path, fingerprint: &str) -> Result<()> {
@@ -469,12 +561,24 @@ fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
         [mode] if mode == "plan" => {
-            if let Some(tag) = next_tag()? {
-                println!("{tag}");
+            if let Some(plan) = plan_release(Path::new("."))? {
+                println!("{}", plan.tag);
             }
             Ok(())
         }
         [mode] if mode == "prepare" => prepare(),
+        [mode, tag] if mode == "candidate" => {
+            clean_checkout()?;
+            if !output(Command::new("git").args(["branch", "--show-current"]))?.is_empty() {
+                return Err("create the release candidate from a detached checkout".into());
+            }
+            let tree = Path::new(".");
+            let plan = plan_release(tree)?.ok_or("no release-worthy commits since the last tag")?;
+            if &plan.tag != tag {
+                return Err(format!("expected {} for this candidate", plan.tag).into());
+            }
+            prepare_tag(tree, &plan)
+        }
         [mode, tag, dir] if mode == "build" => build(tag, Path::new(dir)),
         [mode, tag, dir] if mode == "assemble" => assemble(tag, Path::new(dir)),
         [mode, tag, dir] if mode == "verify" => {

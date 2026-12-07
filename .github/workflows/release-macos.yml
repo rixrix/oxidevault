@@ -6,6 +6,10 @@ on:
       tag:
         required: true
         type: string
+      source:
+        description: Tested commit for an unpublished release candidate
+        required: false
+        type: string
   workflow_dispatch:
     inputs:
       tag:
@@ -35,7 +39,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ inputs.tag }}
+          ref: ${{ inputs.source || inputs.tag }}
+      - uses: ./.github/actions/checkout-release-candidate
+        if: inputs.source != ''
+        with:
+          tag: ${{ inputs.tag }}
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - name: Validate tag and version
@@ -68,12 +76,16 @@ jobs:
 
   universal:
     needs: macos
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ inputs.tag }}
+          ref: ${{ inputs.source || inputs.tag }}
+      - uses: ./.github/actions/checkout-release-candidate
+        if: inputs.source != ''
+        with:
+          tag: ${{ inputs.tag }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: macos-native-*

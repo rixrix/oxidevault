@@ -33,8 +33,9 @@ jobs:
        github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-24.04
     permissions:
-      contents: write
+      contents: read
     outputs:
+      source: ${{ steps.version.outputs.source }}
       tag: ${{ steps.requested.outputs.tag || steps.version.outputs.tag }}
     steps:
       - name: Use the requested tag
@@ -55,6 +56,7 @@ jobs:
         if: github.event_name == 'workflow_run'
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
           fetch-depth: 0
       - name: Check the tested commit is still main
         id: baseline
@@ -93,38 +95,26 @@ jobs:
       - name: Install pinned cargo-edit
         if: steps.bump.outputs.tag != ''
         run: cargo install --locked --version '=0.13.13' --no-default-features --features set-version cargo-edit
-      - name: Commit and tag the next version
+      - name: Package the local release candidate
         id: version
         if: steps.bump.outputs.tag != ''
         shell: bash
         env:
           NEXT_TAG: ${{ steps.bump.outputs.tag }}
         run: |
-          version="${NEXT_TAG#v}"
-          git-cliff --unreleased --tag "$NEXT_TAG" --strip all > "$RUNNER_TEMP/new-release.md"
-          {
-            printf '# Changelog\n\n'
-            cat "$RUNNER_TEMP/new-release.md"
-            printf '\n'
-            tail -n +3 CHANGELOG.md
-            printf '[%s]: https://github.com/%s/releases/tag/%s\n' "$version" "$GITHUB_REPOSITORY" "$NEXT_TAG"
-          } > "$RUNNER_TEMP/CHANGELOG.md"
-          mv "$RUNNER_TEMP/CHANGELOG.md" CHANGELOG.md
-          cargo set-version --workspace "$version"
-          cargo metadata --locked --format-version 1 | jq -e --arg version "$version" '
-            .workspace_members as $members |
-            [.packages[] | select(.id as $id | $members | index($id))] |
-            length == ($members | length) and all(.version == $version)
-          '
-          git add -- Cargo.toml Cargo.lock CHANGELOG.md
-          git diff --exit-code
-          git diff --cached --check
+          source=$(git rev-parse HEAD)
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m "chore(release): $NEXT_TAG"
-          git tag -a "$NEXT_TAG" -m "OxideVault $NEXT_TAG"
-          git push --atomic origin HEAD:refs/heads/main "refs/tags/$NEXT_TAG"
-          printf 'tag=%s\n' "$NEXT_TAG" >> "$GITHUB_OUTPUT"
+          cargo run --locked -p oxidevault-tools --bin release-local -- candidate "$NEXT_TAG"
+          git bundle create "$RUNNER_TEMP/release.bundle" "refs/tags/$NEXT_TAG" "^$source"
+          printf 'tag=%s\nsource=%s\n' "$NEXT_TAG" "$source" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.version.outputs.tag != ''
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/release.bundle
+          if-no-files-found: error
+          overwrite: true
 
   windows-linux:
     needs: prepare
@@ -132,6 +122,7 @@ jobs:
     uses: ./.github/workflows/release-experimental.yml
     with:
       tag: ${{ needs.prepare.outputs.tag }}
+      source: ${{ needs.prepare.outputs.source }}
 
   macos:
     needs: prepare
@@ -139,6 +130,7 @@ jobs:
     uses: ./.github/workflows/release-macos.yml
     with:
       tag: ${{ needs.prepare.outputs.tag }}
+      source: ${{ needs.prepare.outputs.source }}
 
   publish:
     needs: [prepare, windows-linux, macos]
@@ -148,11 +140,16 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      RELEASE_SOURCE: ${{ needs.prepare.outputs.source }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
-          ref: ${{ needs.prepare.outputs.tag }}
+          persist-credentials: ${{ needs.prepare.outputs.source != '' }}
+          ref: ${{ needs.prepare.outputs.source || needs.prepare.outputs.tag }}
+      - uses: ./.github/actions/checkout-release-candidate
+        if: needs.prepare.outputs.source != ''
+        with:
+          tag: ${{ needs.prepare.outputs.tag }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: OxideVault-*
@@ -221,11 +218,18 @@ jobs:
           assets=()
           while IFS= read -r asset; do assets+=("$asset"); done < "$RUNNER_TEMP/release-assets.txt"
           sha256sum "${assets[@]}" > "$RUNNER_TEMP/uploaded.sha256"
+          draft_exists=false
           if state=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
             if [[ "$state" != true ]]; then
               echo "::error::Release $RELEASE_TAG has already been published"
               exit 1
             fi
+            draft_exists=true
+          fi
+          if [[ -n "$RELEASE_SOURCE" ]]; then
+            git push origin "refs/tags/$RELEASE_TAG"
+          fi
+          if [[ "$draft_exists" == true ]]; then
             gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
