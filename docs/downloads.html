@@ -74,18 +74,18 @@
   const repo = "https://github.com/rixrix/oxidevault";
   const catalogue = [
     ["Windows", "The Windows downloads are unsigned.", [
-      ["Installer", "x64", "windows-x86_64-setup.exe", "Run the setup file to install for your user account."],
-      ["Portable", "x64", "windows-x86_64.zip", "Extract the ZIP and open oxidevault.exe."],
+      ["Installer", "x64", ["windows-x86_64-setup.exe"], "Run the setup file to install for your user account."],
+      ["Portable", "x64", ["windows-x86_64-portable.zip", "windows-x86_64.zip"], "Extract the ZIP and open oxidevault.exe."],
     ]],
     ["Linux", "Run from a desktop session with Vulkan. ARM64 targets 64-bit Raspberry Pi OS on Pi 4 and 5.", [
-      ["Installer", "x86-64", "linux-amd64.deb", "Install the package with apt or your package manager."],
-      ["Portable", "x86-64", "linux-x86_64.tar.gz", "Extract the archive and open oxidevault."],
-      ["Installer", "ARM64", "linux-arm64.deb", "Install the package with apt or your package manager."],
-      ["Portable", "ARM64", "linux-aarch64.tar.gz", "Extract the archive and open oxidevault."],
+      ["Installer", "x86-64", ["linux-amd64.deb"], "Install the package with apt or your package manager."],
+      ["Portable", "x86-64", ["linux-x86_64-portable.tar.gz", "linux-x86_64.tar.gz"], "Extract the archive and open oxidevault."],
+      ["Installer", "ARM64", ["linux-arm64.deb"], "Install the package with apt or your package manager."],
+      ["Portable", "ARM64", ["linux-aarch64-portable.tar.gz", "linux-aarch64.tar.gz"], "Extract the archive and open oxidevault."],
     ]],
     ["macOS", "", [
-      ["App bundle", "Apple silicon", "macos-arm64.zip", "Unzip and move OxideVault to Applications."],
-      ["App bundle", "Intel", "macos-x86_64.zip", "Unzip and move OxideVault to Applications."],
+      ["App bundle", "Apple silicon", ["macos-arm64.zip"], "Unzip and move OxideVault to Applications."],
+      ["App bundle", "Intel", ["macos-x86_64.zip"], "Unzip and move OxideVault to Applications."],
     ]],
   ];
 
@@ -95,9 +95,10 @@
     return catalogue.map(([platform, note, entries]) => [
       platform,
       note,
-      entries.flatMap(([kind, arch, suffix, help]) => {
-        const name = prefix + suffix;
-        return assets.has(name) && assets.has(name + ".sha256") ? [{ kind, arch, name, help }] : [];
+      entries.flatMap(([kind, arch, suffixes, help]) => {
+        const name = suffixes.map(suffix => prefix + suffix)
+          .find(name => assets.has(name) && assets.has(name + ".sha256"));
+        return name ? [{ kind, arch, name, help }] : [];
       }),
     ]);
   }

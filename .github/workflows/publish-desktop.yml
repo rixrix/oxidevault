@@ -81,8 +81,8 @@ jobs:
           cd "$RUNNER_TEMP/downloads"
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "OxideVault-$RELEASE_TAG-*"
           files=(
-            windows-x86_64-setup.exe windows-x86_64.zip
-            linux-amd64.deb linux-arm64.deb linux-x86_64.tar.gz linux-aarch64.tar.gz
+            windows-x86_64-setup.exe windows-x86_64-portable.zip
+            linux-amd64.deb linux-arm64.deb linux-x86_64-portable.tar.gz linux-aarch64-portable.tar.gz
             macos-arm64.zip macos-x86_64.zip
           )
           for suffix in "${files[@]}"; do

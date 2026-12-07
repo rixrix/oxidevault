@@ -89,11 +89,11 @@ jobs:
           test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
           files=(
             "OxideVault-$RELEASE_TAG-windows-x86_64-setup.exe"
-            "OxideVault-$RELEASE_TAG-windows-x86_64.zip"
+            "OxideVault-$RELEASE_TAG-windows-x86_64-portable.zip"
             "OxideVault-$RELEASE_TAG-linux-amd64.deb"
             "OxideVault-$RELEASE_TAG-linux-arm64.deb"
-            "OxideVault-$RELEASE_TAG-linux-x86_64.tar.gz"
-            "OxideVault-$RELEASE_TAG-linux-aarch64.tar.gz"
+            "OxideVault-$RELEASE_TAG-linux-x86_64-portable.tar.gz"
+            "OxideVault-$RELEASE_TAG-linux-aarch64-portable.tar.gz"
           )
           assets=()
           for file in "${files[@]}"; do

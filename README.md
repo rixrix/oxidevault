@@ -49,9 +49,11 @@ Recent Windows and Linux releases are experimental. When a release includes both
 
 | Platform | Installer | Portable |
 | --- | --- | --- |
-| Windows x64 | Run `*-windows-x86_64-setup.exe` for a per-user installation with a Start menu shortcut. | Extract the `*-windows-x86_64.zip` and run `oxidevault.exe`. |
-| Linux x86-64 | Run `sudo apt install ./<filename>.deb` with the `*-linux-amd64.deb` file on a compatible Debian-based desktop. | Extract the `*-linux-x86_64.tar.gz` and run `./oxidevault-linux/oxidevault`. |
-| Linux ARM64 | Follow the same instructions with the `*-linux-arm64.deb` file. | Extract the `*-linux-aarch64.tar.gz` and run `./oxidevault-linux/oxidevault`. |
+| Windows x64 | Run `*-windows-x86_64-setup.exe` for a per-user installation with a Start menu shortcut. | Extract the `*-windows-x86_64-portable.zip` and run `oxidevault.exe`. |
+| Linux x86-64 | Run `sudo apt install ./<filename>.deb` with the `*-linux-amd64.deb` file on a compatible Debian-based desktop. | Extract the `*-linux-x86_64-portable.tar.gz` and run `./oxidevault-linux/oxidevault`. |
+| Linux ARM64 | Follow the same instructions with the `*-linux-arm64.deb` file. | Extract the `*-linux-aarch64-portable.tar.gz` and run `./oxidevault-linux/oxidevault`. |
+
+Releases through v0.2.2 use the same archive names without the `-portable` suffix.
 
 ### Linux ARM64 and Raspberry Pi
 

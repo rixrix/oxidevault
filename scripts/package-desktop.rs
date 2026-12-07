@@ -179,7 +179,7 @@ fn portable(version: &str, destination: &Path, stage: &Path) -> Result<PathBuf> 
         fs::copy(file, content.join(file))?;
     }
     let archive = if windows {
-        let archive = destination.join(format!("OxideVault-v{version}-windows-x86_64.zip"));
+        let archive = destination.join(format!("OxideVault-v{version}-windows-x86_64-portable.zip"));
         run(Command::new("tar.exe")
             .args(["-a", "-cf"])
             .arg(&archive)
@@ -190,7 +190,7 @@ fn portable(version: &str, destination: &Path, stage: &Path) -> Result<PathBuf> 
         archive
     } else {
         let arch = env::consts::ARCH;
-        let archive = destination.join(format!("OxideVault-v{version}-linux-{arch}.tar.gz"));
+        let archive = destination.join(format!("OxideVault-v{version}-linux-{arch}-portable.tar.gz"));
         run(Command::new("tar")
             .arg("-czf")
             .arg(&archive)
