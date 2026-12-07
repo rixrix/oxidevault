@@ -1,0 +1,28 @@
+#include "oxidevault-version.h"
+
+// GPUI loads the icon group with ID 1 from the executable.
+1 ICON "oxidevault.ico"
+
+1 VERSIONINFO
+FILEVERSION OV_VERSION_NUM
+PRODUCTVERSION OV_VERSION_NUM
+FILEOS 0x00040004
+FILETYPE 0x1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "OxideVault"
+            VALUE "FileVersion", OV_VERSION_TEXT
+            VALUE "InternalName", "oxidevault"
+            VALUE "OriginalFilename", "oxidevault.exe"
+            VALUE "ProductName", "OxideVault"
+            VALUE "ProductVersion", OV_VERSION_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

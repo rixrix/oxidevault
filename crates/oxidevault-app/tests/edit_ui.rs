@@ -1354,24 +1354,18 @@ fn about_is_available_before_and_after_unlock(cx: &mut TestAppContext) {
     let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
     let (app, cx) = open_app(path, cx);
     let check_about = |cx: &mut VisualTestContext| {
-        cx.dispatch_action(actions::About);
-        cx.run_until_parked();
-        let (title, credits) = cx.pending_prompt().expect("About opened");
-        assert_eq!(title, "About OxideVault");
-        for credit in [
-            env!("CARGO_PKG_VERSION"),
-            "Richard Sentino",
-            "AgenticFlowX",
-            "Rust",
-            "GPUI",
-            "KeePassXC",
-        ] {
-            assert!(credits.contains(credit), "missing {credit}");
-        }
-        cx.simulate_prompt_answer("OK");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("about-content").is_some(), "About opened");
+        cx.simulate_keystrokes("escape");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("about-content").is_none(), "About closed");
     };
+    cx.dispatch_action(actions::About);
     check_about(cx);
     let (session, _) = unlock(&app, cx);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let footer = cx.debug_bounds("footer-about").expect("footer About button");
+    cx.simulate_click(footer.center(), gpui::Modifiers::none());
     check_about(cx);
     assert_eq!(app.read_with(cx, |a, _| a.session()), Some(session));
 }

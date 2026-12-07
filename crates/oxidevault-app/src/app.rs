@@ -7,11 +7,11 @@ use std::path::PathBuf;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, PromptLevel,
-    Render, SharedString, Styled as _, Subscription, Window, div,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Subscription, Window, div,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 
 use crate::actions::About;
 use crate::icons::{Ph, icon};
@@ -167,13 +167,24 @@ fn build_label() -> SharedString {
 }
 
 fn show_about(window: &mut Window, cx: &mut App) {
-    let credits = format!(
-        "{}\n\nCreated by Richard Sentino. Built with Rust and GPUI using the AgenticFlowX development workflow.\n\n\
-         Acknowledgements\nThanks to Dominik Reichl and KeePass for the KDBX format, and to the KeePassXC contributors for their interoperability reference. \
-         Thanks also to the maintainers of the keepass Rust crate, gpui-component and Phosphor Icons.",
-        build_label()
-    );
-    drop(window.prompt(PromptLevel::Info, "About OxideVault", Some(&credits), &["OK"], cx));
+    window.open_dialog(cx, |dialog, _, _| {
+        dialog.title("About OxideVault").child(
+            v_flex()
+                .debug_selector(|| "about-content".into())
+                .gap_3()
+                .child(build_label())
+                .child("Created by Richard Sentino. Built with Rust and GPUI using the AgenticFlowX development workflow.")
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child("Acknowledgements")
+                        .child(
+                            "Thanks to Dominik Reichl and KeePass for the KDBX format, and to the KeePassXC contributors for their interoperability reference. \
+                             Thanks also to the maintainers of the keepass Rust crate, gpui-component and Phosphor Icons.",
+                        ),
+                ),
+        )
+    });
 }
 
 impl Render for OxideVault {
@@ -231,11 +242,13 @@ impl Render for OxideVault {
                         )
                     })
                     .child(
-                        Button::new("about")
-                            .ghost()
-                            .xsmall()
-                            .label("About")
-                            .on_click(|_, window, cx| show_about(window, cx)),
+                        div().debug_selector(|| "footer-about".into()).child(
+                            Button::new("about")
+                                .ghost()
+                                .xsmall()
+                                .label("About")
+                                .on_click(|_, window, cx| show_about(window, cx)),
+                        ),
                     )
                     .child(div().flex_none().text_xs().child(build_label()))
                     .when_some(self.undo_session(cx), |el, session| {
