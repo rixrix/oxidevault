@@ -25,11 +25,12 @@ jobs:
   prepare:
     # Trust only a successful push run on this repository's main branch.
     if: >-
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' &&
+      vars.OXIDEVAULT_RELEASE_MODE != 'local' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_branch == 'main' &&
-       github.event.workflow_run.head_repository.full_name == github.repository)
+       github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -77,14 +78,11 @@ jobs:
         if: steps.baseline.outputs.current == 'true'
         shell: bash
         run: |
-          git-cliff --unreleased --context > "$RUNNER_TEMP/release-context.json"
-          should_release=$(jq 'any(.[].commits[]; .breaking or (.group | test(" --> (Added|Fixed|Performance)$")))' \
-            "$RUNNER_TEMP/release-context.json")
-          if [[ "$should_release" == false ]]; then
+          tag=$(cargo run --quiet --locked -p oxidevault-tools --bin release-local -- plan)
+          if [[ -z "$tag" ]]; then
             echo "No release-worthy commits since the last tag."
             exit 0
           fi
-          tag=$(git-cliff --unreleased --bumped-version)
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
       - name: Install pinned cargo-edit

@@ -5014,6 +5014,11 @@ dependencies = [
 [[package]]
 name = "oxidevault-tools"
 version = "0.2.4"
+dependencies = [
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
 
 [[package]]
 name = "page_size"

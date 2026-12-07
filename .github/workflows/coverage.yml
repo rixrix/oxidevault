@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   coverage:
+    if: vars.OXIDEVAULT_RELEASE_MODE != 'local' || github.event_name == 'workflow_dispatch'
     name: Vault core line coverage
     runs-on: ubuntu-24.04
     steps:

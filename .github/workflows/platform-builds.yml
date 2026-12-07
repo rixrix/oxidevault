@@ -14,6 +14,7 @@ permissions:
 
 jobs:
   quality:
+    if: vars.OXIDEVAULT_RELEASE_MODE != 'local' || github.event_name == 'workflow_dispatch'
     name: Rust workspace checks
     runs-on: macos-15
     steps:
@@ -35,6 +36,7 @@ jobs:
           cargo test --locked -p oxidevault-core -- --ignored
 
   build:
+    if: vars.OXIDEVAULT_RELEASE_MODE != 'local' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:

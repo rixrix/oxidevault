@@ -31,6 +31,37 @@ The same run creates a draft, builds the packages, and verifies all seven downlo
 
 To sign the checksum manifest, configure the Actions secret `OXIDEVAULT_RELEASE_GPG_PRIVATE_KEY` with the release signing key, the secret `OXIDEVAULT_RELEASE_GPG_PASSPHRASE` if the key requires a passphrase, and the Actions variable `OXIDEVAULT_RELEASE_GPG_FINGERPRINT` with its full fingerprint. Sign the manifest with a dedicated release key. The workflow verifies and attaches `SHA256SUMS.txt.asc` and `release-signing-key.asc`. Publish the trusted fingerprint separately so recipients can verify the signing key before relying on the signature.
 
+## Local desktop release
+
+Use `rust-script scripts/release-local.rs` when GitHub-hosted runner time is unavailable. The script uses the same commit history, native packagers, asset names, and draft-first publication process. It still needs GitHub access to transfer the tag and publish the downloads.
+
+On the release coordinator, install `git-cliff` 2.14.2, `cargo-edit` 0.13.13 with only the `set-version` feature, and authenticate the GitHub CLI. Work from an up-to-date, clean `main`. Preview the next tag with `plan`. When switching to local mode, let any active hosted publication finish or stop it before continuing. Setting the repository variable pauses automatic platform, coverage, and publication jobs. Platform and coverage checks remain available through manual dispatch.
+
+```sh
+git fetch origin --tags
+rust-script scripts/release-local.rs plan
+gh variable set OXIDEVAULT_RELEASE_MODE --repo rixrix/oxidevault --body local
+rust-script scripts/release-local.rs prepare
+```
+
+`prepare` updates the workspace and changelog in a temporary checkout, then pushes the title-only release commit and tag together. For an existing release tag, start with the builds. Replace `v0.2.5` below with the tag you plan to release.
+
+```sh
+git fetch origin --tags
+git switch --detach v0.2.5
+rust-script scripts/release-local.rs build v0.2.5 target/release-assets
+```
+
+Run `build` from the same tag on Windows x64, Linux x64 and ARM64, and macOS Intel and Apple silicon. Physical machines and VMs both work when they provide the required OS and architecture. Use the same platform dependencies as the hosted workflows. Copy each machine's output into one `target/release-assets` directory on a Mac checked out at the same tag, including both native macOS ZIPs and all `.sha256` files. If the tag predates the helper, pass the script's absolute path from a newer checkout while running in the tagged repo.
+
+```sh
+rust-script scripts/release-local.rs assemble v0.2.5 target/release-assets
+rust-script scripts/release-local.rs verify v0.2.5 target/release-assets
+rust-script scripts/release-local.rs publish v0.2.5 target/release-assets
+```
+
+`assemble` combines the two macOS builds into the universal DMG. `publish` requires all seven packages to pass checksum verification before creating or updating a draft. It attaches `SHA256SUMS.txt`, downloads the attached files to verify them, and then publishes. Set `OXIDEVAULT_RELEASE_GPG_FINGERPRINT` in the local environment to sign with the corresponding key in the coordinator's GPG keyring. Rerun `publish` with the same tag and assets if it stops while the release is a draft. Remove the repository variable to restore automatic GitHub-hosted runs.
+
 ## Opt-in core tests
 
 With Python 3 and `keepassxc-cli` on the path, run the following commands for live TOTP comparison, the 5,000-entry search test and preservation diagnostics. Manually run the [quality workflow](../../.github/workflows/platform-builds.yml) to run these tests and the KeePassXC round trip in CI.
