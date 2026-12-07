@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.3] - 2026-12-07
+
+### Changed
+
+- Label Windows ZIPs and Linux tarballs with a `-portable` suffix so extract-and-run downloads are easy to identify. The download page recognizes both filename formats.
+- Run the KeePassXC interoperability suite in the local pre-push hook and on demand in CI.
+
+### Fixed
+
+- Make the Unicode tag interoperability check independent of the runner's locale.
+
 ## [0.2.2] - 2026-12-07
 
 ### Fixed
@@ -103,3 +114,4 @@
 [0.2.0]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.0
 [0.2.1]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.1
 [0.2.2]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.2
+[0.2.3]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.3
