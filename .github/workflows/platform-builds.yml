@@ -27,7 +27,7 @@ jobs:
       - run: rust-script scripts/check.rs --interop
       - name: Exercise opt-in core tests with synthetic data
         run: |
-          scripts/make-fixtures.sh --large
+          scripts/make-fixtures.rs --large
           cargo test --locked -p oxidevault-core -- --ignored
 
   build:

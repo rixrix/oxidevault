@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?>
 <!--
   Synthetic OxideVault TOTP fixture. Contains no real credentials.
-  Imported into KeePassXC by scripts/make-fixtures.sh to produce fixtures/kdbx/totp-sample.kdbx.
+  Imported into KeePassXC by scripts/make-fixtures.rs to produce fixtures/kdbx/totp-sample.kdbx.
   One entry per TOTP storage format KeePassXC 2.8 reads. All secrets are documentation or invented base32.
 -->
 <KeePassFile>

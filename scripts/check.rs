@@ -45,8 +45,6 @@ fn main() -> Result<()> {
     }
     run(Command::new("cargo").args(["fmt", "--all", "--", "--check"]))?;
     lint_scripts()?;
-    #[cfg(target_os = "macos")]
-    run(Command::new("xcrun").args(["swift-format", "lint", "--strict", "scripts/render-icon.swift"]))?;
     run(Command::new("rumdl").args(["check", "."]))?;
     run(Command::new("rumdl").args(["fmt", "--check", "."]))?;
     run(Command::new("cargo").args([

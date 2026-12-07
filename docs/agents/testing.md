@@ -25,7 +25,7 @@ The Rust commands replace the shell commands recorded in older sprint journals. 
 With Python 3 and `keepassxc-cli` on the path, run the following commands for live TOTP comparison, the 5,000-entry search test and preservation diagnostics. The macOS quality workflow runs these separately from `scripts/check.rs --interop`.
 
 ```sh
-scripts/make-fixtures.sh --large
+scripts/make-fixtures.rs --large
 cargo test --locked -p oxidevault-core -- --ignored
 ```
 

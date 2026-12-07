@@ -2,7 +2,7 @@
 <!--
   Synthetic OxideVault recycle-bin fixture. Contains no real credentials.
   Same structure as interop-sample.xml, with the recycle bin enabled.
-  Imported into KeePassXC by scripts/make-fixtures.sh to produce fixtures/kdbx/recycle-bin-sample.kdbx.
+  Imported into KeePassXC by scripts/make-fixtures.rs to produce fixtures/kdbx/recycle-bin-sample.kdbx.
   UUIDs are base64 of readable 16-byte ASCII strings (e.g. "OvFixtureEntry01").
 -->
 <KeePassFile>

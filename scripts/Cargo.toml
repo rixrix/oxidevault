@@ -21,3 +21,7 @@ path = "title.rs"
 [[bin]]
 name = "mac-bundle"
 path = "mac-bundle.rs"
+
+[[bin]]
+name = "make-fixtures"
+path = "make-fixtures.rs"

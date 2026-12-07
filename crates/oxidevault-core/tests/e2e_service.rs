@@ -189,9 +189,9 @@ fn full_acceptance_flow() {
 }
 
 /// NFR-5: a 5,000-entry vault stays quick to list and search. Needs
-/// `scripts/make-fixtures.sh --large` first (the vault is not committed).
+/// `scripts/make-fixtures.rs --large` first (the vault is not committed).
 #[test]
-#[ignore = "needs tmp-vaults/large.kdbx from scripts/make-fixtures.sh --large"]
+#[ignore = "needs tmp-vaults/large.kdbx from scripts/make-fixtures.rs --large"]
 fn large_vault_lists_and_searches_quickly() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp-vaults/large.kdbx");
     let started = std::time::Instant::now();

@@ -4,11 +4,13 @@ Report suspected vulnerabilities through the [private reporting process](SECURIT
 
 ## Set up a checkout
 
-Use stable Rust with Cargo, rustfmt and Clippy. The desktop app also needs native build tools. On macOS install the Xcode Command Line Tools with `xcrun swift-format`. The [platform workflow](.github/workflows/platform-builds.yml) lists Linux build packages. Interoperability tests need Python 3 and `keepassxc-cli` from KeePassXC on the path.
+Use stable Rust with Cargo, rustfmt and Clippy. The desktop app also needs native build tools. Install the Xcode Command Line Tools on macOS. The [platform workflow](.github/workflows/platform-builds.yml) lists Linux build packages. Interoperability tests need Python 3 and `keepassxc-cli` from KeePassXC on the path.
 
 Run commands at the repository root. Cargo defaults to the vault core. Select the app explicitly or use `--workspace` for all targets.
 
 Install [ShellCheck](https://www.shellcheck.net/) with your package manager. The checks use [rust-script](https://rust-script.org/) and [rumdl](https://github.com/rvben/rumdl). The commands below match the versions configured in CI.
+
+Prefer Rust scripts for repository automation. Register standalone entry points in `scripts/Cargo.toml` so workspace checks cover them too.
 
 ```sh
 cargo install --locked rust-script --version '=0.36.0'

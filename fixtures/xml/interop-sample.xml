@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?>
 <!--
   Synthetic OxideVault interop fixture. Contains no real credentials.
-  Imported into KeePassXC by scripts/make-fixtures.sh to produce fixtures/kdbx/interop-sample.kdbx.
+  Imported into KeePassXC by scripts/make-fixtures.rs to produce fixtures/kdbx/interop-sample.kdbx.
   UUIDs are base64 of readable 16-byte ASCII strings (e.g. "OvFixtureEntry01").
 -->
 <KeePassFile>

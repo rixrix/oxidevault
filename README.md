@@ -151,7 +151,7 @@ Use stable Rust and Cargo to build from source. See [Cargo.lock](Cargo.lock) for
 | Application | [Rust](https://rust-lang.org/), [GPUI](https://gpui.rs/) and [GPUI Component](https://crates.io/crates/gpui-component) |
 | Vault files | [keepass](https://github.com/sseemayer/keepass-rs) for KDBX parsing and encryption. See the [workspace manifest](Cargo.toml) for dependencies. |
 | Native build | Xcode Command Line Tools on macOS, MSVC build tools and Windows SDK on Windows, or the [Linux build packages](.github/workflows/platform-builds.yml). Linux desktops need X11 or Wayland and Vulkan. |
-| Contributor checks | rustfmt, Clippy, [rust-script](https://rust-script.org/), [ShellCheck](https://www.shellcheck.net/) and [rumdl](https://github.com/rvben/rumdl). macOS also uses Swift for packaging and swift-format for linting. |
+| Contributor checks | rustfmt, Clippy, [rust-script](https://rust-script.org/), [ShellCheck](https://www.shellcheck.net/) and [rumdl](https://github.com/rvben/rumdl). |
 | KeePassXC tests | Bash, Python and `keepassxc-cli` |
 
 ### Build from source
