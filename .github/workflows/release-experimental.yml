@@ -1,9 +1,12 @@
 name: Build Windows and Linux downloads
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing draft release tag. Leave blank for a preview build.
+        required: false
+        type: string
 
 env:
   RUSTUP_TOOLCHAIN: stable
@@ -29,7 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ github.event.release.tag_name || github.sha }}
+          ref: ${{ inputs.tag || github.sha }}
       - run: rustup toolchain install stable --profile minimal
       - name: Install graphics and packaging dependencies
         if: runner.os == 'Linux'
@@ -41,7 +44,7 @@ jobs:
       - name: Build installer, portable archive, and checksums
         shell: bash
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
           args=(bundle target/desktop-downloads)
           if [[ -n "$RELEASE_TAG" ]]; then args+=("$RELEASE_TAG"); fi
@@ -53,7 +56,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
       - name: Upload download page preview
-        if: github.event_name == 'workflow_dispatch' && runner.os == 'Windows'
+        if: inputs.tag == '' && runner.os == 'Windows'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: OxideVault-downloads-page
@@ -61,7 +64,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'release'
+    if: inputs.tag != ''
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -76,8 +79,9 @@ jobs:
         working-directory: desktop-downloads
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
+          test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
           files=(
             "OxideVault-$RELEASE_TAG-windows-x86_64-setup.exe"
             "OxideVault-$RELEASE_TAG-windows-x86_64.zip"

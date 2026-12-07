@@ -25,6 +25,8 @@ Build the Windows or Linux executable with `cargo build --locked --release -p ox
 
 Run [Build Windows and Linux downloads](https://github.com/rixrix/oxidevault/actions/workflows/release-experimental.yml) manually to download a setup file or package and its portable counterpart from the workflow artifacts. Open [downloads.html](../downloads.html) in a browser to preview the public download page against published GitHub releases.
 
+Create a GitHub draft release for the version tag before running the Windows, Linux, and macOS release workflows with that tag. Verify all eight packages and their checksum files on the draft before publishing. GitHub locks release assets on publication.
+
 ## Opt-in core tests
 
 With Python 3 and `keepassxc-cli` on the path, run the following commands for live TOTP comparison, the 5,000-entry search test and preservation diagnostics. The macOS quality workflow runs these separately from `scripts/check.rs --interop`.

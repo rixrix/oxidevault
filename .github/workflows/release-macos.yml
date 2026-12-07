@@ -1,12 +1,10 @@
 name: Build macOS release
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag
+        description: Existing draft release tag
         required: true
         type: string
 
@@ -32,12 +30,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ inputs.tag || github.event.release.tag_name }}
+          ref: ${{ inputs.tag }}
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - name: Validate tag and version
         env:
-          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
           VERSION=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "oxidevault-app"))')
           test "$RELEASE_TAG" = "v$VERSION"
@@ -47,14 +45,27 @@ jobs:
         run: rust-script scripts/check.rs
       - name: Build portable bundle
         run: rust-script scripts/mac-bundle.rs release "$RUNNER_TEMP/release"
-      - name: Package and publish
+      - name: Package and checksum
         env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
           cd "$RUNNER_TEMP/release"
           ARCH="${{ matrix.arch }}"
           lipo OxideVault.app/Contents/MacOS/OxideVault -verify_arch "$ARCH"
           ditto -c -k --keepParent OxideVault.app "OxideVault-$RELEASE_TAG-macos-$ARCH.zip"
           shasum -a 256 "OxideVault-$RELEASE_TAG-macos-$ARCH.zip" > "OxideVault-$RELEASE_TAG-macos-$ARCH.zip.sha256"
-          gh release upload "$RELEASE_TAG" "OxideVault-$RELEASE_TAG-macos-$ARCH.zip" "OxideVault-$RELEASE_TAG-macos-$ARCH.zip.sha256" --repo "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: OxideVault-macos-${{ matrix.arch }}
+          path: ${{ runner.temp }}/release/OxideVault-*
+          if-no-files-found: error
+          compression-level: 0
+      - name: Attach files to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          cd "$RUNNER_TEMP/release"
+          archive="OxideVault-$RELEASE_TAG-macos-${{ matrix.arch }}.zip"
+          gh release upload "$RELEASE_TAG" "$archive" "$archive.sha256" --repo "$GITHUB_REPOSITORY"
