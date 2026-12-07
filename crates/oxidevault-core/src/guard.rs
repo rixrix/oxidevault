@@ -326,10 +326,20 @@ fn walk(node: roxmltree::Node<'_, '_>, path: String, canon: &mut Canon) {
     let children: Vec<_> = node.children().filter(roxmltree::Node::is_element).collect();
     if children.is_empty() {
         let text = node.text().unwrap_or("");
-        let text = if node.tag_name().name() == "Tags" {
-            normalize_tags(text)
-        } else {
-            text.to_string()
+        let text = match node.tag_name().name() {
+            "Tags" => normalize_tags(text),
+            "EnableAutoType" | "EnableSearching"
+                if node.parent_element().is_some_and(|parent| parent.has_tag_name("Group")) =>
+            {
+                // The KDBX reader accepts these aliases for enabled, disabled and inherited.
+                match text {
+                    "1" => "True".into(),
+                    "0" => "False".into(),
+                    value if value.trim().is_empty() || value.eq_ignore_ascii_case("null") => "null".into(),
+                    value => value.into(),
+                }
+            }
+            _ => text.to_string(),
         };
         if protected {
             // Stream-encrypted with a per-save key: compare presence only.
@@ -418,6 +428,26 @@ mod tests {
         let found: Vec<_> = kinds(BASE, &b).into_iter().map(|(k, _)| k).collect();
         assert!(found.contains(&PreservationIssueKind::Changed));
         assert!(found.contains(&PreservationIssueKind::Missing)); // the Protected attribute
+    }
+
+    #[test]
+    fn group_autotype_and_search_settings_compare_by_value() {
+        let original = r#"<KeePassFile><Root><Group><UUID>g</UUID>
+            <EnableAutoType>Null</EnableAutoType><EnableSearching>0</EnableSearching>
+            <String><Key>Custom</Key><Value>Null</Value></String>
+            </Group></Root></KeePassFile>"#;
+        let serialized = original
+            .replace(">Null</EnableAutoType>", ">null</EnableAutoType>")
+            .replace(">0</EnableSearching>", ">False</EnableSearching>");
+        assert!(kinds(original, &serialized).is_empty());
+
+        let changed = serialized
+            .replace(">null</EnableAutoType>", ">True</EnableAutoType>")
+            .replace(">False</EnableSearching>", ">1</EnableSearching>")
+            .replace(">Null</Value>", ">null</Value>");
+        let issues = kinds(original, &changed);
+        assert_eq!(issues.len(), 3);
+        assert!(issues.iter().all(|(kind, _)| *kind == PreservationIssueKind::Changed));
     }
 
     #[test]
