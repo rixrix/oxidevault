@@ -1,7 +1,7 @@
 //! End-to-end acceptance flow through the command interface, exactly as a client drives it:
 //! unlock → create → edit → attach → TOTP → move → delete → restore → history → save → lock →
 //! reopen → verify. KeePassXC's view of the same operations is checked by
-//! `scripts/interop-roundtrip.sh`.
+//! `crates/oxidevault-core/tests/support/interop-roundtrip.sh`.
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [NFR-6] [DES-TEST]
 

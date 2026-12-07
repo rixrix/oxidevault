@@ -331,7 +331,7 @@ fn generate(work: &Path, mode: Option<&str>) -> Result<()> {
         Some("--imports") => {
             let fixture = "onepassword-rich.1pux";
             let status = Command::new("python3")
-                .args(["-I", "scripts/generate-1pux.py"])
+                .args(["-I", "fixtures/imports/source/generate-1pux.py"])
                 .arg(work.join(fixture))
                 .status()?;
             if !status.success() {

@@ -1,4 +1,4 @@
-//! Headless driver for interop testing (`scripts/interop-roundtrip.sh`). Not a product CLI.
+//! Headless driver for interop testing (`crates/oxidevault-core/tests/support/interop-roundtrip.sh`). Not a product CLI.
 //!
 //!   ov list <vault>
 //!   ov edit <vault> <entry title> [--username U] [--url U] [--append-notes TEXT] [--new-password]

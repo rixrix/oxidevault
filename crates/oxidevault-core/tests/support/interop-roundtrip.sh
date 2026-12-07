@@ -20,10 +20,10 @@
 #      in keepassxc-cli db-info.
 #
 # Decrypted data is only ever piped between processes or hashed; nothing unencrypted is written
-# to disk. The vault and password are synthetic. Usage: scripts/interop-roundtrip.sh
+# to disk. The vault and password are synthetic. Usage: crates/oxidevault-core/tests/support/interop-roundtrip.sh
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 PW="ov-fixture-password"
 RUN="$ROOT/tmp-vaults/run-$(date -u +%Y%m%dT%H%M%SZ)"
 VAULT="$RUN/interop.kdbx"

@@ -3,7 +3,7 @@
 //! edited, saved and reopened without losing anything.
 //!
 //! The 8 MiB attachment vault is built in a temp dir at test time; only small vaults are committed.
-//! `scripts/interop-roundtrip.sh` opens the same kinds of vaults with `keepassxc-cli`.
+//! `crates/oxidevault-core/tests/support/interop-roundtrip.sh` opens the same kinds of vaults with `keepassxc-cli`.
 //!
 //! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-5] [FR-6] [NFR-5]
 
