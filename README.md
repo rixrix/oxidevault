@@ -39,7 +39,7 @@ We use [AgenticFlowX](https://agenticflowx.github.io/) for spec-driven developme
 
 ## Getting started
 
-[Download the latest release](https://github.com/rixrix/oxidevault/releases/latest) and check the archive against its published SHA-256 checksum. Check the release notes for signing information and known limitations. On macOS, unzip the archive and move OxideVault to Applications. Gatekeeper may block unsigned builds.
+[Download the latest release](https://github.com/rixrix/oxidevault/releases/latest) and compare your download with its published SHA-256 checksum. On macOS, open the universal DMG or unzip the archive for your processor, depending on the release. Then move OxideVault to Applications.
 
 To explore the app, download the [Studio sample vault](https://github.com/rixrix/oxidevault/raw/main/fixtures/kdbx/studio.kdbx) and unlock it with `@dminpw`. The password is public. Use Studio only for sample data.
 
@@ -49,11 +49,71 @@ Recent Windows and Linux releases are experimental. When a release includes both
 
 | Platform | Installer | Portable |
 | --- | --- | --- |
-| Windows x64 | Run `*-windows-x86_64-setup.exe` for a per-user installation with a Start menu shortcut. | Extract the `*-windows-x86_64-portable.zip` and run `oxidevault.exe`. |
+| Windows x64 | Run `*-windows-x64-setup.exe` for a per-user installation with a Start menu shortcut. | Extract the `*-windows-x64-portable.zip` and run `oxidevault.exe`. |
 | Linux x86-64 | Run `sudo apt install ./<filename>.deb` with the `*-linux-amd64.deb` file on a compatible Debian-based desktop. | Extract the `*-linux-x86_64-portable.tar.gz` and run `./oxidevault-linux/oxidevault`. |
 | Linux ARM64 | Follow the same instructions with the `*-linux-arm64.deb` file. | Extract the `*-linux-aarch64-portable.tar.gz` and run `./oxidevault-linux/oxidevault`. |
 
-Releases through v0.2.2 use the same archive names without the `-portable` suffix.
+Releases through v0.2.3 use an uppercase `OxideVault-v` filename prefix and `x86_64` for Windows. Releases through v0.2.2 omit `-portable`.
+
+### First launch
+
+The [download page](docs/downloads.html) has copy buttons for commands that use the exact filename from each release. Verify the download against its `.sha256` file or `SHA256SUMS.txt` before opening it.
+
+<details>
+<summary>macOS · Open OxideVault for the first time</summary>
+
+If macOS blocks the app after you try to open it, use **System Settings → Privacy & Security → Open Anyway**. You can also run the command for the folder that contains your verified copy. [Apple’s first-launch guidance](https://support.apple.com/en-us/102445)
+
+If you moved the app to Applications, use Terminal to run:
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/OxideVault.app" &&
+  open "/Applications/OxideVault.app"
+```
+
+If you extracted the ZIP and left the app in Downloads, run:
+
+```sh
+xattr -dr com.apple.quarantine "$HOME/Downloads/OxideVault.app" &&
+  open "$HOME/Downloads/OxideVault.app"
+```
+
+</details>
+
+<details>
+<summary>Windows · Run an installer or portable download</summary>
+
+Run the setup file or extract the ZIP and run `oxidevault.exe`. If Windows blocks the verified download, paste the following into PowerShell. When prompted, paste the full path to the downloaded setup file or ZIP, then open the file normally. For the portable version, unblock the ZIP before extracting it. [Microsoft’s guidance on blocked downloads](https://support.microsoft.com/en-us/windows/security/information-about-the-attachment-manager-in-microsoft-windows)
+
+```powershell
+$file = (Read-Host 'Full path to the OxideVault setup file or portable ZIP').Trim('"')
+Unblock-File -LiteralPath $file
+```
+
+</details>
+
+<details>
+<summary>Linux · Install a Debian package or run the portable archive</summary>
+
+For a `.deb` download, paste this into a terminal and enter the full path when prompted.
+
+```sh
+printf 'Full path to the OxideVault .deb: '
+IFS= read -r file
+sudo apt install "$file"
+```
+
+For a portable tarball, paste this into a desktop terminal and enter the full path when prompted.
+
+```sh
+printf 'Full path to the OxideVault portable tarball: '
+IFS= read -r file
+cd "$HOME/Downloads" &&
+  tar -xzf "$file" &&
+  ./oxidevault-linux/oxidevault
+```
+
+</details>
 
 ### Linux ARM64 and Raspberry Pi
 

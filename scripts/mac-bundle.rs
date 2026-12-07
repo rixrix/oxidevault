@@ -9,6 +9,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+const EXECUTABLE: &str = "Contents/MacOS/OxideVault";
+
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 fn run(command: &mut Command) -> Result<()> {
@@ -122,12 +124,108 @@ fn install(work: &Path, destination: &Path, dev: bool) -> Result<()> {
     Ok(())
 }
 
+fn universal(arm: &Path, intel: &Path, destination: &Path) -> Result<()> {
+    for relative in [
+        "Contents/Info.plist",
+        "Contents/Resources/AppIcon.icns",
+        "Contents/Resources/LICENSE",
+        "Contents/Resources/THIRD_PARTY_NOTICES.txt",
+    ] {
+        if fs::read(arm.join(relative))? != fs::read(intel.join(relative))? {
+            return Err(format!("native bundles differ at {relative}").into());
+        }
+    }
+    let plist = arm.join("Contents/Info.plist");
+    let identifier = output(
+        Command::new("plutil")
+            .args(["-extract", "CFBundleIdentifier", "raw"])
+            .arg(&plist),
+    )?;
+    if identifier != "dev.oxidevault.app" {
+        return Err("expected a release bundle".into());
+    }
+    let version = output(
+        Command::new("plutil")
+            .args(["-extract", "CFBundleShortVersionString", "raw"])
+            .arg(&plist),
+    )?;
+    if version.split('.').count() != 3 || !version.split('.').all(|part| part.parse::<u16>().is_ok()) {
+        return Err("invalid macOS bundle version".into());
+    }
+    let arm_binary = arm.join(EXECUTABLE);
+    let intel_binary = intel.join(EXECUTABLE);
+    for (binary, expected) in [(&arm_binary, "arm64"), (&intel_binary, "x86_64")] {
+        if output(Command::new("lipo").arg("-archs").arg(binary))? != expected {
+            return Err(format!("expected {expected} in {}", binary.display()).into());
+        }
+    }
+
+    fs::create_dir_all(destination)?;
+    let destination = destination.canonicalize()?;
+    let filename = format!("oxidevault-{version}-macos-universal.dmg");
+    let checksum = format!("{filename}.sha256");
+    if destination.join(&filename).try_exists()? || destination.join(&checksum).try_exists()? {
+        return Err("destination already contains the universal disk image or its checksum".into());
+    }
+    let work = PathBuf::from(output(
+        Command::new("mktemp")
+            .arg("-d")
+            .arg(destination.join(".oxidevault-dmg.XXXXXX")),
+    )?);
+    let result = (|| -> Result<()> {
+        let image = work.join("image");
+        fs::create_dir(&image)?;
+        let bundle = image.join("OxideVault.app");
+        run(Command::new("ditto").arg(arm).arg(&bundle))?;
+        let executable = bundle.join(EXECUTABLE);
+        run(Command::new("lipo")
+            .arg("-create")
+            .arg(&arm_binary)
+            .arg(&intel_binary)
+            .arg("-output")
+            .arg(&executable))?;
+        run(Command::new("lipo")
+            .arg(executable)
+            .args(["-verify_arch", "arm64", "x86_64"]))?;
+        run(Command::new("codesign").args(["--force", "--sign", "-"]).arg(&bundle))?;
+        run(Command::new("codesign").args(["--verify", "--strict"]).arg(&bundle))?;
+        run(Command::new("ln")
+            .args(["-s", "/Applications"])
+            .arg(image.join("Applications")))?;
+        let dmg = work.join(&filename);
+        run(Command::new("hdiutil")
+            .args(["create", "-volname", "OxideVault", "-format", "UDZO", "-srcfolder"])
+            .arg(&image)
+            .arg(&dmg))?;
+        run(Command::new("hdiutil").arg("verify").arg(&dmg))?;
+        let digest = output(Command::new("shasum").current_dir(&work).args(["-a", "256", &filename]))?;
+        fs::write(work.join(&checksum), format!("{digest}\n"))?;
+        fs::rename(dmg, destination.join(filename))?;
+        fs::rename(work.join(&checksum), destination.join(checksum))?;
+        Ok(())
+    })();
+    let cleanup = fs::remove_dir_all(work);
+    result?;
+    cleanup?;
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let mut args = env::args_os().skip(1);
-    let usage = "usage: mac-bundle.rs dev [directory] | release <directory>";
+    let usage =
+        "usage: mac-bundle.rs dev [directory] | release <directory> | universal <arm64.app> <intel.app> <directory>";
     let dev = match args.next().as_deref().and_then(|s| s.to_str()) {
         Some("dev") => true,
         Some("release") => false,
+        Some("universal") => {
+            let arm = args.next().ok_or(usage)?;
+            let intel = args.next().ok_or(usage)?;
+            let dir = args.next().ok_or(usage)?;
+            if args.next().is_some() {
+                return Err(usage.into());
+            }
+            return universal(Path::new(&arm), Path::new(&intel), Path::new(&dir));
+        }
         _ => return Err(usage.into()),
     };
     let dir = match args.next() {

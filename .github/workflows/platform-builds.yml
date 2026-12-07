@@ -59,7 +59,7 @@ jobs:
         run: |
           version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "oxidevault-app") | .version')
           cargo run --locked -p oxidevault-tools --bin package-desktop -- "$version" "$RUNNER_TEMP"
-          sudo apt-get install -y --no-install-recommends "$RUNNER_TEMP/OxideVault-v$version-linux-$(dpkg --print-architecture).deb"
+          sudo apt-get install -y --no-install-recommends "$RUNNER_TEMP/oxidevault-$version-linux-$(dpkg --print-architecture).deb"
           cmp target/release/oxidevault /usr/bin/oxidevault
           test -f /usr/share/applications/dev.oxidevault.app.desktop
           test -f /usr/share/icons/hicolor/scalable/apps/dev.oxidevault.app.svg
@@ -98,7 +98,7 @@ jobs:
             Where-Object name -eq "oxidevault-app" | Select-Object -ExpandProperty version
           cargo run --locked -p oxidevault-tools --bin package-desktop -- $version $env:RUNNER_TEMP
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $installer = Join-Path $env:RUNNER_TEMP "OxideVault-v$version-windows-x86_64-setup.exe"
+          $installer = Join-Path $env:RUNNER_TEMP "oxidevault-$version-windows-x64-setup.exe"
           $directory = Join-Path $env:LOCALAPPDATA "Programs\OxideVault"
           $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "OxideVault.lnk"
           $flags = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")

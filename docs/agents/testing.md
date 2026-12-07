@@ -25,7 +25,11 @@ Build the Windows or Linux executable with `cargo build --locked --release -p ox
 
 Run [Build Windows and Linux downloads](https://github.com/rixrix/oxidevault/actions/workflows/release-experimental.yml) manually to download a setup file or package and its portable counterpart from the workflow artifacts. Open [downloads.html](../downloads.html) in a browser to preview the public download page against published GitHub releases.
 
-Push a version tag to start [Publish desktop release](https://github.com/rixrix/oxidevault/actions/workflows/publish-desktop.yml). It creates a draft from the tagged changelog, builds the packages, and downloads and verifies all eight packages against their uploaded checksum files before publishing. GitHub locks release assets on publication.
+Push a version tag to start [Publish desktop release](https://github.com/rixrix/oxidevault/actions/workflows/publish-desktop.yml).
+
+The workflow creates a draft, builds the packages, and verifies all seven downloads against their uploaded checksum files. The universal macOS disk image combines the Apple silicon and Intel executables after verifying that their bundle metadata and resources match. The workflow attaches `SHA256SUMS.txt` before publishing. GitHub locks release assets on publication. To resume an existing draft, rerun its failed jobs or run **Publish desktop release** manually with the existing tag.
+
+To sign the checksum manifest, configure the Actions secret `OXIDEVAULT_RELEASE_GPG_PRIVATE_KEY` with the release signing key, the secret `OXIDEVAULT_RELEASE_GPG_PASSPHRASE` if the key requires a passphrase, and the Actions variable `OXIDEVAULT_RELEASE_GPG_FINGERPRINT` with its full fingerprint. Sign the manifest with a dedicated release key. The workflow verifies and attaches `SHA256SUMS.txt.asc` and `release-signing-key.asc`. Publish the trusted fingerprint separately so recipients can verify the signing key before relying on the signature.
 
 ## Opt-in core tests
 

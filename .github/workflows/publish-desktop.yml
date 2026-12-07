@@ -48,6 +48,8 @@ jobs:
               section { print }
             ' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
             test -s "$RUNNER_TEMP/release-notes.md"
+            printf '\n### First launch\n\n[Copy-ready instructions for macOS, Windows, and Linux](https://github.com/%s/blob/%s/README.md#first-launch)\n' \
+              "$GITHUB_REPOSITORY" "$RELEASE_TAG" >> "$RUNNER_TEMP/release-notes.md"
             gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "OxideVault $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
 
@@ -79,19 +81,48 @@ jobs:
           test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
           mkdir "$RUNNER_TEMP/downloads"
           cd "$RUNNER_TEMP/downloads"
-          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "OxideVault-$RELEASE_TAG-*"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "oxidevault-${RELEASE_TAG#v}-*"
           files=(
-            windows-x86_64-setup.exe windows-x86_64-portable.zip
+            windows-x64-setup.exe windows-x64-portable.zip
             linux-amd64.deb linux-arm64.deb linux-x86_64-portable.tar.gz linux-aarch64-portable.tar.gz
-            macos-arm64.zip macos-x86_64.zip
+            macos-universal.dmg
           )
+          packages=()
           for suffix in "${files[@]}"; do
-            file="OxideVault-$RELEASE_TAG-$suffix"
+            file="oxidevault-${RELEASE_TAG#v}-$suffix"
             test -s "$file"
             test -s "$file.sha256"
             read -r digest checksum_name < "$file.sha256"
             [[ "$digest" =~ ^[[:xdigit:]]{64}$ && "$checksum_name" == "$file" ]]
             sha256sum --check "$file.sha256"
+            packages+=("$file")
           done
+          sha256sum "${packages[@]}" > SHA256SUMS.txt
+      - name: Attach checksum manifest and optional signature
+        shell: bash
+        env:
+          RELEASE_GPG_PRIVATE_KEY: ${{ secrets.OXIDEVAULT_RELEASE_GPG_PRIVATE_KEY }}
+          RELEASE_GPG_PASSPHRASE: ${{ secrets.OXIDEVAULT_RELEASE_GPG_PASSPHRASE }}
+          RELEASE_GPG_FINGERPRINT: ${{ vars.OXIDEVAULT_RELEASE_GPG_FINGERPRINT }}
+        run: |
+          cd "$RUNNER_TEMP/downloads"
+          assets=(SHA256SUMS.txt)
+          if [[ -n "$RELEASE_GPG_PRIVATE_KEY" || -n "$RELEASE_GPG_FINGERPRINT" ]]; then
+            test -n "$RELEASE_GPG_PRIVATE_KEY"
+            [[ "$RELEASE_GPG_FINGERPRINT" =~ ^([[:xdigit:]]{40}|[[:xdigit:]]{64})$ ]]
+            export GNUPGHOME
+            GNUPGHOME=$(mktemp -d "$RUNNER_TEMP/ov-gpg.XXXXXX")
+            trap 'gpgconf --kill gpg-agent || true; rm -rf -- "$GNUPGHOME"' EXIT
+            chmod 700 "$GNUPGHOME"
+            printf '%s\n' "$RELEASE_GPG_PRIVATE_KEY" | gpg --batch --import
+            printf '%s\n' "$RELEASE_GPG_PASSPHRASE" | gpg --batch --pinentry-mode loopback \
+              --passphrase-fd 0 --local-user "$RELEASE_GPG_FINGERPRINT" --armor \
+              --output SHA256SUMS.txt.asc --detach-sign SHA256SUMS.txt
+            gpg --batch --verify SHA256SUMS.txt.asc SHA256SUMS.txt
+            gpg --batch --armor --export "$RELEASE_GPG_FINGERPRINT" > release-signing-key.asc
+            test -s release-signing-key.asc
+            assets+=(SHA256SUMS.txt.asc release-signing-key.asc)
+          fi
+          gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
       - name: Publish the verified release
         run: gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false

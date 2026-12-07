@@ -39,7 +39,7 @@ fn linux_installer(version: &str, destination: &Path) -> Result<PathBuf> {
         return Err(format!("unsupported Debian architecture: {arch}").into());
     }
     let temporary = PathBuf::from(output(Command::new("mktemp").arg("-d"))?);
-    let installer = destination.join(format!("OxideVault-v{version}-linux-{arch}.deb"));
+    let installer = destination.join(format!("oxidevault-{version}-linux-{arch}.deb"));
     let result = build_deb(version, &arch, &temporary, &installer);
     let cleanup = fs::remove_dir_all(temporary);
     result?;
@@ -129,7 +129,7 @@ fn windows_installer(version: &str, numeric_version: &str, destination: &Path) -
 
     let mut output_arg = std::ffi::OsString::from("/O");
     output_arg.push(destination);
-    let stem = format!("OxideVault-v{version}-windows-x86_64-setup");
+    let stem = format!("oxidevault-{version}-windows-x64-setup");
     run(Command::new(compiler)
         .arg(format!("/DAppVersion={version}"))
         .arg(format!("/DAppNumericVersion={numeric_version}"))
@@ -179,7 +179,7 @@ fn portable(version: &str, destination: &Path, stage: &Path) -> Result<PathBuf> 
         fs::copy(file, content.join(file))?;
     }
     let archive = if windows {
-        let archive = destination.join(format!("OxideVault-v{version}-windows-x86_64-portable.zip"));
+        let archive = destination.join(format!("oxidevault-{version}-windows-x64-portable.zip"));
         run(Command::new("tar.exe")
             .args(["-a", "-cf"])
             .arg(&archive)
@@ -190,7 +190,7 @@ fn portable(version: &str, destination: &Path, stage: &Path) -> Result<PathBuf> 
         archive
     } else {
         let arch = env::consts::ARCH;
-        let archive = destination.join(format!("OxideVault-v{version}-linux-{arch}-portable.tar.gz"));
+        let archive = destination.join(format!("oxidevault-{version}-linux-{arch}-portable.tar.gz"));
         run(Command::new("tar")
             .arg("-czf")
             .arg(&archive)

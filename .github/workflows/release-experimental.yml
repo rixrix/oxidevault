@@ -57,7 +57,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: OxideVault-${{ matrix.platform }}
-          path: target/desktop-downloads/OxideVault-*
+          path: target/desktop-downloads/oxidevault-*
           if-no-files-found: error
           compression-level: 0
       - name: Upload download page preview
@@ -87,17 +87,14 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag }}
         run: |
           test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
-          files=(
-            "OxideVault-$RELEASE_TAG-windows-x86_64-setup.exe"
-            "OxideVault-$RELEASE_TAG-windows-x86_64-portable.zip"
-            "OxideVault-$RELEASE_TAG-linux-amd64.deb"
-            "OxideVault-$RELEASE_TAG-linux-arm64.deb"
-            "OxideVault-$RELEASE_TAG-linux-x86_64-portable.tar.gz"
-            "OxideVault-$RELEASE_TAG-linux-aarch64-portable.tar.gz"
+          suffixes=(
+            windows-x64-setup.exe windows-x64-portable.zip
+            linux-amd64.deb linux-arm64.deb linux-x86_64-portable.tar.gz linux-aarch64-portable.tar.gz
           )
           assets=()
-          for file in "${files[@]}"; do
+          for suffix in "${suffixes[@]}"; do
+            file="oxidevault-${RELEASE_TAG#v}-$suffix"
             sha256sum --check "$file.sha256"
             assets+=("$file" "$file.sha256")
           done
-          gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY"
+          gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber

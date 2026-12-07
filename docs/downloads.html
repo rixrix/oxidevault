@@ -54,6 +54,10 @@
     .download { padding: 0.45rem 0.7rem; border-radius: 0.35rem; background: var(--button); color: var(--button-text); font-weight: 650; text-decoration: none; }
     .download:hover { text-decoration: underline; }
     .links a:not(.download) { font-size: 0.88rem; }
+    .launch { margin-top: 0.8rem; font-size: 0.9rem; }
+    .launch summary { cursor: pointer; }
+    .launch pre { padding: 0.7rem; border: 1px solid var(--line); border-radius: 0.35rem; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+    .launch button { font: inherit; border: 1px solid var(--line); border-radius: 0.35rem; padding: 0.25rem 0.5rem; cursor: pointer; }
   </style>
 </head>
 <body>
@@ -74,8 +78,8 @@
   const repo = "https://github.com/rixrix/oxidevault";
   const catalogue = [
     ["Windows", "The Windows downloads are unsigned.", [
-      ["Installer", "x64", ["windows-x86_64-setup.exe"], "Run the setup file to install for your user account."],
-      ["Portable", "x64", ["windows-x86_64-portable.zip", "windows-x86_64.zip"], "Extract the ZIP and open oxidevault.exe."],
+      ["Installer", "x64", ["windows-x64-setup.exe", "windows-x86_64-setup.exe"], "Run the setup file to install for your user account."],
+      ["Portable", "x64", ["windows-x64-portable.zip", "windows-x86_64-portable.zip", "windows-x86_64.zip"], "Extract the ZIP and open oxidevault.exe."],
     ]],
     ["Linux", "Run from a desktop session with Vulkan. ARM64 targets 64-bit Raspberry Pi OS on Pi 4 and 5.", [
       ["Installer", "x86-64", ["linux-amd64.deb"], "Install the package with apt or your package manager."],
@@ -83,24 +87,25 @@
       ["Installer", "ARM64", ["linux-arm64.deb"], "Install the package with apt or your package manager."],
       ["Portable", "ARM64", ["linux-aarch64-portable.tar.gz", "linux-aarch64.tar.gz"], "Extract the archive and open oxidevault."],
     ]],
-    ["macOS", "", [
+    ["macOS", "macOS may ask you to approve the app the first time you open it.", [
+      ["Disk image", "Apple silicon and Intel", ["macos-universal.dmg"], "Open the disk image and drag OxideVault to Applications."],
       ["App bundle", "Apple silicon", ["macos-arm64.zip"], "Unzip and move OxideVault to Applications."],
       ["App bundle", "Intel", ["macos-x86_64.zip"], "Unzip and move OxideVault to Applications."],
     ]],
   ];
 
   function filesFor(release) {
-    const prefix = "OxideVault-" + release.tag_name + "-";
+    const prefixes = ["oxidevault-" + release.tag_name.slice(1) + "-", "OxideVault-" + release.tag_name + "-"];
     const assets = new Set(release.assets.filter(asset => asset.state === "uploaded").map(asset => asset.name));
-    return catalogue.map(([platform, note, entries]) => [
-      platform,
-      note,
-      entries.flatMap(([kind, arch, suffixes, help]) => {
-        const name = suffixes.map(suffix => prefix + suffix)
+    return catalogue.map(([platform, note, entries]) => {
+      const available = entries.flatMap(([kind, arch, suffixes, help]) => {
+        const name = prefixes.flatMap(prefix => suffixes.map(suffix => prefix + suffix))
           .find(name => assets.has(name) && assets.has(name + ".sha256"));
         return name ? [{ kind, arch, name, help }] : [];
-      }),
-    ]);
+      });
+      const universal = available.find(entry => entry.kind === "Disk image");
+      return [platform, note, universal ? [universal] : available];
+    });
   }
 
   function element(tag, text, className) {
@@ -117,6 +122,68 @@
     return result;
   }
 
+  function launchInstructions(platform, kind, name) {
+    if (platform === "macOS") {
+      return [
+        "Move OxideVault.app to Applications first. If macOS blocks the verified app, use Privacy & Security → Open Anyway or run this in Terminal.",
+        'xattr -dr com.apple.quarantine "/Applications/OxideVault.app" &&\nopen "/Applications/OxideVault.app"',
+      ];
+    }
+    if (platform === "Windows") {
+      const file = "$file = Join-Path $HOME 'Downloads\\" + name + "'";
+      const commands = kind === "Installer"
+        ? ["& $file"]
+        : [
+          "$folder = [IO.Path]::ChangeExtension($file, $null)",
+          "Expand-Archive -LiteralPath $file -DestinationPath $folder -ErrorAction Stop",
+          "& (Join-Path $folder 'oxidevault.exe')",
+        ];
+      return [
+        "With the verified download in Downloads, run this in PowerShell if Windows blocks the file.",
+        ["& {", file, "Unblock-File -LiteralPath $file -ErrorAction Stop", ...commands, "}"].join("\n"),
+      ];
+    }
+    return kind === "Installer"
+      ? ["With the package in Downloads, run this in a terminal.", 'sudo apt install "$HOME/Downloads/' + name + '"']
+      : ["With the archive in Downloads, run this in a desktop terminal.",
+        'cd "$HOME/Downloads" &&\ntar -xzf "' + name + '" &&\n./oxidevault-linux/oxidevault'];
+  }
+
+  function launchHelp(platform, kind, name) {
+    const [instructions, command] = launchInstructions(platform, kind, name);
+    const details = element("details", "", "launch");
+    const code = element("code", command);
+    const block = element("pre");
+    block.append(code);
+    const copy = element("button", "Copy command");
+    copy.type = "button";
+    const feedback = element("span", "", "note");
+    feedback.setAttribute("role", "status");
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(command);
+        feedback.textContent = " Copied.";
+      } catch {
+        const range = document.createRange();
+        range.selectNodeContents(code);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        feedback.textContent = " Selected. Use your copy shortcut.";
+      }
+    });
+    details.append(element("summary", "First launch"), element("p", instructions), block, copy, feedback);
+    return details;
+  }
+
+  function completeRelease(files) {
+    return files.every(([platform, , entries], index) =>
+      platform === "macOS"
+        ? entries.some(entry => entry.kind === "Disk image") || entries.length === 2
+        : entries.length === catalogue[index][2].length
+    );
+  }
+
   async function showDownloads() {
     const status = document.querySelector("#status");
     status.textContent = "Loading release downloads…";
@@ -125,18 +192,27 @@
         signal: AbortSignal.timeout(8000),
       });
       if (!response.ok) throw new Error("Release request failed");
-      const releases = (await response.json()).filter(release => !release.draft && !release.prerelease);
+      const releases = (await response.json()).filter(release =>
+        !release.draft && !release.prerelease && /^v[0-9]+\.[0-9]+\.[0-9]+$/.test(release.tag_name)
+      );
       releases.sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
       const choices = releases.map(release => ({ release, files: filesFor(release) }));
-      const complete = choices.find(({ files }) =>
-        files.every(([, , entries], index) => entries.length === catalogue[index][2].length)
-      );
+      const complete = choices.find(({ files }) => completeRelease(files));
       const current = complete || choices.find(({ files }) => files.some(([, , entries]) => entries.length));
       if (!current) throw new Error("No verified asset pairs are available");
       const { release, files } = current;
       const version = encodeURIComponent(release.tag_name);
+      const downloadRoot = repo + "/releases/download/" + version + "/";
       status.replaceChildren("Release ", link(repo + "/releases/tag/" + version, release.tag_name, "Release notes for " + release.tag_name));
       if (!complete) status.append(" · Some download options are still unavailable.");
+      const assets = new Set(release.assets.filter(asset => asset.state === "uploaded").map(asset => asset.name));
+      for (const [name, label] of [
+        ["SHA256SUMS.txt", "All checksums"],
+        ["SHA256SUMS.txt.asc", "Checksum signature"],
+        ["release-signing-key.asc", "Release signing key"],
+      ]) {
+        if (assets.has(name)) status.append(" · ", link(downloadRoot + name, label, label));
+      }
       const platforms = document.querySelector("#platforms");
       for (const [platform, note, entries] of files) {
         if (!entries.length) continue;
@@ -147,13 +223,13 @@
         for (const { kind, arch, name, help } of entries) {
           const entry = element("li");
           const heading = kind + " · " + arch;
-          const url = repo + "/releases/download/" + version + "/" + encodeURIComponent(name);
+          const url = downloadRoot + encodeURIComponent(name);
           const links = element("div", "", "links");
           links.append(
             link(url, "Download", "Download " + platform + " " + heading, "download"),
             link(url + ".sha256", "SHA-256", "SHA-256 for " + platform + " " + heading),
           );
-          entry.append(element("h3", heading), element("p", name, "file"), element("p", help), links);
+          entry.append(element("h3", heading), element("p", name, "file"), element("p", help), links, launchHelp(platform, kind, name));
           list.append(entry);
         }
         section.append(list);
