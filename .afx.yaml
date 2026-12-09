@@ -24,6 +24,7 @@ features:
   - 900-sprint/05-health-and-reach
   - 900-sprint/06-security-review
   - 900-sprint/07-save-conflict-recovery
+  - 900-sprint/08-security-timers
   # - my-feature                         # Example: uncomment and rename
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -48,6 +49,7 @@ prefixes:
   05-health-and-reach: HR
   06-security-review: SR
   07-save-conflict-recovery: SCR
+  08-security-timers: ST
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Packs & Skills — Managed by afx-cli, do not edit manually

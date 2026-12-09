@@ -2,8 +2,10 @@
 //! line and the idle auto-lock.
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [DES-ARCH] [DES-UI]
+//! @see docs/specs/900-sprint/08-security-timers/08-security-timers.md [FR-2] [DES-TIMERS]
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -46,7 +48,7 @@ impl OxideVault {
             about_open: false,
             about_focus: cx.focus_handle(),
             notice: None,
-            activity: Activity::default(),
+            activity: Activity::new(cx.background_executor().now()),
             _subscriptions: Vec::new(),
         };
         this.watch_screen(window, cx);
@@ -91,7 +93,7 @@ impl OxideVault {
                     this.screen = Screen::Unlocked { session, shell };
                     this.about_open = false;
                     this.notice = None;
-                    this.activity.touch();
+                    this.activity.touch(cx.background_executor().now());
                     this.watch_screen(window, cx);
                     cx.notify();
                 }),
@@ -132,16 +134,21 @@ impl OxideVault {
         let Screen::Unlocked { session, shell } = &self.screen else {
             return;
         };
-        if !self.activity.is_idle() || session.read(cx).is_busy() {
+        let minutes = session.read(cx).idle_minutes;
+        if !self
+            .activity
+            .is_idle(cx.background_executor().now(), Duration::from_secs(minutes * 60))
+            || session.read(cx).is_busy()
+        {
             return;
         }
         if shell.read(cx).has_unsaved(cx) {
             // Don't throw away edits; ask the user to save or lock.
             session.update(cx, |s, cx| {
-                s.set_status("Idle with unsaved changes: save or lock now.", cx);
+                s.set_status("Vault still unlocked. Save your changes or lock the vault.", cx);
             });
         } else {
-            self.notice = Some("Locked after 5 minutes idle.".into());
+            self.notice = Some("Locked after inactivity.".into());
             session.update(cx, super::session::Session::lock);
         }
     }
@@ -274,8 +281,8 @@ impl Render for OxideVault {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .on_action(cx.listener(|this, _: &About, window, cx| this.open_about(window, cx)))
-            .capture_key_down(cx.listener(|this, _, _, _| this.activity.touch()))
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.activity.touch()));
+            .capture_key_down(cx.listener(|this, _, _, cx| this.activity.touch(cx.background_executor().now())))
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.activity.touch(cx.background_executor().now())));
         if self.about_open {
             return page.child(self.about_view(cx));
         }
