@@ -143,7 +143,7 @@ You can open a `.kdbx` file directly. No export or import is needed.
 - **Credentials** — Generate passwords and passphrases, and display time-based one-time passwords (TOTP).
 - **Vault health** — Find weak or reused passwords and expired entries. Review affected entries and exclude individual entries from checks.
 - **Migration** — Preview imports from Bitwarden JSON, 1Password 1PUX, LastPass CSV, KeePassXC CSV or generic CSV. Export entries to plaintext CSV.
-- **Session controls** — Lock after inactivity and clear copied secrets from the clipboard.
+- **Session controls** — Choose **Vault → Security timers** to set the idle lock (default 5 minutes) and clipboard clearing (default 30 seconds). Unsaved changes keep the vault unlocked.
 
 ## Vault compatibility
 

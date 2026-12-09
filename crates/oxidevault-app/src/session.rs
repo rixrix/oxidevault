@@ -7,6 +7,7 @@
 //! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-2] [FR-3] [FR-4] [FR-5] [DES-API]
 //! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [FR-4] [FR-5] [FR-6] [FR-8] [DES-UI]
 //! @see docs/specs/900-sprint/07-save-conflict-recovery/07-save-conflict-recovery.md [FR-1] [FR-3] [DES-SESSION]
+//! @see docs/specs/900-sprint/08-security-timers/08-security-timers.md [FR-3] [DES-TIMERS]
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -20,8 +21,6 @@ use oxidevault_core::{
 use crate::dialogs::Prompt;
 use crate::prefs::Prefs;
 use crate::settings_ui::STANDARD_ARGON2;
-
-pub const CLIPBOARD_CLEAR_AFTER: Duration = Duration::from_secs(30);
 
 /// What a pane asks the detail pane to open (set by menus, taken by the detail view).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +94,8 @@ pub struct Session {
     pub duplicate_request: Option<EntryId>,
     /// Save to disk after every change (preference; off by default).
     pub auto_save: bool,
+    pub(crate) idle_minutes: u64,
+    pub(crate) clipboard_seconds: u64,
     /// Show the notice that saving will write KDBX 4.1 for a vault opened as KDBX 4.0.
     kdbx40_notice: bool,
     saving: bool,
@@ -115,8 +116,9 @@ impl EventEmitter<SessionEvent> for Session {}
 
 impl Session {
     pub fn new(service: VaultService, _cx: &mut Context<Self>) -> Self {
+        let prefs = Prefs::load();
         let kdbx40_notice =
-            service.opened_as_kdbx40() && Prefs::load().kdbx40_notice_dismissed.as_deref() != Some(service.path());
+            service.opened_as_kdbx40() && prefs.kdbx40_notice_dismissed.as_deref() != Some(service.path());
         let mut this = Self {
             name: service.name().into(),
             read_only_reason: read_only_reason(&service),
@@ -135,7 +137,9 @@ impl Session {
             editor_request: None,
             select_request: None,
             duplicate_request: None,
-            auto_save: Prefs::load().auto_save,
+            auto_save: prefs.auto_save,
+            idle_minutes: prefs.idle_minutes,
+            clipboard_seconds: prefs.clipboard_seconds,
             kdbx40_notice,
             saving: false,
             upgrading: false,
@@ -774,7 +778,7 @@ impl Session {
 
     // ---- clipboard ----
 
-    /// Copy a value and clear it from the clipboard after [`CLIPBOARD_CLEAR_AFTER`] if it is
+    /// Copy a value and clear it from the clipboard after the timeout selected at copy time if it is
     /// still there.
     pub fn copy_secret(&mut self, value: String, label: &str, cx: &mut Context<Self>) {
         if value.is_empty() {
@@ -785,15 +789,10 @@ impl Session {
         self.clipboard_generation += 1;
         let generation = self.clipboard_generation;
         self.last_copied = Some(SecretString::new(value));
-        self.set_status(
-            format!(
-                "{label} copied. Clipboard clears in {}s.",
-                CLIPBOARD_CLEAR_AFTER.as_secs()
-            ),
-            cx,
-        );
+        let seconds = self.clipboard_seconds;
+        self.set_status(format!("{label} copied. Clipboard clears in {seconds}s."), cx);
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(CLIPBOARD_CLEAR_AFTER).await;
+            cx.background_executor().timer(Duration::from_secs(seconds)).await;
             this.update(cx, |this, cx| {
                 if this.clipboard_generation == generation && this.clear_clipboard_now(cx) {
                     this.set_status("Clipboard cleared.", cx);

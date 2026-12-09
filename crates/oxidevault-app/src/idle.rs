@@ -4,25 +4,21 @@
 
 use std::time::{Duration, Instant};
 
-pub const IDLE_LOCK_AFTER: Duration = Duration::from_secs(5 * 60);
 pub const IDLE_CHECK_EVERY: Duration = Duration::from_secs(10);
 
 /// Tracks the last user input.
 #[derive(Debug)]
 pub struct Activity(Instant);
 
-impl Default for Activity {
-    fn default() -> Self {
-        Self(Instant::now())
-    }
-}
-
 impl Activity {
-    pub fn touch(&mut self) {
-        self.0 = Instant::now();
+    pub fn new(now: Instant) -> Self {
+        Self(now)
+    }
+    pub fn touch(&mut self, now: Instant) {
+        self.0 = now;
     }
 
-    pub fn is_idle(&self) -> bool {
-        self.0.elapsed() >= IDLE_LOCK_AFTER
+    pub fn is_idle(&self, now: Instant, timeout: Duration) -> bool {
+        now.duration_since(self.0) >= timeout
     }
 }

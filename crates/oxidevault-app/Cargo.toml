@@ -18,6 +18,7 @@ path = "src/main.rs"
 
 [dependencies]
 oxidevault-core = { path = "../oxidevault-core" }
+tempfile.workspace = true
 # GPUI pinned by exact version. gpui-pre is the crates.io release of Zed's GPUI that
 # gpui-component 0.12.0 is built against; keep the two in lockstep.
 gpui = { package = "gpui-pre", version = "=0.3.15" }
@@ -43,7 +44,6 @@ version = "3"
 
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.15", features = ["test-support"] }
-tempfile.workspace = true
 
 [lints]
 workspace = true

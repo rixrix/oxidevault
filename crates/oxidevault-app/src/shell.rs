@@ -27,7 +27,7 @@ use oxidevault_core::EntryId;
 
 use crate::actions::{
     ChangeMasterKey, CopyPassword, CopyTotp, CopyUsername, DeleteEntry, EditEntry, ExportCsv, Find, ImportVault, Lock,
-    NewEntry, OpenVault, Save, UpgradeFormat, VaultHealth, VaultSettings,
+    NewEntry, OpenVault, Save, SecurityTimers, UpgradeFormat, VaultHealth, VaultSettings,
 };
 use crate::dialogs::{DialogEvent, Dialogs, LockChoice, Prompt, SwitchChoice};
 use crate::entry_detail::EntryDetailView;
@@ -305,6 +305,13 @@ impl Shell {
         self.open_editing_prompt(Prompt::VaultSettings, "Change the settings", cx);
     }
 
+    fn security_timers(&mut self, cx: &mut Context<Self>) {
+        if !self.session.read(cx).is_busy() {
+            self.session
+                .update(cx, |s, cx| s.set_prompt(Some(Prompt::SecurityTimers), cx));
+        }
+    }
+
     /// Open the read-only Vault Health report.
     pub fn vault_health(&mut self, cx: &mut Context<Self>) {
         if !self.session.read(cx).is_busy() {
@@ -423,6 +430,7 @@ impl Render for Shell {
                 let (key, upgrade) = (me.clone(), me.clone());
                 let (settings, import, export) = (me.clone(), me.clone(), me.clone());
                 let health = me.clone();
+                let timers = me.clone();
                 let menu = menu
                     .item(
                         PopupMenuItem::new("Switch Vault…")
@@ -433,6 +441,11 @@ impl Render for Shell {
                         PopupMenuItem::new("Vault settings…")
                             .disabled(!writable || busy)
                             .on_click(move |_, _, cx| settings.update(cx, Shell::vault_settings)),
+                    )
+                    .item(
+                        PopupMenuItem::new("Security timers…")
+                            .disabled(busy)
+                            .on_click(move |_, _, cx| timers.update(cx, Shell::security_timers)),
                     )
                     .item(
                         PopupMenuItem::new("Vault Health…")
@@ -698,6 +711,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &ImportVault, _, cx| this.import(cx)))
             .on_action(cx.listener(|this, _: &ExportCsv, _, cx| this.export_csv(cx)))
             .on_action(cx.listener(|this, _: &VaultSettings, _, cx| this.vault_settings(cx)))
+            .on_action(cx.listener(|this, _: &SecurityTimers, _, cx| this.security_timers(cx)))
             .on_action(cx.listener(|this, _: &VaultHealth, _, cx| this.vault_health(cx)))
             .on_action(cx.listener(|this, _: &Find, window, cx| {
                 this.list.update(cx, |list, cx| list.focus_search(window, cx));

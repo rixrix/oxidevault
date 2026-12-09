@@ -1536,3 +1536,125 @@ async fn recovery_from_save_and_lock_never_implicitly_leaves_for_a_copy(cx: &mut
         Some(Prompt::UnsavedOnLock)
     );
 }
+
+fn elapse(seconds: u64, cx: &VisualTestContext) {
+    cx.background_executor
+        .advance_clock(std::time::Duration::from_secs(seconds));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+async fn security_timers_persist_and_drive_idle_lock_and_clipboard(cx: &mut TestAppContext) {
+    let (dir, path, _guard) = scratch_vault_from("kdbx31-minimal.kdbx");
+    std::fs::write(
+        dir.path().join("prefs.conf"),
+        "idle_minutes=0\nclipboard_seconds=99999\n",
+    )
+    .unwrap();
+    let defaults = prefs::Prefs::load();
+    assert_eq!((defaults.idle_minutes, defaults.clipboard_seconds), (5, 30));
+    let original = std::fs::read(&path).unwrap();
+    let (app, cx) = open_app(path.clone(), cx);
+    let (session, _) = unlock(&app, cx);
+    assert!(!session.read_with(cx, |s, _| s.is_writable()), "read-only vault");
+    cx.dispatch_action(actions::SecurityTimers);
+    cx.run_until_parked();
+    // A failed write leaves the previous preferences intact and the control available for retry.
+    prefs::set_file_override(dir.path().join("prefs.conf").join("unwritable"));
+    let idle_option = cx.debug_bounds("idle-1").expect("idle option");
+    cx.simulate_click(idle_option.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("dialog-error").is_some());
+    prefs::set_file_override(dir.path().join("prefs.conf"));
+    assert_eq!(prefs::Prefs::load().idle_minutes, 5);
+    for selector in ["idle-1", "clipboard-10"] {
+        let bounds = cx.debug_bounds(selector).expect("timer option visible");
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    }
+    assert!(cx.debug_bounds("dialog-error").is_none());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    let saved = prefs::Prefs::load();
+    assert_eq!((saved.idle_minutes, saved.clipboard_seconds), (1, 10));
+    assert!(!session.read_with(cx, |s, _| s.is_dirty()));
+
+    let clipboard = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .unwrap_or_default()
+        })
+    };
+    session.update(cx, |s, cx| s.copy_secret("first".into(), "Password", cx));
+    elapse(6, cx);
+    session.update(cx, |s, cx| s.copy_secret("second".into(), "Password", cx));
+    elapse(9, cx);
+    assert_eq!(clipboard(cx), "second");
+    elapse(1, cx);
+    assert!(clipboard(cx).is_empty());
+    session.update(cx, |s, cx| s.copy_secret("third".into(), "Password", cx));
+    cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("external".into())));
+    elapse(10, cx);
+    assert_eq!(clipboard(cx), "external");
+    elapse(33, cx);
+    assert!(app.read_with(cx, |a, _| a.session().is_some()));
+    elapse(1, cx);
+    assert!(app.read_with(cx, |a, _| a.session().is_none()));
+    let _ = unlock(&app, cx);
+    elapse(60, cx);
+    assert!(
+        app.read_with(cx, |a, _| a.session().is_none()),
+        "settings survive a new session"
+    );
+    let (session, _) = unlock(&app, cx);
+    session.update(cx, |s, cx| s.copy_secret("clear-on-lock".into(), "Password", cx));
+    assert_eq!(clipboard(cx), "clear-on-lock");
+    cx.dispatch_action(actions::Lock);
+    cx.run_until_parked();
+    assert!(app.read_with(cx, |a, _| a.session().is_none()));
+    assert!(clipboard(cx).is_empty());
+    assert_eq!(std::fs::read(path).unwrap(), original);
+}
+
+#[gpui::test]
+async fn idle_preserves_the_editor_and_applied_changes_until_explicit_save(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let original = std::fs::read(&path).unwrap();
+    let (app, cx) = open_app(path.clone(), cx);
+    let (session, shell) = unlock(&app, cx);
+    let editor = edit_editor(&session, &shell, cx);
+    let id = session.read_with(cx, |s, _| s.selected).unwrap();
+    cx.update(|window, cx| editor.update(cx, |e, cx| e.set_password("synthetic-new-password", window, cx)));
+    let verify_deferred = |cx: &mut VisualTestContext| {
+        assert!(app.read_with(cx, |a, _| a.session().is_some()));
+        assert_eq!(
+            session.read_with(cx, |s, _| s.status.clone()).as_deref(),
+            Some("Vault still unlocked. Save your changes or lock the vault.")
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    };
+    elapse(300, cx);
+    verify_deferred(cx);
+    assert_eq!(
+        editor.read_with(cx, EntryEditor::password_text),
+        "synthetic-new-password"
+    );
+    assert!(!session.read_with(cx, |s, _| s.is_dirty()));
+    editor.update(cx, EntryEditor::done).expect("apply editor");
+    cx.run_until_parked();
+    assert!(session.read_with(cx, |s, _| s.is_dirty()));
+    elapse(10, cx);
+    verify_deferred(cx);
+    cx.dispatch_action(actions::Lock);
+    cx.run_until_parked();
+    assert_eq!(
+        session.read_with(cx, |s, _| s.prompt.clone()),
+        Some(Prompt::UnsavedOnLock)
+    );
+    shell.update(cx, |s, cx| s.answer_lock_prompt(LockChoice::SaveAndLock, cx));
+    cx.run_until_parked();
+    assert!(app.read_with(cx, |a, _| a.session().is_none()));
+    let (session, _) = unlock(&app, cx);
+    assert_eq!(&*entry_detail(&session, id, cx).password, "synthetic-new-password");
+}
