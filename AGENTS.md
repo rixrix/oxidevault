@@ -2,6 +2,12 @@
 
 OxideVault is an open-source credential manager with a Rust core for local KDBX vaults and a GPUI desktop app.
 
+## Start with the blueprint
+
+Read the [product blueprint](docs/specs/00-blueprint/blueprint.md) first. It is the project entry point for the product overview, feature list, architecture diagram, and delivery phases. When planning work, list the relevant phases in order, identify the current phase, and link its sprint or issue.
+
+Update the blueprint when the product scope, architecture, or phases change. Keep task checklists in sprint records, decision rationale in ADRs, and test evidence in sprint journals.
+
 ## Project layout
 
 [`oxidevault-core`](crates/oxidevault-core/) owns vault operations. [`oxidevault-app`](crates/oxidevault-app/) is the GPUI desktop app and accesses vaults through `VaultService`.
