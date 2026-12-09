@@ -36,13 +36,19 @@ pub enum UnlockError {
     Corrupt(String),
 }
 
-/// Why a save did not happen. In every case the file on disk is left as it was.
+/// Failures while preparing, publishing or syncing an encrypted vault.
 #[derive(Debug, Error)]
 pub enum SaveError {
     #[error("This vault is open read-only: {}", summarize(.0))]
     ReadOnly(Vec<PreservationIssue>),
     #[error("The vault file changed on disk since it was unlocked. Reopen it before saving.")]
     ChangedOnDisk,
+    #[error("Choose a new filename distinct from the original. Names ending in .old.kdbx are reserved for backups.")]
+    ReservedDestination,
+    #[error("A file already exists there. Choose a new filename for the copy.")]
+    DestinationExists,
+    #[error("The new file was created, but syncing its folder failed. Check the file before retrying: {0}")]
+    CreatedButUnsynced(#[source] std::io::Error),
     #[error("The vault file is missing: {0}")]
     Missing(PathBuf),
     #[error("Couldn't encrypt the vault: {0}")]

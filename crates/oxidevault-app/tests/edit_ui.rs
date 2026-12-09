@@ -16,7 +16,9 @@ use oxidevault_app::generator::{self, GeneratorOptions, PassphraseOptions, Stren
 use oxidevault_app::session::Session;
 use oxidevault_app::shell::Shell;
 use oxidevault_app::{actions, prefs};
-use oxidevault_core::{Command, CustomField, EntryEdit, EntryId, Outcome, SearchScope, SecretString};
+use oxidevault_core::{
+    Command, Credentials, CustomField, EntryEdit, EntryId, LoginEdit, Outcome, SearchScope, SecretString, Vault,
+};
 
 const FIXTURE_PASSWORD: &str = "ov-fixture-password";
 
@@ -1300,7 +1302,7 @@ async fn new_entry_shortcut_after_closing_history(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-async fn switching_protects_drafts_and_imports_when_save_fails(cx: &mut TestAppContext) {
+async fn recovery_switch_protects_drafts_imports_and_ignores_a_stale_picker(cx: &mut TestAppContext) {
     let (_dir, source, _guard) = scratch_vault_from("interop-sample.kdbx");
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
     let target = fixtures.join("kdbx/studio.kdbx");
@@ -1342,11 +1344,16 @@ async fn switching_protects_drafts_and_imports_when_save_fails(cx: &mut TestAppC
         std::fs::read(&source).expect("source"),
         std::fs::read(&target).expect("original")
     );
+    click_recovery("recovery-save-copy", cx);
     shell.update(cx, |s, cx| s.switch_vault(target, cx));
     cx.run_until_parked();
     dialogs.update(cx, |d, cx| d.lock_choice(LockChoice::DiscardAndLock, cx));
     cx.run_until_parked();
     assert!(app.read_with(cx, |a, _| a.session()).is_none());
+    let stale = source.with_file_name("stale-copy.kdbx");
+    cx.simulate_new_path_selection(|_| Some(stale.clone()));
+    cx.run_until_parked();
+    assert!(!stale.exists());
 }
 
 #[gpui::test]
@@ -1372,4 +1379,160 @@ fn about_is_available_before_and_after_unlock(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(cx.debug_bounds("about-content").is_none(), "Back returns to the vault");
     assert_eq!(app.read_with(cx, |a, _| a.session()), Some(session));
+}
+
+/// A second writable session commits a different version of the same entry.
+fn external_recovery_edit(path: &Path, id: EntryId) {
+    let mut other = Vault::unlock(path, SecretString::new(FIXTURE_PASSWORD.into())).expect("second writer");
+    other
+        .update_login(
+            id,
+            &LoginEdit {
+                title: "External edit".into(),
+                ..LoginEdit::default()
+            },
+        )
+        .expect("edit");
+    other.save().expect("external save");
+}
+
+fn click_recovery(selector: &'static str, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let button = cx.debug_bounds(selector).expect("recovery action visible");
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn choose_recovery_path(path: Option<PathBuf>, cx: &mut VisualTestContext) {
+    click_recovery("recovery-save-copy", cx);
+    cx.simulate_new_path_selection(|_| path);
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+async fn recovery_manual_save_keeps_both_versions_and_reopens_original_explicitly(cx: &mut TestAppContext) {
+    let (dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (app, cx) = open_app(path.clone(), cx);
+    let (session, shell) = unlock(&app, cx);
+    let editor = edit_editor(&session, &shell, cx);
+    let id = session.read_with(cx, |s, _| s.selected.expect("selected"));
+    cx.update(|window, cx| editor.update(cx, |e, cx| e.set_title("First local edit", window, cx)));
+    external_recovery_edit(&path, id);
+    let backup = dir.path().join("vault.old.kdbx");
+    let source_bytes = std::fs::read(&path).expect("source");
+    let backup_bytes = std::fs::read(&backup).expect("backup");
+    cx.dispatch_action(actions::Save);
+    cx.run_until_parked();
+    click_recovery("recovery-keep-editing", cx);
+    assert!(session.read_with(cx, |s, _| s.is_dirty()));
+    cx.dispatch_action(actions::Save);
+    cx.run_until_parked();
+
+    cx.update(|window, cx| editor.update(cx, |e, cx| e.set_title("Later local draft", window, cx)));
+    choose_recovery_path(None, cx);
+    assert!(editor.read_with(cx, EntryEditor::has_changes), "cancel retains draft");
+    choose_recovery_path(Some(path.clone()), cx);
+    assert!(session.read_with(cx, |s, _| s.is_dirty()));
+    let occupied = dir.path().join("existing.kdbx");
+    std::fs::write(&occupied, b"occupied").expect("occupy");
+    choose_recovery_path(Some(occupied.clone()), cx);
+    assert_eq!(std::fs::read(&occupied).expect("occupied"), b"occupied");
+
+    let new_password = "synthetic pending credential";
+    let key = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/keys/xml2.keyx");
+    let pending = Credentials {
+        password: Some(SecretString::new(new_password.into())),
+        key_file: Some(key),
+    };
+    session.update(cx, |s, cx| {
+        s.change_credentials(pending.clone(), cx).expect("stage key");
+    });
+    let copy = dir.path().join("recovered.kdbx");
+    choose_recovery_path(Some(copy.clone()), cx);
+    assert!(app.read_with(cx, |a, _| a.session()).is_some());
+    assert!(session.read_with(cx, |s, _| s.is_dirty()));
+    assert!(
+        prefs::Prefs::load().last_key_file.is_none(),
+        "original key-file preference untouched"
+    );
+    assert_eq!(std::fs::read(&path).expect("source"), source_bytes);
+    assert_eq!(std::fs::read(&backup).expect("backup"), backup_bytes);
+    assert!(Vault::unlock(&copy, SecretString::new(FIXTURE_PASSWORD.into())).is_err());
+    let recovered = Vault::unlock_with(&copy, pending).expect("open with pending password and key file");
+    assert_eq!(
+        recovered.entry(id).expect("local entry").summary.title,
+        "Later local draft"
+    );
+    click_recovery("recovery-reopen", cx);
+    assert!(
+        app.read_with(cx, |a, _| a.unlock_view()).is_some(),
+        "normal unlock required"
+    );
+    let (reopened, _) = unlock(&app, cx);
+    assert_eq!(entry_detail(&reopened, id, cx).summary.title, "External edit");
+}
+
+#[gpui::test]
+async fn recovery_auto_save_while_editing_refuses_invalid_draft_and_retains_the_session(cx: &mut TestAppContext) {
+    let (dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (app, cx) = open_app(path.clone(), cx);
+    let (session, shell) = unlock(&app, cx);
+    let editor = edit_editor(&session, &shell, cx);
+    let id = session.read_with(cx, |s, _| s.selected.expect("selected"));
+    external_recovery_edit(&path, id);
+    session.update(cx, |s, cx| {
+        s.set_auto_save(true, cx);
+        s.execute(Command::DuplicateEntry(id), cx).expect("trigger auto-save");
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        editor.update(cx, |e, cx| {
+            e.add_custom_field("Duplicate field", "synthetic", false, window, cx);
+            e.add_custom_field("Duplicate field", "other synthetic", false, window, cx);
+        });
+    });
+    let copy = dir.path().join("invalid-draft.kdbx");
+    choose_recovery_path(Some(copy.clone()), cx);
+    assert!(!copy.exists());
+    assert!(editor.read_with(cx, EntryEditor::has_changes));
+    assert!(session.read_with(cx, |s, _| s.is_dirty()));
+    assert!(app.read_with(cx, |a, _| a.session()).is_some());
+    assert_eq!(
+        session.read_with(cx, |s, _| s.status.clone()).as_deref(),
+        Some("Resolve the entry editor’s error before saving a copy.")
+    );
+}
+
+#[gpui::test]
+async fn recovery_from_save_and_lock_never_implicitly_leaves_for_a_copy(cx: &mut TestAppContext) {
+    let (dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (app, cx) = open_app(path.clone(), cx);
+    let (session, shell) = unlock(&app, cx);
+    let editor = edit_editor(&session, &shell, cx);
+    let id = session.read_with(cx, |s, _| s.selected.expect("selected"));
+    external_recovery_edit(&path, id);
+    cx.update(|window, cx| editor.update(cx, |e, cx| e.set_title("Edit before locking", window, cx)));
+    cx.dispatch_action(actions::Lock);
+    cx.run_until_parked();
+    let dialogs = shell.read_with(cx, |s, _| s.dialogs());
+    dialogs.update(cx, |d, cx| d.lock_choice(LockChoice::SaveAndLock, cx));
+    cx.run_until_parked();
+    let copy = dir.path().join("keep-both.kdbx");
+    choose_recovery_path(Some(copy.clone()), cx);
+    assert!(app.read_with(cx, |a, _| a.session()).is_some());
+    assert!(session.read_with(cx, |s, _| s.is_dirty()));
+    assert!(Vault::unlock(&copy, SecretString::new(FIXTURE_PASSWORD.into())).is_ok());
+    // A later in-memory change prevents the previous snapshot authorizing a reopen.
+    session.update(cx, |s, cx| {
+        s.execute(Command::DuplicateEntry(id), cx).expect("newer edit");
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("recovery-reopen").is_none());
+    click_recovery("recovery-keep-editing", cx);
+    cx.dispatch_action(actions::Lock);
+    cx.run_until_parked();
+    assert_eq!(
+        session.read_with(cx, |s, _| s.prompt.clone()),
+        Some(Prompt::UnsavedOnLock)
+    );
 }

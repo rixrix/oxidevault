@@ -13,7 +13,7 @@ use std::path::Path;
 
 use keepass::Database;
 
-use crate::error::{UnlockError, VaultError};
+use crate::error::{SaveError, UnlockError, VaultError};
 use crate::guard::Preservation;
 use crate::health::HealthScan;
 use crate::import::ImportPlan;
@@ -315,6 +315,16 @@ impl VaultService {
 
     pub fn preservation(&self) -> &Preservation {
         self.vault.preservation()
+    }
+
+    /// Write the current vault to a fresh encrypted KDBX file after a save conflict.
+    /// The session still targets the original file and keeps its dirty state and undo checkpoint.
+    ///
+    /// # Errors
+    /// Refuses read-only vaults, reserved paths, occupied names and failed verification or I/O.
+    /// A directory sync error after publication reports that the new file was created.
+    pub fn save_recovery_copy(&self, path: &Path) -> Result<(), SaveError> {
+        self.vault.save_recovery_copy(path)
     }
 
     /// Prepare password health analysis without modifying the vault.
