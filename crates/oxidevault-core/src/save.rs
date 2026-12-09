@@ -26,6 +26,8 @@ use crate::error::SaveError;
 pub(crate) enum Fault {
     /// Fail after the temp file is fully written and synced, just before the rename.
     BeforeRename,
+    #[cfg(unix)]
+    AfterCreate,
 }
 
 /// Where the backup of `target` goes: `work.kdbx` becomes `work.old.kdbx` in the same folder.
@@ -109,7 +111,7 @@ pub(crate) fn replace_atomically(
 /// Write a brand-new vault file. Same temp-file, sync and read-back steps as
 /// [`replace_atomically`], but the final step refuses to replace anything: if `target` exists
 /// (even if it appears while we write) nothing is changed and `AlreadyExists` is returned.
-pub(crate) fn create_new(target: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+pub(crate) fn create_new(target: &Path, bytes: &[u8], #[cfg(test)] fault: Option<Fault>) -> Result<(), SaveError> {
     let dir = match target.parent() {
         Some(d) if !d.as_os_str().is_empty() => d,
         _ => Path::new("."),
@@ -130,8 +132,22 @@ pub(crate) fn create_new(target: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     if written != bytes {
         return Err(SaveError::VerificationFailed);
     }
+    #[cfg(test)]
+    if fault == Some(Fault::BeforeRename) {
+        return Err(SaveError::Io(std::io::Error::other(
+            "injected fault before publication",
+        )));
+    }
     tmp.persist_noclobber(target).map_err(|e| SaveError::Io(e.error))?;
+    #[cfg(all(test, unix))]
+    if fault == Some(Fault::AfterCreate) {
+        return Err(SaveError::CreatedButUnsynced(std::io::Error::other(
+            "injected directory sync failure",
+        )));
+    }
     #[cfg(unix)]
-    File::open(dir)?.sync_all()?;
+    File::open(dir)
+        .and_then(|folder| folder.sync_all())
+        .map_err(SaveError::CreatedButUnsynced)?;
     Ok(())
 }

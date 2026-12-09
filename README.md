@@ -165,7 +165,7 @@ Older KDBX files need an explicit upgrade before editing. A newer vault can also
 <details>
 <summary>Can I edit the same vault on multiple devices?</summary>
 
-Use one writer at a time. If you sync the file yourself, close the vault and let the sync finish before opening it elsewhere. OxideVault checks for external changes before saving. It has no built-in sync service.
+Use one writer at a time. If you sync the file yourself, close the vault and let the sync finish before opening it elsewhere. When OxideVault detects that the file changed during editing, choose **Save edits as a copy…** and pick a fresh filename. The copy holds your edits and the original holds the other writer’s changes. If you changed the master password or key file in this session, use the new credentials to open the copy. Choose **Reopen original** to unlock the version on disk.
 
 </details>
 

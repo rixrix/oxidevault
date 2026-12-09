@@ -2,6 +2,7 @@
 //! Entry and group operations live in the per-area modules and go through `service.rs`.
 //!
 //! @see docs/specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md [FR-1] [FR-2] [FR-3] [FR-4] [FR-5] [FR-6] [FR-7] [FR-8] [FR-9] [DES-API]
+//! @see docs/specs/900-sprint/07-save-conflict-recovery/07-save-conflict-recovery.md [FR-2] [NFR-1] [DES-SAVE]
 
 use std::fmt;
 use std::fs;
@@ -83,6 +84,18 @@ fn credentials_error(e: &UnlockError) -> VaultError {
     VaultError::InvalidOperation(e.to_string())
 }
 
+/// All KDBX publication paths encrypt and decrypt the proposed model before touching the destination.
+fn verified_bytes(db: &Database, keys: &KeyParts) -> Result<Zeroizing<Vec<u8>>, SaveError> {
+    let mut bytes = Zeroizing::new(Vec::new());
+    db.save(&mut *bytes, keys.database_key())
+        .map_err(|e| SaveError::Serialize(e.to_string()))?;
+    let reread = Database::parse(&bytes, keys.database_key()).map_err(|_| SaveError::VerificationFailed)?;
+    if &reread != db {
+        return Err(SaveError::VerificationFailed);
+    }
+    Ok(bytes)
+}
+
 impl Vault {
     /// Create a new, empty KDBX 4 vault at `path`, then open it through the normal unlock path
     /// so the preservation guard runs on it. Never replaces an existing file. Runs key
@@ -116,15 +129,14 @@ impl Vault {
         db.meta.history_max_size = Some(6 * 1024 * 1024);
         db.meta.memory_protection = Some(MemoryProtection::default());
 
-        let mut bytes = Zeroizing::new(Vec::new());
-        db.save(&mut *bytes, keys.database_key())
-            .map_err(|e| SaveError::Serialize(e.to_string()))?;
-        // Same read-back check as `save`: never write a file we couldn't read back as written.
-        let reread = Database::parse(&bytes, keys.database_key()).map_err(|_| SaveError::VerificationFailed)?;
-        if reread != db {
-            return Err(SaveError::VerificationFailed.into());
-        }
-        crate::save::create_new(path, &bytes).map_err(|e| match e {
+        let bytes = verified_bytes(&db, &keys)?;
+        crate::save::create_new(
+            path,
+            &bytes,
+            #[cfg(test)]
+            None,
+        )
+        .map_err(|e| match e {
             SaveError::Io(io) if io.kind() == std::io::ErrorKind::AlreadyExists => VaultError::InvalidOperation(
                 "A file already exists at that location. Choose another name or folder.".into(),
             ),
@@ -421,15 +433,7 @@ impl Vault {
             return Err(SaveError::ChangedOnDisk);
         }
 
-        let mut bytes = Zeroizing::new(Vec::new());
-        self.db
-            .save(&mut *bytes, self.keys.database_key())
-            .map_err(|e| SaveError::Serialize(e.to_string()))?;
-        let reread = Database::parse(&bytes, self.keys.database_key()).map_err(|_| SaveError::VerificationFailed)?;
-        if reread != self.db {
-            return Err(SaveError::VerificationFailed);
-        }
-
+        let bytes = verified_bytes(&self.db, &self.keys)?;
         crate::save::replace_atomically(
             &self.path,
             &bytes,
@@ -442,6 +446,43 @@ impl Vault {
         Ok(())
     }
 
+    /// Write the current model with its current credentials, retaining the original save baseline.
+    pub(crate) fn save_recovery_copy(&self, target: &Path) -> Result<(), SaveError> {
+        if let Preservation::ReadOnly { issues } = &self.preservation {
+            return Err(SaveError::ReadOnly(issues.clone()));
+        }
+        let dir = target
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let name = target.file_name().ok_or(SaveError::ReservedDestination)?;
+        let target = fs::canonicalize(dir)?.join(name);
+        // Backup names belong to the rotating backup writer. Reserve the whole suffix so
+        // directory aliases and differently normalized Unicode stems cannot evade that rule.
+        let portable_name = name.to_string_lossy().trim_end_matches(['.', ' ']).to_ascii_lowercase();
+        if target == self.path || portable_name.ends_with(".old.kdbx") {
+            return Err(SaveError::ReservedDestination);
+        }
+        // An existing alias of the source (including symlinks and hard links) is occupied.
+        // Re-check atomically at publication in case the name appears during encryption.
+        match fs::symlink_metadata(&target) {
+            Ok(_) => return Err(SaveError::DestinationExists),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err.into()),
+        }
+        let bytes = verified_bytes(&self.db, &self.keys)?;
+        crate::save::create_new(
+            &target,
+            &bytes,
+            #[cfg(test)]
+            self.fault,
+        )
+        .map_err(|err| match err {
+            SaveError::Io(io) if io.kind() == std::io::ErrorKind::AlreadyExists => SaveError::DestinationExists,
+            other => other,
+        })
+    }
+
     /// Lock the vault: drop the decrypted database and the master password.
     pub fn lock(self) {
         drop(self);
@@ -452,6 +493,52 @@ impl Vault {
 mod tests {
     use super::*;
     use crate::save::Fault;
+
+    #[cfg(unix)]
+    #[test]
+    fn recovery_faults_distinguish_before_and_after_publication() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("vault.kdbx");
+        let copy = dir.path().join("copy.kdbx");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kdbx/interop-sample.kdbx"),
+            &path,
+        )
+        .expect("copy fixture");
+        let original = fs::read(&path).expect("source");
+        let creds = || Zeroizing::new("ov-fixture-password".into());
+        let mut vault = Vault::unlock(&path, creds()).expect("unlock");
+        vault
+            .update_login(
+                vault.entries()[0].id,
+                &LoginEdit {
+                    title: "Recovered edit".into(),
+                    ..LoginEdit::default()
+                },
+            )
+            .expect("edit");
+        vault.fault = Some(Fault::BeforeRename);
+        assert!(matches!(vault.save_recovery_copy(&copy), Err(SaveError::Io(_))));
+        assert_eq!(fs::read_dir(dir.path()).expect("list").count(), 1);
+        vault.fault = Some(Fault::AfterCreate);
+        assert!(matches!(
+            vault.save_recovery_copy(&copy),
+            Err(SaveError::CreatedButUnsynced(_))
+        ));
+        assert!(vault.is_dirty());
+        assert!(
+            Vault::unlock(&copy, creds())
+                .expect("published copy")
+                .entries()
+                .iter()
+                .any(|e| e.title == "Recovered edit")
+        );
+        assert_eq!(fs::read(&path).expect("source"), original);
+        assert!(matches!(
+            vault.save_recovery_copy(&copy),
+            Err(SaveError::DestinationExists)
+        ));
+    }
 
     #[test]
     fn fault_before_rename_leaves_original_intact_and_cleans_up() {

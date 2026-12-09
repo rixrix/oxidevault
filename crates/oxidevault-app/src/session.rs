@@ -6,6 +6,7 @@
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-13] [DES-ARCH]
 //! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-2] [FR-3] [FR-4] [FR-5] [DES-API]
 //! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [FR-4] [FR-5] [FR-6] [FR-8] [DES-UI]
+//! @see docs/specs/900-sprint/07-save-conflict-recovery/07-save-conflict-recovery.md [FR-1] [FR-3] [DES-SESSION]
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -13,7 +14,7 @@ use std::time::Duration;
 use gpui::{App, AppContext as _, ClipboardItem, Context, EventEmitter, SharedString};
 use oxidevault_core::{
     Command, Credentials, EntryDetail, EntryId, EntrySummary, GroupId, GroupNode, ImportPlan, Outcome, Preservation,
-    SearchScope, SecretString, VaultError, VaultService, VaultSettings,
+    SaveError, SearchScope, SecretString, VaultError, VaultService, VaultSettings,
 };
 
 use crate::dialogs::Prompt;
@@ -52,6 +53,17 @@ pub enum SessionEvent {
     /// The vault was locked; the session holds no data any more.
     Locked,
     SwitchTo(PathBuf),
+}
+
+/// Recovery belongs to this unlocked session. Only the copied revision can be left without
+/// another unsaved-changes decision. [FR-3] [DES-SESSION]
+pub(crate) enum Recovery {
+    Needed,
+    Copied {
+        path: PathBuf,
+        revision: u64,
+        new_credentials: bool,
+    },
 }
 
 pub struct Session {
@@ -93,6 +105,7 @@ pub struct Session {
     pending_key_file: Option<Option<PathBuf>>,
     /// Lock as soon as the running save succeeds ("Save and lock").
     after_save: Option<SessionEvent>,
+    pub(crate) recovery: Option<Recovery>,
     /// Bumped on every copy, so an older clear timer doesn't wipe a newer copy.
     clipboard_generation: u64,
     last_copied: Option<SecretString>,
@@ -128,6 +141,7 @@ impl Session {
             upgrading: false,
             pending_key_file: None,
             after_save: None,
+            recovery: None,
             clipboard_generation: 0,
             last_copied: None,
         };
@@ -324,7 +338,11 @@ impl Session {
                 this.service = Some(service);
                 this.saving = false;
                 let next = this.after_save.take().filter(|_| result.is_ok());
+                if matches!(result, Err(VaultError::Save(SaveError::ChangedOnDisk))) {
+                    this.recovery = Some(Recovery::Needed);
+                }
                 if result.is_ok() {
+                    this.recovery = None;
                     // The file is KDBX 4.1 now; there is nothing left to warn about.
                     this.kdbx40_notice = false;
                 }
@@ -337,12 +355,57 @@ impl Session {
                     match result {
                         Ok(_) if key_changed => "Saved. The new master key is active.".to_string(),
                         Ok(_) => "Saved.".to_string(),
+                        Err(VaultError::Save(SaveError::ChangedOnDisk)) => {
+                            "Save conflict. Your edits are still open.".into()
+                        }
                         Err(err) => format!("Not saved: {err}"),
                     },
                     cx,
                 );
                 if let Some(next) = next {
                     this.leave(next, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn has_pending_key_change(&self) -> bool {
+        self.pending_key_file.is_some()
+    }
+
+    /// Save a snapshot without acknowledging the original save, its checkpoint or a pending leave.
+    pub(crate) fn save_recovery_copy(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.recovery.is_none() || self.is_busy() {
+            return;
+        }
+        let Some(service) = self.service.take() else { return };
+        self.saving = true;
+        self.set_status("Saving encrypted copy…", cx);
+        let task = cx.background_spawn(async move {
+            let result = service.save_recovery_copy(&path);
+            (service, path, result)
+        });
+        cx.spawn(async move |this, cx| {
+            let (service, path, result) = task.await;
+            this.update(cx, |this, cx| {
+                this.service = Some(service);
+                this.saving = false;
+                this.after_save = None;
+                match result {
+                    Ok(()) => {
+                        this.recovery = Some(Recovery::Copied {
+                            path,
+                            revision: this.revision,
+                            new_credentials: this.has_pending_key_change(),
+                        });
+                        this.set_status("Encrypted copy saved. The original vault is still open.", cx);
+                    }
+                    Err(err) => {
+                        this.recovery = Some(Recovery::Needed);
+                        this.set_status(err.to_string(), cx);
+                    }
                 }
             })
             .ok();
@@ -522,6 +585,7 @@ impl Session {
             .ok_or(VaultError::InvalidOperation("The vault is busy.".into()))?;
         service.change_credentials(new)?;
         self.pending_key_file = Some(key_file);
+        self.revision += 1;
         self.undo = None;
         self.set_status("Master key changed. Save to apply it.", cx);
         if self.auto_save {
@@ -534,7 +598,7 @@ impl Session {
     fn schedule_auto_save(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             this.update(cx, |this, cx| {
-                if this.auto_save && this.is_dirty() && this.is_writable() {
+                if this.auto_save && this.recovery.is_none() && this.is_dirty() && this.is_writable() {
                     this.start_save(None, cx);
                 }
             })
@@ -581,6 +645,7 @@ impl Session {
         self.select_request = None;
         self.duplicate_request = None;
         self.pending_key_file = None;
+        self.recovery = None;
         self.clear_clipboard_now(cx);
         cx.emit(next);
         cx.notify();

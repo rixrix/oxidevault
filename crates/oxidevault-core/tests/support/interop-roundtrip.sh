@@ -842,6 +842,14 @@ check "$(quality_check "$Q" "Example Login")" "false" "OxideVault preserves the 
 ov_do "OxideVault includes the entry again" "$PW\n" health-exclusion "$Q" "Example Login" off
 check "$(quality_check "$Q" "Example Login")" "true" "KeePassXC sees the entry included again"
 
+echo "25. Recover local edits after an independent writer changes the original"
+if cargo test --locked --manifest-path "$ROOT/Cargo.toml" -p oxidevault-core --test recovery \
+    recovery_reopens_both_writers_in_independent_reader -- --ignored --exact; then
+  ok "Independent reader opens both KDBX versions with their respective edits and attachment"
+else
+  bad "two-writer KDBX recovery"
+fi
+
 echo
 echo "Result: $pass passed, $fail failed. Vault kept at $VAULT"
 [ "$fail" -eq 0 ]

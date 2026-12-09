@@ -9,6 +9,7 @@
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-11] [FR-12] [DES-UI]
 //! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-2] [FR-3] [FR-5] [FR-7] [DES-UI]
 //! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [FR-4] [FR-5] [FR-6] [FR-8] [DES-UI]
+//! @see docs/specs/900-sprint/07-save-conflict-recovery/07-save-conflict-recovery.md [FR-1] [DES-UI]
 
 use std::path::PathBuf;
 
@@ -32,7 +33,7 @@ use crate::dialogs::{DialogEvent, Dialogs, LockChoice, Prompt, SwitchChoice};
 use crate::entry_detail::EntryDetailView;
 use crate::entry_list::EntryList;
 use crate::icons::{Ph, icon};
-use crate::session::{Session, SessionEvent};
+use crate::session::{Recovery, Session, SessionEvent};
 use crate::sidebar::Sidebar;
 use crate::theme::{WARNING_TINT, brand_tile, icon_sm, tint};
 
@@ -46,6 +47,7 @@ pub struct Shell {
     focus_handle: FocusHandle,
     /// The banner's "Also switch to Argon2" checkbox (on by default).
     upgrade_argon2: bool,
+    choosing_recovery_path: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -76,6 +78,7 @@ impl Shell {
             detail,
             dialogs,
             upgrade_argon2: true,
+            choosing_recovery_path: false,
             _subscriptions: subscriptions,
         }
     }
@@ -96,6 +99,69 @@ impl Shell {
             return;
         }
         self.session.update(cx, super::session::Session::save);
+    }
+
+    /// Commit the editor only after the user has picked a path. Cancelling preserves its draft.
+    fn choose_recovery_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        if self.choosing_recovery_path || session.is_busy() || session.recovery.is_none() {
+            return;
+        }
+        let Some(dir) = session.current_path().and_then(|p| p.parent()) else {
+            return;
+        };
+        let target = cx.prompt_for_new_path(dir, Some("Recovered.kdbx"));
+        self.choosing_recovery_path = true;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = target.await;
+            this.update(cx, |this, cx| {
+                this.choosing_recovery_path = false;
+                cx.notify();
+                let session = this.session.read(cx);
+                if session.is_busy() || session.recovery.is_none() {
+                    return;
+                }
+                match answer {
+                    Ok(Ok(Some(path))) => {
+                        if this
+                            .detail
+                            .update(cx, super::entry_detail::EntryDetailView::commit)
+                            .is_err()
+                        {
+                            this.session.update(cx, |s, cx| {
+                                s.set_status("Resolve the entry editor’s error before saving a copy.", cx);
+                            });
+                            return;
+                        }
+                        this.session.update(cx, |s, cx| s.save_recovery_copy(path, cx));
+                    }
+                    Ok(Ok(None)) => {}
+                    _ => this.session.update(cx, |s, cx| {
+                        s.set_status("Couldn’t open the file picker. Try again.", cx);
+                    }),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn may_reopen_original(&self, cx: &App) -> bool {
+        let session = self.session.read(cx);
+        matches!(session.recovery, Some(Recovery::Copied { revision, .. }) if session.revision == revision)
+            && !self.detail.read(cx).has_unsaved(cx)
+            && !session.is_busy()
+            && !self.choosing_recovery_path
+    }
+
+    fn reopen_original(&mut self, cx: &mut Context<Self>) {
+        if self.may_reopen_original(cx)
+            && let Some(path) = self.session.read(cx).current_path().map(std::path::Path::to_path_buf)
+        {
+            self.session
+                .update(cx, |s, cx| s.leave(SessionEvent::SwitchTo(path), cx));
+        }
     }
 
     /// Lock, unless there are unsaved changes: then ask (Save and lock / Discard and lock /
@@ -483,6 +549,62 @@ impl Render for Shell {
                 .child(div().flex_none().child(icon_sm(Ph::Warning, warning)))
         };
 
+        let recovery_notice = session.recovery.as_ref().map(|recovery| {
+            let active = session.current_path()
+                .map_or_else(|| "the original vault".into(), |path| path.display().to_string());
+            let (message, credentials) = match recovery {
+                Recovery::Needed => {
+                    let credentials = if session.has_pending_key_change() {
+                        "The copy will use the pending master credentials."
+                    } else {
+                        "The copy will use this session’s master credentials."
+                    };
+                    (format!("{active} changed on disk. Save your edits to a separate encrypted KDBX file."), credentials)
+                }
+                Recovery::Copied { path, new_credentials, revision } => {
+                    let mut message = format!("Saved {}. You are still editing {active}.", path.display());
+                    if session.revision != *revision || self.detail.read(cx).has_unsaved(cx) {
+                        message.push_str(" Newer edits still need saving.");
+                    }
+                    let credentials = if *new_credentials {
+                        "Open the copy with the new credentials selected before the copy. The original file was left untouched."
+                    } else {
+                        "Open the copy with the master credentials used at the time of the copy."
+                    };
+                    (message, credentials)
+                }
+            };
+            let keep = Button::new("keep-editing")
+                .label("Keep editing")
+                .disabled(busy || self.choosing_recovery_path)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.session.update(cx, |s, cx| {
+                        s.recovery = None;
+                        cx.notify();
+                    });
+                }));
+            let action = if self.may_reopen_original(cx) {
+                div().debug_selector(|| "recovery-reopen".into()).child(
+                    Button::new("reopen-original")
+                        .label("Reopen original")
+                        .on_click(cx.listener(|this, _, _, cx| this.reopen_original(cx))),
+                )
+            } else {
+                div().debug_selector(|| "recovery-save-copy".into()).child(
+                    Button::new("save-copy")
+                        .label("Save edits as a copy…")
+                        .disabled(busy || self.choosing_recovery_path)
+                        .on_click(cx.listener(|this, _, window, cx| this.choose_recovery_copy(window, cx))),
+                )
+            };
+            footer_notice()
+                .debug_selector(|| "save-conflict".into())
+                .child(v_flex().flex_1().min_w_0()
+                    .child(div().text_sm().child(message))
+                    .child(div().text_xs().child(credentials)))
+                .child(div().debug_selector(|| "recovery-keep-editing".into()).child(keep))
+                .child(action)
+        });
         let upgrade_notice = (can_upgrade || upgrading).then(|| {
             footer_notice()
                 .debug_selector(|| "vault-upgrade-notice".into())
@@ -627,6 +749,7 @@ impl Render for Shell {
                     )
                     .child(div().flex_1().h_full().min_w_0().child(self.detail.clone())),
             )
+            .children(recovery_notice)
             .children(upgrade_notice)
             .children(read_only_notice)
             .children(notice)
