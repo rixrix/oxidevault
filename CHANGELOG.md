@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.3.0] - 2026-12-10
+
+### Added
+
+- Recover conflicting edits as an encrypted KDBX copy
+- Configure idle lock and clipboard timeouts
+- Configure idle lock and clipboard timeouts
+
+### Changed
+
+- Defer remote tags until packages pass
+- Run routine macOS checks on Intel
+- Make the product blueprint the project entry point
+- Push the candidate tag from the checkout
+- Push the candidate tag from the checkout
+
 ## [0.2.6] - 2026-12-07
 
 ### Fixed
@@ -148,3 +164,4 @@
 [0.2.4]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.4
 [0.2.5]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.5
 [0.2.6]: https://github.com/rixrix/oxidevault/releases/tag/v0.2.6
+[0.3.0]: https://github.com/rixrix/oxidevault/releases/tag/v0.3.0
