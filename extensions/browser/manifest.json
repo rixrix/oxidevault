@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "OxideVault",
+  "version": "0.1.0",
+  "minimum_chrome_version": "106",
+  "description": "Fill a login from your desktop vault after approval.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwgX+zIU52+sJGqpYsW/oq5AO1fkkh/JbfHgQ3wV97uCi3WSw5Fn44frz0nGCPFr/RRvykN1Rdp+pEkZhuI5d5bcEPPqHnQJXLjDssXmymuc4CEkVmOQD58SBv0qDNGCz2K6VgC1T44/SwHIbnrLqhPxmoO+yykgi40CjmBQa/VGlw/LkPPLjVaCLX8Hu1CysXDWNIFtVfny8jQzl38xMPquVcJW1uG7rugcn0jA8VuF2kbD+rUbhKPxIwQcV9XXzck/SRMqf1ZHJSDvGFL6NoEQ0PrgsMfR0qAtSmbRsmZ/OuIEYBGpoN3lSAAYOnK7GFqlppzhrYzoy11QFE5ogkwIDAQAB",
+  "permissions": ["activeTab", "scripting", "nativeMessaging", "storage"],
+  "action": {
+    "default_title": "OxideVault",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.mjs",
+    "type": "module"
+  }
+}

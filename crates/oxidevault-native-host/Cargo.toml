@@ -1,0 +1,19 @@
+[package]
+name = "oxidevault-native-host"
+description = "Native messaging bridge for the OxideVault browser extension."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+oxidevault-access = { path = "../oxidevault-access" }
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

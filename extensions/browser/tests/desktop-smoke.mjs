@@ -1,0 +1,184 @@
+// Spawned by the GPUI integration test. stdout and stdin are an in-memory coordination pipe.
+// Neither the vault login nor the pairing credential is transmitted through that pipe.
+import assert from "node:assert/strict";
+import { createInterface } from "node:readline";
+import { withBrowser } from "./browser-fixture.mjs";
+
+const commands = createInterface({ input: process.stdin, terminal: false })[
+  Symbol.asyncIterator
+]();
+async function wait(command) {
+  const next = await commands.next();
+  assert.equal(next.value, command);
+}
+const [nativeHost, accessRoot] = process.argv.slice(2);
+assert.ok(nativeHost && accessRoot);
+await withBrowser(
+  { nativeHost, accessRoot },
+  async ({
+    context,
+    ui,
+    page,
+    url,
+    command,
+    waitState,
+    until,
+    triggerAction,
+  }) => {
+    process.stdout.write("origin " + url + "\n");
+    await wait("enroll");
+    // The browser-level command runs the toolbar action on the real HTTPS tab. Chrome grants
+    // activeTab. Clicking controls in a separate extension-owned popup document lets the test
+    // continue while GPUI owns focus; it does not grant additional access to the webpage.
+    await triggerAction();
+    const click = (id) =>
+      ui.locator("#" + id).evaluate((button) => button.click());
+    await click("pair");
+    await waitState("compare");
+    process.stdout.write("code " + (await command("state")).code + "\n");
+    await wait("confirm");
+    await click("confirm");
+    await waitState("paired");
+    await page.evaluate(() => {
+      window.submits = 0;
+      document.addEventListener("submit", (e) => {
+        e.preventDefault();
+        window.submits++;
+      });
+    });
+    await click("fill");
+    await waitState("filled");
+    assert.equal(
+      await page.evaluate(
+        () =>
+          document.querySelector("input[type=password]").value ===
+            "synthetic-password" &&
+          document.querySelector("input[autocomplete=username]").value ===
+            "synthetic-user" &&
+          window.submits === 0,
+      ),
+      true,
+    );
+    async function verifyStorage() {
+      assert.equal(
+        await ui.evaluate(async () => {
+          const [local, session, sync] = await Promise.all(
+            [
+              chrome.storage.local,
+              chrome.storage.session,
+              chrome.storage.sync,
+            ].map((area) => area.get()),
+          );
+          const bytes = JSON.stringify([local, session, sync]);
+          return (
+            !bytes.includes("synthetic-user") &&
+            !bytes.includes("synthetic-password") &&
+            Object.keys(local).length === 1 &&
+            /^[a-f0-9]{64}$/.test(local.pairBearer) &&
+            Object.keys(session).length === 0 &&
+            Object.keys(sync).length === 0
+          );
+        }),
+        true,
+        "extension storage contains only the protected browser pairing",
+      );
+    }
+    await verifyStorage();
+    process.stdout.write("filled\n");
+    await wait("second fill");
+    // A stopped MV3 worker has no process-local state. Let a real extension message wake a new
+    // worker. Chrome can reuse the target ID, so verify its in-memory filled state resets to idle
+    // while the persistent pairing remains valid for the next operation.
+    const inspector = await context.browser().newBrowserCDPSession();
+    try {
+      const findWorker = async () =>
+        (await inspector.send("Target.getTargets")).targetInfos.find(
+          (t) =>
+            t.type === "service_worker" &&
+            t.url === new URL("background.mjs", ui.url()).href,
+        );
+      assert.equal((await command("state")).phase, "filled");
+      const old = await findWorker();
+      assert.ok(old);
+      assert.equal(
+        (await inspector.send("Target.closeTarget", { targetId: old.targetId }))
+          .success,
+        true,
+      );
+      await until(async () => {
+        try {
+          const state = await command("state");
+          return state.paired && state.phase === "idle";
+        } catch {
+          return false;
+        }
+      });
+    } finally {
+      await inspector.detach();
+    }
+    await page.reload();
+    await triggerAction();
+    await click("fill");
+    await waitState("desktop_approval");
+    process.stdout.write("cold worker requested fill\n");
+    await wait("replace document");
+    await page.reload();
+    process.stdout.write("replaced\n");
+    await waitState("document_changed");
+    assert.equal(
+      await page.evaluate(() =>
+        [...document.querySelectorAll("input")].every(
+          (input) => input.value === "",
+        ),
+      ),
+      true,
+    );
+    await verifyStorage();
+    process.stdout.write("cancelled\n");
+    await wait("drop receipt");
+    await triggerAction();
+    // Inject a lost acknowledgement through a disposable extension-owned test client. It uses
+    // the production native transport to confirm the login reached its recipient, then closes
+    // that port before sending fill_ack. The broker cannot infer receipt from a completed write.
+    process.stdout.write("dropping receipt\n");
+    const receiptLost = await ui.evaluate(async () => {
+      const { openHost } = await import(chrome.runtime.getURL("native.mjs"));
+      const { pairBearer } = await chrome.storage.local.get("pairBearer");
+      const [tab] = await chrome.tabs.query({
+        active: true,
+        lastFocusedWindow: true,
+      });
+      const [document] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id, frameIds: [0] },
+        world: "ISOLATED",
+        func: () => ({
+          origin: location.origin,
+          action: window.document.forms[0].action,
+        }),
+      });
+      const host = openHost();
+      try {
+        await host.request("authenticate", {
+          role: "browser",
+          bearer: pairBearer,
+        });
+        const { ticket } = await host.request("prepare_fill", {
+          tab_id: tab.id,
+          document_id: document.documentId,
+          ...document.result,
+          nonce: crypto.randomUUID(),
+        });
+        const data = await host.request("redeem_fill", { ticket });
+        return (
+          data.username === "synthetic-user" &&
+          data.password === "synthetic-password"
+        );
+      } finally {
+        host.close();
+      }
+    });
+    assert.equal(receiptLost, true);
+    await verifyStorage();
+    process.stdout.write("received without ack\n");
+  },
+);
