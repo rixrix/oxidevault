@@ -25,6 +25,17 @@ gpui = { package = "gpui-pre", version = "=0.3.15" }
 gpui-component = { version = "=0.12.0" }
 # Platform backends use native rendering and window system integrations.
 [target.'cfg(target_os = "macos")'.dependencies]
+oxidevault-access = { path = "../oxidevault-access" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+data-encoding.workspace = true
+nix = { version = "=0.32.0", default-features = false, features = ["user"] }
+zeroize.workspace = true
+url = "=2.5.9"
+# Blocking GitHub Actions reads run on a worker with rustls and verified WebPKI roots (MIT/Apache-2.0).
+ureq = { version = "=3.5.0", default-features = false, features = ["rustls"] }
+
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", default-features = false, features = ["font-kit", "runtime_shaders"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

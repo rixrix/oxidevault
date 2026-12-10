@@ -68,6 +68,9 @@ pub(crate) enum Recovery {
 pub struct Session {
     /// `None` only while a save runs on the background executor, or after locking.
     service: Option<VaultService>,
+    /// Detect even a very short background handoff between two foreground polls.
+    #[cfg(target_os = "macos")]
+    pub(crate) access_generation: u64,
     pub name: SharedString,
     pub read_only_reason: Option<SharedString>,
     pub scope: SearchScope,
@@ -123,6 +126,8 @@ impl Session {
             name: service.name().into(),
             read_only_reason: read_only_reason(&service),
             service: Some(service),
+            #[cfg(target_os = "macos")]
+            access_generation: 0,
             scope: SearchScope::All,
             query: String::new(),
             results: Vec::new(),
@@ -154,6 +159,19 @@ impl Session {
     }
 
     // ---- state ----
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn access_service(&self) -> Option<&VaultService> {
+        self.service.as_ref()
+    }
+
+    fn take_service(&mut self) -> Option<VaultService> {
+        #[cfg(target_os = "macos")]
+        {
+            self.access_generation = self.access_generation.wrapping_add(1);
+        }
+        self.service.take()
+    }
 
     pub fn is_writable(&self) -> bool {
         self.read_only_reason.is_none()
@@ -327,7 +345,7 @@ impl Session {
             self.set_status("Nothing to save.", cx);
             return;
         }
-        let Some(mut service) = self.service.take() else { return };
+        let Some(mut service) = self.take_service() else { return };
         self.saving = true;
         self.after_save = next;
         self.set_status("Saving…", cx);
@@ -384,7 +402,7 @@ impl Session {
         if self.recovery.is_none() || self.is_busy() {
             return;
         }
-        let Some(service) = self.service.take() else { return };
+        let Some(service) = self.take_service() else { return };
         self.saving = true;
         self.set_status("Saving encrypted copy…", cx);
         let task = cx.background_spawn(async move {
@@ -439,7 +457,7 @@ impl Session {
         if !self.can_upgrade() {
             return;
         }
-        let Some(mut service) = self.service.take() else { return };
+        let Some(mut service) = self.take_service() else { return };
         self.upgrading = true;
         self.set_status("Upgrading to KDBX 4…", cx);
         let task = cx.background_spawn(async move {
@@ -635,7 +653,7 @@ impl Session {
         if self.is_busy() {
             return;
         }
-        if let Some(service) = self.service.take() {
+        if let Some(service) = self.take_service() {
             service.lock();
         }
         self.results.clear();

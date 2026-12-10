@@ -178,7 +178,7 @@ impl Shell {
         self.session.update(cx, super::session::Session::lock);
     }
 
-    fn choose_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn choose_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.read(cx).is_busy() || self.session.read(cx).prompt.is_some() {
             return;
         }
@@ -431,6 +431,14 @@ impl Render for Shell {
                 let (settings, import, export) = (me.clone(), me.clone(), me.clone());
                 let health = me.clone();
                 let timers = me.clone();
+                #[cfg(not(all(target_os = "macos", target_arch = "aarch64", debug_assertions)))]
+                let menu = menu.item(PopupMenuItem::new("Local access unavailable in this build").disabled(true));
+                #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+                let menu = menu.item(
+                    PopupMenuItem::new("Local access…")
+                        .disabled(busy)
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::actions::LocalAccess), cx)),
+                );
                 let menu = menu
                     .item(
                         PopupMenuItem::new("Switch Vault…")
