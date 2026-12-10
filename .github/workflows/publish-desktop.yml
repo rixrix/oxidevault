@@ -227,7 +227,7 @@ jobs:
             draft_exists=true
           fi
           if [[ -n "$RELEASE_SOURCE" ]]; then
-            git push origin "refs/tags/$RELEASE_TAG"
+            git -C "$GITHUB_WORKSPACE" push origin "refs/tags/$RELEASE_TAG"
           fi
           if [[ "$draft_exists" == true ]]; then
             gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
