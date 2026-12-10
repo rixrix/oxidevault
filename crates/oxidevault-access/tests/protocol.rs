@@ -1,0 +1,278 @@
+//! Round-trip and rejected-frame evidence for version 1 of the local protocol.
+
+use std::collections::BTreeMap;
+use std::io::{self, Cursor, ErrorKind, Read};
+
+use oxidevault_access::protocol::{
+    Bearer, BindingState, Code, MAX_FRAME, Operation, Outcome, Reply, Request, ResultBody, Role, read_reply,
+    read_request, write_reply, write_request,
+};
+
+fn framed(payload: &[u8]) -> Vec<u8> {
+    let mut bytes = (payload.len() as u32).to_le_bytes().to_vec();
+    bytes.extend_from_slice(payload);
+    bytes
+}
+
+#[test]
+fn handshake_and_metadata_round_trip() -> io::Result<()> {
+    let synthetic = "5b".repeat(32);
+    let operations = [
+        Operation::PairBegin { role: Role::Browser },
+        Operation::PairConfirm { code: "123456".into() },
+        Operation::Authenticate {
+            role: Role::Terminal,
+            bearer: Bearer::new(synthetic.clone())?,
+        },
+        Operation::CheckBindings {
+            project: std::env::current_dir()?.to_string_lossy().into_owned(),
+        },
+    ];
+    for op in operations {
+        let request = Request::new("test-1", op)?;
+        let mut wire = Vec::new();
+        write_request(&mut wire, &request)?;
+        let decoded = read_request(&mut &wire[..])?;
+        assert_eq!(decoded.id(), "test-1");
+        assert!(!format!("{decoded:?}").contains(&synthetic));
+        let mut encoded_again = Vec::new();
+        write_request(&mut encoded_again, &decoded)?;
+        assert_eq!(encoded_again, wire);
+    }
+    let bindings = BTreeMap::from([
+        ("api".to_owned(), BindingState::Ready),
+        ("API".to_owned(), BindingState::Missing),
+    ]);
+    for body in [
+        ResultBody::PairCode { code: "123456".into() },
+        ResultBody::Paired {
+            bearer: Bearer::new(synthetic.clone())?,
+        },
+        ResultBody::Authenticated,
+        ResultBody::Bindings { bindings },
+    ] {
+        let mut wire = Vec::new();
+        write_reply(&mut wire, &Reply::success("r", body)?)?;
+        let decoded = read_reply(&mut &wire[..])?;
+        assert!(matches!(decoded.outcome(), Outcome::Success(_)));
+        assert_eq!(decoded.id(), "r");
+        assert!(!format!("{decoded:?}").contains(&synthetic));
+        let mut encoded_again = Vec::new();
+        write_reply(&mut encoded_again, &decoded)?;
+        assert_eq!(encoded_again, wire);
+    }
+    let mut wire = Vec::new();
+    write_reply(&mut wire, &Reply::failure("r", Code::Unpaired)?)?;
+    assert_eq!(&wire[4..], br#"{"v":1,"id":"r","ok":false,"code":"unpaired"}"#);
+    assert!(matches!(
+        read_reply(&mut &wire[..])?.into_outcome(),
+        Outcome::Failure(Code::Unpaired)
+    ));
+    Ok(())
+}
+
+#[test]
+fn rejects_ambiguous_unknown_or_secret_bearing_inputs() {
+    for payload in [
+        r#"{"v":2,"id":"r","op":"pair_begin","role":"browser"}"#,
+        r#"{"v":1,"id":"r","op":"pair_begin","role":"browser","scope":"EXAMPLE_MARKER"}"#,
+        r#"{"v":1,"id":"r","op":"pair_begin","role":"browser","role":"terminal"}"#,
+        r#"{"v":1,"v":1,"id":"r","op":"pair_begin","role":"terminal"}"#,
+        r#"{"v":1,"id":"r","op":"pair_begin","op":"authenticate","role":"browser"}"#,
+        r#"{"v":1,"id":"r","op":"launch","bearer":"EXAMPLE_MARKER"}"#,
+        r#"{"v":1,"id":"r","op":"check_bindings","project":"relative"}"#,
+        r#"{"v":1,"id":"r","op":"check_bindings","project":"/home/example","aliases":["extra"]}"#,
+        r#"{"v":1,"id":"r","op":"authenticate","role":"terminal","bearer":"EXAMPLE_MARKER"}"#,
+        r#"{"v":1,"id":"r","op":"pair_confirm","code":null}"#,
+        r#"{"v":1,"id":"r","op":"pair_begin","role":"unknown"}"#,
+    ] {
+        let message = read_request(&mut &framed(payload.as_bytes())[..]).expect_err("invalid request");
+        assert_eq!(message.kind(), ErrorKind::InvalidData);
+        assert_eq!(message.to_string(), "invalid local protocol message");
+    }
+    for payload in [
+        r#"{"v":1,"id":"r","ok":false,"code":"unpaired","result":{}}"#,
+        r#"{"v":1,"id":"r","ok":true,"result":{"bearer":null}}"#,
+        r#"{"v":1,"id":"r","ok":true,"result":{"EXAMPLE_MARKER":"EXAMPLE_MARKER"}}"#,
+        r#"{"v":1,"id":"r","ok":false,"code":"EXAMPLE_MARKER"}"#,
+        r#"{"v":1,"id":"r","ok":false}"#,
+        r#"{"v":1,"id":"r","ok":true,"result":{"bindings":{"bad alias":"ready"}}}"#,
+        r#"{"v":1,"id":"r","ok":true,"result":{"code":"123456","bindings":{}}}"#,
+    ] {
+        let message = read_reply(&mut &framed(payload.as_bytes())[..]).expect_err("invalid reply");
+        assert_eq!(message.to_string(), "invalid local protocol message");
+    }
+}
+
+#[test]
+fn fragmented_back_to_back_frames_and_size_limits() -> io::Result<()> {
+    struct Fragmented(Cursor<Vec<u8>>);
+    impl Read for Fragmented {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            let len = out.len().min(1);
+            self.0.read(&mut out[..len])
+        }
+    }
+    let data = br#"{"id":"r1","v":1,"op":"pair_begin","role":"terminal"}"#;
+    let mut bytes = framed(data);
+    bytes.extend_from_slice(&framed(data));
+    let mut fragmented = Fragmented(Cursor::new(bytes));
+    assert_eq!(read_request(&mut fragmented)?.id(), "r1");
+    assert_eq!(read_request(&mut fragmented)?.id(), "r1");
+    for len in [0u32, 65537, u32::MAX] {
+        let mut reader = Cursor::new(len.to_le_bytes());
+        assert_eq!(
+            read_request(&mut reader).expect_err("rejected size").kind(),
+            ErrorKind::InvalidData
+        );
+        assert_eq!(reader.position(), 4);
+    }
+    for bytes in [&[5u8, 0, 0][..], &[5, 0, 0, 0, b'{'][..]] {
+        assert_eq!(
+            read_request(&mut &bytes[..]).expect_err("truncated").kind(),
+            ErrorKind::UnexpectedEof
+        );
+    }
+    let body = ResultBody::Bindings {
+        bindings: BTreeMap::from([("A".repeat(MAX_FRAME), BindingState::Ready)]),
+    };
+    let reply = Reply::success("r", body)?;
+    let mut sink = Vec::new();
+    assert_eq!(
+        write_reply(&mut sink, &reply).expect_err("oversize").kind(),
+        ErrorKind::InvalidData
+    );
+    assert!(sink.is_empty());
+    Ok(())
+}
+
+#[test]
+fn launch_browser_and_provider_bodies_have_distinct_shapes() -> io::Result<()> {
+    use oxidevault_access::protocol::{FillOutcome, Receipt, Secret};
+    let project = std::env::current_dir()?.to_string_lossy().into_owned();
+    let program = std::env::current_exe()?.to_string_lossy().into_owned();
+    let ops = [
+        Operation::Launch {
+            project: project.clone(),
+            executable: program,
+            argv: vec!["smoke".into()],
+        },
+        Operation::LaunchAck { request: "r15".into() },
+        Operation::LaunchFailed { request: "r15".into() },
+        Operation::WorkflowStatus {
+            project,
+            binding: "ci_read".into(),
+            revision: "0".repeat(40),
+        },
+        Operation::PrepareFill {
+            tab_id: 1,
+            document_id: "d1".into(),
+            origin: "https://example.test".into(),
+            action: "https://example.test/login".into(),
+            nonce: "a1".into(),
+        },
+        Operation::RedeemFill { ticket: "t1".into() },
+        Operation::FillAck {
+            ticket: "t1".into(),
+            receipt: Receipt::Received,
+            outcome: FillOutcome::Cancelled,
+        },
+    ];
+    for op in ops {
+        let request = Request::new("r1", op)?;
+        let mut wire = Vec::new();
+        write_request(&mut wire, &request)?;
+        let mut again = Vec::new();
+        write_request(&mut again, &read_request(&mut &wire[..])?)?;
+        assert_eq!(again, wire);
+    }
+    let secret = "SYNTHETIC_TEST_FIELD";
+    for body in [
+        ResultBody::Released {
+            env: BTreeMap::from([("KEY".into(), Secret::new(secret.into()))]),
+        },
+        ResultBody::Ticket { ticket: "t1".into() },
+        ResultBody::Login {
+            username: Secret::new(secret.into()),
+            password: Secret::new(secret.into()),
+        },
+        ResultBody::Workflow {
+            status: "in_progress".into(),
+            conclusion: None,
+            failed_job: None,
+        },
+        ResultBody::Workflow {
+            status: "completed".into(),
+            conclusion: Some("failure".into()),
+            failed_job: Some("one job".into()),
+        },
+    ] {
+        let mut wire = Vec::new();
+        write_reply(&mut wire, &Reply::success("r1", body)?)?;
+        let decoded = read_reply(&mut &wire[..])?;
+        assert!(!format!("{decoded:?}").contains(secret));
+        let mut again = Vec::new();
+        write_reply(&mut again, &decoded)?;
+        assert_eq!(again, wire);
+    }
+    let mut failure = Vec::new();
+    write_reply(&mut failure, &Reply::failure("r", Code::AuthenticationFailed)?)?;
+    assert!(matches!(
+        read_reply(&mut &failure[..])?.outcome(),
+        Outcome::Failure(Code::AuthenticationFailed)
+    ));
+    for invalid in [
+        r#"{"v":1,"id":"r","ok":true,"result":{"env":{"KEY":"one","KEY":"two"}}}"#,
+        r#"{"v":1,"id":"r","ok":true,"result":{"username":"SYNTHETIC_TEST_FIELD","env":{}}}"#,
+        r#"{"v":1,"id":"r","ok":true,"result":{"bindings":{"A":"ready","A":"missing"}}}"#,
+        r#"{"v":1,"id":"r","ok":true,"result":{"status":"completed","unknown":true}}"#,
+    ] {
+        assert_eq!(
+            read_reply(&mut &framed(invalid.as_bytes())[..])
+                .expect_err("reject ambiguity")
+                .to_string(),
+            "invalid local protocol message"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn stable_failure_codes_round_trip() -> io::Result<()> {
+    for (code, name) in [
+        (Code::InvalidRequest, "invalid_request"),
+        (Code::UnsupportedVersion, "unsupported_version"),
+        (Code::Unpaired, "unpaired"),
+        (Code::WrongCapability, "wrong_capability"),
+        (Code::Busy, "busy"),
+        (Code::Locked, "locked"),
+        (Code::Suspended, "suspended"),
+        (Code::Disabled, "disabled"),
+        (Code::MissingBinding, "missing_binding"),
+        (Code::BindingChanged, "binding_changed"),
+        (Code::PlanChanged, "plan_changed"),
+        (Code::Denied, "denied"),
+        (Code::Cancelled, "cancelled"),
+        (Code::Expired, "expired"),
+        (Code::Unavailable, "unavailable"),
+        (Code::DeliveryUnknown, "delivery_unknown"),
+        (Code::Replay, "replay"),
+        (Code::InvalidTemplate, "invalid_template"),
+        (Code::ResultTooLarge, "result_too_large"),
+        (Code::NoRun, "no_run"),
+        (Code::NotFoundOrInaccessible, "not_found_or_inaccessible"),
+        (Code::PermissionDenied, "permission_denied"),
+        (Code::AuthenticationFailed, "authentication_failed"),
+        (Code::RateLimited, "rate_limited"),
+        (Code::ProviderUnavailable, "provider_unavailable"),
+        (Code::Incomplete, "incomplete"),
+        (Code::DocumentChanged, "document_changed"),
+    ] {
+        let mut frame = Vec::new();
+        write_reply(&mut frame, &Reply::failure("r", code)?)?;
+        let wire: serde_json::Value = serde_json::from_slice(&frame[4..])?;
+        assert_eq!(wire["code"], name);
+        assert!(matches!(read_reply(&mut &frame[..])?.outcome(),Outcome::Failure(actual) if *actual==code));
+    }
+    Ok(())
+}
