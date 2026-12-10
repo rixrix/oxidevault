@@ -145,6 +145,10 @@ You can open a `.kdbx` file directly. No export or import is needed.
 - **Migration** — Preview imports from Bitwarden JSON, 1Password 1PUX, LastPass CSV, KeePassXC CSV or generic CSV. Export entries to plaintext CSV.
 - **Session controls** — Choose **Vault → Security timers** to set the idle lock (default 5 minutes) and clipboard clearing (default 30 seconds). Unsaved changes keep the vault unlocked.
 
+### Local access preview on Apple silicon
+
+The macOS development build pairs the unlocked desktop with a terminal or Chromium profile. Each environment release, workflow lookup or login fill needs a desktop decision. Try the included synthetic project with `oxidevault-cli` or load the unpacked extension in a disposable browser profile. Production builds keep the local broker disabled during qualification. [Terminal walkthrough](fixtures/local-access/README.md) · [Browser setup](extensions/browser/README.md)
+
 ## Vault compatibility
 
 | Format   | Support                                                  |

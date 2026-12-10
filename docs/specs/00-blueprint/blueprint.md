@@ -20,10 +20,10 @@ The GPUI desktop app accesses local vaults through `VaultService`. The UI-indepe
 | Phase | Status | High-level tasks |
 | --- | --- | --- |
 | Desktop vault management | Implemented | Support local KDBX vaults, entry editing, migration, and vault health. [Desktop features](../../../README.md#features) |
-| Desktop safeguards | In progress | Preserve conflicting edits and give users control over session timeouts. [Save conflict recovery](../900-sprint/07-save-conflict-recovery/07-save-conflict-recovery.md) is merged. [Security timers](../900-sprint/08-security-timers/08-security-timers.md) are in review. |
-| Additional clients | Planned | Add browser autofill and a command-line interface for terminal use. |
+| Desktop safeguards | Implemented | Preserve conflicting edits and give users control over session timeouts. [Save conflict recovery](../900-sprint/07-save-conflict-recovery/07-save-conflict-recovery.md) is merged. [Security timers](../900-sprint/08-security-timers/08-security-timers.md) are merged. |
+| Additional clients | In development on macOS | Pair local terminals and a browser with the unlocked desktop for approved environment release, workflow status and login fill. [Sprint 09](../900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md) |
 
-Mobile vault access and scoped credential access for agents remain exploratory. [Product roadmap](../../../README.md#architecture)
+Mobile vault access and cloud-hosted agents remain exploratory. [Product roadmap](../../../README.md#architecture)
 
 ## Design principles
 

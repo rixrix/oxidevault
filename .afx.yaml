@@ -25,6 +25,7 @@ features:
   - 900-sprint/06-security-review
   - 900-sprint/07-save-conflict-recovery
   - 900-sprint/08-security-timers
+  - 900-sprint/09-browser-and-agent-access
   # - my-feature                         # Example: uncomment and rename
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -50,6 +51,7 @@ prefixes:
   06-security-review: SR
   07-save-conflict-recovery: SCR
   08-security-timers: ST
+  09-browser-and-agent-access: LCA
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Packs & Skills — Managed by afx-cli, do not edit manually
