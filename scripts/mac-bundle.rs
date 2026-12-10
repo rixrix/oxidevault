@@ -1,5 +1,9 @@
 #!/usr/bin/env rust-script
 //! Build an unsigned macOS application. Run from the repository root.
+//! ```cargo
+//! [dependencies]
+//! serde_json = "1"
+//! ```
 #![forbid(unsafe_code)]
 #![allow(clippy::print_stdout, reason = "Print the resulting bundle path")]
 
@@ -9,7 +13,20 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const EXECUTABLE: &str = "Contents/MacOS/OxideVault";
+const PROGRAMS: [(&str, &str); 3] = [
+    ("oxidevault", "OxideVault"),
+    ("oxidevault-cli", "oxidevault-cli"),
+    ("oxidevault-native-host", "oxidevault-native-host"),
+];
+const BROWSER_FILES: [&str; 7] = [
+    "manifest.json",
+    "background.mjs",
+    "form.mjs",
+    "native.mjs",
+    "popup.css",
+    "popup.html",
+    "popup.mjs",
+];
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -35,25 +52,35 @@ fn build(work: &Path, dev: bool) -> Result<()> {
     };
     let id = output(Command::new("cargo").args(["pkgid", "--locked", "-p", "oxidevault-app"]))?;
     let version = id.rsplit(['#', '@']).next().ok_or("missing app version")?;
-    run(Command::new("cargo")
+    let target = env::var_os("CARGO_TARGET_DIR").map_or_else(|| PathBuf::from("target"), PathBuf::from);
+    let mut cargo = Command::new("cargo");
+    cargo
+        .args(["build", "--locked", "--target-dir"])
+        .arg(&target)
         .args([
-            "build",
-            "--locked",
-            "--release",
-            "--target-dir",
-            "target",
             "-p",
             "oxidevault-app",
+            "-p",
+            "oxidevault-cli",
+            "-p",
+            "oxidevault-native-host",
         ])
-        .env("OV_BUILD_ID", &build_id))?;
+        .env("OV_BUILD_ID", &build_id);
+    if !dev {
+        cargo.arg("--release");
+    }
+    run(&mut cargo)?;
 
     let contents = work.join("OxideVault.app/Contents");
     let mac = contents.join("MacOS");
     let resources = contents.join("Resources");
     fs::create_dir_all(&mac)?;
     fs::create_dir_all(&resources)?;
-    let binary = Path::new("target/release/oxidevault");
-    fs::copy(binary, mac.join("OxideVault"))?;
+    let compiled = target.join(if dev { "debug" } else { "release" });
+    for (binary, installed) in PROGRAMS {
+        fs::copy(compiled.join(binary), mac.join(installed))?;
+    }
+    stage_extension(Path::new("."), &resources, version)?;
     if dev {
         let demo = env::current_dir()?.join("tmp-vaults/studio-demo.kdbx");
         fs::create_dir_all("tmp-vaults")?;
@@ -99,6 +126,27 @@ fn build(work: &Path, dev: bool) -> Result<()> {
     run(Command::new("plutil").arg("-lint").arg(&plist))
 }
 
+fn stage_extension(root: &Path, resources: &Path, version: &str) -> Result<()> {
+    let browser = resources.join("browser");
+    fs::create_dir(&browser)?;
+    for name in BROWSER_FILES {
+        fs::copy(root.join("extensions/browser").join(name), browser.join(name))?;
+    }
+    // Set the installed extension version without changing its fixed development key.
+    let manifest = browser.join("manifest.json");
+    let mut metadata: serde_json::Value = serde_json::from_slice(&fs::read(&manifest)?)?;
+    if metadata.get("version").and_then(serde_json::Value::as_str).is_none() {
+        return Err("extension manifest lacks version".into());
+    }
+    metadata["version"] = version.into();
+    fs::write(manifest, serde_json::to_vec_pretty(&metadata)?)?;
+    fs::copy(
+        root.join("crates/oxidevault-app/packaging/macos/Local-access.md"),
+        resources.join("Local-access.md"),
+    )?;
+    Ok(())
+}
+
 fn install(work: &Path, destination: &Path, dev: bool) -> Result<()> {
     let previous = work.join("previous.app");
     if destination.try_exists()? {
@@ -130,9 +178,16 @@ fn universal(arm: &Path, intel: &Path, destination: &Path) -> Result<()> {
         "Contents/Resources/AppIcon.icns",
         "Contents/Resources/LICENSE",
         "Contents/Resources/THIRD_PARTY_NOTICES.txt",
+        "Contents/Resources/Local-access.md",
     ] {
         if fs::read(arm.join(relative))? != fs::read(intel.join(relative))? {
             return Err(format!("native bundles differ at {relative}").into());
+        }
+    }
+    for name in BROWSER_FILES {
+        let relative = Path::new("Contents/Resources/browser").join(name);
+        if fs::read(arm.join(&relative))? != fs::read(intel.join(&relative))? {
+            return Err(format!("native bundles differ at {}", relative.display()).into());
         }
     }
     let plist = arm.join("Contents/Info.plist");
@@ -152,11 +207,12 @@ fn universal(arm: &Path, intel: &Path, destination: &Path) -> Result<()> {
     if version.split('.').count() != 3 || !version.split('.').all(|part| part.parse::<u16>().is_ok()) {
         return Err("invalid macOS bundle version".into());
     }
-    let arm_binary = arm.join(EXECUTABLE);
-    let intel_binary = intel.join(EXECUTABLE);
-    for (binary, expected) in [(&arm_binary, "arm64"), (&intel_binary, "x86_64")] {
-        if output(Command::new("lipo").arg("-archs").arg(binary))? != expected {
-            return Err(format!("expected {expected} in {}", binary.display()).into());
+    for (_, name) in PROGRAMS {
+        for (bundle, expected) in [(arm, "arm64"), (intel, "x86_64")] {
+            let binary = bundle.join("Contents/MacOS").join(name);
+            if output(Command::new("lipo").arg("-archs").arg(&binary))? != expected {
+                return Err(format!("expected {expected} in {}", binary.display()).into());
+            }
         }
     }
 
@@ -177,18 +233,28 @@ fn universal(arm: &Path, intel: &Path, destination: &Path) -> Result<()> {
         fs::create_dir(&image)?;
         let bundle = image.join("OxideVault.app");
         run(Command::new("ditto").arg(arm).arg(&bundle))?;
-        let executable = bundle.join(EXECUTABLE);
-        run(Command::new("lipo")
-            .arg("-create")
-            .arg(&arm_binary)
-            .arg(&intel_binary)
-            .arg("-output")
-            .arg(&executable))?;
-        run(Command::new("lipo")
-            .arg(executable)
-            .args(["-verify_arch", "arm64", "x86_64"]))?;
+        for (_, name) in PROGRAMS {
+            let relative = Path::new("Contents/MacOS").join(name);
+            let executable = bundle.join(&relative);
+            run(Command::new("lipo")
+                .arg("-create")
+                .arg(arm.join(&relative))
+                .arg(intel.join(&relative))
+                .arg("-output")
+                .arg(&executable))?;
+            run(Command::new("lipo")
+                .arg(&executable)
+                .args(["-verify_arch", "arm64", "x86_64"]))?;
+            if name != "OxideVault" {
+                run(Command::new("codesign")
+                    .args(["--force", "--sign", "-"])
+                    .arg(&executable))?;
+            }
+        }
         run(Command::new("codesign").args(["--force", "--sign", "-"]).arg(&bundle))?;
-        run(Command::new("codesign").args(["--verify", "--strict"]).arg(&bundle))?;
+        run(Command::new("codesign")
+            .args(["--verify", "--deep", "--strict"])
+            .arg(&bundle))?;
         run(Command::new("ln")
             .args(["-s", "/Applications"])
             .arg(image.join("Applications")))?;
@@ -274,4 +340,30 @@ fn main() -> Result<()> {
     result?;
     println!("Built {}", destination.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packages_runnable_extension_and_matching_version() -> Result<()> {
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .ok_or("missing repository")?;
+        let target = tempfile::tempdir()?;
+        stage_extension(repository, target.path(), "0.9.99")?;
+        let installed = target.path().join("browser");
+        let source: serde_json::Value =
+            serde_json::from_slice(&fs::read(repository.join("extensions/browser/manifest.json"))?)?;
+        let manifest: serde_json::Value = serde_json::from_slice(&fs::read(installed.join("manifest.json"))?)?;
+        assert_eq!(manifest["version"], "0.9.99");
+        assert_eq!(manifest["key"], source["key"]);
+        for name in BROWSER_FILES {
+            assert!(installed.join(name).is_file());
+        }
+        assert_eq!(fs::read_dir(&installed)?.count(), BROWSER_FILES.len());
+        assert!(target.path().join("Local-access.md").is_file());
+        Ok(())
+    }
 }

@@ -83,7 +83,18 @@ fn main() -> Result<()> {
         "--no-deps",
         "--quiet",
     ]))?;
-    run(Command::new("cargo").args(["test", "--locked", "--workspace", "--quiet"]))?;
+    let mut tests = Command::new("cargo");
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        // Build once for the GUI subprocess tests. An explicit target also respects a CI override.
+        let target = env::var_os("CARGO_TARGET_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from("target"));
+        run(Command::new("cargo")
+            .args(["build", "--locked", "-p", "oxidevault-cli", "--target-dir"])
+            .arg(&target))?;
+        tests.env("OV_TEST_CLI", target.join("debug/oxidevault-cli").canonicalize()?);
+    }
+    run(tests.args(["test", "--locked", "--workspace", "--quiet"]))?;
     if mode.as_deref() == Some("--interop") {
         interop()?;
     }
