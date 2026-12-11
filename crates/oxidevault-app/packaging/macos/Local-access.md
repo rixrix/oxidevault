@@ -1,6 +1,6 @@
 # Local access on macOS
 
-This package includes the desktop app, the terminal command and the Chromium extension. Connected terminal and browser workflows are currently in development qualification on Apple silicon. Keep the app in a stable location before pairing a terminal or registering the browser. For a portable copy, substitute its absolute path for `/Applications/OxideVault.app` in the commands below.
+This package includes the desktop app, the terminal command and the browser extension. Connected terminal and browser workflows are currently in development qualification on Apple silicon. Keep the app in a stable location before pairing a terminal or registering the browser. For a portable copy, substitute its absolute path for `/Applications/OxideVault.app` in the commands below.
 
 ## Terminal
 
@@ -17,12 +17,20 @@ mkdir -p "$HOME/.local/bin"
 ln -s "/Applications/OxideVault.app/Contents/MacOS/oxidevault-cli" "$HOME/.local/bin/oxidevault-cli"
 ```
 
-If your shell does not already search that directory, add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile. In a project containing `.env.oxidevault`, use `oxidevault-cli check --offline` to check the template. For a connected check, unlock the vault, enable **Local access**, choose **Pair terminal** and run `oxidevault-cli pair`. Compare the codes in both places.
+If your shell does not already search that directory, add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile.
 
-## Google Chrome
+In a project containing `.env.oxidevault`, unlock the vault, enable **Local access**, choose **Pair terminal** for a new terminal, then run `oxidevault-cli setup` in the project folder. It pairs the terminal if needed, asks the desktop to show the project and reports each alias as you bind it. Compare the pairing codes in both places. `oxidevault-cli status` reports what is ready, and `oxidevault-cli check --offline` checks the template without the desktop. Add `--env <name>` to use `.env.oxidevault.<name>`.
 
-1. Open the desktop and enable **Local access** for the vault. Choose **Register or repair Chrome host**.
-2. Open Chrome's Extensions page, enable **Developer mode** and choose **Load unpacked**. Press **Command-Shift-G** in the chooser and enter `/Applications/OxideVault.app/Contents/Resources/browser`.
-3. Choose **Pair browser** in the desktop. Open the extension, start pairing, and compare the codes. On a matching HTTPS login page, use the extension's **Fill** action.
+A command started by `run` receives a fixed `PATH` of `/usr/bin:/bin:/usr/sbin:/sbin`, your `HOME`, `TMPDIR`, `TERM`, `LANG`, `LC_ALL` and `LC_CTYPE`, and the template's keys. A tool that starts helpers from another folder needs a wrapper script that names them by full path. Each paired client can have one request waiting for approval, including a request to add a project. Another request from the same client is answered `busy` until the first is answered.
 
-After moving a portable app, repeat host registration for its new location and load the extension from that copy. Use **Remove Chrome registration** and revoke the pairing in the desktop when removing browser access.
+## Browsers
+
+The package holds a Chromium build of the extension in `Contents/Resources/browser` and a Firefox build in `Contents/Resources/browser-firefox`.
+
+1. Open the desktop and enable **Local access** for the vault. Open the **Browser** tab and choose **Register** for your browser.
+2. Load the extension.
+   - **Chrome, Chromium or Edge.** Open the Extensions page, enable **Developer mode** and choose **Load unpacked**. Press **Command-Shift-G** in the chooser and enter `/Applications/OxideVault.app/Contents/Resources/browser`.
+   - **Firefox 153 or later.** Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on…** and select `/Applications/OxideVault.app/Contents/Resources/browser-firefox/manifest.json`. The add-on and its pairing last until Firefox quits.
+3. Choose **Pair browser** in the desktop. Open the extension, start pairing, and compare the codes. On a matching HTTPS login page, use the extension's **Fill this login** action.
+
+After moving a portable app, choose **Repair** for the browser so the registration names the new location, and load the extension from that copy. Choose **Remove** on the **Browser** tab and revoke the client on the **Clients** tab when removing browser access.
