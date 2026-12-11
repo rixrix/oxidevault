@@ -3,9 +3,9 @@ afx: true
 type: SPRINT
 status: Approved
 owner: "@rixrix"
-version: "1.8"
+version: "1.9"
 created_at: "2026-12-09T11:02:04.000Z"
-updated_at: "2026-12-11T12:40:00.000Z"
+updated_at: "2026-12-11T13:30:00.000Z"
 tags: ["09-browser-and-agent-access", "sprint"]
 approval:
   spec: Approved
@@ -95,7 +95,7 @@ A developer who keeps project credentials in a KDBX vault and works on one machi
 | [FR-15] | CLI output follows [DES-OUTPUT]: labelled, aligned sections with spacing. Results go to standard output; the waiting line, errors, next steps and hints go to standard error. With `--json`, standard output is exactly one JSON document in every state, indented on a terminal and one line when piped. `status --all` reports every environment the folder declares, and `projects` lists the projects bound in the open vault. No output contains a field value. | Must Have |
 | [FR-16] | The extension popup follows [DES-POPUP]. It carries the OxideVault logo and is built from a small set of standard components that share the desktop's design basis, with no interface framework. It shows one named state at a time with a heading, an explanation, one primary action and a hint. Every failure of the fill path has a named state with a next step. | Must Have |
 | [FR-17] | One unlocked vault serves several project folders at once. Projects can be added from the desktop as well as from a terminal. Each terminal session can pair as its own labelled client, so sessions do not wait on each other. Requests name their project first. A project can be paused on its own, and activity filters by project and client. A binding never applies outside its folder and environment. | Must Have |
-| [FR-18] | A `run` request can be approved for a limited time. The grant covers only the exact approved plan: client, project, environment, template digest, program identity, arguments and bindings. The person picks its lifetime from five options: 15 minutes, 30 minutes, 1 hour, 4 hours, or a custom time from 5 minutes to 8 hours. It is limited in uses, is held in memory only, is listed with a stop action, and ends at lock, idle suspension, pause, turn-off, vault switch, quit, revocation, project removal and any change to a covered binding or template. Every use is recorded. Pairing, adding a project, a browser fill and a workflow-status lookup always ask. | Must Have |
+| [FR-18] | A `run` request can be approved for a limited time. The grant covers only the exact approved plan: client, project, environment, template digest, program identity, arguments and bindings. The person picks its lifetime from five options: 15 minutes, 30 minutes, 1 hour, 4 hours, or a custom time from 5 minutes to 12 hours. It is limited in uses, is held in memory only, is listed with a stop action, and ends at lock, idle suspension, pause, turn-off, vault switch, quit, revocation, project removal and any change to a covered binding or template. At approval the person may choose to let the grant keep working after the vault locks. Such a grant holds only the values of its own bindings, apart from the vault, and the vault still locks on its normal timer. It ends at its time limit, its use limit, a stop action, quit, logout and any change to what it covers. Every use is recorded. Pairing, adding a project, a browser fill and a workflow-status lookup always ask. | Must Have |
 
 #### Non-Functional Requirements
 
@@ -124,7 +124,7 @@ A developer who keeps project credentials in a KDBX vault and works on one machi
 - [ ] [FR-13] [FR-14] [FR-16] [NFR-6] From a clean profile the maintainer connects two projects and a browser using only what the screens, the CLI and the popup say. Each screen matches [DES-SCREENS] and no state lacks a next step.
 - [ ] [FR-15] Golden-file tests cover every CLI state. `--json` output parses as one document in every state with the two streams captured apart.
 - [ ] [FR-17] Five projects with five clients each hold a pending request at once and are answered independently. No binding crosses a folder or environment.
-- [ ] [FR-18] Each of the five lifetime options creates a grant that ends on time. A custom time outside 5 minutes to 8 hours is refused. A grant matches only its exact plan, ends at every listed event and leaves no state on disk. Each use is in history. A failed history write refuses the use.
+- [ ] [FR-18] Each of the five lifetime options creates a grant that ends on time. A custom time outside 5 minutes to 12 hours is refused. With the vault locked, a grant marked to keep working serves its exact plan and nothing else is served, and an unmarked grant has ended. A grant matches only its exact plan, ends at every listed event and leaves no state on disk. Each use is in history. A failed history write refuses the use.
 
 ### Non-Goals (Out of Scope)
 
@@ -157,9 +157,9 @@ Each question has a proposed default that the tasks follow. Phase 0 supplies the
 | 10 | May an environment be marked so that it always asks? | Open | No | Proposed: yes, as a per-environment switch that removes the timed action from its cards. Task 7.4 adds it only if the maintainer confirms; without it every environment offers both actions. |
 | 11 | Which Firefox distribution channel is used? Firefox installs only signed extensions, and both the listed and the self-distributed channel need a source upload that the reviewer rebuilds. | Resolved | No | Development builds load as temporary add-ons in this sprint. The maintainer confirmed this on 2026-12-11. The signed channel is decided with store publication. |
 | 12 | Is a pre-1.0 build tool with one principal maintainer acceptable in a credential path? | Resolved | No | Yes. The maintainer chose WXT on 2026-12-11, citing its adoption. [NFR-5] and exact pins apply, and task 6.6 records the dependency count. |
-| 13 | Are the lifetime options, the 8-hour ceiling and the use limit right, and is eight active grants enough for five projects? | Open | No | Proposed: 15 minutes, 30 minutes, 1 hour, 4 hours and custom up to 8 hours, with 100 uses for each 15 minutes of lifetime. The values are constants in one module. Task 7.8 records whether the maintainer hit them. |
+| 13 | Are the lifetime options, the 12-hour ceiling and the use limit right, and is eight active grants enough for five projects? | Open | No | Proposed: 15 minutes, 30 minutes, 1 hour, 4 hours and custom up to 12 hours, with 100 uses for each 15 minutes of lifetime. The ceiling covers a working day of unattended agent work and matches the hard limit that comparable tools use. The values are constants in one module. Task 7.8 records whether the maintainer hit them. |
 | 14 | Should a grant tolerate changing arguments, such as a test filter? | Open | No | Proposed: no. Exact arguments keep the approval meaningful. A person who needs variation approves each plan once; eight grants cover eight plans. |
-| 15 | A grant ends when the vault locks, and the default idle lock is 5 minutes without input in the desktop. A 4-hour grant therefore ends early unless the person changes the idle lock. Should a grant be allowed to hold the vault unlocked? | Open | Yes, for lifetimes over the idle lock | Proposed: no. The grant ends at lock, the card states the idle lock time and links to **Security timers**, and the person lengthens the idle lock if they want long grants. The alternative, an explicit per-grant choice to defer the idle lock until the grant ends, changes the session-security rule and needs the maintainer's decision before task 7.2. |
+| 15 | A grant ends when the vault locks, and the default idle lock is 5 minutes without input in the desktop. May a long grant outlast the lock? | Resolved | No | Yes, by opt-in at approval. The maintainer decided on 2026-12-12 that the vault lock is never deferred. A grant marked to keep working holds only its own bound values apart from the vault, for at most 12 hours. See [DES-GRANT]. |
 
 ### Dependencies
 
@@ -522,7 +522,8 @@ These sketches fix structure, grouping and labels. Spacing, colour and exact con
 │  └──────────────────────────────────────────────────────────────────────┘  │
 │                                                                            │
 │  ┌─ Active grants (1) ──────────────────────────────────────────────────┐  │
-│  │  shop-api · default · /usr/bin/cargo test    until 14:32 · 7 uses    │  │
+│  │  shop-api · default · /usr/bin/cargo test    until 14:32 · 7 uses    │
+│  Keeps working after lock                                            │  │
 │  │                                                           [ Stop ]   │  │
 │  └──────────────────────────────────────────────────────────────────────┘  │
 │                                                                            │
@@ -600,7 +601,7 @@ These sketches fix structure, grouping and labels. Spacing, colour and exact con
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Run request.** A description list, then a table of what is released. The whole project path, program path and arguments are shown and are never shortened. **Allow for…** opens a menu of five lifetimes. **Custom…** asks for a number and a unit, minutes or hours, and accepts 5 minutes to 8 hours.
+**Run request.** A description list, then a table of what is released. The whole project path, program path and arguments are shown and are never shortened. **Allow for…** opens a menu of five lifetimes. **Custom…** asks for a number and a unit, minutes or hours, and accepts 5 minutes to 12 hours.
 
 ```text
 ┌─ Run a command? ──────────────────────────────────────────── 0:51 left ────┐
@@ -626,8 +627,11 @@ These sketches fix structure, grouping and labels. Spacing, colour and exact con
 │                            │ 4 hours          │                            │
 │                            │ Custom…          │                            │
 │                            └──────────────────┘                            │
+│  [ ] Keep working after the vault locks                                    │
+│      Only DB_USER and DB_PASSWORD stay available, for this command only.   │
 │  A timed approval covers this exact program, arguments, project and        │
-│  environment only. It ends when the vault locks. Your idle lock is 5 min.  │
+│  environment only. Without the box it ends when the vault locks; your      │
+│  idle lock is 5 minutes.                                                   │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -822,18 +826,28 @@ A coding tool can issue the same command many times a minute, and several sessio
 
 | Limit | Value |
 | --- | --- |
-| Lifetime | Chosen at approval from 15 minutes, 30 minutes, 1 hour, 4 hours or a custom time of 5 minutes to 8 hours. Counted from approval and not extended by use. The card and the grants list show the end as a clock time. |
-| Uses | 100 for each 15 minutes of lifetime, so 100 to 3,200. |
+| Lifetime | Chosen at approval from 15 minutes, 30 minutes, 1 hour, 4 hours or a custom time of 5 minutes to 12 hours. Counted from approval and not extended by use. The card and the grants list show the end as a clock time. |
+| Uses | 100 for each 15 minutes of lifetime, so 100 to 4,800. |
 | Active grants | 8 for the vault. A ninth offer shows **Allow once** only, with the reason. |
 | Storage | Memory of the desktop process only. Never written to the journal or any file. |
 
-A grant ends at the first of: its lifetime, its use count, **Stop** on its row, lock, idle suspension, **Pause**, **Turn off**, vault switch, quit, revocation of its pair, removal of its project, and any change to a binding or template it covers. Ending is immediate and is recorded.
+A grant ends at the first of: its lifetime, its use count, **Stop** on its row, lock and idle suspension unless it is marked to keep working, **Pause**, **Turn off**, vault switch, quit, revocation of its pair, removal of its project, and any change to a binding or template it covers. Ending is immediate and is recorded.
 
 Each use still runs the full release path from [DES-RUN]: the intent is journalled before release, the plan is rechecked, and the per-pair single pending slot applies. The only step skipped is the prompt. Each use writes a history record that names the grant, so the activity list shows every release.
 
 The offer follows the prompt rules: **Allow for…** is never the default button, is unavailable for the same 500 ms as **Allow once**, and carries its explanation on the card. No lifetime is preselected, so a timed approval always takes two deliberate actions. The last lifetime used is not remembered.
 
-A long lifetime meets the idle lock. A grant ends when the vault locks, and the default idle lock is 5 minutes without input in the desktop window. The card therefore states the idle lock time and links to **Security timers** whenever the chosen lifetime is longer. Whether a grant may hold the vault unlocked is Open Question 15; until it is decided, it may not. The home screen lists active grants with remaining time, use count and **Stop**, and the Dock badge counts only requests that are waiting.
+**Continuing while the vault is locked.** Long unattended work is the case this serves: a person approves a command, locks the screen and leaves for hours. Holding the whole vault unlocked for that time would expose every entry. The design instead follows the long-standing key-agent pattern: the vault locks as usual and a narrow, expiring holder keeps serving one thing.
+
+- **Opt-in per grant.** The card has a box, **Keep working after the vault locks**, unticked by default. It names the keys that stay available. Without it, a grant ends at lock, and the card says so when the chosen lifetime is longer than the idle lock.
+- **What is held.** At approval the desktop copies the values of that grant's bindings, and nothing else, into a holder that is separate from the vault session. The holder uses the same wiping secret container as the vault's own values and is never written to disk.
+- **The vault still locks.** The idle lock, a manual lock and the screen lock behave exactly as before. At lock the vault's keys and every value outside the holders are wiped. No setting lets a grant defer or prevent a lock.
+- **What is served while locked.** The endpoint stays open only if a holder exists. A request that matches a held grant runs the release path from [DES-RUN] against the holder. Every other request, including one from the same client, is answered `locked`. Pairing, binding, adding a project and a browser fill are unavailable until the vault is unlocked.
+- **What ends it while locked.** Its lifetime, its use limit, **Stop**, quit, logout, a change to the template or the program it covers, and a failed history write. Time asleep counts toward the lifetime. A held value is not refreshed: an entry cannot change while the vault is locked.
+- **Control without unlocking.** The lock screen shows the number of grants that are still working and offers **Stop all**. Stopping reduces access, so it needs no password.
+- **Report on return.** At the next unlock the desktop shows what ran under each held grant: the command, the count and the times.
+
+The exposure is stated on the card and in the threat model: for the grant's lifetime those values sit in the desktop's memory with nobody watching, and a coding tool that has been misled can run the approved command again. It cannot change the command, the arguments, the project or the keys, and it cannot reach any other entry.
 
 Failure handling: if the desktop cannot write the history record for a use, the use is refused and the grant ends. A grant is never restored after a restart, because nothing was stored.
 
@@ -870,7 +884,8 @@ A binding never applies outside its folder and environment. A suggestion carries
 | WXT with plain TypeScript for the extension | The maintainer chose WXT to reach every major browser from one source tree. Leaving out an interface framework keeps the dependency set small for code that handles credentials. |
 | Standard components and structure, no custom visual design | The maintainer asked for good use of controls, groupings and labels, not decoration. It also adds no interface dependency to a credential path. |
 | A grant covers one exact plan | A coding tool repeats the same command. An exact match removes the repetition and keeps each approval about one thing the person read. |
-| Five lifetimes with a custom one, capped at 8 hours | The maintainer asked for standard minute and hour choices plus a custom one. A working day is the longest session a person can reasonably vouch for, and no lifetime changes what a grant matches. |
+| Five lifetimes with a custom one, capped at 12 hours | The maintainer asked for standard minute and hour choices plus a custom one, and described unattended work of about ten hours. Twelve hours covers it and matches the hard limit comparable tools use. No lifetime changes what a grant matches. |
+| A grant may outlast the vault lock; the lock is never deferred | Unattended work needs access after the person leaves. Holding only the grant's own values keeps every other entry locked, which holding the vault unlocked would not. |
 | shadcn/ui conventions in the extension, without the library | The desktop's interface library already follows them, so the surfaces match. The library itself needs an interface framework that the supply-chain rule excludes. |
 | Grants live in memory only | A grant that is never written cannot be restored, replayed or edited by another process, and ends with the session. |
 | A client per coding session | One pending request per client then gives concurrency across sessions without widening what one client can queue. |
@@ -1355,8 +1370,12 @@ Each agent-mode criterion is closed by a test in the listed files. A screen crit
 - [ ] A grant is created only by the desktop's own **Allow for…** action on a `run` request. No protocol message creates, extends or lists one.
 - [ ] A request matches a grant only when pair, project, environment, template digest, program identity, argument list and binding set are all equal. A table-driven test changes each part in turn and asserts a new prompt.
 - [ ] A grant ends at each event in [DES-GRANT]. One test per event asserts that the next request prompts and that the end is recorded with its reason.
-- [ ] The lifetime is one of the four fixed options or a custom time of 5 minutes to 8 hours, validated in the broker and not only in the screen. It uses a monotonic clock, counts time asleep, and is not extended by use. The use and active-grant caps hold under concurrent requests.
-- [ ] A grant ends when the vault locks, including an idle lock. No code path defers a lock for a grant unless Open Question 15 is decided that way.
+- [ ] The lifetime is one of the four fixed options or a custom time of 5 minutes to 12 hours, validated in the broker and not only in the screen. It uses a monotonic clock, counts time asleep, and is not extended by use. The use and active-grant caps hold under concurrent requests.
+- [ ] An unmarked grant ends when the vault locks, including an idle lock. No code path defers, shortens or prevents a lock because a grant exists; a test locks with held grants present and asserts the vault session is gone.
+- [ ] A grant marked to keep working copies only its own bound values into a holder at approval. After lock, a memory-inspection test hook finds no other field value and no vault key in the process's secret containers.
+- [ ] While locked, a request matching a held grant is released from the holder through the same intent, recheck and history steps. Every other request is answered `locked`, including a different argument from the same client, a fill, a pairing and a project request.
+- [ ] A held grant ends at each event in [DES-GRANT], and its holder is wiped at that moment. The endpoint closes when the last holder ends while the vault is locked.
+- [ ] The marker is set only by the desktop's own approval action and is recorded in history with the grant. No protocol message sets or reads it.
 - [ ] Every use journals its intent before release, rechecks the plan and writes a history record. A failed history write refuses the use and ends the grant.
 - [ ] No grant state is found in the journal, the lock file or any other file after creation, use and end. A restart leaves no grant.
 - [ ] Pairing, add-project, fill and workflow-status requests prompt while a grant for the same pair and project is active.
@@ -1384,8 +1403,10 @@ Each agent-mode criterion is closed by a test in the listed files. A screen crit
 **Mode:** agent. **Depends on:** 7.3.
 
 - [ ] The run card is a description list followed by a table of key and source. Program path, arguments and project path are shown whole. Control and bidirectional characters stay escaped.
-- [ ] The run card offers **Deny**, **Allow for…** and **Allow once**. **Allow for…** lists 15 minutes, 30 minutes, 1 hour, 4 hours and **Custom…**, with no option preselected. Custom takes a number and a unit and rejects a time outside 5 minutes to 8 hours with a stated reason. Neither allow action accepts input for 500 ms. The timed action is absent, with its reason, when the grant cap is reached.
-- [ ] When the chosen lifetime is longer than the idle lock, the card states the idle lock time and links to **Security timers**.
+- [ ] The run card offers **Deny**, **Allow for…** and **Allow once**. **Allow for…** lists 15 minutes, 30 minutes, 1 hour, 4 hours and **Custom…**, with no option preselected. Custom takes a number and a unit and rejects a time outside 5 minutes to 12 hours with a stated reason. Neither allow action accepts input for 500 ms. The timed action is absent, with its reason, when the grant cap is reached.
+- [ ] The run card has the box **Keep working after the vault locks**, unticked by default, with the names of the keys that stay available. When it is unticked and the chosen lifetime is longer than the idle lock, the card states that the grant ends at lock and shows the idle lock time.
+- [ ] The lock screen shows the count of grants still working and **Stop all**, which needs no password. It shows no project path, program or key name.
+- [ ] At unlock, a report lists what ran under each held grant: command, count and times. It contains no field value.
 - [ ] The fill card lists matching entries as a single-choice list with a mark. **Allow once** states why it is unavailable until one is chosen. The fill card has no timed action.
 - [ ] The grants area lists each grant's project, environment, program, end time and use count, with **Stop**. A test enumerates every string on a grant row and asserts none is a field value.
 - [ ] The bind panel shows entry, field and use as three labelled steps and a one-line summary of what the key will receive. A suggestion from another project is offered and never saved without the person's action.
@@ -1444,9 +1465,10 @@ Each agent-mode criterion is closed by a test in the listed files. A screen crit
 **Mode:** attended. **Depends on:** 7.3, 7.4, 7.5, 7.6, 7.7.
 
 - [ ] The walkthrough is rewritten for the new screens and is shorter than the revision 1.6 walkthrough. The browser part starts the login page and the test browser with one helper command.
-- [ ] The threat model describes grants: what one covers, every event that ends one, and what a same-user process can and cannot do with one.
+- [ ] The threat model describes grants: what one covers, every event that ends one, what a grant that outlasts the lock holds in memory and for how long, and what a same-user process can and cannot do with one.
 - [ ] The automated qualification from 6.7 passes on the revised build, with the grant, many-project and stream-separation suites added.
 - [ ] The maintainer connects two projects and a browser from a clean profile using only what the screens and the CLI say, without opening the walkthrough, and records each point of hesitation.
+- [ ] The maintainer marks a grant to keep working, locks the vault and the screen, and observes that the approved command still runs, that a changed argument is refused as locked, and that the report appears at unlock.
 - [ ] The maintainer runs one command twenty times under a 15-minute grant, creates a custom grant, then changes one argument and observes a new prompt, then locks the vault and observes that the grant has ended.
 - [ ] The maintainer confirms that each screen matches the structure in [DES-SCREENS] and that no state leaves them without a next step.
 
@@ -1487,5 +1509,6 @@ Each agent-mode criterion is closed by a test in the listed files. A screen crit
 | 2026-12-11 | Planning | Revised after the second hands-on run: interface principles and screen sketches for desktop, CLI and extension, approval for a limited time, several projects at once, and Phase 7 | Sprint brief and journal | [x] | [ ] |
 | 2026-12-11 | Approval | Maintainer directed revision 1.7 and asked that the approved status be kept | Sprint brief and journal | [x] | [x] |
 | 2026-12-12 | Planning | Added five grant lifetimes with a custom one, a component map for the desktop screen, and the logo and shadcn-style components for the extension | Sprint brief and journal | [x] | [ ] |
+| 2026-12-12 | Decision | Maintainer decided that a grant may keep working after the vault locks, by opt-in, holding only its own values, with a 12-hour ceiling | Sprint brief and journal | [x] | [x] |
 
 <!-- SPRINT-SECTION-END: SESSIONS -->
