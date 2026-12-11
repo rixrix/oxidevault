@@ -147,7 +147,9 @@ You can open a `.kdbx` file directly. No export or import is needed.
 
 ### Local access preview on Apple silicon
 
-The macOS development build pairs the unlocked desktop with a terminal or Chromium profile. Each environment release, workflow lookup or login fill needs a desktop decision. Try the included synthetic project with `oxidevault-cli` or load the unpacked extension in a disposable browser profile. Production builds keep the local broker disabled during qualification. [Terminal walkthrough](fixtures/local-access/README.md) · [Browser setup](extensions/browser/README.md)
+The macOS development build pairs the unlocked desktop with a terminal, Chromium or Firefox. Automated pairing and fill checks passed on Chromium 151 and Firefox 153.0.4 and 162.0. Stable-browser toolbar clicks still need an attended check. Each environment release, workflow lookup or login fill needs a desktop decision. Try the included synthetic project with `oxidevault-cli` or load the unpacked extension in a disposable browser profile. Production builds keep the local broker disabled during qualification. [Terminal walkthrough](fixtures/local-access/README.md) · [Browser setup](extensions/browser/README.md)
+
+The preview's screens, terminal output and extension popup are functional and plain. The next revision of [Sprint 09](docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md) restructures them around standard controls, clear grouping and labels, and a visible next step. It also plans several projects per vault and approval of one exact command for a limited time. That revision is planned and not yet built.
 
 ## Vault compatibility
 

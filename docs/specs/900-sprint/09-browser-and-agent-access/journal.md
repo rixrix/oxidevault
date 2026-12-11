@@ -3,7 +3,7 @@ afx: true
 type: JOURNAL
 owner: "@rixrix"
 created_at: "2026-12-09T12:06:07.392Z"
-updated_at: "2026-12-09T12:29:42.847Z"
+updated_at: "2026-12-11T11:30:00.000Z"
 tags: ["09-browser-and-agent-access", "journal"]
 ---
 
@@ -84,3 +84,22 @@ The repository gate passed with **361 workspace tests** and **328 KDBX interoper
 The packaged desktop opened a native, visible macOS window for a disposable copy of the interoperability vault. The local endpoint stayed closed at launch, and the vault file remained byte-identical on exit. Chrome stable completed the full fill, navigation, restart and audit checks using the native host from the preview bundle.
 
 The Apple silicon preview is suitable for manual testing. Release qualification remains open for the attended items above and for the foreground I/O requirement in task 3.1. Policy fsync and project filesystem rechecks currently run on the desktop thread and can delay interaction on slow storage. The managed-shell and second-account limits have separate rows above.
+
+## LCA-D004 — Workflow revisions 1.5 to 1.7
+
+2026-12-11, macOS arm64, branch `feat/sprint-09-local-access`.
+
+Two hands-on runs of the development build changed the plan. The first showed that approval worked and setup did not. Revisions 1.5 and 1.6 answered it with Phase 6: setup that starts from the project, guided CLI commands, environments, a minimal child environment for `run`, one pending approval per client, and the extension rebuilt in TypeScript with Chromium and Firefox targets. Phase 6 is implemented on this branch.
+
+| Check on the Phase 6 tree | Result |
+| --- | --- |
+| `scripts/check.rs` | Passed. 482 Rust workspace tests passed, none failed, eight ignored by the default run. 25 extension tests passed. |
+| Chromium 151 through the packaged native host | Fill, denial and in-flight navigation passed with synthetic data. |
+| Firefox 153.0.4 and 162.0 through the packaged native host | Pairing, fill and the leak checks passed with synthetic data. |
+| Maintainer walkthrough on the signed development bundle | Completed through the Chrome fill. Firefox was not part of the attended run. |
+
+The second run covered the terminal workflow, both environments, revocation and the Chrome fill. The mechanics held and the presentation did not: screens were flat lists of text, the setup guide showed wrong step states, terminal output had no structure, `status --json` printed text after the JSON document, and every run needed a click.
+
+Revision 1.7 adds Phase 7. It restructures the desktop screen, the CLI output and the extension popup around standard controls, clear grouping, labels and a visible next step, with screen sketches in the Design section. It adds listing commands, several projects served by one vault, and approval of one exact command plan for a limited time. Phase 7 is planned and not implemented.
+
+Open items: the attended checks of gates G6 and G7, an extension build comparison on a second machine, and release qualification on platforms other than macOS arm64.
