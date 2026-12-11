@@ -40,7 +40,21 @@ pub(crate) fn draw(cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
+/// Click a control. **Allow once** and **Add** on a project request ignore input for half a
+/// second after their card appears, so this waits that out first. Use [`click_at_once`] to
+/// click inside that time.
 pub(crate) fn click(id: &'static str, cx: &mut VisualTestContext) {
+    if id == "access-allow" || id.starts_with("project-request-add-") {
+        // The first draw puts the card on screen, which starts its guard.
+        draw(cx);
+        cx.background_executor.advance_clock(Duration::from_millis(700));
+    }
+    click_at_once(id, cx);
+}
+
+/// Click a control now, without letting any time pass first.
+#[allow(dead_code, reason = "not every test binary clicks inside the guard time")]
+pub(crate) fn click_at_once(id: &'static str, cx: &mut VisualTestContext) {
     draw(cx);
     let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
     cx.simulate_click(bounds.center(), gpui::Modifiers::none());

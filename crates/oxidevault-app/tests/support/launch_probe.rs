@@ -12,10 +12,11 @@ fn main() -> ExitCode {
     };
     let mut digest = DefaultHasher::new();
     value.hash(&mut digest);
-    let matches = std::env::var("OV_TEST_FINGERPRINT").ok().as_deref() == Some(&digest.finish().to_string())
-        && std::env::var("CALLER").ok().as_deref() == Some("synthetic")
+    // The fingerprint is the first argument. The terminal's own `CALLER` must not arrive.
+    let matches = std::env::args().nth(1).as_deref() == Some(&digest.finish().to_string())
+        && std::env::var_os("CALLER").is_none()
         && std::env::args()
-            .skip(1)
+            .skip(2)
             .eq(["two words", "literal=argument"].map(String::from));
     if matches && std::fs::write("rust-started", b"ok").is_ok() {
         ExitCode::from(17)

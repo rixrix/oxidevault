@@ -103,10 +103,14 @@ fn workflow_status_e2e(cx: &mut TestAppContext) {
     cx.dispatch_action(actions::LocalAccess);
     click("access-enable", cx);
     app.update(cx, |a, cx| {
+        let key = a
+            .access
+            .add_project(session.read(cx), &project, None)
+            .expect("add workflow project");
         a.access
             .bind(
                 session.read(cx),
-                &project,
+                &crate::access::BindingProject::open(&key).expect("open workflow project"),
                 "ci_status",
                 entry,
                 "Password",
@@ -119,7 +123,13 @@ fn workflow_status_e2e(cx: &mut TestAppContext) {
             .expect("create workflow binding");
     });
     click("access-pair-terminal", cx);
-    let mut pairing = cli(&binary, &profile, &project, &["pair"]);
+    let mut pairing = cli_artifact::pairing_cli(&binary, &profile)
+        .current_dir(&project)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start terminal for pairing");
     let mut code = None;
     for _ in 0..250 {
         poll(cx);
@@ -129,7 +139,7 @@ fn workflow_status_e2e(cx: &mut TestAppContext) {
         }
     }
     writeln!(
-        pairing.stdin.take().expect("pair input"),
+        pairing.stdin.as_mut().expect("pair input"),
         "{}",
         code.expect("desktop code")
     )

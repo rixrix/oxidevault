@@ -9,18 +9,22 @@ use std::io::{self, BufRead as _, Write as _};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Barrier, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{TestAppContext, VisualTestContext};
-use oxidevault_access::protocol::{self, Code, Operation, Outcome, Request, ResultBody, Role};
+use oxidevault_access::protocol::{self, Bearer, Code, Operation, Outcome, Request, ResultBody, Role};
 use oxidevault_access::transport;
 use oxidevault_app::{actions, prefs};
 
+#[path = "support/access_flow.rs"]
+mod access_flow;
 #[path = "support/access_ui.rs"]
 mod access_ui;
 #[path = "support/cli.rs"]
 mod cli;
+use access_flow::{add_project, bind, shown};
 use access_ui::{click, draw, open, wait_for};
 use cli::cli_binary;
 
@@ -61,10 +65,14 @@ fn pairing_requires_a_desktop_decision_and_lock_removes_the_endpoint(cx: &mut Te
     prefs::set_file_override(temp.path().join("prefs.conf"));
     let project = temp.path().join("sample-project");
     fs::create_dir(&project).expect("project directory");
-    fs::write(project.join(".env.oxidevault"), "SAMPLE={{sample}}\n").expect("synthetic template");
+    fs::write(
+        project.join(".env.oxidevault"),
+        "SAMPLE={{sample}}\nPLAIN=synthetic-literal\n",
+    )
+    .expect("synthetic template");
     let (app, cx) = open(path.clone(), profile.clone(), cx);
     let session = app.read_with(cx, |app, _| app.session()).expect("session");
-    let selected = session.read_with(cx, |s, _| s.results[0].id);
+    let (selected, title) = session.read_with(cx, |s, _| (s.results[0].id, s.results[0].title.clone()));
     session.update(cx, |s, cx| s.select(Some(selected), cx));
     let expected = session.read_with(cx, |s, _| {
         data_encoding::HEXLOWER.encode(&Sha256::digest(
@@ -74,16 +82,11 @@ fn pairing_requires_a_desktop_decision_and_lock_removes_the_endpoint(cx: &mut Te
     cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(1100.)));
     cx.dispatch_action(actions::LocalAccess);
     click("access-enable", cx);
-    click("access-project", cx);
-    cx.simulate_path_prompt_response(|options| {
-        assert!(options.directories);
-        Some(vec![project.clone()])
-    });
-    draw(cx);
-    click("access-alias", cx);
-    cx.simulate_input("sample");
-    click("access-password", cx);
-    click("access-save-binding", cx);
+    // Bind from the project: add the folder, pick the alias, then an entry and a field.
+    add_project(&project, None, cx);
+    assert!(shown("alias-state-sample-not-bound", cx));
+    bind("sample", &title, "Password", cx);
+    assert!(shown("alias-state-sample-ready", cx));
     click("access-pair-terminal", cx);
     let denied = confirm(ipc.clone());
     wait_for("access-deny", cx);
@@ -96,11 +99,7 @@ fn pairing_requires_a_desktop_decision_and_lock_removes_the_endpoint(cx: &mut Te
     cx.simulate_input("Synthetic build terminal");
     click("access-pair-terminal", cx);
     let cli = cli_binary(temp.path());
-    let mut pairing = Command::new(&cli)
-        .arg("pair")
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("OXIDEVAULT_ACCESS_DIR", &profile)
+    let mut pairing = cli::pairing_cli(&cli, &profile)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -121,7 +120,7 @@ fn pairing_requires_a_desktop_decision_and_lock_removes_the_endpoint(cx: &mut Te
     wait_for("pairing-code", cx);
     let (_output, code) = on_terminal.join().expect("terminal read");
     assert!(app.read_with(cx, |app, cx| app.displayed_pairing_code_matches(&code, cx)));
-    writeln!(pairing.stdin.take().expect("pairing stdin"), "{code}").expect("enter matching code");
+    writeln!(pairing.stdin.as_mut().expect("pairing stdin"), "{code}").expect("enter matching code");
     wait_for("access-allow", cx);
     click("access-allow", cx);
     assert_eq!(finish_cli(&mut pairing, cx), Some(0));
@@ -149,6 +148,7 @@ fn pairing_requires_a_desktop_decision_and_lock_removes_the_endpoint(cx: &mut Te
             "check",
             Operation::CheckBindings {
                 project: query_project.to_str().expect("test path").into(),
+                environment: None,
             },
         )
     });
@@ -170,12 +170,28 @@ fn pairing_requires_a_desktop_decision_and_lock_removes_the_endpoint(cx: &mut Te
         "import hashlib, os, pathlib, sys\n\
          pathlib.Path('started').touch()\n\
          assert hashlib.sha256(os.environ['SAMPLE'].encode()).hexdigest() == '{expected}'\n\
-         assert os.environ['CALLER'] == 'synthetic'\n\
+         assert 'CALLER' not in os.environ\n\
          sys.exit(29)\n"
     );
+    // The child gets a minimal environment: the terminal's own `CALLER` does not reach it.
     fs::write(&script, script_source).expect("write test child");
     let mut allowed = start_cli(&cli, &profile, &project, &script);
     wait_for("access-allow", cx);
+    // The card leads with what runs, then where, then what is released. Literal keys are
+    // only counted.
+    let card = [
+        "approval-program",
+        "approval-arguments",
+        "approval-project",
+        "approval-environment",
+        "approval-value-0",
+        "approval-literals",
+        "approval-remaining",
+        "access-allow",
+    ]
+    .map(|part| cx.debug_bounds(part).unwrap_or_else(|| panic!("missing {part}")).top());
+    assert!(card.is_sorted(), "approval card order");
+    assert!(cx.debug_bounds("approval-value-1").is_none());
     click("access-allow", cx);
     assert_eq!(finish_cli(&mut allowed, cx), Some(29));
     // Compile a native recipient with the same toolchain as the test. Only the fingerprint
@@ -203,11 +219,13 @@ fn pairing_requires_a_desktop_decision_and_lock_removes_the_endpoint(cx: &mut Te
             .expect("compile synthetic Rust recipient")
             .success()
     );
+    // The child receives no variable of the terminal beyond the minimal set, so the
+    // fingerprint travels as an argument.
     let mut native = terminal(&cli, &profile, &project)
         .env("SAMPLE", "should-be-overridden")
-        .env("OV_TEST_FINGERPRINT", fingerprint)
         .args(["run", "--"])
         .arg(probe)
+        .arg(&fingerprint)
         .args(["two words", "literal=argument"])
         .spawn()
         .expect("request native child");
@@ -266,7 +284,13 @@ fn pairing_requires_a_desktop_decision_and_lock_removes_the_endpoint(cx: &mut Te
     assert_eq!(finish_cli(&mut interrupted, cx), Some(3));
     let output = interrupted.wait_with_output().expect("read bounded failure output");
     assert!(output.stdout.is_empty());
-    assert_eq!(output.stderr, b"oxidevault-cli: desktop unavailable\n");
+    // The CLI prints its waiting line first and a next step after the unchanged failure line.
+    let stderr = String::from_utf8(output.stderr).expect("CLI guidance is UTF-8");
+    assert!(
+        stderr.starts_with("Waiting for approval in OxideVault (60 s)…\noxidevault-cli: desktop unavailable\n"),
+        "unexpected failure text"
+    );
+    assert!(stderr.contains("Next step:"));
     assert!(!sentinel.exists());
     let journal = fs::read_to_string(&held).expect("read local test journal");
     assert!(!journal.contains(private_arg));
@@ -336,8 +360,8 @@ fn pairing_requires_a_desktop_decision_and_lock_removes_the_endpoint(cx: &mut Te
     let output = oversized.wait_with_output().expect("bounded error");
     assert!(output.stdout.is_empty());
     assert_eq!(
-        output.stderr,
-        b"oxidevault-cli: result exceeds the local message limit\n"
+        String::from_utf8(output.stderr).expect("CLI guidance is UTF-8"),
+        "Waiting for approval in OxideVault (60 s)…\noxidevault-cli: result exceeds the local message limit\n"
     );
     assert!(
         !fs::read_to_string(&journal_path)
@@ -454,4 +478,326 @@ fn idle_suspends_external_access_while_unsaved_work_survives(cx: &mut TestAppCon
     assert!(cx.debug_bounds("access-resume").is_none());
     assert!(cx.debug_bounds("access-pair-terminal").is_some());
     click("access-disable", cx);
+}
+
+/// One client connection served from its own thread, so a request can wait for a decision
+/// while the test drives the desktop.
+struct Peer {
+    requests: mpsc::Sender<(Operation, Option<Arc<Barrier>>)>,
+    replies: mpsc::Receiver<io::Result<Outcome>>,
+    socket: UnixStream,
+}
+
+impl Peer {
+    fn open(ipc: &Path) -> Self {
+        let mut stream = transport::connect(ipc).expect("connect real local transport");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .expect("bound worker I/O");
+        let socket = stream.try_clone().expect("second handle");
+        let (requests, rx) = mpsc::channel::<(Operation, Option<Arc<Barrier>>)>();
+        let (reply, replies) = mpsc::channel();
+        thread::spawn(move || {
+            for (seq, (operation, start)) in rx.into_iter().enumerate() {
+                if let Some(start) = start {
+                    start.wait();
+                }
+                let outcome = exchange(&mut stream, &format!("r{seq}"), operation);
+                let ended = outcome.is_err();
+                if reply.send(outcome).is_err() || ended {
+                    break;
+                }
+            }
+        });
+        Self {
+            requests,
+            replies,
+            socket,
+        }
+    }
+
+    /// Close the connection now, as a client that exits while its request waits.
+    fn close(self) {
+        self.socket
+            .shutdown(std::net::Shutdown::Both)
+            .expect("close the connection");
+    }
+
+    /// A new connection authenticated as an existing terminal pair.
+    fn terminal(ipc: &Path, bearer: &Bearer, cx: &mut VisualTestContext) -> Self {
+        let peer = Self::open(ipc);
+        let bearer = Bearer::new(bearer.expose().to_owned()).expect("synthetic enrollment");
+        let role = Role::Terminal;
+        assert!(matches!(
+            peer.exchange(Operation::Authenticate { role, bearer }, cx),
+            Outcome::Success(ResultBody::Authenticated)
+        ));
+        peer
+    }
+
+    fn send(&self, operation: Operation) {
+        self.requests
+            .send((operation, None))
+            .expect("worker receives operation");
+    }
+
+    /// Hold the request until every party of `start` is ready to write.
+    fn send_at(&self, operation: Operation, start: &Arc<Barrier>) {
+        self.requests
+            .send((operation, Some(start.clone())))
+            .expect("worker receives operation");
+    }
+
+    /// The reply, when one has arrived.
+    fn poll(&self) -> Option<Outcome> {
+        match self.replies.try_recv() {
+            Ok(result) => Some(result.expect("desktop reply")),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => panic!("worker exited before replying"),
+        }
+    }
+
+    fn next(&self, cx: &mut VisualTestContext) -> Outcome {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(outcome) = self.poll() {
+                return outcome;
+            }
+            assert!(Instant::now() < end, "desktop request deadline");
+            pump(cx);
+        }
+    }
+
+    fn exchange(&self, operation: Operation, cx: &mut VisualTestContext) -> Outcome {
+        self.send(operation);
+        self.next(cx)
+    }
+}
+
+/// Let the desktop run one watch tick and redraw.
+fn pump(cx: &mut VisualTestContext) {
+    cx.background_executor.advance_clock(Duration::from_millis(100));
+    draw(cx);
+    thread::sleep(Duration::from_millis(5));
+}
+
+fn settle(cx: &mut VisualTestContext) {
+    for _ in 0..10 {
+        pump(cx);
+    }
+}
+
+/// Pair one terminal through the desktop controls and return its bearer.
+fn pair_terminal(ipc: &Path, label: &str, cx: &mut VisualTestContext) -> Bearer {
+    click("access-pair-label", cx);
+    cx.simulate_input(label);
+    click("access-pair-terminal", cx);
+    let peer = Peer::open(ipc);
+    let Outcome::Success(ResultBody::PairCode { code }) =
+        peer.exchange(Operation::PairBegin { role: Role::Terminal }, cx)
+    else {
+        panic!("expected comparison code")
+    };
+    peer.send(Operation::PairConfirm { code });
+    wait_for("access-allow", cx);
+    click("access-allow", cx);
+    let Outcome::Success(ResultBody::Paired { bearer }) = peer.next(cx) else {
+        panic!("expected enrolled terminal")
+    };
+    bearer
+}
+
+/// Send the same request from two connections at one instant. Exactly one is answered, and
+/// with `busy`. Returns the connection whose request waits, then the refused one.
+fn race<'a>(
+    first: &'a Peer,
+    second: &'a Peer,
+    operation: &dyn Fn() -> Operation,
+    cx: &mut VisualTestContext,
+) -> (&'a Peer, &'a Peer) {
+    let start = Arc::new(Barrier::new(2));
+    first.send_at(operation(), &start);
+    second.send_at(operation(), &start);
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        for (peer, other) in [(first, second), (second, first)] {
+            if let Some(outcome) = peer.poll() {
+                assert!(
+                    matches!(outcome, Outcome::Failure(Code::Busy)),
+                    "the request that lost is answered busy"
+                );
+                settle(cx);
+                assert!(other.poll().is_none(), "the request that won still waits");
+                return (other, peer);
+            }
+        }
+        assert!(Instant::now() < end, "neither request was answered");
+        pump(cx);
+    }
+}
+
+/// Outcome of every run the journal recorded, oldest first. One entry per intent.
+fn recorded_runs(profile: &Path) -> Vec<String> {
+    let journal = fs::read_to_string(profile.join("policy.log")).expect("journal");
+    let state: serde_json::Value = serde_json::from_str(journal.lines().last().expect("state")).expect("valid state");
+    state["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .filter(|event| event["operation"] == "launch")
+        .map(|event| event["outcome"].as_str().expect("outcome").to_owned())
+        .collect()
+}
+
+#[gpui::test]
+fn one_pair_holds_one_pending_approval_across_its_connections_over_the_real_socket(cx: &mut TestAppContext) {
+    let _guard = PREFS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let temp = tempfile::Builder::new()
+        .prefix("ov-slot-")
+        .tempdir_in("/private/tmp")
+        .expect("short private temporary directory");
+    let profile = temp.path().join("profile");
+    let ipc = profile.join("ipc");
+    let path = temp.path().join("vault.kdbx");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kdbx/interop-sample.kdbx");
+    fs::copy(&source, &path).expect("synthetic KDBX");
+    prefs::set_file_override(temp.path().join("prefs.conf"));
+    fs::create_dir(temp.path().join("sample-project")).expect("project directory");
+    let project = temp
+        .path()
+        .join("sample-project")
+        .canonicalize()
+        .expect("canonical project");
+    let template = project.join(".env.oxidevault");
+    fs::write(&template, "SAMPLE={{sample}}\n").expect("synthetic template");
+    let (app, cx) = open(path.clone(), profile.clone(), cx);
+    // The test platform records notifications instead of posting them.
+    cx.update(|_, cx| cx.set_app_identity("dev.oxidevault.test", "OxideVault"));
+    let session = app.read_with(cx, |app, _| app.session()).expect("session");
+    let title = session.read_with(cx, |s, _| s.results[0].title.clone());
+    cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(1200.)));
+    cx.dispatch_action(actions::LocalAccess);
+    click("access-enable", cx);
+    let pair_a = pair_terminal(&ipc, "Synthetic terminal A", cx);
+    click("access-tab-clients", cx);
+    let pair_b = pair_terminal(&ipc, "Synthetic terminal B", cx);
+    click("access-tab-projects", cx);
+    add_project(&project, None, cx);
+    bind("sample", &title, "Password", cx);
+    assert!(shown("alias-state-sample-ready", cx));
+
+    // Saving a binding closes every connection, so the clients connect after it.
+    let run = || Operation::Launch {
+        project: project.to_str().expect("test path").into(),
+        environment: None,
+        executable: "/bin/echo".into(),
+        argv: vec![],
+    };
+    let (a1, a2) = (Peer::terminal(&ipc, &pair_a, cx), Peer::terminal(&ipc, &pair_a, cx));
+    let b = Peer::terminal(&ipc, &pair_b, cx);
+    settle(cx);
+    let announced = cx.shown_system_notifications().len();
+    assert_eq!(announced, 2, "one notification for each pairing prompt");
+    assert!(recorded_runs(&profile).is_empty());
+    let counts = |cx: &mut VisualTestContext| {
+        settle(cx);
+        (
+            app.read_with(cx, |app, _| app.access_pending_approvals()),
+            recorded_runs(&profile).len(),
+            cx.shown_system_notifications().len() - announced,
+        )
+    };
+
+    // Pair A's two connections ask together while nothing waits: the winner is visible.
+    let (winner, loser) = race(&a1, &a2, &run, cx);
+    assert!(shown("access-pending", cx) && shown("access-deny", cx));
+    assert_eq!(counts(cx), (1, 1, 1), "one card, one intent, one notification");
+    // Asking again while the card is visible is refused the same way, with nothing new.
+    assert!(matches!(loser.exchange(run(), cx), Outcome::Failure(Code::Busy)));
+    assert_eq!(counts(cx), (1, 1, 1));
+    assert_eq!(recorded_runs(&profile), ["intent"]);
+    // A request that needs no decision is still answered on the refused connection.
+    let check = Operation::CheckBindings {
+        project: project.to_str().expect("test path").into(),
+        environment: None,
+    };
+    assert!(matches!(
+        loser.exchange(check, cx),
+        Outcome::Success(ResultBody::Bindings { .. })
+    ));
+    // Another pair queues behind it and is announced once.
+    b.send(run());
+    assert_eq!(counts(cx), (2, 2, 2));
+    assert!(b.poll().is_none() && winner.poll().is_none());
+    // Denial frees pair A's slot. Pair B's card is now the visible one.
+    click("access-deny", cx);
+    assert!(matches!(winner.next(cx), Outcome::Failure(Code::Denied)));
+    assert_eq!(counts(cx), (1, 2, 2));
+    assert_eq!(recorded_runs(&profile), ["denied", "intent"]);
+
+    // Pair A's connections ask together again. The winner now waits behind pair B's
+    // visible card, and holds the slot before its own card is ever shown.
+    let (winner, loser) = race(&a1, &a2, &run, cx);
+    assert_eq!(counts(cx), (2, 3, 3), "one more card, intent and notification");
+    assert!(matches!(loser.exchange(run(), cx), Outcome::Failure(Code::Busy)));
+    assert_eq!(counts(cx), (2, 3, 3));
+    assert!(b.poll().is_none() && winner.poll().is_none());
+    click("access-deny", cx);
+    assert!(matches!(b.next(cx), Outcome::Failure(Code::Denied)));
+    // Pair A's card is visible now. Pair B queues again behind it, and pair A's other
+    // connection is still refused.
+    b.send(run());
+    assert_eq!(counts(cx), (2, 4, 4));
+    assert!(matches!(loser.exchange(run(), cx), Outcome::Failure(Code::Busy)));
+    assert_eq!(counts(cx), (2, 4, 4));
+
+    // Approval and release free the slot: the connection refused before is admitted.
+    wait_for("access-allow", cx);
+    click("access-allow", cx);
+    assert!(matches!(winner.next(cx), Outcome::Success(ResultBody::Released { .. })));
+    loser.send(run());
+    assert_eq!(counts(cx), (2, 5, 5));
+    assert!(
+        loser.poll().is_none(),
+        "the freed slot is claimed and the request waits"
+    );
+    assert!(matches!(winner.exchange(run(), cx), Outcome::Failure(Code::Busy)));
+    // A client that goes away frees its slot too. Its late closing cannot take the slot
+    // from the request that claims it next.
+    let (gone, kept) = if std::ptr::eq(loser, &a1) { (a1, a2) } else { (a2, a1) };
+    gone.close();
+    assert_eq!(counts(cx), (1, 5, 5));
+    kept.send(run());
+    assert_eq!(counts(cx), (2, 6, 6));
+    assert!(kept.poll().is_none());
+    let third = Peer::terminal(&ipc, &pair_a, cx);
+    assert!(matches!(third.exchange(run(), cx), Outcome::Failure(Code::Busy)));
+    assert_eq!(counts(cx), (2, 6, 6));
+
+    // Pair B's card is the visible one, then pair A's.
+    click("access-deny", cx);
+    assert!(matches!(b.next(cx), Outcome::Failure(Code::Denied)));
+    wait_for("access-deny", cx);
+    click("access-deny", cx);
+    assert!(matches!(kept.next(cx), Outcome::Failure(Code::Denied)));
+    assert_eq!(counts(cx), (0, 6, 6));
+    assert!(!shown("access-pending", cx));
+    let outcomes = recorded_runs(&profile);
+    assert_eq!(outcomes.iter().filter(|outcome| *outcome == "denied").count(), 4);
+    assert_eq!(outcomes.iter().filter(|outcome| *outcome == "cancelled").count(), 1);
+
+    // A template that sets a reserved key is refused before any card is queued.
+    for line in ["PATH=/synthetic/bin", "DYLD_INSERT_LIBRARIES=/synthetic/lib"] {
+        fs::write(&template, format!("SAMPLE={{{{sample}}}}\n{line}\n")).expect("reserved key");
+        assert!(
+            matches!(kept.exchange(run(), cx), Outcome::Failure(Code::InvalidTemplate)),
+            "{line}"
+        );
+        assert_eq!(counts(cx), (0, 6, 6), "{line}");
+    }
+    click("access-disable", cx);
+    assert_eq!(
+        fs::read(&path).expect("vault after read-only operations"),
+        fs::read(&source).expect("fixture")
+    );
 }

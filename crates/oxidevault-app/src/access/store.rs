@@ -4,9 +4,10 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
+use std::os::unix::fs::{FileExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
+use oxidevault_access::history::{AdminKind, AdminRecord, BindingTarget, PairTarget};
 use oxidevault_access::protocol::Role;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -24,6 +25,9 @@ pub(super) struct Pair {
     #[serde(default)]
     pub label: String,
     digest: [u8; 32],
+    /// UTC creation time. Absent for a pair stored before the time was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -33,11 +37,48 @@ pub(super) struct Binding {
     pub vault_path: PathBuf,
     pub vault_root: String,
     pub project: PathBuf,
+    /// Absent for the default template, and for every binding stored before
+    /// environments existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
     pub alias: String,
     pub purpose: BindingPurpose,
     pub entry: String,
     pub field: String,
     pub destination: Option<(u64, u64)>,
+}
+
+impl Binding {
+    /// Vault, project, environment, alias and purpose kind identify one binding.
+    pub(super) fn same_identity(&self, other: &Self) -> bool {
+        self.vault_path == other.vault_path
+            && self.vault_root == other.vault_root
+            && self.project == other.project
+            && self.environment == other.environment
+            && self.alias == other.alias
+            && self.purpose.same_kind(&other.purpose)
+    }
+
+    fn target(&self) -> BindingTarget {
+        BindingTarget {
+            binding: self.id.clone(),
+            project: self.project.to_string_lossy().into_owned(),
+            environment: self.environment.clone(),
+            alias: self.alias.clone(),
+        }
+    }
+}
+
+/// A project folder and environment the user added for one vault. It keeps a project
+/// with no binding known across a restart.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Project {
+    pub vault_path: PathBuf,
+    pub vault_root: String,
+    pub project: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -51,6 +92,32 @@ struct Event {
     utc: String,
     outcome: String,
     receipt: Option<String>,
+    /// Environment of a run. The name is not a secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    environment: Option<String>,
+    /// Present for an administrative action, which has no request behind it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    admin: Option<AdminRecord>,
+}
+
+/// Caller name stored for an action taken in the desktop itself.
+const DESKTOP: &str = "desktop";
+/// Outcome of an administrative record. It is written with the change, so it is complete.
+const DONE: &str = "done";
+
+fn admin_event(vault: &str, record: AdminRecord) -> Event {
+    Event {
+        vault: vault.into(),
+        id: super::random_id(),
+        peer: DESKTOP.into(),
+        operation: record.kind().as_str().into(),
+        binding_ids: vec![],
+        utc: jiff::Timestamp::now().to_string(),
+        outcome: DONE.into(),
+        receipt: None,
+        environment: None,
+        admin: Some(record),
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -60,6 +127,8 @@ pub(super) struct State {
     pub pairs: Vec<Pair>,
     pub bindings: Vec<Binding>,
     events: Vec<Event>,
+    #[serde(default)]
+    pub projects: Vec<Project>,
 }
 
 impl Default for State {
@@ -69,6 +138,7 @@ impl Default for State {
             pairs: vec![],
             bindings: vec![],
             events: vec![],
+            projects: vec![],
         }
     }
 }
@@ -78,6 +148,20 @@ pub(super) struct Store {
     path: PathBuf,
     pub state: State,
     writable: bool,
+    /// Held for the store's lifetime. Every commit rewrites the whole state, so a second
+    /// writer could restore a revoked pair or drop a binding.
+    lock: File,
+    #[cfg(test)]
+    interrupt: Option<WriteStage>,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq)]
+enum WriteStage {
+    Compacted,
+    Appended,
+    Synced,
+    ClearMarker,
 }
 
 fn open_log(path: &Path, create: bool) -> io::Result<File> {
@@ -103,6 +187,24 @@ fn open_log(path: &Path, create: bool) -> io::Result<File> {
 impl Store {
     pub(super) fn open(root: &Path) -> io::Result<Self> {
         let path = root.join("policy.log");
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+            .open(root.join("policy.lock"))?;
+        let meta = lock.metadata()?;
+        if !meta.is_file()
+            || meta.nlink() != 1
+            || meta.uid() != nix::unistd::geteuid().as_raw()
+            || meta.permissions().mode() & 0o777 != 0o600
+            || !matches!(meta.len(), 0 | 8)
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        lock.try_lock().map_err(io::Error::from)?;
         let mut state = State::default();
         if let Ok(meta) = path.symlink_metadata()
             && (!meta.is_file()
@@ -112,6 +214,27 @@ impl Store {
             return Err(io::ErrorKind::InvalidData.into());
         }
         let file = open_log(&path, true)?;
+        // A nonempty marker names the last committed byte. Even a complete JSON line may
+        // have been written by an update that subsequently failed to sync or commit.
+        if lock.metadata()?.len() != 0 {
+            let mut bytes = [0; 8];
+            lock.read_exact_at(&mut bytes, 0)?;
+            let committed = u64::from_le_bytes(bytes);
+            if committed > file.metadata()?.len() {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            if committed > 0 {
+                let mut last = [0; 1];
+                file.read_exact_at(&mut last, committed - 1)?;
+                if last[0] != b'\n' {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+            }
+            file.set_len(committed)?;
+            file.sync_all()?;
+            lock.set_len(0)?;
+            lock.sync_all()?;
+        }
         let mut read = BufReader::new(&file);
         let mut good = 0;
         let mut line = Vec::new();
@@ -142,6 +265,9 @@ impl Store {
             path,
             state,
             writable: true,
+            lock,
+            #[cfg(test)]
+            interrupt: None,
         };
         if store.state.events.iter().any(|e| e.outcome == "intent") {
             store.update(|s| {
@@ -174,18 +300,66 @@ impl Store {
         self.writable = false;
         let mut file = open_log(&self.path, false)?;
         if file.metadata()?.len() + frame.len() as u64 > ROTATE_BYTES {
+            // Rotate the already committed state first. Either directory entry describes
+            // exactly the same policy if the directory sync or the following update fails.
             let parent = self.path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+            let directory = File::open(parent)?;
             let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-            temp.write_all(&frame)?;
+            serde_json::to_writer(&mut temp, &self.state)?;
+            temp.write_all(b"\n")?;
             temp.as_file().sync_all()?;
             temp.persist(&self.path)?;
-            File::open(parent)?.sync_all()?;
-        } else {
+            #[cfg(test)]
+            self.fail_at(WriteStage::Compacted)?;
+            directory.sync_all()?;
+            file = open_log(&self.path, false)?;
+        }
+        let committed = file.metadata()?.len();
+        self.lock.write_all_at(&committed.to_le_bytes(), 0)?;
+        self.lock.sync_all()?;
+        let append = (|| -> io::Result<()> {
             file.write_all(&frame)?;
+            #[cfg(test)]
+            self.fail_at(WriteStage::Appended)?;
             file.sync_all()?;
+            #[cfg(test)]
+            self.fail_at(WriteStage::Synced)?;
+            Ok(())
+        })();
+        if let Err(error) = append {
+            // Remove the failed record immediately when possible. The durable marker
+            // stays in place so a later opener also rolls back an interrupted cleanup.
+            file.set_len(committed)?;
+            file.sync_all()?;
+            return Err(error);
+        }
+        let commit = self.lock.set_len(0).and_then(|()| self.lock.sync_all());
+        #[cfg(test)]
+        let commit = commit.and_then(|()| self.fail_at(WriteStage::ClearMarker));
+        if let Err(error) = commit {
+            // Clearing the rollback marker had an uncertain outcome. Restore the log
+            // before returning an error. A surviving marker also restores it on reopen.
+            // Re-arm recovery as well as rolling back now; either durable operation
+            // suffices if the device cannot complete the other one.
+            let marker = self
+                .lock
+                .write_all_at(&committed.to_le_bytes(), 0)
+                .and_then(|()| self.lock.sync_all());
+            let rollback = file.set_len(committed).and_then(|()| file.sync_all());
+            marker.or(rollback)?;
+            return Err(error);
         }
         self.state = next;
         self.writable = true;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn fail_at(&mut self, stage: WriteStage) -> io::Result<()> {
+        if self.interrupt == Some(stage) {
+            self.interrupt = None;
+            return Err(io::Error::other("simulated journal failure"));
+        }
         Ok(())
     }
 
@@ -199,8 +373,14 @@ impl Store {
             role,
             digest: Sha256::digest(token.as_bytes()).into(),
             label: label.into(),
+            created: Some(jiff::Timestamp::now().to_string()),
         };
-        self.update(|s| s.pairs.push(pair))?;
+        // The record names the pair by identifier and role. The label stays in the pair.
+        let record = admin_event(&self.vault, AdminRecord::Pair(PairTarget { pair: id.clone(), role }));
+        self.update(|s| {
+            s.pairs.push(pair);
+            s.events.push(record);
+        })?;
         Ok(id)
     }
 
@@ -213,43 +393,120 @@ impl Store {
         self.state
             .pairs
             .iter()
-            .find(|p| p.role == role && p.digest == digest)
+            .find(|p| {
+                // Compare every byte so timing does not reveal a matching prefix.
+                let diff = p.digest.iter().zip(&digest).fold(0u8, |acc, (a, b)| acc | (a ^ b));
+                p.role == role && diff == 0
+            })
             .map(|p| p.id.clone())
     }
 
+    /// Store a binding. A binding with the same identity is replaced, and history records
+    /// its removal and the new binding in the same commit.
     pub(super) fn bind(&mut self, b: Binding) -> io::Result<()> {
-        if self.state.bindings.len() >= 512
-            && !self.state.bindings.iter().any(|old| {
-                old.id == b.id
-                    || (old.vault_path == b.vault_path
-                        && old.vault_root == b.vault_root
-                        && old.project == b.project
-                        && old.alias == b.alias
-                        && old.purpose.same_kind(&b.purpose))
-            })
-        {
+        let replaced: Vec<_> = self
+            .state
+            .bindings
+            .iter()
+            .filter(|old| old.id == b.id || old.same_identity(&b))
+            .map(Binding::target)
+            .collect();
+        if self.state.bindings.len() >= 512 && replaced.is_empty() {
             return Err(io::ErrorKind::InvalidData.into());
         }
+        let mut records: Vec<_> = replaced
+            .into_iter()
+            .map(|target| admin_event(&self.vault, AdminRecord::Unbind(target)))
+            .collect();
+        records.push(admin_event(&self.vault, AdminRecord::Bind(b.target())));
         self.update(|s| {
-            s.bindings.retain(|old| {
-                !(old.vault_path == b.vault_path
-                    && old.vault_root == b.vault_root
-                    && old.project == b.project
-                    && old.alias == b.alias
-                    && old.purpose.same_kind(&b.purpose))
-            });
+            s.bindings.retain(|old| old.id != b.id && !old.same_identity(&b));
             s.bindings.push(b);
+            s.events.extend(records);
         })
     }
 
-    pub(super) fn revoke(&mut self, id: &str) -> io::Result<()> {
+    /// Pin the provider identifiers learned on a workflow binding's first lookup. This is
+    /// not an administrative action, so it writes no history record.
+    pub(super) fn pin_destination(&mut self, id: &str, destination: (u64, u64)) -> io::Result<()> {
+        if !self.state.bindings.iter().any(|b| b.id == id) {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        self.update(|s| {
+            if let Some(binding) = s.bindings.iter_mut().find(|b| b.id == id) {
+                binding.destination = Some(destination);
+            }
+        })
+    }
+
+    /// Remove one pair or one binding, with its `revoke` or `unbind` record in the same commit.
+    pub(super) fn revoke(&mut self, id: &str) -> io::Result<AdminKind> {
+        let record = if let Some(pair) = self.state.pairs.iter().find(|p| p.id == id) {
+            AdminRecord::Revoke(PairTarget {
+                pair: pair.id.clone(),
+                role: pair.role,
+            })
+        } else if let Some(binding) = self.state.bindings.iter().find(|b| b.id == id) {
+            AdminRecord::Unbind(binding.target())
+        } else {
+            return Err(io::ErrorKind::NotFound.into());
+        };
+        let kind = record.kind();
+        let event = admin_event(&self.vault, record);
         self.update(|s| {
             s.bindings.retain(|b| b.id != id);
             s.pairs.retain(|p| p.id != id);
+            s.events.push(event);
+        })?;
+        Ok(kind)
+    }
+
+    /// Record enabling or disabling, which changes no other stored state.
+    pub(super) fn admin(&mut self, record: AdminRecord) -> io::Result<()> {
+        let event = admin_event(&self.vault, record);
+        self.update(|s| s.events.push(event))
+    }
+
+    pub(super) fn add_project(&mut self, project: Project) -> io::Result<()> {
+        if self.state.projects.contains(&project) {
+            return Ok(());
+        }
+        if self.state.projects.len() >= 128 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        self.update(|s| s.projects.push(project))
+    }
+
+    /// Forget a project and remove its bindings, each with an `unbind` record, in one commit.
+    /// A project with a binding stays known, so the bindings cannot outlive it.
+    pub(super) fn remove_project(&mut self, project: &Project) -> io::Result<()> {
+        let inside = |b: &Binding| {
+            b.vault_path == project.vault_path
+                && b.vault_root == project.vault_root
+                && b.project == project.project
+                && b.environment == project.environment
+        };
+        let records: Vec<_> = self
+            .state
+            .bindings
+            .iter()
+            .filter(|b| inside(b))
+            .map(|b| admin_event(&self.vault, AdminRecord::Unbind(b.target())))
+            .collect();
+        self.update(|s| {
+            s.projects.retain(|p| p != project);
+            s.bindings.retain(|b| !inside(b));
+            s.events.extend(records);
         })
     }
 
-    pub(super) fn intent(&mut self, peer: &str, operation: &str, binding_ids: Vec<String>) -> io::Result<String> {
+    pub(super) fn intent(
+        &mut self,
+        peer: &str,
+        operation: &str,
+        binding_ids: Vec<String>,
+        environment: Option<String>,
+    ) -> io::Result<String> {
         let id = super::random_id();
         let event = Event {
             vault: self.vault.clone(),
@@ -260,6 +517,8 @@ impl Store {
             utc: jiff::Timestamp::now().to_string(),
             outcome: "intent".into(),
             receipt: None,
+            environment,
+            admin: None,
         };
         self.update(|s| s.events.push(event))?;
         Ok(id)
@@ -279,24 +538,226 @@ impl Store {
         })
     }
 
-    pub(super) fn history(&self) -> Vec<String> {
+    fn short(id: &str) -> String {
+        id.chars().take(8).collect()
+    }
+
+    /// Resolve a pair's label when the row is read. History stores only the identifier.
+    fn pair_name(&self, id: &str, role: Option<Role>) -> String {
+        match (self.state.pairs.iter().find(|p| p.id == id), role) {
+            (Some(pair), _) => format!("{} ({:?} · {})", pair.label, pair.role, Self::short(id)),
+            (None, Some(role)) => format!("Removed client ({role:?} · {})", Self::short(id)),
+            (None, None) => format!("Removed client ({})", Self::short(id)),
+        }
+    }
+
+    fn row(&self, e: &Event) -> HistoryRow {
+        let (operation, caller, scope, environment) = match &e.admin {
+            Some(record) => {
+                let (scope, environment) = match record {
+                    AdminRecord::Enable {} | AdminRecord::Disable {} => ("This vault".to_owned(), None),
+                    AdminRecord::Pair(t) | AdminRecord::Revoke(t) => (self.pair_name(&t.pair, Some(t.role)), None),
+                    AdminRecord::Bind(t) | AdminRecord::Unbind(t) => {
+                        (format!("{} · {}", t.alias, t.project), t.environment.clone())
+                    }
+                };
+                (
+                    HistoryOperation::Admin(record.kind()),
+                    "Desktop".to_owned(),
+                    scope,
+                    environment,
+                )
+            }
+            None => {
+                let operation = match e.operation.as_str() {
+                    "launch" => HistoryOperation::Run,
+                    "workflow" => HistoryOperation::WorkflowStatus,
+                    "fill" => HistoryOperation::Fill,
+                    "pair" => HistoryOperation::PairRequest,
+                    _ => HistoryOperation::Other,
+                };
+                let scope = match operation {
+                    HistoryOperation::Fill => "One website".to_owned(),
+                    HistoryOperation::PairRequest => "New client".to_owned(),
+                    _ => {
+                        let known: Vec<_> = e
+                            .binding_ids
+                            .iter()
+                            .filter_map(|id| self.state.bindings.iter().find(|b| &b.id == id))
+                            .collect();
+                        match known.first() {
+                            Some(first) if known.len() == e.binding_ids.len() => format!(
+                                "{} · {}",
+                                known.iter().map(|b| b.alias.as_str()).collect::<Vec<_>>().join(", "),
+                                first.project.display()
+                            ),
+                            _ => format!("{} binding(s)", e.binding_ids.len()),
+                        }
+                    }
+                };
+                let caller = if operation == HistoryOperation::PairRequest {
+                    "New client".to_owned()
+                } else {
+                    self.pair_name(&e.peer, None)
+                };
+                (operation, caller, scope, e.environment.clone())
+            }
+        };
+        HistoryRow {
+            time: e.utc.clone(),
+            operation,
+            caller,
+            scope,
+            environment,
+            outcome: HistoryOutcome::read(&e.outcome),
+            receipt: e.receipt.clone(),
+        }
+    }
+
+    /// Newest first, for the vault in use.
+    pub(super) fn history_rows(&self) -> Vec<HistoryRow> {
         self.state
             .events
             .iter()
             .rev()
             .filter(|e| e.vault == self.vault)
-            .map(|e| {
-                format!(
-                    "{} · {} · {} · {}{}",
-                    e.utc,
-                    e.peer.chars().take(8).collect::<String>(),
-                    e.operation,
-                    e.outcome,
-                    e.receipt.as_deref().map(|r| format!(" ({r})")).unwrap_or_default()
-                )
+            .map(|e| self.row(e))
+            .collect()
+    }
+
+    pub(super) fn history(&self) -> Vec<String> {
+        self.history_rows()
+            .into_iter()
+            .map(|row| {
+                let mut line = format!("{} · {} · {}", row.time, row.caller, row.operation.label());
+                if row.operation.kind().is_some() || row.environment.is_some() {
+                    line.push_str(&format!(" · {}", row.scope));
+                }
+                if let Some(environment) = &row.environment {
+                    line.push_str(&format!(" · {environment}"));
+                }
+                if row.operation.kind().is_none() {
+                    line.push_str(&format!(" · {}", row.outcome.label()));
+                }
+                if let Some(receipt) = &row.receipt {
+                    line.push_str(&format!(" ({receipt})"));
+                }
+                line
             })
             .collect()
     }
+}
+
+/// What a history row describes. Requests and administrative actions share one list.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum HistoryOperation {
+    Run,
+    WorkflowStatus,
+    Fill,
+    /// A client asked to pair. The stored pair has its own `Admin(Pair)` row.
+    PairRequest,
+    Admin(AdminKind),
+    /// An operation name this build does not know.
+    Other,
+}
+
+impl HistoryOperation {
+    /// Every filterable operation, in display order.
+    #[allow(dead_code, reason = "the project-first screen filters by these")]
+    pub(crate) const ALL: [Self; 10] = [
+        Self::Run,
+        Self::WorkflowStatus,
+        Self::Fill,
+        Self::PairRequest,
+        Self::Admin(AdminKind::Enable),
+        Self::Admin(AdminKind::Disable),
+        Self::Admin(AdminKind::Pair),
+        Self::Admin(AdminKind::Revoke),
+        Self::Admin(AdminKind::Bind),
+        Self::Admin(AdminKind::Unbind),
+    ];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Run => "run",
+            Self::WorkflowStatus => "workflow status",
+            Self::Fill => "fill",
+            Self::PairRequest => "pair request",
+            Self::Admin(kind) => kind.as_str(),
+            Self::Other => "other",
+        }
+    }
+
+    /// The administrative kind, if this is not a request.
+    pub(crate) fn kind(self) -> Option<AdminKind> {
+        match self {
+            Self::Admin(kind) => Some(kind),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum HistoryOutcome {
+    /// Intent is recorded and the result is not yet known.
+    Pending,
+    Approved,
+    Delivered,
+    Denied,
+    Cancelled,
+    Expired,
+    Failed,
+    /// The desktop stopped between intent and receipt. A value may have been released.
+    Unknown,
+    /// An administrative action, stored together with its change.
+    Done,
+}
+
+impl HistoryOutcome {
+    fn read(stored: &str) -> Self {
+        match stored {
+            "intent" => Self::Pending,
+            "approved" => Self::Approved,
+            "delivered" => Self::Delivered,
+            "denied" => Self::Denied,
+            "cancelled" => Self::Cancelled,
+            "expired" => Self::Expired,
+            "failed" => Self::Failed,
+            DONE => Self::Done,
+            _ => Self::Unknown,
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Approved => "approved",
+            Self::Delivered => "delivered",
+            Self::Denied => "denied",
+            Self::Cancelled => "cancelled",
+            Self::Expired => "expired",
+            Self::Failed => "failed",
+            Self::Unknown => "unknown",
+            Self::Done => "done",
+        }
+    }
+}
+
+/// One history row for display. It holds no entry title and no field value.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct HistoryRow {
+    /// UTC, RFC 3339.
+    pub time: String,
+    pub operation: HistoryOperation,
+    /// Pair label resolved when read, or `Desktop` for an administrative action.
+    pub caller: String,
+    /// Aliases and project, or the client an administrative action targeted.
+    pub scope: String,
+    /// Named environment of a run, bind or unbind. `None` is the default or not applicable.
+    pub environment: Option<String>,
+    pub outcome: HistoryOutcome,
+    /// Delivery receipt of a run or fill, for example `received`.
+    pub receipt: Option<String>,
 }
 
 #[cfg(test)]
@@ -309,7 +770,7 @@ mod tests {
         let mut store = Store::open(root.path()).unwrap();
         let token = super::super::random_id();
         let id = store.add_pair(Role::Terminal, "Test terminal", &token).unwrap();
-        let event = store.intent(&id, "launch", vec![]).unwrap();
+        let event = store.intent(&id, "launch", vec![], None).unwrap();
         drop(store);
         let path = root.path().join("policy.log");
         OpenOptions::new()
@@ -336,15 +797,89 @@ mod tests {
     fn storage_failure_cancels_pending_writes_and_preserves_previous_commit() {
         let root = tempfile::tempdir().unwrap();
         let mut store = Store::open(root.path()).unwrap();
-        store.intent("peer", "fill", vec![]).unwrap();
+        store.intent("peer", "fill", vec![], None).unwrap();
         let old = root.path().join("saved");
         fs::rename(&store.path, &old).unwrap();
         std::os::unix::fs::symlink(&old, &store.path).unwrap();
-        assert!(store.intent("peer", "launch", vec![]).is_err());
+        assert!(store.intent("peer", "launch", vec![], None).is_err());
         assert!(!store.writable());
+        drop(store);
         assert!(Store::open(root.path()).is_err());
         assert!(!fs::read_to_string(old).unwrap().contains("launch"));
     }
+    #[test]
+    fn reopening_after_failed_write_sync_compaction_or_commit_restores_the_prior_policy() {
+        for stage in [
+            WriteStage::Appended,
+            WriteStage::Synced,
+            WriteStage::ClearMarker,
+            WriteStage::Compacted,
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let mut store = Store::open(root.path()).unwrap();
+            let kept = store.add_pair(Role::Terminal, "Kept", "synthetic-kept").unwrap();
+            let committed = serde_json::to_value(&store.state).unwrap();
+            if stage == WriteStage::Compacted {
+                // Expand the log with complete copies of its last committed state.
+                let frame = fs::read(&store.path).unwrap();
+                let mut log = open_log(&store.path, false).unwrap();
+                while log.metadata().unwrap().len() < ROTATE_BYTES {
+                    log.write_all(&frame).unwrap();
+                }
+                log.sync_all().unwrap();
+            }
+            store.interrupt = Some(stage);
+            assert!(
+                store
+                    .add_pair(Role::Terminal, "Uncommitted", "synthetic-dropped")
+                    .is_err()
+            );
+            assert!(!store.writable());
+            let disk = fs::read_to_string(&store.path).unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(disk.lines().last().unwrap()).unwrap(),
+                committed
+            );
+            drop(store);
+            let mut reopened = Store::open(root.path()).unwrap();
+            assert_eq!(serde_json::to_value(&reopened.state).unwrap(), committed);
+            assert_eq!(reopened.authenticate(Role::Terminal, "synthetic-kept"), Some(kept));
+            assert!(reopened.authenticate(Role::Terminal, "synthetic-dropped").is_none());
+            assert!(reopened.admin(AdminRecord::Enable {}).is_ok());
+        }
+    }
+
+    #[test]
+    fn an_interrupted_complete_append_is_discarded_using_the_durable_rollback_marker() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open(root.path()).unwrap();
+        let kept = store.add_pair(Role::Terminal, "Kept", "synthetic-first").unwrap();
+        let previous = fs::read(&store.path).unwrap();
+        store.add_pair(Role::Terminal, "Discarded", "synthetic-second").unwrap();
+        // Simulate a process dying after the new frame reached disk but before the
+        // transaction committed by clearing its rollback marker.
+        store
+            .lock
+            .write_all_at(&(previous.len() as u64).to_le_bytes(), 0)
+            .unwrap();
+        store.lock.sync_all().unwrap();
+        drop(store);
+        let reopened = Store::open(root.path()).unwrap();
+        assert_eq!(fs::read(&reopened.path).unwrap(), previous);
+        assert_eq!(reopened.state.pairs.len(), 1);
+        assert_eq!(reopened.state.pairs[0].id, kept);
+        assert!(reopened.authenticate(Role::Terminal, "synthetic-second").is_none());
+    }
+
+    #[test]
+    fn second_writer_is_refused_while_the_store_is_open() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        assert!(Store::open(root.path()).is_err());
+        drop(store);
+        assert!(Store::open(root.path()).is_ok());
+    }
+
     #[test]
     fn newest_five_hundred_completed_events_survive_compaction() {
         let root = tempfile::tempdir().unwrap();
@@ -361,6 +896,8 @@ mod tests {
                         utc: "test".into(),
                         outcome: if i == 0 { "intent" } else { "delivered" }.into(),
                         receipt: None,
+                        environment: None,
+                        admin: None,
                     });
                 }
             })
@@ -371,7 +908,292 @@ mod tests {
             store.update(|_| {}).unwrap();
         }
         assert!(store.path.metadata().unwrap().len() < ROTATE_BYTES);
+        drop(store);
         let opened = Store::open(root.path()).unwrap();
         assert_eq!(opened.state.events.len(), 500);
+    }
+
+    const OLD_JOURNAL: &str = include_str!("fixtures/policy-before-environments.log");
+
+    fn sample(vault: &str, environment: Option<&str>, entry: &str) -> Binding {
+        Binding {
+            id: super::super::random_id(),
+            vault_path: PathBuf::from(vault),
+            vault_root: "synthetic-root".into(),
+            project: PathBuf::from("/synthetic/project"),
+            environment: environment.map(str::to_owned),
+            alias: "sample".into(),
+            purpose: BindingPurpose::Run,
+            entry: entry.into(),
+            field: "Password".into(),
+            destination: None,
+        }
+    }
+
+    fn lines(store: &Store) -> Vec<serde_json::Value> {
+        fs::read_to_string(&store.path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    fn kinds(state: &serde_json::Value) -> Vec<String> {
+        state["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| !e["admin"].is_null())
+            .map(|e| e["admin"]["kind"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn journal_written_before_environments_loads_in_the_default_environment() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("policy.log");
+        fs::write(&path, OLD_JOURNAL).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(!OLD_JOURNAL.contains("environment") && !OLD_JOURNAL.contains("projects"));
+        let mut store = Store::open(root.path()).unwrap();
+        assert_eq!(store.state.bindings.len(), 2);
+        assert!(store.state.bindings.iter().all(|b| b.environment.is_none()));
+        assert!(store.state.projects.is_empty());
+        assert_eq!(store.state.bindings[1].destination, Some((11, 15)));
+        assert!(store.state.pairs[0].created.is_none());
+        assert!(store.authenticate(Role::Terminal, "synthetic-old-pair-token").is_some());
+        // The old run keeps its place in history and names no environment.
+        store.vault = "c3".repeat(32);
+        let rows = store.history_rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].operation, HistoryOperation::Run);
+        assert_eq!(rows[0].outcome, HistoryOutcome::Delivered);
+        assert_eq!(rows[0].environment, None);
+        // The same alias bound for a named environment sits beside the old binding.
+        let mut staging = store.state.bindings[0].clone();
+        staging.id = super::super::random_id();
+        staging.environment = Some("staging".into());
+        store.bind(staging).unwrap();
+        assert_eq!(store.state.bindings.len(), 3);
+        drop(store);
+        let reopened = Store::open(root.path()).unwrap();
+        assert_eq!(
+            reopened
+                .state
+                .bindings
+                .iter()
+                .filter(|b| b.alias == "sample")
+                .map(|b| b.environment.as_deref())
+                .collect::<Vec<_>>(),
+            [None, Some("staging")]
+        );
+    }
+
+    #[test]
+    fn the_environment_is_part_of_a_binding_identity() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open(root.path()).unwrap();
+        store.bind(sample("/synthetic/a.kdbx", None, "entry-one")).unwrap();
+        store
+            .bind(sample("/synthetic/a.kdbx", Some("staging"), "entry-two"))
+            .unwrap();
+        store
+            .bind(sample("/synthetic/a.kdbx", Some("prod"), "entry-three"))
+            .unwrap();
+        assert_eq!(store.state.bindings.len(), 3);
+        // Binding again in one environment replaces only that environment's binding.
+        store
+            .bind(sample("/synthetic/a.kdbx", Some("staging"), "entry-four"))
+            .unwrap();
+        let entry = |environment: Option<&str>| {
+            store
+                .state
+                .bindings
+                .iter()
+                .find(|b| b.environment.as_deref() == environment)
+                .map(|b| b.entry.clone())
+        };
+        assert_eq!(store.state.bindings.len(), 3);
+        assert_eq!(entry(None).as_deref(), Some("entry-one"));
+        assert_eq!(entry(Some("staging")).as_deref(), Some("entry-four"));
+        assert_eq!(entry(Some("prod")).as_deref(), Some("entry-three"));
+    }
+
+    #[test]
+    fn each_administrative_action_shares_one_journal_write_with_its_change() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open(root.path()).unwrap();
+        store.vault = "synthetic-vault".into();
+        store.admin(AdminRecord::Enable {}).unwrap();
+        let pair = store
+            .add_pair(Role::Terminal, "Synthetic label", "synthetic-token")
+            .unwrap();
+        let first = sample("/synthetic/a.kdbx", Some("staging"), "entry-one");
+        let first_id = first.id.clone();
+        store.bind(first).unwrap();
+        let second = sample("/synthetic/a.kdbx", Some("staging"), "entry-two");
+        let second_id = second.id.clone();
+        store.bind(second).unwrap();
+        assert_eq!(store.revoke(&second_id).unwrap(), AdminKind::Unbind);
+        assert_eq!(store.revoke(&pair).unwrap(), AdminKind::Revoke);
+        assert!(store.revoke("unknown").is_err());
+        store.admin(AdminRecord::Disable {}).unwrap();
+        let log = lines(&store);
+        // One line per action. Each line holds the change and every record written so far.
+        assert_eq!(log.len(), 7);
+        assert_eq!(kinds(&log[0]), ["enable"]);
+        assert_eq!(kinds(&log[1]), ["enable", "pair"]);
+        assert_eq!(log[1]["pairs"][0]["id"], pair.as_str());
+        assert_eq!(log[1]["events"][1]["admin"]["pair"], pair.as_str());
+        assert_eq!(kinds(&log[2]), ["enable", "pair", "bind"]);
+        assert_eq!(log[2]["bindings"][0]["id"], first_id.as_str());
+        assert_eq!(log[2]["events"][2]["admin"]["environment"], "staging");
+        // Binding the same identity again records the removal and the new binding together.
+        assert_eq!(kinds(&log[3]), ["enable", "pair", "bind", "unbind", "bind"]);
+        assert_eq!(log[3]["events"][3]["admin"]["binding"], first_id.as_str());
+        assert_eq!(log[3]["bindings"].as_array().unwrap().len(), 1);
+        assert_eq!(log[3]["bindings"][0]["id"], second_id.as_str());
+        assert_eq!(kinds(&log[4]).last().map(String::as_str), Some("unbind"));
+        assert!(log[4]["bindings"].as_array().unwrap().is_empty());
+        assert_eq!(kinds(&log[5]).last().map(String::as_str), Some("revoke"));
+        assert!(log[5]["pairs"].as_array().unwrap().is_empty());
+        assert_eq!(kinds(&log[6]).last().map(String::as_str), Some("disable"));
+        // A record holds only the fields its kind allows. The pair label is not one of them.
+        for event in log[6]["events"].as_array().unwrap() {
+            let record = event["admin"].as_object().unwrap();
+            let kind: AdminKind = serde_json::from_value(record["kind"].clone()).unwrap();
+            assert!(record.keys().all(|key| kind.allowed_fields().contains(&key.as_str())));
+            assert!(!event.to_string().contains("Synthetic label"));
+        }
+        let rows = store.history_rows();
+        assert_eq!(
+            rows.iter().map(|r| r.operation.label()).collect::<Vec<_>>(),
+            [
+                "disable", "revoke", "unbind", "bind", "unbind", "bind", "pair", "enable"
+            ]
+        );
+        assert!(
+            rows.iter()
+                .all(|r| r.outcome == HistoryOutcome::Done && r.caller == "Desktop")
+        );
+        assert_eq!(rows[3].environment.as_deref(), Some("staging"));
+        assert_eq!(rows[3].scope, "sample · /synthetic/project");
+        // The revoked pair is named by role and identifier, since its label left with it.
+        assert!(rows[1].scope.starts_with("Removed client (Terminal"));
+        let text = store.history();
+        assert!(text[3].contains("bind") && text[3].contains("staging") && !text[3].ends_with('Z'));
+        assert!(text.iter().all(|line| line.contains("Z · Desktop · ")));
+    }
+
+    #[test]
+    fn a_failed_write_leaves_neither_the_change_nor_its_record() {
+        type Action = fn(&mut Store, &str, &str) -> bool;
+        let actions: [(&str, Action); 7] = [
+            ("enable", |s, _, _| s.admin(AdminRecord::Enable {}).is_err()),
+            ("disable", |s, _, _| s.admin(AdminRecord::Disable {}).is_err()),
+            ("pair", |s, _, _| {
+                s.add_pair(Role::Browser, "Other", "other-token").is_err()
+            }),
+            ("revoke", |s, pair, _| s.revoke(pair).is_err()),
+            ("bind", |s, _, _| {
+                s.bind(sample("/synthetic/a.kdbx", Some("prod"), "entry-two")).is_err()
+            }),
+            ("unbind", |s, _, binding| s.revoke(binding).is_err()),
+            ("project", |s, _, _| {
+                s.add_project(Project {
+                    vault_path: "/synthetic/a.kdbx".into(),
+                    vault_root: "synthetic-root".into(),
+                    project: "/synthetic/other".into(),
+                    environment: None,
+                })
+                .is_err()
+            }),
+        ];
+        for (name, action) in actions {
+            let root = tempfile::tempdir().unwrap();
+            let mut store = Store::open(root.path()).unwrap();
+            let pair = store.add_pair(Role::Terminal, "Kept", "kept-token").unwrap();
+            let kept = sample("/synthetic/a.kdbx", None, "entry-one");
+            let binding = kept.id.clone();
+            store.bind(kept).unwrap();
+            let before = serde_json::to_string(&store.state).unwrap();
+            let old = root.path().join("saved");
+            fs::rename(&store.path, &old).unwrap();
+            let saved = fs::read(&old).unwrap();
+            std::os::unix::fs::symlink(&old, &store.path).unwrap();
+            assert!(action(&mut store, &pair, &binding), "{name} must report the failure");
+            assert_eq!(serde_json::to_string(&store.state).unwrap(), before, "{name}");
+            assert_eq!(fs::read(&old).unwrap(), saved, "{name}");
+            // The store stays closed to writes, so no later request can be approved.
+            assert!(!store.writable(), "{name}");
+            assert!(store.admin(AdminRecord::Enable {}).is_err(), "{name}");
+            assert!(store.intent(&pair, "launch", vec![], None).is_err(), "{name}");
+            assert!(store.authenticate(Role::Terminal, "kept-token").is_some(), "{name}");
+            drop(store);
+            assert!(Store::open(root.path()).is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn administrative_records_count_toward_the_five_hundred_kept() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open(root.path()).unwrap();
+        store
+            .update(|s| {
+                for _ in 0..499 {
+                    s.events.push(admin_event("", AdminRecord::Enable {}));
+                }
+            })
+            .unwrap();
+        let open = store.intent("pair", "launch", vec![], Some("staging".into())).unwrap();
+        for _ in 0..3 {
+            store.admin(AdminRecord::Disable {}).unwrap();
+        }
+        // 500 completed records and the unresolved intent, which is never rotated out.
+        assert_eq!(store.state.events.len(), 501);
+        assert!(store.state.events.iter().any(|e| e.id == open));
+        let rows = store.history_rows();
+        assert_eq!(rows[0].operation, HistoryOperation::Admin(AdminKind::Disable));
+        assert_eq!(
+            rows.iter()
+                .filter(|r| r.operation == HistoryOperation::Admin(AdminKind::Enable))
+                .count(),
+            497
+        );
+        let run = rows.iter().find(|r| r.operation == HistoryOperation::Run).unwrap();
+        assert_eq!(run.environment.as_deref(), Some("staging"));
+        assert_eq!(run.outcome, HistoryOutcome::Pending);
+        drop(store);
+        // On reopen the unmatched intent becomes `unknown`, a completed record like the others.
+        assert_eq!(Store::open(root.path()).unwrap().state.events.len(), 500);
+    }
+
+    #[test]
+    fn removing_a_project_removes_its_bindings_in_one_write() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open(root.path()).unwrap();
+        let project = |environment: Option<&str>| Project {
+            vault_path: "/synthetic/a.kdbx".into(),
+            vault_root: "synthetic-root".into(),
+            project: "/synthetic/project".into(),
+            environment: environment.map(str::to_owned),
+        };
+        store.add_project(project(Some("staging"))).unwrap();
+        store.add_project(project(Some("staging"))).unwrap();
+        assert_eq!(store.state.projects.len(), 1);
+        store
+            .bind(sample("/synthetic/a.kdbx", Some("staging"), "entry-one"))
+            .unwrap();
+        store.bind(sample("/synthetic/a.kdbx", None, "entry-two")).unwrap();
+        let written = lines(&store).len();
+        store.remove_project(&project(Some("staging"))).unwrap();
+        let log = lines(&store);
+        assert_eq!(log.len(), written + 1);
+        assert_eq!(kinds(&log[written]), ["bind", "bind", "unbind"]);
+        assert!(store.state.projects.is_empty());
+        assert_eq!(store.state.bindings.len(), 1);
+        assert!(store.state.bindings[0].environment.is_none());
+        drop(store);
+        assert!(Store::open(root.path()).unwrap().state.projects.is_empty());
     }
 }
