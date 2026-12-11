@@ -1,5 +1,7 @@
 //! Headless project configuration and local client contracts for OxideVault.
 
+pub mod history;
+
 pub mod template;
 
 #[cfg(target_os = "macos")]

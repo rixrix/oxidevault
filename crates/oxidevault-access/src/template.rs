@@ -1,10 +1,13 @@
-//! Bounded parser for the project-local `.env.oxidevault` file.
+//! Bounded parser for the project-local `.env.oxidevault` file, and the naming rule
+//! for its per-environment variants.
 //!
 //! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-2] [DES-TEMPLATE]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
+use std::path::Path;
 
 use thiserror::Error;
 use zeroize::Zeroizing;
@@ -13,6 +16,78 @@ use zeroize::Zeroizing;
 pub const MAX_BYTES: usize = 65_536;
 /// Maximum number of environment assignments in one file.
 pub const MAX_KEYS: usize = 128;
+
+/// File name of the default project template.
+pub const FILE_NAME: &str = ".env.oxidevault";
+/// Longest accepted environment name, in bytes.
+pub const MAX_ENVIRONMENT: usize = 32;
+
+/// Whether `name` is an environment name: 1 to 32 lowercase ASCII letters, digits, `-`
+/// and `_`, starting with a letter or digit.
+///
+/// The name becomes part of a file name. The pattern has no separator, dot, control
+/// character or non-ASCII text, so a valid name cannot select a file outside the project
+/// folder. Check a name with this function before it reaches a path, a request or a store.
+pub fn valid_environment(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    name.len() <= MAX_ENVIRONMENT
+        && bytes
+            .next()
+            .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
+/// Template file name for an environment: `.env.oxidevault` when absent, otherwise
+/// `.env.oxidevault.<name>`. Returns `None` for an invalid name, so a caller cannot
+/// build a path from one.
+pub fn file_name(environment: Option<&str>) -> Option<String> {
+    match environment {
+        None => Some(FILE_NAME.to_owned()),
+        Some(name) if valid_environment(name) => Some(format!("{FILE_NAME}.{name}")),
+        Some(_) => None,
+    }
+}
+
+/// Open a project template without following the final link or waiting on a FIFO.
+/// The caller must still bound the read because a regular file can grow after open.
+///
+/// # Errors
+/// Returns an I/O error for a missing, unreadable or non-regular file.
+pub fn open_file(path: &Path) -> io::Result<File> {
+    let regular = |metadata: fs::Metadata| {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt as _;
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+            metadata.is_file() && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+        }
+        #[cfg(not(windows))]
+        {
+            metadata.is_file()
+        }
+    };
+    if !regular(fs::symlink_metadata(path)?) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK | nix::libc::O_NOCTTY);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path)?;
+    if !regular(file.metadata()?) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(file)
+}
 
 /// Literal values may have been pasted into a file accidentally. Never format their contents.
 pub enum Value {
@@ -53,7 +128,10 @@ pub enum TemplateError {
     },
 }
 
-fn identifier(name: &str) -> bool {
+/// Whether a declaration key or vault alias uses the template's ASCII identifier grammar.
+/// The complete template or protocol frame supplies the size bound.
+#[must_use]
+pub fn valid_identifier(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes.next().is_some_and(|b| b == b'_' || b.is_ascii_alphabetic())
         && bytes.all(|b| b == b'_' || b.is_ascii_alphanumeric())
@@ -79,7 +157,8 @@ impl Template {
     /// Parse without expanding or resolving any secret.
     ///
     /// # Errors
-    /// Returns the first invalid declaration or size violation.
+    /// Returns the first invalid declaration, reserved key ([`forbidden_key`]) or size
+    /// violation.
     pub fn parse(input: &str) -> Result<Self, TemplateError> {
         if input.len() > MAX_BYTES {
             return Err(TemplateError::TooLarge);
@@ -104,7 +183,7 @@ impl Template {
                     reason: "expected KEY=value",
                 });
             };
-            if !identifier(key) {
+            if !valid_identifier(key) {
                 return Err(TemplateError::Line {
                     line,
                     reason: "invalid environment key",
@@ -115,6 +194,9 @@ impl Template {
                 key: key.chars().take(80).collect(),
                 reason,
             };
+            if forbidden_key(key) {
+                return Err(error("reserved environment key"));
+            }
             if entries.contains_key(key) {
                 return Err(error("duplicate key"));
             }
@@ -129,7 +211,7 @@ impl Template {
                 let alias = raw
                     .strip_prefix("{{")
                     .and_then(|s| s.strip_suffix("}}"))
-                    .filter(|s| identifier(s));
+                    .filter(|s| valid_identifier(s));
                 Value::Alias(alias.ok_or_else(|| error("expected a whole-value alias"))?.to_owned())
             } else {
                 Value::Literal(Zeroizing::new(raw.to_owned()))
@@ -156,13 +238,43 @@ impl Template {
     }
 }
 
-/// Environment overrides that may redirect executable or library loading.
+/// Names a template may not set, compared without regard to ASCII case.
+const RESERVED: [&str; 9] = [
+    "PATH",
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "NODE_OPTIONS",
+    "BASH_ENV",
+    "ENV",
+    "PYTHONPATH",
+    "PYTHONSTARTUP",
+    "GIT_SSH_COMMAND",
+];
+/// Every key with this prefix is reserved, compared without regard to ASCII case.
+const RESERVED_PREFIX: &str = "DYLD_";
+/// Also reserved where the platform itself reads them.
+const RESERVED_WINDOWS: [&str; 3] = ["SystemRoot", "PATHEXT", "ComSpec"];
+
+/// Whether a template may not set `key`, because the key redirects how a program, a
+/// library or an interpreter's startup code is found.
+///
+/// Reserved: `PATH`, `LD_PRELOAD`, `LD_LIBRARY_PATH`, `NODE_OPTIONS`, `BASH_ENV`, `ENV`,
+/// `PYTHONPATH`, `PYTHONSTARTUP`, `GIT_SSH_COMMAND` and every key that starts with
+/// `DYLD_`. On Windows also `SystemRoot`, `PATHEXT` and `ComSpec`.
+///
+/// The comparison ignores ASCII case on every platform. Windows treats `Path` and `PATH`
+/// as one variable. macOS and Linux treat them as two, but a template has no need for a
+/// case variant of a reserved name, and a tool that folds case would read it as the
+/// reserved one. Only the exact name or prefix matches: `MY_PATH`, `PATH_INFO`,
+/// `ENVIRONMENT` and `XDYLD_A` stay allowed.
+///
+/// [`Template::parse`] applies this rule to every key, so each reader of a template
+/// refuses a reserved key before it prompts for or looks up a value.
 pub fn forbidden_key(key: &str) -> bool {
-    #[cfg(windows)]
-    let folded = key.to_ascii_uppercase();
-    #[cfg(windows)]
-    let key = folded.as_str();
-    matches!(key, "PATH" | "LD_PRELOAD" | "LD_LIBRARY_PATH")
-        || key.starts_with("DYLD_")
-        || (cfg!(windows) && matches!(key, "SYSTEMROOT" | "PATHEXT" | "COMSPEC"))
+    let prefixed = key
+        .get(..RESERVED_PREFIX.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(RESERVED_PREFIX));
+    prefixed
+        || RESERVED.iter().any(|name| key.eq_ignore_ascii_case(name))
+        || (cfg!(windows) && RESERVED_WINDOWS.iter().any(|name| key.eq_ignore_ascii_case(name)))
 }

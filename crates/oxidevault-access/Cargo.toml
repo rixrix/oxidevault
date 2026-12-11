@@ -18,6 +18,10 @@ tempfile.workspace = true
 # Same-user Unix socket peer credentials, using the safe getpeereid wrapper (MIT).
 nix = { version = "=0.32.0", default-features = false, features = ["socket", "user"] }
 
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+# Use the same OS flags as the desktop when opening a project template for offline checks.
+nix = { version = "=0.32.0", default-features = false }
+
 [dev-dependencies]
 tempfile.workspace = true
 

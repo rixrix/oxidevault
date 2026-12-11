@@ -1,5 +1,9 @@
-//! Bounded v1 local-broker messages. OS peer checks precede this layer. Pairing,
+//! Bounded v2 local-broker messages. OS peer checks precede this layer. Pairing,
 //! connection state, replay checks and user approval belong to the desktop broker.
+//!
+//! Version 2 adds `show_project`, its `shown` result and an optional `environment` on
+//! `check_bindings`, `launch` and `show_project`. A request in any other version is
+//! answered with `unsupported_version` in the requester's own envelope version.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -10,9 +14,12 @@ use serde::ser::SerializeMap as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use zeroize::Zeroizing;
 
+use crate::template::{valid_environment, valid_identifier};
+
 /// Maximum encoded JSON payload, excluding its 4-byte little-endian length.
 pub const MAX_FRAME: usize = 64 * 1024;
-const VERSION: u8 = 1;
+/// Version carried by every request and reply envelope.
+pub const VERSION: u8 = 2;
 
 /// Pairing capability requested by a client.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -128,9 +135,21 @@ pub enum Operation {
     },
     CheckBindings {
         project: String,
+        /// Absent means the default template.
+        #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+        environment: Option<String>,
+    },
+    /// Ask the desktop to show one project. Carries the folder and environment only,
+    /// and releases nothing.
+    ShowProject {
+        project: String,
+        #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+        environment: Option<String>,
     },
     Launch {
         project: String,
+        #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+        environment: Option<String>,
         executable: String,
         argv: Vec<String>,
     },
@@ -170,6 +189,7 @@ impl fmt::Debug for Operation {
             Self::PairConfirm { .. } => "PairConfirm",
             Self::Authenticate { .. } => "Authenticate",
             Self::CheckBindings { .. } => "CheckBindings",
+            Self::ShowProject { .. } => "ShowProject",
             Self::Launch { .. } => "Launch",
             Self::LaunchAck { .. } => "LaunchAck",
             Self::LaunchFailed { .. } => "LaunchFailed",
@@ -186,16 +206,23 @@ impl Operation {
         match self {
             Self::PairBegin { .. } | Self::Authenticate { .. } => true,
             Self::PairConfirm { code } => valid_code(code),
-            Self::CheckBindings { project } => valid_path(project),
+            Self::CheckBindings { project, environment } | Self::ShowProject { project, environment } => {
+                valid_path(project) && valid_scope(environment.as_deref())
+            }
             Self::Launch {
                 project,
+                environment,
                 executable,
                 argv,
             } => {
                 valid_path(project)
+                    && valid_scope(environment.as_deref())
                     && valid_path(executable)
                     && argv.len() <= 128
-                    && argv.iter().all(|arg| arg.len() <= 8192 && !arg.contains('\0'))
+                    // Arguments are shown on the approval card. Line breaks stay legal in them.
+                    && argv
+                        .iter()
+                        .all(|arg| arg.len() <= 8192 && !arg.contains('\0') && !arg.chars().any(format_mark))
             }
             Self::LaunchAck { request } | Self::LaunchFailed { request } => valid_id(request),
             Self::WorkflowStatus {
@@ -204,7 +231,7 @@ impl Operation {
                 revision,
             } => {
                 valid_path(project)
-                    && valid_alias(binding)
+                    && valid_identifier(binding)
                     && revision.len() == 40
                     && revision.bytes().all(|b| b.is_ascii_hexdigit())
             }
@@ -220,8 +247,31 @@ impl Operation {
     }
 }
 
+/// A character that changes how surrounding text is ordered or drawn without being
+/// visible itself: the directional marks, embeddings, overrides and isolates, and the
+/// byte order mark. Text with one can read differently from the bytes a request carries.
+#[must_use]
+pub fn format_mark(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{061c}' | '\u{feff}'
+    )
+}
+
+/// Whether the text can be shown to a person as it is: no control character and no
+/// [`format_mark`]. Paths a person approves on screen must pass this.
+#[must_use]
+pub fn displayable(text: &str) -> bool {
+    !text.chars().any(|c| c.is_control() || format_mark(c))
+}
+
 fn valid_path(text: &str) -> bool {
-    Path::new(text).is_absolute() && text.len() <= 4096 && !text.chars().any(char::is_control)
+    Path::new(text).is_absolute() && text.len() <= 4096 && displayable(text)
+}
+
+// The name later selects a template file, so reject it before any handler sees it.
+fn valid_scope(environment: Option<&str>) -> bool {
+    environment.is_none_or(valid_environment)
 }
 
 fn valid_https_text(text: &str) -> bool {
@@ -246,7 +296,7 @@ impl Request {
     /// Construct a request that can be sent on the wire.
     ///
     /// # Errors
-    /// Returns an error for invalid ID, comparison code or project path.
+    /// Returns an error for invalid ID, comparison code, project path or environment name.
     pub fn new(id: &str, operation: Operation) -> io::Result<Self> {
         if !valid_id(id) || !operation.valid() {
             return Err(invalid());
@@ -342,6 +392,8 @@ pub enum ResultBody {
         conclusion: Option<String>,
         failed_job: Option<String>,
     },
+    /// The desktop accepted a `show_project` request. Nothing was released.
+    Shown,
 }
 
 impl fmt::Debug for ResultBody {
@@ -355,6 +407,7 @@ impl fmt::Debug for ResultBody {
             Self::Ticket { .. } => "Ticket",
             Self::Login { .. } => "Login",
             Self::Workflow { .. } => "Workflow",
+            Self::Shown => "Shown",
         })
     }
 }
@@ -363,9 +416,12 @@ impl ResultBody {
     fn valid(&self) -> bool {
         match self {
             Self::PairCode { code } => valid_code(code),
-            Self::Bindings { bindings } => bindings.len() <= 128 && bindings.keys().all(|k| valid_alias(k)),
+            Self::Bindings { bindings } => bindings.len() <= 128 && bindings.keys().all(|k| valid_identifier(k)),
             Self::Released { env } => {
-                env.len() <= 128 && env.iter().all(|(k, v)| valid_alias(k) && !v.expose().contains('\0'))
+                env.len() <= 128
+                    && env
+                        .iter()
+                        .all(|(k, v)| valid_identifier(k) && !v.expose().contains('\0'))
             }
             Self::Ticket { ticket } => valid_ticket(ticket),
             Self::Workflow {
@@ -379,7 +435,7 @@ impl ResultBody {
                         .as_ref()
                         .is_none_or(|name| name.len() <= 256 && !name.chars().any(char::is_control))
             }
-            Self::Login { .. } | Self::Paired { .. } | Self::Authenticated => true,
+            Self::Login { .. } | Self::Paired { .. } | Self::Authenticated | Self::Shown => true,
         }
     }
 }
@@ -409,6 +465,7 @@ impl Serialize for ResultBody {
                     m.serialize_entry("failed_job", job)?;
                 }
             }
+            Self::Shown => m.serialize_entry("shown", &true)?,
         }
         m.end()
     }
@@ -512,6 +569,8 @@ struct InResult {
     conclusion: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
     failed_job: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    shown: Option<bool>,
 }
 
 impl InResult {
@@ -527,7 +586,26 @@ impl InResult {
             status,
             conclusion,
             failed_job,
+            shown,
         } = self;
+        // `shown` is a marker, so only `true` alone is a result.
+        if let Some(shown) = shown {
+            let alone = code.is_none()
+                && bearer.is_none()
+                && bindings.is_none()
+                && env.is_none()
+                && ticket.is_none()
+                && username.is_none()
+                && password.is_none()
+                && status.is_none()
+                && conclusion.is_none()
+                && failed_job.is_none();
+            return if shown && alone {
+                Ok(ResultBody::Shown)
+            } else {
+                Err(invalid())
+            };
+        }
         match (
             code, bearer, bindings, env, ticket, username, password, status, conclusion, failed_job,
         ) {
@@ -570,7 +648,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for UniqueMap<T> {
             fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
                 let mut result = BTreeMap::new();
                 while let Some(key) = map.next_key::<String>()? {
-                    if result.len() >= 128 || !valid_alias(&key) || result.contains_key(&key) {
+                    if result.len() >= 128 || !valid_identifier(&key) || result.contains_key(&key) {
                         return Err(serde::de::Error::custom("invalid key"));
                     }
                     result.insert(key, map.next_value()?);
@@ -594,17 +672,90 @@ struct InReply {
     code: Option<Code>,
 }
 
+/// One received frame, as seen by a broker.
+#[derive(Debug)]
+pub enum Incoming {
+    Request(Request),
+    /// A well-formed envelope in another protocol version. Nothing else was decoded.
+    /// Answer with [`write_unsupported_version`] and close the connection.
+    UnsupportedVersion {
+        id: String,
+        version: u32,
+    },
+}
+
+// Only the envelope of a frame whose version this build cannot decode.
+#[derive(Deserialize)]
+struct Envelope {
+    v: u32,
+    id: String,
+}
+
+/// Receive one frame for a broker. Call after checking the transport peer.
+///
+/// # Errors
+/// Returns a content-free error on invalid JSON, framing or parameters, and on a frame
+/// in another version whose envelope has no usable request ID.
+pub fn read_incoming(reader: &mut impl Read) -> io::Result<Incoming> {
+    let frame = read_frame(reader)?;
+    // Read the version first. A later version may change any other field, and the strict
+    // decoder would report that as a malformed message.
+    let envelope: Envelope = serde_json::from_slice(&frame).map_err(|_| invalid())?;
+    if envelope.v != u32::from(VERSION) {
+        if !valid_id(&envelope.id) {
+            return Err(invalid());
+        }
+        return Ok(Incoming::UnsupportedVersion {
+            id: envelope.id,
+            version: envelope.v,
+        });
+    }
+    let request: Request = serde_json::from_slice(&frame).map_err(|_| invalid())?;
+    if request.v != VERSION || !valid_id(&request.id) || !request.operation.valid() {
+        return Err(invalid());
+    }
+    Ok(Incoming::Request(request))
+}
+
 /// Receive and validate one request. Call after checking the transport peer.
 ///
 /// # Errors
 /// Returns a content-free error on invalid JSON, version, framing or parameters.
 pub fn read_request(reader: &mut impl Read) -> io::Result<Request> {
-    let frame = read_frame(reader)?;
-    let request: Request = serde_json::from_slice(&frame).map_err(|_| invalid())?;
-    if request.v != VERSION || !valid_id(&request.id) || !request.operation.valid() {
+    match read_incoming(reader)? {
+        Incoming::Request(request) => Ok(request),
+        Incoming::UnsupportedVersion { .. } => Err(invalid()),
+    }
+}
+
+#[derive(Serialize)]
+struct VersionRefusal<'a> {
+    v: u32,
+    id: &'a str,
+    ok: bool,
+    code: Code,
+}
+
+/// Tell a client in another protocol version why its request was refused.
+///
+/// The envelope repeats the client's own version, because a client discards a reply
+/// in any version but its own. The failure envelope has the same fields in every version.
+///
+/// # Errors
+/// Returns an error for an invalid ID or when writing fails.
+pub fn write_unsupported_version(writer: &mut impl Write, id: &str, version: u32) -> io::Result<()> {
+    if !valid_id(id) {
         return Err(invalid());
     }
-    Ok(request)
+    write_frame(
+        writer,
+        &VersionRefusal {
+            v: version,
+            id,
+            ok: false,
+            code: Code::UnsupportedVersion,
+        },
+    )
 }
 
 /// Send one request. On I/O failure discard the connection.
@@ -659,12 +810,6 @@ fn valid_id(id: &str) -> bool {
 
 fn valid_code(code: &str) -> bool {
     code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit())
-}
-
-fn valid_alias(alias: &str) -> bool {
-    let mut bytes = alias.bytes();
-    bytes.next().is_some_and(|b| b == b'_' || b.is_ascii_alphabetic())
-        && bytes.all(|b| b == b'_' || b.is_ascii_alphanumeric())
 }
 
 fn invalid() -> io::Error {
