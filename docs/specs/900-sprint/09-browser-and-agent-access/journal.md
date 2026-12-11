@@ -102,4 +102,6 @@ The second run covered the terminal workflow, both environments, revocation and 
 
 Revision 1.7 adds Phase 7. It restructures the desktop screen, the CLI output and the extension popup around standard controls, clear grouping, labels and a visible next step, with screen sketches in the Design section. It adds listing commands, several projects served by one vault, and approval of one exact command plan for a limited time. Phase 7 is planned and not implemented.
 
+Revision 1.8, on 2026-12-12, gives a time-limited approval five lifetimes (15 minutes, 30 minutes, 1 hour, 4 hours and a custom time up to 8 hours), maps each part of the desktop screen to a component of the interface library, and gives the extension popup the logo and a small set of standard components. Whether a long approval may hold the vault unlocked past the idle lock is an open question in the brief; until it is decided, it may not.
+
 Open items: the attended checks of gates G6 and G7, an extension build comparison on a second machine, and release qualification on platforms other than macOS arm64.

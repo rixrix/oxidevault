@@ -3,9 +3,9 @@ afx: true
 type: SPRINT
 status: Approved
 owner: "@rixrix"
-version: "1.7"
+version: "1.8"
 created_at: "2026-12-09T11:02:04.000Z"
-updated_at: "2026-12-11T11:20:00.000Z"
+updated_at: "2026-12-11T12:40:00.000Z"
 tags: ["09-browser-and-agent-access", "sprint"]
 approval:
   spec: Approved
@@ -91,11 +91,11 @@ A developer who keeps project credentials in a KDBX vault and works on one machi
 | [FR-11] | The local access screen is grouped into status, pending requests, projects, clients, browser setup and activity. A selected option is distinguishable without relying on shade. Every save, revoke and failure shows a notice that says what changed. Revoking a pair or binding asks for confirmation and names the target. Copy actions exist for commands and template lines and never for a field value, a pairing code or a pair token. A pending request raises a system notification and never takes focus. History also records enable, disable, pair, revoke, bind and unbind. | Must Have |
 | [FR-12] | The browser extension is written in TypeScript and built with WXT, with no interface framework, from one source tree. It produces a Chromium Manifest V3 build and a Firefox Manifest V3 build with an event-page background for Firefox 153 or later. Pairing and fill behave as [FR-6] states in both, except for the storage difference recorded in [DES-EXT]. The desktop registers and removes the native host for each browser listed in [DES-EXT]; each reads its own registration folder. A Safari build waits on Open Question 8. | Must Have |
 | [FR-13] | Every surface leads to the next step. Each state of the desktop screen, each CLI result that is not ready and each extension popup state names one next action. Setup has a terminal track and a browser track, and a step is marked done only from recorded state. Hints appear where they are needed: under a heading, beside a disabled control and in an empty area. A person can connect a project and a browser from a clean profile without opening the walkthrough. | Must Have |
-| [FR-14] | The desktop screen follows [DES-SCREENS]. It uses the interface library's standard components: a status header with counts, waiting requests and active grants above the tabs, a table for each list, description lists for request cards, and a stepper for first-run setup. Program path, arguments and project path on a request card are shown whole. A selected item carries a mark as well as a highlight. | Must Have |
+| [FR-14] | The desktop screen follows [DES-SCREENS]. It uses the interface library's components as mapped in [DES-UX], in place of hand-built rows of text: a status header with counts, waiting requests and active grants above the tabs, a table for each list, description lists for request cards, and a stepper for first-run setup. Program path, arguments and project path on a request card are shown whole. A selected item carries a mark as well as a highlight. | Must Have |
 | [FR-15] | CLI output follows [DES-OUTPUT]: labelled, aligned sections with spacing. Results go to standard output; the waiting line, errors, next steps and hints go to standard error. With `--json`, standard output is exactly one JSON document in every state, indented on a terminal and one line when piped. `status --all` reports every environment the folder declares, and `projects` lists the projects bound in the open vault. No output contains a field value. | Must Have |
-| [FR-16] | The extension popup follows [DES-POPUP]. It shows one named state at a time with a heading, an explanation, one primary action and a hint. Every failure of the fill path has a named state with a next step. | Must Have |
+| [FR-16] | The extension popup follows [DES-POPUP]. It carries the OxideVault logo and is built from a small set of standard components that share the desktop's design basis, with no interface framework. It shows one named state at a time with a heading, an explanation, one primary action and a hint. Every failure of the fill path has a named state with a next step. | Must Have |
 | [FR-17] | One unlocked vault serves several project folders at once. Projects can be added from the desktop as well as from a terminal. Each terminal session can pair as its own labelled client, so sessions do not wait on each other. Requests name their project first. A project can be paused on its own, and activity filters by project and client. A binding never applies outside its folder and environment. | Must Have |
-| [FR-18] | A `run` request can be approved for a limited time. The grant covers only the exact approved plan: client, project, environment, template digest, program identity, arguments and bindings. It lasts at most 15 minutes and 100 uses, is held in memory only, is listed with a stop action, and ends at lock, idle suspension, pause, turn-off, vault switch, quit, revocation, project removal and any change to a covered binding or template. Every use is recorded. Pairing, adding a project, a browser fill and a workflow-status lookup always ask. | Must Have |
+| [FR-18] | A `run` request can be approved for a limited time. The grant covers only the exact approved plan: client, project, environment, template digest, program identity, arguments and bindings. The person picks its lifetime from five options: 15 minutes, 30 minutes, 1 hour, 4 hours, or a custom time from 5 minutes to 8 hours. It is limited in uses, is held in memory only, is listed with a stop action, and ends at lock, idle suspension, pause, turn-off, vault switch, quit, revocation, project removal and any change to a covered binding or template. Every use is recorded. Pairing, adding a project, a browser fill and a workflow-status lookup always ask. | Must Have |
 
 #### Non-Functional Requirements
 
@@ -124,7 +124,7 @@ A developer who keeps project credentials in a KDBX vault and works on one machi
 - [ ] [FR-13] [FR-14] [FR-16] [NFR-6] From a clean profile the maintainer connects two projects and a browser using only what the screens, the CLI and the popup say. Each screen matches [DES-SCREENS] and no state lacks a next step.
 - [ ] [FR-15] Golden-file tests cover every CLI state. `--json` output parses as one document in every state with the two streams captured apart.
 - [ ] [FR-17] Five projects with five clients each hold a pending request at once and are answered independently. No binding crosses a folder or environment.
-- [ ] [FR-18] A grant matches only its exact plan, ends at every listed event and leaves no state on disk. Each use is in history. A failed history write refuses the use.
+- [ ] [FR-18] Each of the five lifetime options creates a grant that ends on time. A custom time outside 5 minutes to 8 hours is refused. A grant matches only its exact plan, ends at every listed event and leaves no state on disk. Each use is in history. A failed history write refuses the use.
 
 ### Non-Goals (Out of Scope)
 
@@ -157,8 +157,9 @@ Each question has a proposed default that the tasks follow. Phase 0 supplies the
 | 10 | May an environment be marked so that it always asks? | Open | No | Proposed: yes, as a per-environment switch that removes the timed action from its cards. Task 7.4 adds it only if the maintainer confirms; without it every environment offers both actions. |
 | 11 | Which Firefox distribution channel is used? Firefox installs only signed extensions, and both the listed and the self-distributed channel need a source upload that the reviewer rebuilds. | Resolved | No | Development builds load as temporary add-ons in this sprint. The maintainer confirmed this on 2026-12-11. The signed channel is decided with store publication. |
 | 12 | Is a pre-1.0 build tool with one principal maintainer acceptable in a credential path? | Resolved | No | Yes. The maintainer chose WXT on 2026-12-11, citing its adoption. [NFR-5] and exact pins apply, and task 6.6 records the dependency count. |
-| 13 | Are 15 minutes and 100 uses the right grant limits, and is eight active grants enough for five projects? | Open | No | Proposed: yes for this sprint. The limits are constants in one module. Task 7.8 records whether the maintainer hit them. |
+| 13 | Are the lifetime options, the 8-hour ceiling and the use limit right, and is eight active grants enough for five projects? | Open | No | Proposed: 15 minutes, 30 minutes, 1 hour, 4 hours and custom up to 8 hours, with 100 uses for each 15 minutes of lifetime. The values are constants in one module. Task 7.8 records whether the maintainer hit them. |
 | 14 | Should a grant tolerate changing arguments, such as a test filter? | Open | No | Proposed: no. Exact arguments keep the approval meaningful. A person who needs variation approves each plan once; eight grants cover eight plans. |
+| 15 | A grant ends when the vault locks, and the default idle lock is 5 minutes without input in the desktop. A 4-hour grant therefore ends early unless the person changes the idle lock. Should a grant be allowed to hold the vault unlocked? | Open | Yes, for lifetimes over the idle lock | Proposed: no. The grant ends at lock, the card states the idle lock time and links to **Security timers**, and the person lengthens the idle lock if they want long grants. The alternative, an explicit per-grant choice to defer the idle lock until the grant ends, changes the session-security rule and needs the maintainer's decision before task 7.2. |
 
 ### Dependencies
 
@@ -483,7 +484,23 @@ Revision 1.7 follows the maintainer's second hands-on run. The mechanics worked.
 | Same words everywhere | The terms table in the Spec is the vocabulary: project, environment, alias, client, request, grant. | Same. | Same. |
 | Nothing secret is shown or copied | Entry titles and field names only. | Names and states only. | Origins and entry titles only. |
 
-Desktop components come from the interface library already in the dependency tree: tabs with counts, group boxes, description lists, tables, tags, a stepper for first-run setup, a dialog for confirmation, notices, tooltips, an empty-state block and a searchable list. Task 7.3 records the component used for each area. A missing component is replaced by the nearest existing one, never by a new dependency.
+Desktop components come from the interface library already in the dependency tree. It follows the shadcn/ui design conventions and offers far more than the first build used, which drew on buttons, inputs, menus, tags and switches only. Phase 7 uses it as follows. Task 7.3 confirms each component at the pinned version; a missing one is replaced by the nearest existing one, never by a new dependency.
+
+| Need | Component |
+| --- | --- |
+| Where am I | Breadcrumb for **Local access › Projects › shop-api**. Tabs with a count badge for the four lists. |
+| Status and counts | A status header built from a group box, a tag for the state and badges for counts. |
+| Lists of projects, aliases, clients, browsers and activity | Table with a single action column. Pagination or a virtual list for activity. |
+| Facts on a request card | Description list. An alert for the warning line. A progress bar for the remaining time. |
+| First-run setup | Stepper with two tracks. |
+| Choosing an entry and a field | Searchable list for entries, radio group for fields and use. |
+| Choosing an environment or a grant lifetime | Select, or a menu on a split button. |
+| Confirming a removal | Dialog that names the target. A sheet for the project detail on narrow windows. |
+| Feedback after an action | Notification. A spinner or skeleton while the desktop waits for a terminal or reads a template. |
+| Hints | Tooltip for a control, hover card for a term, alert for a blocking condition, the empty-state block for an empty list. |
+| Less-used content | Collapsible for literal keys and browsers that are not installed. Accordion for activity detail. |
+| Keys and commands | Keyboard-key labels for shortcuts, the clipboard button for copy actions. |
+| Structure | Separators, labels and the form layout for every panel with inputs. |
 
 Long paths are shown as the folder name with the home-relative path beneath it. The full path is in a tooltip and in the approval card, where it is security-relevant and shown whole.
 
@@ -505,7 +522,7 @@ These sketches fix structure, grouping and labels. Spacing, colour and exact con
 │  └──────────────────────────────────────────────────────────────────────┘  │
 │                                                                            │
 │  ┌─ Active grants (1) ──────────────────────────────────────────────────┐  │
-│  │  shop-api · default · /usr/bin/cargo test      12:40 left · 7 uses   │  │
+│  │  shop-api · default · /usr/bin/cargo test    until 14:32 · 7 uses    │  │
 │  │                                                           [ Stop ]   │  │
 │  └──────────────────────────────────────────────────────────────────────┘  │
 │                                                                            │
@@ -583,7 +600,7 @@ These sketches fix structure, grouping and labels. Spacing, colour and exact con
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Run request.** A description list, then a table of what is released. The whole project path, program path and arguments are shown and are never shortened.
+**Run request.** A description list, then a table of what is released. The whole project path, program path and arguments are shown and are never shortened. **Allow for…** opens a menu of five lifetimes. **Custom…** asks for a number and a unit, minutes or hours, and accepts 5 minutes to 8 hours.
 
 ```text
 ┌─ Run a command? ──────────────────────────────────────────── 0:51 left ────┐
@@ -601,9 +618,16 @@ These sketches fix structure, grouping and labels. Spacing, colour and exact con
 │                                                                            │
 │  ⚠ The program can read and print these values.                            │
 │                                                                            │
-│  [ Deny ]             [ Allow for 15 minutes ]        [ Allow once ]       │
-│  Allow for 15 minutes covers this exact program, arguments, project and    │
-│  environment only. It ends when the vault locks.                           │
+│  [ Deny ]                  [ Allow for…  ▾ ]          [ Allow once ]       │
+│                            ┌──────────────────┐                            │
+│                            │ 15 minutes       │                            │
+│                            │ 30 minutes       │                            │
+│                            │ 1 hour           │                            │
+│                            │ 4 hours          │                            │
+│                            │ Custom…          │                            │
+│                            └──────────────────┘                            │
+│  A timed approval covers this exact program, arguments, project and        │
+│  environment only. It ends when the vault locks. Your idle lock is 5 min.  │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -740,10 +764,24 @@ $ oxidevault-cli run -- npm test
 
 ### [DES-POPUP] Extension popup
 
-The popup has one state at a time. Each state has a heading, one line of explanation, one primary action and at most one secondary action.
+The popup has one state at a time. Each state has a heading, one line of explanation, one primary action and at most one secondary action. The header carries the OxideVault logo and name, and the toolbar icon is the same mark at 16, 32, 48 and 128 pixels, generated from the desktop's icon source.
+
+The popup uses standard components in the shadcn/ui style, the same design basis as the desktop's interface library, so both surfaces look related. The shadcn/ui library itself needs React and a utility-class framework, which [FR-12] and [NFR-5] rule out for code that handles credentials. The extension therefore ships one small hand-written stylesheet and no component dependency:
+
+| Component | Use |
+| --- | --- |
+| Card with header, content and footer | The popup frame for every state. |
+| Button: primary, outline, destructive, ghost | One primary per state. Outline for the secondary action. |
+| Badge | The state word: Ready, Not paired, Waiting. |
+| Alert | A blocking condition, such as a page that is not HTTPS. |
+| Label and value rows, separator | Page origin and fields. |
+| Code block | The pairing code, in large spaced digits. |
+| Progress | The remaining approval time. |
+
+Colours, radius, spacing and type are CSS variables that mirror the desktop theme, including its accent, and follow the browser's light or dark setting. Focus rings are visible on every control.
 
 ```text
-┌─ OxideVault ─────────────────┐   ┌─ OxideVault ─────────────────┐
+┌─ ◆ OxideVault ───────────────┐   ┌─ ◆ OxideVault ───────────────┐
 │ Not connected                │   │ Not paired                   │
 │ OxideVault is not running,   │   │ This browser is not paired   │
 │ or local access is off.      │   │ with OxideVault yet.         │
@@ -780,12 +818,12 @@ A coding tool can issue the same command many times a minute, and several sessio
 
 **What a grant covers.** Exactly the plan the person approved: the pair, the project folder, the environment, the template digest, the resolved program with its recorded identity, the argument list in order, and the set of bindings. A request matches only if every part is equal. A different argument, a changed template or a replaced program asks again.
 
-**What it never covers.** Pairing, adding a project, a browser fill and a workflow-status lookup always ask.
+**What it never covers.** Pairing, adding a project, a browser fill and a workflow-status lookup always ask. A longer lifetime never widens what a grant matches.
 
 | Limit | Value |
 | --- | --- |
-| Lifetime | 15 minutes from approval. Not extended by use. |
-| Uses | 100. |
+| Lifetime | Chosen at approval from 15 minutes, 30 minutes, 1 hour, 4 hours or a custom time of 5 minutes to 8 hours. Counted from approval and not extended by use. The card and the grants list show the end as a clock time. |
+| Uses | 100 for each 15 minutes of lifetime, so 100 to 3,200. |
 | Active grants | 8 for the vault. A ninth offer shows **Allow once** only, with the reason. |
 | Storage | Memory of the desktop process only. Never written to the journal or any file. |
 
@@ -793,7 +831,9 @@ A grant ends at the first of: its lifetime, its use count, **Stop** on its row, 
 
 Each use still runs the full release path from [DES-RUN]: the intent is journalled before release, the plan is rechecked, and the per-pair single pending slot applies. The only step skipped is the prompt. Each use writes a history record that names the grant, so the activity list shows every release.
 
-The offer follows the prompt rules: **Allow for 15 minutes** is never the default button, is unavailable for the same 500 ms as **Allow once**, and carries its explanation on the card. The home screen lists active grants with remaining time, use count and **Stop**, and the Dock badge counts only requests that are waiting.
+The offer follows the prompt rules: **Allow for…** is never the default button, is unavailable for the same 500 ms as **Allow once**, and carries its explanation on the card. No lifetime is preselected, so a timed approval always takes two deliberate actions. The last lifetime used is not remembered.
+
+A long lifetime meets the idle lock. A grant ends when the vault locks, and the default idle lock is 5 minutes without input in the desktop window. The card therefore states the idle lock time and links to **Security timers** whenever the chosen lifetime is longer. Whether a grant may hold the vault unlocked is Open Question 15; until it is decided, it may not. The home screen lists active grants with remaining time, use count and **Stop**, and the Dock badge counts only requests that are waiting.
 
 Failure handling: if the desktop cannot write the history record for a use, the use is refused and the grant ends. A grant is never restored after a restart, because nothing was stored.
 
@@ -830,6 +870,8 @@ A binding never applies outside its folder and environment. A suggestion carries
 | WXT with plain TypeScript for the extension | The maintainer chose WXT to reach every major browser from one source tree. Leaving out an interface framework keeps the dependency set small for code that handles credentials. |
 | Standard components and structure, no custom visual design | The maintainer asked for good use of controls, groupings and labels, not decoration. It also adds no interface dependency to a credential path. |
 | A grant covers one exact plan | A coding tool repeats the same command. An exact match removes the repetition and keeps each approval about one thing the person read. |
+| Five lifetimes with a custom one, capped at 8 hours | The maintainer asked for standard minute and hour choices plus a custom one. A working day is the longest session a person can reasonably vouch for, and no lifetime changes what a grant matches. |
+| shadcn/ui conventions in the extension, without the library | The desktop's interface library already follows them, so the surfaces match. The library itself needs an interface framework that the supply-chain rule excludes. |
 | Grants live in memory only | A grant that is never written cannot be restored, replayed or edited by another process, and ends with the session. |
 | A client per coding session | One pending request per client then gives concurrency across sessions without widening what one client can queue. |
 | `--json` output is one document on standard output | A coding tool or script parses it. Text after the document broke parsing in the second hands-on run. |
@@ -846,7 +888,7 @@ A binding never applies outside its folder and environment. A suggestion carries
 | 6 | Which Firefox manifest version does WXT emit, and does Firefox support the document targeting that [DES-BROWSER] relies on? | Answered by research, to be confirmed: Manifest V2 unless Manifest V3 is requested, and targeting from Firefox 153 | 6.6 |
 | 7 | Can a GPUI application raise a system notification on macOS from an unsigned development build? | Open | 6.4 |
 | 8 | Which interface library components exist at the pinned version for the stepper, description list, table and searchable list, and what replaces a missing one? | Open | 7.3 |
-| 9 | Can the broker compare a monotonic deadline across system sleep, so that a grant cannot outlive 15 minutes of wall time? | Open | 7.2 |
+| 9 | Can the broker compare a monotonic deadline across system sleep, so that a grant cannot outlive its lifetime in wall time? | Open | 7.2 |
 
 <!-- SPRINT-SECTION-END: DESIGN -->
 
@@ -1310,10 +1352,11 @@ Each agent-mode criterion is closed by a test in the listed files. A screen crit
 
 **Mode:** agent. **Depends on:** 7.1.
 
-- [ ] A grant is created only by the desktop's own **Allow for 15 minutes** action on a `run` request. No protocol message creates, extends or lists one.
+- [ ] A grant is created only by the desktop's own **Allow for…** action on a `run` request. No protocol message creates, extends or lists one.
 - [ ] A request matches a grant only when pair, project, environment, template digest, program identity, argument list and binding set are all equal. A table-driven test changes each part in turn and asserts a new prompt.
 - [ ] A grant ends at each event in [DES-GRANT]. One test per event asserts that the next request prompts and that the end is recorded with its reason.
-- [ ] Lifetime uses a monotonic clock and is not extended by use. The use and active-grant caps hold under concurrent requests.
+- [ ] The lifetime is one of the four fixed options or a custom time of 5 minutes to 8 hours, validated in the broker and not only in the screen. It uses a monotonic clock, counts time asleep, and is not extended by use. The use and active-grant caps hold under concurrent requests.
+- [ ] A grant ends when the vault locks, including an idle lock. No code path defers a lock for a grant unless Open Question 15 is decided that way.
 - [ ] Every use journals its intent before release, rechecks the plan and writes a history record. A failed history write refuses the use and ends the grant.
 - [ ] No grant state is found in the journal, the lock file or any other file after creation, use and end. A restart leaves no grant.
 - [ ] Pairing, add-project, fill and workflow-status requests prompt while a grant for the same pair and project is active.
@@ -1325,7 +1368,7 @@ Each agent-mode criterion is closed by a test in the listed files. A screen crit
 
 **Mode:** agent. **Depends on:** 7.2.
 
-- [ ] The home, project, clients, browsers and activity areas match the structure in [DES-SCREENS]: a status header with counts, the waiting and grants areas above the tabs, and a table in each tab. The journal lists the component used for each area.
+- [ ] The home, project, clients, browsers and activity areas match the structure in [DES-SCREENS]: a status header with counts, the waiting and grants areas above the tabs, and a table in each tab. Each need in the [DES-UX] component table is met by the listed library component, and the journal records any substitution with its reason.
 - [ ] The first-run stepper has a terminal track and a browser track. Each step's state comes from recorded state. Tests cover the two wrong states seen in the hands-on run: pairing shown as to do with a bound project, and project shown as to do after a browser-only setup.
 - [ ] The stepper is not shown once a track is complete, and returns only from an explicit **Show setup guide** action.
 - [ ] A project is shown by folder name with its home-relative path. The full path is in a tooltip.
@@ -1341,9 +1384,10 @@ Each agent-mode criterion is closed by a test in the listed files. A screen crit
 **Mode:** agent. **Depends on:** 7.3.
 
 - [ ] The run card is a description list followed by a table of key and source. Program path, arguments and project path are shown whole. Control and bidirectional characters stay escaped.
-- [ ] The run card offers **Deny**, **Allow for 15 minutes** and **Allow once**. Neither allow action accepts input for 500 ms. The timed action is absent, with its reason, when the grant cap is reached.
+- [ ] The run card offers **Deny**, **Allow for…** and **Allow once**. **Allow for…** lists 15 minutes, 30 minutes, 1 hour, 4 hours and **Custom…**, with no option preselected. Custom takes a number and a unit and rejects a time outside 5 minutes to 8 hours with a stated reason. Neither allow action accepts input for 500 ms. The timed action is absent, with its reason, when the grant cap is reached.
+- [ ] When the chosen lifetime is longer than the idle lock, the card states the idle lock time and links to **Security timers**.
 - [ ] The fill card lists matching entries as a single-choice list with a mark. **Allow once** states why it is unavailable until one is chosen. The fill card has no timed action.
-- [ ] The grants area lists each grant's project, environment, program, remaining time and use count, with **Stop**. A test enumerates every string on a grant row and asserts none is a field value.
+- [ ] The grants area lists each grant's project, environment, program, end time and use count, with **Stop**. A test enumerates every string on a grant row and asserts none is a field value.
 - [ ] The bind panel shows entry, field and use as three labelled steps and a one-line summary of what the key will receive. A suggestion from another project is offered and never saved without the person's action.
 - [ ] An entry's detail view lists the projects and aliases bound to it. Deleting or moving a bound entry warns first.
 - [ ] **Pause project** refuses that project's requests and ends its grants. **Pause** on the header does the same for every project.
@@ -1371,6 +1415,8 @@ Each agent-mode criterion is closed by a test in the listed files. A screen crit
 
 **Mode:** agent. **Depends on:** 7.1.
 
+- [ ] The popup header shows the OxideVault logo, and the toolbar icon is generated from the desktop's icon source at each required size.
+- [ ] The popup is built from the components in [DES-POPUP] with one stylesheet and no added dependency. The lockfile's package count does not rise. Tokens follow the desktop theme and the browser's light or dark setting.
 - [ ] The popup renders one state at a time from a single state function. A unit test covers every state in [DES-POPUP] and asserts its heading, explanation, primary action and hint.
 - [ ] Every failure the fill path can return maps to a named state with a next step. No state shows a raw code alone.
 - [ ] The popup shows the remaining approval time and cancels the request when closed.
@@ -1401,7 +1447,7 @@ Each agent-mode criterion is closed by a test in the listed files. A screen crit
 - [ ] The threat model describes grants: what one covers, every event that ends one, and what a same-user process can and cannot do with one.
 - [ ] The automated qualification from 6.7 passes on the revised build, with the grant, many-project and stream-separation suites added.
 - [ ] The maintainer connects two projects and a browser from a clean profile using only what the screens and the CLI say, without opening the walkthrough, and records each point of hesitation.
-- [ ] The maintainer runs one command twenty times under a grant, then changes one argument and observes a new prompt, then locks the vault and observes that the grant has ended.
+- [ ] The maintainer runs one command twenty times under a 15-minute grant, creates a custom grant, then changes one argument and observes a new prompt, then locks the vault and observes that the grant has ended.
 - [ ] The maintainer confirms that each screen matches the structure in [DES-SCREENS] and that no state leaves them without a next step.
 
 ### Cross-Reference Index
@@ -1440,5 +1486,6 @@ Each agent-mode criterion is closed by a test in the listed files. A screen crit
 | 2026-12-11 | Approval | Maintainer approved v1.6 Spec, Design and Tasks with the Phase 6 handoff | Sprint brief and journal | [x] | [x] |
 | 2026-12-11 | Planning | Revised after the second hands-on run: interface principles and screen sketches for desktop, CLI and extension, approval for a limited time, several projects at once, and Phase 7 | Sprint brief and journal | [x] | [ ] |
 | 2026-12-11 | Approval | Maintainer directed revision 1.7 and asked that the approved status be kept | Sprint brief and journal | [x] | [x] |
+| 2026-12-12 | Planning | Added five grant lifetimes with a custom one, a component map for the desktop screen, and the logo and shadcn-style components for the extension | Sprint brief and journal | [x] | [ ] |
 
 <!-- SPRINT-SECTION-END: SESSIONS -->
