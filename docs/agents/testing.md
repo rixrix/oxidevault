@@ -14,7 +14,7 @@
 | Run the app with a synthetic KDBX file | `cargo run -p oxidevault-app -- fixtures/kdbx/interop-sample.kdbx` |
 | Run the core service integration tests | `cargo test -p oxidevault-core --test service` |
 | Run the GPUI entry editor tests | `cargo test -p oxidevault-app --test edit_ui` |
-| Build a temporary unsigned macOS app on the Desktop | `scripts/mac-bundle.rs dev` |
+| Build an ad-hoc signed development app on the Desktop | `scripts/mac-bundle.rs dev` |
 | Package a native Windows or Linux release build | `rust-script scripts/package-desktop.rs <cargo-version> <output-directory>` |
 
 Bare `cargo build` and `cargo test` target `oxidevault-core` by default. Use `--workspace` when you need both crates.

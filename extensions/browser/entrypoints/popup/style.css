@@ -1,0 +1,39 @@
+:root {
+  color-scheme: light dark;
+  font:
+    14px system-ui,
+    sans-serif;
+}
+body {
+  margin: 0;
+  width: 300px;
+}
+main {
+  padding: 18px;
+}
+h1 {
+  font-size: 18px;
+  margin: 0 0 10px;
+}
+p {
+  margin: 0 0 12px;
+  line-height: 1.5;
+}
+output:not(:empty) {
+  display: block;
+  font:
+    600 24px ui-monospace,
+    monospace;
+  letter-spacing: 0.16em;
+  margin-bottom: 12px;
+}
+#actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+button {
+  font: inherit;
+  padding: 5px 9px;
+  cursor: pointer;
+}

@@ -1,0 +1,3259 @@
+//! macOS desktop broker. Only the unlocked desktop can resolve a vault field.
+//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [DES-SESSION]
+mod launch;
+pub(crate) mod notify;
+mod policy;
+mod provider;
+pub(crate) mod registration;
+mod server;
+mod store;
+pub(crate) mod ui;
+
+use crate::session::Session;
+use oxidevault_access::history::{AdminKind, AdminRecord};
+use oxidevault_access::protocol::{self, Bearer, BindingState, Code, FillOutcome, Operation, ResultBody, Role, Secret};
+use oxidevault_access::template::{self, Value};
+use oxidevault_core::{AccessFieldError, EntryId, VaultService};
+pub(crate) use policy::ApprovalId;
+use policy::ApprovalQueue;
+use serde::{Deserialize, Serialize};
+use server::{Message, Route, Server};
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
+use store::{Binding, Store};
+pub(crate) use store::{HistoryOperation, HistoryOutcome, HistoryRow};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) enum BindingPurpose {
+    Run,
+    Workflow {
+        owner: String,
+        repo: String,
+        workflow: String,
+    },
+}
+impl BindingPurpose {
+    fn same_kind(&self, other: &Self) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
+}
+pub(crate) struct PromptSummary {
+    pub id: ApprovalId,
+    pub heading: String,
+    pub details: Vec<String>,
+    pub choices: Vec<(EntryId, String)>,
+    /// Project folder of a run. `None` for other requests.
+    pub project: Option<PathBuf>,
+    /// Named environment of a run. `None` is the default template, or not a run.
+    pub environment: Option<String>,
+    /// The parts of a run in the order the approval card shows them. `None` for other requests.
+    pub run: Option<RunSummary>,
+}
+/// What a run would start and receive. It names fields and never holds a field value.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct RunSummary {
+    pub program: String,
+    pub arguments: Vec<String>,
+    /// The pair that asked: label, role and short identifier.
+    pub recipient: String,
+    pub values: Vec<ReleasedValue>,
+    /// Template keys set to literal text. The card shows only their count.
+    pub literals: usize,
+}
+/// One template key that receives a vault field when the run is approved.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ReleasedValue {
+    pub key: String,
+    pub alias: String,
+    /// Entry title at the time of the request.
+    pub entry: String,
+    pub field: String,
+}
+/// A template key as the approval names it.
+enum PromptKey {
+    Literal(String),
+    Value(ReleasedValue),
+}
+impl std::fmt::Display for PromptKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Literal(key) => write!(f, "{key} (literal)"),
+            Self::Value(v) => write!(f, "{} = {{{{{}}}}} ({:?}, {:?})", v.key, v.alias, v.entry, v.field),
+        }
+    }
+}
+struct Enrollment {
+    label: String,
+    role: Role,
+    expires: Instant,
+    challenge: Option<(u64, String)>,
+}
+enum Decision {
+    Release(Box<Plan>),
+    Project(ProjectAsk),
+}
+
+struct Plan {
+    peer: String,
+    revision: u64,
+    action: Action,
+}
+enum Action {
+    Pair(Role, String, String),
+    Launch {
+        scope: launch::Scope,
+        program: PathBuf,
+        identity: launch::Identity,
+        argv: Vec<String>,
+        bindings: Vec<Binding>,
+        keys: Vec<PromptKey>,
+    },
+    Fill {
+        origin: String,
+        action: String,
+        tab: u32,
+        document: String,
+        nonce: String,
+        choices: Vec<(EntryId, String)>,
+    },
+    Workflow {
+        binding: Binding,
+        revision: String,
+    },
+}
+impl Action {
+    fn operation(&self) -> &'static str {
+        match self {
+            Self::Pair(..) => "pair",
+            Self::Launch { .. } => "launch",
+            Self::Fill { .. } => "fill",
+            Self::Workflow { .. } => "workflow",
+        }
+    }
+    fn scope(&self) -> Vec<String> {
+        match self {
+            Self::Launch { bindings, .. } => bindings.iter().map(|b| b.id.clone()).collect(),
+            Self::Workflow { binding, .. } => vec![binding.id.clone()],
+            Self::Fill { origin, .. } => {
+                use sha2::Digest as _;
+                vec![data_encoding::HEXLOWER.encode(&sha2::Sha256::digest(origin.as_bytes()))]
+            }
+            _ => vec![],
+        }
+    }
+    /// History names the environment of a run. A workflow lookup uses the default.
+    fn environment(&self) -> Option<String> {
+        match self {
+            Self::Launch { scope, .. } => scope.environment.clone(),
+            _ => None,
+        }
+    }
+}
+struct Waiting {
+    id: ApprovalId,
+    route: Arc<Route>,
+    event: String,
+}
+struct Ticket {
+    connection: u64,
+    peer: String,
+    entry: EntryId,
+    origin: String,
+    expires: Instant,
+    revision: u64,
+    event: String,
+    _document: (u32, String, String, String),
+}
+struct Delivery {
+    event: String,
+    acked: bool,
+}
+type WorkflowResult = Result<((u64, u64), ResultBody), Code>;
+struct Workflow {
+    route: Arc<Route>,
+    rx: mpsc::Receiver<WorkflowResult>,
+    binding: Binding,
+    event: String,
+    epoch: u64,
+}
+pub(crate) struct DesktopAccess {
+    provider: provider::Client,
+    root: PathBuf,
+    vault_scope: Option<(PathBuf, String)>,
+    server: Option<Server>,
+    store: Option<Store>,
+    paused: bool,
+    vault_revision: u64,
+    peers: BTreeMap<u64, (String, Role)>,
+    enrollment: Option<Enrollment>,
+    queue: ApprovalQueue<Decision>,
+    waiting: Vec<Waiting>,
+    selected: Option<(ApprovalId, EntryId)>,
+    tickets: BTreeMap<String, Ticket>,
+    receipts: BTreeMap<(u64, String), Delivery>,
+    work: Vec<Workflow>,
+    /// Per pair, the project of the request the user last declined and when the quiet
+    /// time for it ends. One entry per pair.
+    declined: BTreeMap<String, (ProjectKey, Code, Instant)>,
+    focus: Option<ProjectKey>,
+}
+fn random_id() -> String {
+    data_encoding::HEXLOWER.encode(&rand::random::<[u8; 32]>())
+}
+fn clock() -> i64 {
+    jiff::Timestamp::now().as_second()
+}
+fn field_id(binding: &Binding) -> Result<EntryId, Code> {
+    binding
+        .entry
+        .parse()
+        .map(EntryId::from_uuid)
+        .map_err(|_| Code::BindingChanged)
+}
+fn vault(session: &Session) -> Result<(&VaultService, PathBuf, String), Code> {
+    let service = session.access_service().ok_or(Code::Locked)?;
+    let path = session
+        .current_path()
+        .ok_or(Code::Locked)?
+        .canonicalize()
+        .map_err(|_| Code::BindingChanged)?;
+    let root = session.tree.as_ref().ok_or(Code::Locked)?.id.uuid().to_string();
+    Ok((service, path, root))
+}
+fn describe<T>(res: Result<T, Code>) -> Result<T, String> {
+    res.map_err(|e| format!("Local access: {e:?}"))
+}
+fn origin(url: &str) -> Result<String, Code> {
+    let u = url::Url::parse(url).map_err(|_| Code::InvalidRequest)?;
+    if u.scheme() != "https" || u.host().is_none() || !u.username().is_empty() || u.password().is_some() {
+        return Err(Code::InvalidRequest);
+    }
+    Ok(u.origin().ascii_serialization())
+}
+fn logins(svc: &VaultService, site: &str) -> Vec<(EntryId, String)> {
+    svc.access_candidates(clock())
+        .into_iter()
+        .filter(|c| {
+            origin(&c.url).is_ok_and(|o| o == site)
+                && ["UserName", "Password"]
+                    .iter()
+                    .all(|field| svc.check_access_field(c.id, field, clock()).is_ok())
+        })
+        .map(|c| (c.id, c.title))
+        .collect()
+}
+impl Default for DesktopAccess {
+    fn default() -> Self {
+        Self::at(
+            std::env::var_os("OXIDEVAULT_ACCESS_DIR")
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".oxidevault")))
+                .unwrap_or_default(),
+        )
+    }
+}
+impl DesktopAccess {
+    pub(crate) fn at(root: PathBuf) -> Self {
+        Self {
+            provider: provider::Client::default(),
+            root,
+            vault_scope: None,
+            server: None,
+            store: None,
+            paused: false,
+            vault_revision: 0,
+            peers: BTreeMap::new(),
+            enrollment: None,
+            queue: ApprovalQueue::default(),
+            waiting: vec![],
+            selected: None,
+            tickets: BTreeMap::new(),
+            receipts: BTreeMap::new(),
+            work: vec![],
+            declined: BTreeMap::new(),
+            focus: None,
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn fixture_pages(&mut self, fixture: provider::Fixture) {
+        self.provider.fixture = Some(fixture);
+    }
+    pub(crate) fn enabled(&self) -> bool {
+        self.server.is_some()
+    }
+    pub(crate) fn suspended(&self) -> bool {
+        self.paused
+    }
+    fn epoch(&self) -> u64 {
+        self.server.as_ref().map_or(0, Server::epoch)
+    }
+    fn storage(&mut self) -> Result<&mut Store, Code> {
+        self.store.as_mut().filter(|s| s.writable()).ok_or(Code::Unavailable)
+    }
+    pub(crate) fn enable(&mut self, s: &Session) -> Result<(), String> {
+        if !cfg!(all(target_arch = "aarch64", debug_assertions)) {
+            return Err("Local access is available for qualification in Apple silicon development builds.".into());
+        }
+        let (_, path, root) = describe(vault(s))?;
+        if self.enabled() {
+            return Ok(());
+        }
+        if !self.root.is_absolute() {
+            return Err("A private access directory is required.".into());
+        }
+        match fs::DirBuilder::new().mode(0o700).create(&self.root) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.to_string()),
+        }
+        let m = self.root.symlink_metadata().map_err(|e| e.to_string())?;
+        use std::os::unix::fs::MetadataExt as _;
+        if !m.is_dir() || m.uid() != nix::unistd::geteuid().as_raw() || m.permissions().mode() & 0o777 != 0o700 {
+            return Err("Access directory needs owner-only permissions.".into());
+        }
+        let server =
+            Server::start(&self.root.join("ipc")).map_err(|e| format!("Could not open local endpoint: {e}"))?;
+        let mut store = Store::open(&self.root).map_err(|e| format!("Could not read local access history: {e}"))?;
+        use sha2::Digest as _;
+        let mut scope = sha2::Sha256::new();
+        scope.update(path.as_os_str().as_encoded_bytes());
+        scope.update([0]);
+        scope.update(root.as_bytes());
+        store.vault = data_encoding::HEXLOWER.encode(&scope.finalize());
+        // Enabling is refused unless history can record it. A store that cannot be written
+        // could not record an intent either, so no request would be approved.
+        store
+            .admin(AdminRecord::Enable {})
+            .map_err(|e| format!("Could not write local access history: {e}"))?;
+        self.vault_scope = Some((path, root));
+        self.store = Some(store);
+        self.server = Some(server);
+        self.vault_revision = s.revision;
+        self.paused = false;
+        Ok(())
+    }
+    fn finish(&mut self, event: &str, outcome: &str, receipt: Option<&str>) -> Result<(), Code> {
+        self.storage()?
+            .finish(event, outcome, receipt)
+            .map_err(|_| Code::Unavailable)
+    }
+    fn invalidate(&mut self) {
+        if let Some(server) = &self.server {
+            server.invalidate();
+        }
+        self.queue.invalidate();
+        self.selected = None;
+        self.enrollment = None;
+        self.peers.clear();
+        for w in std::mem::take(&mut self.waiting) {
+            let _ = self.finish(&w.event, "cancelled", None);
+        }
+        for (_, t) in std::mem::take(&mut self.tickets) {
+            let _ = self.finish(&t.event, "cancelled", None);
+        }
+        for (_, d) in std::mem::take(&mut self.receipts) {
+            if !d.acked {
+                let _ = self.finish(&d.event, "unknown", None);
+            }
+        }
+        for w in std::mem::take(&mut self.work) {
+            let _ = self.finish(&w.event, "unknown", None);
+        }
+    }
+    /// Stop serving. Disabling always takes effect. Its history record is written first
+    /// when the store still accepts writes.
+    pub(crate) fn disable(&mut self) -> Result<(), String> {
+        self.invalidate();
+        self.declined.clear();
+        self.focus = None;
+        let audit = self
+            .store
+            .as_mut()
+            .map_or(Ok(()), |store| store.admin(AdminRecord::Disable {}))
+            .map_err(|_| "Local access is off. The disable action could not be recorded in history.".to_owned());
+        self.server = None;
+        self.store = None;
+        self.vault_scope = None;
+        self.paused = false;
+        audit
+    }
+    /// A vault edit revokes any operation prepared against the previous contents.
+    pub(crate) fn observe_revision(&mut self, revision: u64) -> bool {
+        if self.vault_revision == revision {
+            return false;
+        }
+        self.invalidate();
+        self.vault_revision = revision;
+        true
+    }
+    pub(crate) fn suspend(&mut self) {
+        self.invalidate();
+        self.declined.clear();
+        self.paused = true;
+    }
+    pub(crate) fn resume(&mut self) {
+        self.paused = false;
+    }
+    pub(crate) fn pairing_code(&self) -> Option<&str> {
+        self.enrollment
+            .as_ref()?
+            .challenge
+            .as_ref()
+            .map(|(_, code)| code.as_str())
+    }
+    pub(crate) fn pair(&mut self, role: Role, label: &str, now: Instant) {
+        let label: String = label
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control() && !protocol::format_mark(*c))
+            .take(64)
+            .collect();
+        let label = if label.is_empty() { format!("{role:?}") } else { label };
+        self.enrollment = Some(Enrollment {
+            label,
+            role,
+            expires: now + Duration::from_secs(120),
+            challenge: None,
+        });
+    }
+    /// History as text lines. The screen reads [`Self::history_rows`] instead.
+    #[allow(dead_code, reason = "keeps the store's text form in use until that form is removed")]
+    pub(crate) fn history(&self) -> Vec<String> {
+        self.store.as_ref().map(Store::history).unwrap_or_default()
+    }
+    /// Remove a pair or a binding and report which record history received.
+    fn remove_record(&mut self, id: &str) -> Result<AdminKind, String> {
+        let kind = describe(self.storage().and_then(|s| s.revoke(id).map_err(|_| Code::Unavailable)))?;
+        if kind == AdminKind::Revoke {
+            self.declined.remove(id);
+        }
+        self.invalidate();
+        Ok(kind)
+    }
+    pub(crate) fn bind(
+        &mut self,
+        s: &Session,
+        selection: &BindingProject,
+        alias: &str,
+        entry: EntryId,
+        field: &str,
+        purpose: BindingPurpose,
+    ) -> Result<(), String> {
+        let project = &selection.key;
+        let environment = project.environment.as_deref();
+        let (svc, path, root) = describe(vault(s))?;
+        if environment.is_some_and(|name| !template::valid_environment(name)) {
+            return Err("Enter a valid environment name.".into());
+        }
+        if !self.known(&project.path, environment) {
+            return Err("Add this project and environment before binding an alias.".into());
+        }
+        if environment.is_some() && matches!(purpose, BindingPurpose::Workflow { .. }) {
+            return Err("Workflow status requires the unnamed project environment.".into());
+        }
+        selection.check()?;
+        let project = project.path.clone();
+        let parsed = describe(launch::template(&project, environment))?.0;
+        if !parsed.aliases().contains(alias) {
+            return Err("Choose an alias declared in the project template.".into());
+        }
+        if let BindingPurpose::Workflow { owner, repo, workflow } = &purpose
+            && !provider::valid_target(owner, repo, workflow)
+        {
+            return Err("Enter a valid repository owner, name and workflow filename.".into());
+        }
+        svc.check_access_field(entry, field, clock())
+            .map_err(|_| "Choose an available entry field.")?;
+        let b = Binding {
+            id: random_id(),
+            vault_path: path,
+            vault_root: root,
+            project,
+            environment: environment.map(str::to_owned),
+            alias: alias.into(),
+            purpose,
+            entry: entry.uuid().to_string(),
+            field: field.into(),
+            destination: None,
+        };
+        selection.check()?;
+        describe(self.storage())?
+            .bind(b)
+            .map_err(|_| "Could not persist the binding.")?;
+        self.invalidate();
+        Ok(())
+    }
+    /// Check desktop-owned authority before opening a template at a client-supplied path.
+    /// A project is registered per environment, so a named environment never falls back
+    /// to the default template or its bindings.
+    fn registered_project(&self, path: &str, environment: Option<&str>) -> Result<PathBuf, Code> {
+        let project = launch::project(Path::new(path))?;
+        if self.known(&project, environment) {
+            Ok(project)
+        } else {
+            Err(Code::MissingBinding)
+        }
+    }
+
+    fn binding(
+        &self,
+        s: &Session,
+        project: &Path,
+        environment: Option<&str>,
+        alias: &str,
+        run: bool,
+    ) -> Result<Binding, Code> {
+        let (svc, path, root) = vault(s)?;
+        let b = self
+            .store
+            .as_ref()
+            .and_then(|st| {
+                st.state.bindings.iter().find(|b| {
+                    b.vault_path == path
+                        && b.vault_root == root
+                        && b.project == project
+                        && b.environment.as_deref() == environment
+                        && b.alias == alias
+                        && matches!(b.purpose, BindingPurpose::Run) == run
+                })
+            })
+            .ok_or(Code::MissingBinding)?;
+        svc.check_access_field(field_id(b)?, &b.field, clock())
+            .map_err(|_| Code::MissingBinding)?;
+        Ok(b.clone())
+    }
+    pub(crate) fn has_pending(&self) -> bool {
+        !self.queue.is_empty()
+    }
+    /// How many approvals wait for a decision, the visible one and those queued behind it.
+    #[cfg(debug_assertions)]
+    pub(crate) fn pending_approvals(&self) -> usize {
+        self.queue.live(Instant::now()).count()
+    }
+    /// Every request that waits for an answer, so each can be announced once. Reading
+    /// this does not start a request's answer window.
+    pub(crate) fn waiting_requests(&self, now: Instant) -> Vec<notify::Waiting> {
+        self.queue
+            .live(now)
+            .map(|(id, decision)| match decision {
+                Decision::Release(_) => notify::Waiting::Approval(id),
+                Decision::Project(_) => notify::Waiting::Project(id.0),
+            })
+            .collect()
+    }
+    pub(crate) fn pending(&mut self, now: Instant) -> Option<PromptSummary> {
+        let (id, Decision::Release(p)) = self.queue.visible(now)? else {
+            return None;
+        };
+        let caller = self
+            .store
+            .as_ref()
+            .and_then(|store| store.state.pairs.iter().find(|pair| pair.id == p.peer))
+            .map(|pair| {
+                format!(
+                    "{} ({:?} · {})",
+                    pair.label,
+                    pair.role,
+                    pair.id.chars().take(8).collect::<String>()
+                )
+            })
+            .unwrap_or_default();
+        let (project, environment) = match &p.action {
+            Action::Launch { scope, .. } => (Some(scope.project.clone()), scope.environment.clone()),
+            _ => (None, None),
+        };
+        let run = match &p.action {
+            Action::Launch {
+                program, argv, keys, ..
+            } => Some(RunSummary {
+                program: program.display().to_string(),
+                arguments: argv.clone(),
+                recipient: caller.clone(),
+                values: keys
+                    .iter()
+                    .filter_map(|key| match key {
+                        PromptKey::Value(value) => Some(value.clone()),
+                        PromptKey::Literal(_) => None,
+                    })
+                    .collect(),
+                literals: keys.iter().filter(|key| matches!(key, PromptKey::Literal(_))).count(),
+            }),
+            _ => None,
+        };
+        let (heading, details, choices) = match &p.action {
+            Action::Pair(role, code, label) => (
+                format!("Pair this {role:?} client?"),
+                vec![label.clone(), format!("Comparison code: {code}")],
+                vec![],
+            ),
+            Action::Launch {
+                scope,
+                program,
+                argv,
+                keys,
+                ..
+            } => (
+                "Release values to this terminal once?".into(),
+                vec![
+                    scope.project.display().to_string(),
+                    format!("Environment: {}", scope.environment.as_deref().unwrap_or("default")),
+                    format!("Program: {}", program.display()),
+                    format!("Arguments: {argv:?}"),
+                    format!("Recipient: {caller}"),
+                    format!(
+                        "Variables: {}",
+                        keys.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+                    ),
+                ],
+                vec![],
+            ),
+            Action::Fill {
+                origin,
+                action,
+                choices,
+                ..
+            } => (
+                "Choose a login to fill once".into(),
+                vec![
+                    origin.clone(),
+                    format!("Form action: {action}"),
+                    format!("Browser: {caller}"),
+                    "Fields: username and password".into(),
+                ],
+                choices.clone(),
+            ),
+            Action::Workflow { binding, revision } => {
+                let BindingPurpose::Workflow { owner, repo, workflow } = &binding.purpose else {
+                    return None;
+                };
+                (
+                    "Read workflow status once?".into(),
+                    vec![
+                        format!("{owner}/{repo} · {workflow}"),
+                        format!("Requested by: {caller}"),
+                        revision.clone(),
+                        binding.alias.clone(),
+                    ],
+                    vec![],
+                )
+            }
+        };
+        Some(PromptSummary {
+            id,
+            heading,
+            details,
+            choices,
+            project,
+            environment,
+            run,
+        })
+    }
+    pub(crate) fn choose_login(&mut self, id: ApprovalId, entry: EntryId) -> Result<(), String> {
+        self.selected = Some((id, entry));
+        Ok(())
+    }
+    /// Whether a request that needs a decision may wait for one. Each authenticated pair
+    /// holds one pending prompt across all its connections: an approval, queued or visible,
+    /// or an unanswered "add this project?" request. The connection and desktop limits
+    /// apply too. Every refusal is `busy`.
+    ///
+    /// Call this before building a plan, so a refused request reads no template and no
+    /// vault field, writes no intent and reaches no card or notification.
+    fn admit(&self, connection: u64, pair: Option<&str>) -> Result<(), Code> {
+        self.queue.admit(connection, pair).map_err(|_| Code::Busy)
+    }
+    fn enqueue(
+        &mut self,
+        route: &Arc<Route>,
+        peer: String,
+        revision: u64,
+        action: Action,
+        now: Instant,
+    ) -> Result<(), Code> {
+        // An enrolling connection has no pair yet. It keeps the connection and desktop limits.
+        let pair = (!matches!(action, Action::Pair(..))).then(|| peer.clone());
+        // Checked again here, before the intent, so no caller can skip admission.
+        self.admit(route.connection, pair.as_deref())?;
+        let event = self
+            .storage()?
+            .intent(&peer, action.operation(), action.scope(), action.environment())
+            .map_err(|_| Code::Unavailable)?;
+        match self.queue.enqueue(
+            route.connection,
+            pair.as_deref(),
+            Decision::Release(Box::new(Plan { peer, revision, action })),
+            now,
+        ) {
+            Ok(id) => {
+                self.waiting.push(Waiting {
+                    id,
+                    route: route.clone(),
+                    event,
+                });
+                Ok(())
+            }
+            Err(_) => {
+                self.finish(&event, "cancelled", None)?;
+                Err(Code::Busy)
+            }
+        }
+    }
+    pub(crate) fn decide(&mut self, id: ApprovalId, allow: bool, s: &Session, now: Instant) -> Result<(), String> {
+        let i = self
+            .waiting
+            .iter()
+            .position(|w| w.id == id)
+            .ok_or("This request is no longer active.")?;
+        if !allow {
+            self.queue.deny(id, now).map_err(|_| "This approval expired.")?;
+            let w = self.waiting.remove(i);
+            w.route.send(self.epoch(), Err(Code::Denied));
+            return describe(self.finish(&w.event, "denied", None));
+        }
+        let conn = self.waiting[i].route.connection;
+        self.queue.approve(id, now).map_err(|_| "This approval expired.")?;
+        let Decision::Release(plan) = self
+            .queue
+            .dispatch(id, conn, now, |p| p)
+            .map_err(|_| "This request is no longer active.")?
+        else {
+            return Err("This is a project request.".into());
+        };
+        let w = self.waiting.remove(i);
+        let choice = self.selected.take().filter(|(k, _)| *k == id).map(|(_, entry)| entry);
+        let result =
+            if !w.route.connected() || self.paused || s.access_service().is_none() || plan.revision != s.revision {
+                Err(Code::Cancelled)
+            } else {
+                self.release(s, &w, *plan, choice, now)
+            };
+        match result {
+            Ok(Some(body)) => {
+                w.route.send(self.epoch(), Ok(body));
+                Ok(())
+            }
+            Ok(None) => Ok(()),
+            Err(code) => {
+                w.route.send(self.epoch(), Err(code));
+                let _ = self.finish(&w.event, "failed", None);
+                describe(Err(code))
+            }
+        }
+    }
+    fn release(
+        &mut self,
+        s: &Session,
+        w: &Waiting,
+        plan: Plan,
+        choice: Option<EntryId>,
+        now: Instant,
+    ) -> Result<Option<ResultBody>, Code> {
+        let (svc, _, _) = vault(s)?;
+        self.finish(&w.event, "intent", None)?;
+        let conn = w.route.connection;
+        match plan.action {
+            Action::Pair(role, _, label) => {
+                let bearer = Bearer::new(random_id()).map_err(|_| Code::Unavailable)?;
+                self.storage()?
+                    .add_pair(role, &label, bearer.expose())
+                    .map_err(|_| Code::Unavailable)?;
+                self.finish(&w.event, "approved", None)?;
+                Ok(Some(ResultBody::Paired { bearer }))
+            }
+            Action::Launch {
+                scope,
+                program,
+                identity,
+                bindings,
+                ..
+            } => {
+                if program.canonicalize().ok().as_ref() != Some(&program)
+                    || launch::Identity::executable(&program)? != identity
+                {
+                    return Err(Code::PlanChanged);
+                }
+                let parsed = scope.recheck()?;
+                for b in &bindings {
+                    // The approval names one environment. Check the binding's own scope
+                    // before looking it up, so no other environment's value is released.
+                    scope.admits(b)?;
+                    if self
+                        .binding(s, &scope.project, scope.environment.as_deref(), &b.alias, true)?
+                        .id
+                        != b.id
+                    {
+                        return Err(Code::BindingChanged);
+                    }
+                }
+                let mut env = BTreeMap::new();
+                for (key, val) in parsed.entries() {
+                    let value = match val {
+                        Value::Literal(v) => Secret::new(v.to_string()),
+                        Value::Alias(alias) => {
+                            let b = bindings
+                                .iter()
+                                .find(|b| &b.alias == alias)
+                                .ok_or(Code::MissingBinding)?;
+                            Secret::new(
+                                svc.read_access_field(field_id(b)?, &b.field, clock())
+                                    .map_err(|_| Code::BindingChanged)?
+                                    .as_str()
+                                    .into(),
+                            )
+                        }
+                    };
+                    env.insert(key.clone(), value);
+                }
+                let body = ResultBody::Released { env };
+                let body = bounded(&w.route.id, body)?;
+                self.receipts.insert(
+                    (conn, w.route.id.clone()),
+                    Delivery {
+                        event: w.event.clone(),
+                        acked: false,
+                    },
+                );
+                Ok(Some(body))
+            }
+            Action::Fill {
+                origin,
+                action,
+                tab,
+                document,
+                nonce,
+                choices,
+            } => {
+                let entry = choice.ok_or(Code::Denied)?;
+                if !choices.iter().any(|(id, _)| *id == entry)
+                    || !logins(svc, &origin).iter().any(|(id, _)| *id == entry)
+                {
+                    return Err(Code::BindingChanged);
+                }
+                let ticket = random_id();
+                self.tickets.insert(
+                    ticket.clone(),
+                    Ticket {
+                        connection: conn,
+                        peer: plan.peer,
+                        entry,
+                        origin,
+                        expires: now + Duration::from_secs(20),
+                        revision: s.revision,
+                        event: w.event.clone(),
+                        _document: (tab, document, action, nonce),
+                    },
+                );
+                Ok(Some(ResultBody::Ticket { ticket }))
+            }
+            Action::Workflow { binding, revision } => {
+                let BindingPurpose::Workflow { owner, repo, workflow } = &binding.purpose else {
+                    return Err(Code::WrongCapability);
+                };
+                if self
+                    .binding(
+                        s,
+                        &binding.project,
+                        binding.environment.as_deref(),
+                        &binding.alias,
+                        false,
+                    )?
+                    .id
+                    != binding.id
+                {
+                    return Err(Code::BindingChanged);
+                }
+                let token = svc
+                    .read_access_field(field_id(&binding)?, &binding.field, clock())
+                    .map_err(|_| Code::BindingChanged)?;
+                let server = self.server.as_ref().ok_or(Code::Disabled)?;
+                let epoch = server.epoch();
+                let gate = server.generation();
+                let route = w.route.clone();
+                let (owner, repo, workflow) = (owner.clone(), repo.clone(), workflow.clone());
+                let pinned = binding.destination;
+                let provider = self.provider.clone();
+                let (tx, rx) = mpsc::sync_channel(1);
+                std::thread::Builder::new()
+                    .name("oxidevault-workflow".into())
+                    .spawn(move || {
+                        let live = || gate.read().is_ok_and(|e| *e == epoch) && route.connected();
+                        let result = provider.lookup(
+                            provider::Target {
+                                owner: &owner,
+                                repo: &repo,
+                                workflow: &workflow,
+                                pinned,
+                                revision: &revision,
+                            },
+                            token.as_str(),
+                            live,
+                        );
+                        let _ = tx.send(result);
+                    })
+                    .map_err(|_| Code::Unavailable)?;
+                self.work.push(Workflow {
+                    route: w.route.clone(),
+                    rx,
+                    binding,
+                    event: w.event.clone(),
+                    epoch,
+                });
+                Ok(None)
+            }
+        }
+    }
+    fn request(
+        &mut self,
+        s: &Session,
+        route: &Arc<Route>,
+        op: Operation,
+        now: Instant,
+    ) -> Result<Option<ResultBody>, Code> {
+        if !route.connected() {
+            return Err(Code::Cancelled);
+        }
+        self.storage()?;
+        let conn = route.connection;
+        if let Operation::Authenticate { role, bearer } = op {
+            if self.peers.contains_key(&conn) {
+                return Err(Code::Replay);
+            }
+            let peer = self
+                .storage()?
+                .authenticate(role, bearer.expose())
+                .ok_or(Code::Unpaired)?;
+            self.peers.insert(conn, (peer, role));
+            return Ok(Some(ResultBody::Authenticated));
+        }
+        let is_pair = matches!(op, Operation::PairBegin { .. } | Operation::PairConfirm { .. });
+        if !is_pair && !self.peers.contains_key(&conn) {
+            return Err(Code::Unpaired);
+        }
+        if self.paused || s.is_busy() || s.prompt.is_some() {
+            return Err(if is_pair {
+                Code::Denied
+            } else if self.paused {
+                Code::Suspended
+            } else {
+                Code::Busy
+            });
+        }
+        let (svc, _, _) = vault(s)?;
+        match op {
+            Operation::PairBegin { role } => {
+                if self.peers.contains_key(&conn) {
+                    return Err(Code::Replay);
+                }
+                let en = self
+                    .enrollment
+                    .as_mut()
+                    .filter(|e| e.role == role && now < e.expires && e.challenge.is_none())
+                    .ok_or(Code::Denied)?;
+                let code = format!("{:06}", rand::random_range(0..1_000_000));
+                en.challenge = Some((conn, code.clone()));
+                Ok(Some(ResultBody::PairCode { code }))
+            }
+            Operation::PairConfirm { code } => {
+                let en = self
+                    .enrollment
+                    .as_ref()
+                    .filter(|e| now < e.expires && e.challenge.as_ref() == Some(&(conn, code.clone())))
+                    .ok_or(Code::Denied)?;
+                let role = en.role;
+                let label = en.label.clone();
+                self.enrollment = None;
+                self.enqueue(
+                    route,
+                    "enrollment".into(),
+                    s.revision,
+                    Action::Pair(role, code, label),
+                    now,
+                )?;
+                Ok(None)
+            }
+            op => {
+                let (peer, role) = self.peers.get(&conn).cloned().ok_or(Code::Unpaired)?;
+                match op {
+                    Operation::ShowProject { project, environment } if role == Role::Terminal => {
+                        self.show_project(route, &peer, &project, environment, now)?;
+                        Ok(Some(ResultBody::Shown))
+                    }
+                    Operation::CheckBindings { project, environment } if role == Role::Terminal => {
+                        let environment = environment.as_deref();
+                        let project = self.registered_project(&project, environment).map_err(|code| {
+                            if code == Code::MissingBinding {
+                                self.project_outcome(&peer, Path::new(&project), environment, now)
+                                    .unwrap_or(code)
+                            } else {
+                                code
+                            }
+                        })?;
+                        let parsed = launch::template(&project, environment)?.0;
+                        let bindings = parsed
+                            .aliases()
+                            .into_iter()
+                            .map(|a| {
+                                (
+                                    a.into(),
+                                    if self.binding(s, &project, environment, a, true).is_ok() {
+                                        BindingState::Ready
+                                    } else {
+                                        BindingState::Missing
+                                    },
+                                )
+                            })
+                            .collect();
+                        Ok(Some(ResultBody::Bindings { bindings }))
+                    }
+                    Operation::Launch {
+                        project,
+                        environment,
+                        executable,
+                        argv,
+                    } if role == Role::Terminal => {
+                        self.admit(conn, Some(&peer))?;
+                        let project = self.registered_project(&project, environment.as_deref())?;
+                        // Template digest, bindings and prompt all come from this one scope.
+                        let (scope, parsed) = launch::Scope::prepare(project, environment)?;
+                        let program = PathBuf::from(executable)
+                            .canonicalize()
+                            .map_err(|_| Code::PlanChanged)?;
+                        if !program.to_str().is_some_and(oxidevault_access::protocol::displayable) {
+                            return Err(Code::InvalidRequest);
+                        }
+                        let identity = launch::Identity::executable(&program)?;
+                        let bindings = parsed
+                            .aliases()
+                            .into_iter()
+                            .map(|a| self.binding(s, &scope.project, scope.environment.as_deref(), a, true))
+                            .collect::<Result<Vec<_>, _>>()?;
+                        let candidates = svc.access_candidates(clock());
+                        let keys = parsed
+                            .entries()
+                            .iter()
+                            .map(|(key, value)| match value {
+                                Value::Literal(_) => Ok(PromptKey::Literal(key.clone())),
+                                Value::Alias(alias) => {
+                                    let b = bindings
+                                        .iter()
+                                        .find(|b| &b.alias == alias)
+                                        .ok_or(Code::MissingBinding)?;
+                                    let entry = field_id(b)?;
+                                    let title = &candidates
+                                        .iter()
+                                        .find(|c| c.id == entry)
+                                        .ok_or(Code::BindingChanged)?
+                                        .title;
+                                    Ok(PromptKey::Value(ReleasedValue {
+                                        key: key.clone(),
+                                        alias: alias.clone(),
+                                        entry: title.clone(),
+                                        field: b.field.clone(),
+                                    }))
+                                }
+                            })
+                            .collect::<Result<Vec<_>, Code>>()?;
+                        self.enqueue(
+                            route,
+                            peer,
+                            s.revision,
+                            Action::Launch {
+                                scope,
+                                program,
+                                identity,
+                                argv,
+                                bindings,
+                                keys,
+                            },
+                            now,
+                        )?;
+                        Ok(None)
+                    }
+                    Operation::LaunchAck { request } if role == Role::Terminal => {
+                        let d = self
+                            .receipts
+                            .get_mut(&(conn, request))
+                            .filter(|d| !d.acked)
+                            .ok_or(Code::Replay)?;
+                        d.acked = true;
+                        let event = d.event.clone();
+                        self.finish(&event, "delivered", Some("received"))?;
+                        Ok(Some(ResultBody::Authenticated))
+                    }
+                    Operation::LaunchFailed { request } if role == Role::Terminal => {
+                        let key = (conn, request);
+                        let d = self.receipts.get(&key).filter(|d| d.acked).ok_or(Code::Replay)?;
+                        let event = d.event.clone();
+                        self.receipts.remove(&key);
+                        self.finish(&event, "delivered", Some("received; execution failed"))?;
+                        Ok(Some(ResultBody::Authenticated))
+                    }
+                    Operation::WorkflowStatus {
+                        project,
+                        binding,
+                        revision,
+                    } if role == Role::Terminal => {
+                        self.admit(conn, Some(&peer))?;
+                        // A workflow lookup carries no environment, so it uses the default one.
+                        let project = self.registered_project(&project, None)?;
+                        let binding = self.binding(s, &project, None, &binding, false)?;
+                        self.enqueue(route, peer, s.revision, Action::Workflow { binding, revision }, now)?;
+                        Ok(None)
+                    }
+                    Operation::PrepareFill {
+                        tab_id,
+                        document_id,
+                        origin: site,
+                        action,
+                        nonce,
+                    } if role == Role::Browser => {
+                        self.admit(conn, Some(&peer))?;
+                        if origin(&site)? != site || origin(&action)? != site {
+                            return Err(Code::InvalidRequest);
+                        }
+                        let choices = logins(svc, &site);
+                        if choices.is_empty() {
+                            return Err(Code::MissingBinding);
+                        }
+                        self.enqueue(
+                            route,
+                            peer,
+                            s.revision,
+                            Action::Fill {
+                                origin: site,
+                                action,
+                                tab: tab_id,
+                                document: document_id,
+                                nonce,
+                                choices,
+                            },
+                            now,
+                        )?;
+                        Ok(None)
+                    }
+                    Operation::RedeemFill { ticket } if role == Role::Browser => {
+                        let t = self
+                            .tickets
+                            .get(&ticket)
+                            .filter(|t| t.connection == conn && t.peer == peer)
+                            .ok_or(Code::Replay)?;
+                        if now >= t.expires || t.revision != s.revision {
+                            return Err(Code::Expired);
+                        }
+                        if !logins(svc, &t.origin).iter().any(|(entry, _)| *entry == t.entry) {
+                            return Err(Code::BindingChanged);
+                        }
+                        let read = |field: &str| {
+                            svc.read_access_field(t.entry, field, clock())
+                                .map(|v| Secret::new(v.as_str().into()))
+                                .map_err(|_| Code::BindingChanged)
+                        };
+                        let body = bounded(
+                            &route.id,
+                            ResultBody::Login {
+                                username: read("UserName")?,
+                                password: read("Password")?,
+                            },
+                        )?;
+                        let event = t.event.clone();
+                        self.finish(&event, "intent", None)?;
+                        let t = self.tickets.remove(&ticket).ok_or(Code::Replay)?;
+                        self.receipts.insert(
+                            (conn, ticket),
+                            Delivery {
+                                event: t.event,
+                                acked: false,
+                            },
+                        );
+                        Ok(Some(body))
+                    }
+                    Operation::FillAck { ticket, outcome, .. } if role == Role::Browser => {
+                        let d = self.receipts.remove(&(conn, ticket)).ok_or(Code::Replay)?;
+                        self.finish(
+                            &d.event,
+                            "delivered",
+                            Some(match outcome {
+                                FillOutcome::Filled => "filled",
+                                FillOutcome::Cancelled => "cancelled before write",
+                                FillOutcome::Unknown => "unknown",
+                            }),
+                        )?;
+                        Ok(Some(ResultBody::Authenticated))
+                    }
+                    _ => Err(Code::WrongCapability),
+                }
+            }
+        }
+    }
+    fn closed(&mut self, conn: u64) {
+        self.peers.remove(&conn);
+        self.queue.disconnect(conn);
+        if self
+            .enrollment
+            .as_ref()
+            .is_some_and(|e| e.challenge.as_ref().is_some_and(|(c, _)| *c == conn))
+        {
+            self.enrollment = None;
+        }
+        let mut completed = vec![];
+        self.waiting.retain(|w| {
+            if w.route.connection == conn {
+                completed.push((w.event.clone(), "cancelled"));
+                false
+            } else {
+                true
+            }
+        });
+        self.tickets.retain(|_, t| {
+            if t.connection == conn {
+                completed.push((t.event.clone(), "cancelled"));
+                false
+            } else {
+                true
+            }
+        });
+        self.receipts.retain(|(c, _), d| {
+            if *c == conn {
+                if !d.acked {
+                    completed.push((d.event.clone(), "unknown"));
+                }
+                false
+            } else {
+                true
+            }
+        });
+        for (event, outcome) in completed {
+            let _ = self.finish(&event, outcome, None);
+        }
+    }
+    pub(crate) fn tick(&mut self, s: &Session, now: Instant) -> bool {
+        let mut changed = false;
+        if self.enrollment.as_ref().is_some_and(|en| now >= en.expires) {
+            self.enrollment = None;
+            changed = true;
+        }
+        self.declined.retain(|_, (_, _, until)| now < *until);
+        let lost: Vec<_> = self
+            .waiting
+            .iter()
+            .filter(|w| !w.route.connected())
+            .map(|w| w.route.connection)
+            .collect();
+        for conn in lost {
+            self.closed(conn);
+            changed = true;
+        }
+        for id in self.queue.expire_with(now, |decision| {
+            if let Decision::Project(ask) = decision {
+                self.declined
+                    .insert(ask.pair.clone(), (ask.key.clone(), Code::Expired, now + DECLINED_QUIET));
+            }
+        }) {
+            changed = true;
+            if let Some(i) = self.waiting.iter().position(|w| w.id == id) {
+                let w = self.waiting.remove(i);
+                w.route.send(self.epoch(), Err(Code::Expired));
+                let _ = self.finish(&w.event, "expired", None);
+            }
+        }
+        let expired: Vec<_> = self
+            .tickets
+            .iter()
+            .filter(|(_, t)| now >= t.expires)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for key in expired {
+            if let Some(t) = self.tickets.remove(&key) {
+                let _ = self.finish(&t.event, "expired", None);
+                changed = true;
+            }
+        }
+        for _ in 0..32 {
+            let Some(message) = self.server.as_ref().and_then(|v| v.inbox.try_recv().ok()) else {
+                break;
+            };
+            changed = true;
+            match message {
+                Message::Closed(conn) => self.closed(conn),
+                Message::Request(route, req) => {
+                    let route = Arc::new(route);
+                    match self.request(s, &route, req.into_operation(), now) {
+                        Ok(Some(body)) => {
+                            route.send(self.epoch(), Ok(body));
+                        }
+                        Err(code) => {
+                            route.send(self.epoch(), Err(code));
+                        }
+                        Ok(None) => {}
+                    }
+                }
+            }
+        }
+        // The inbox drops a connection's closing message when it is full. Forget every
+        // authenticated connection whose worker has ended, and what it left behind.
+        if let Some(server) = &self.server {
+            let ended: Vec<_> = self
+                .peers
+                .keys()
+                .copied()
+                .filter(|conn| !server.serving(*conn))
+                .collect();
+            for conn in ended {
+                self.closed(conn);
+                changed = true;
+            }
+        }
+        for i in (0..self.work.len()).rev() {
+            let result = match self.work[i].rx.try_recv() {
+                Ok(r) => r,
+                Err(mpsc::TryRecvError::Empty) => continue,
+                Err(_) => Err(Code::ProviderUnavailable),
+            };
+            let w = self.work.swap_remove(i);
+            changed = true;
+            let result = result.and_then(|(ids, body)| {
+                if self.paused || w.epoch != self.epoch() || !w.route.connected() {
+                    return Err(Code::Cancelled);
+                }
+                let b = self.binding(
+                    s,
+                    &w.binding.project,
+                    w.binding.environment.as_deref(),
+                    &w.binding.alias,
+                    false,
+                )?;
+                if b.id != w.binding.id || b.destination.is_some_and(|d| d != ids) {
+                    return Err(Code::BindingChanged);
+                }
+                if b.destination.is_none() {
+                    self.storage()?
+                        .pin_destination(&b.id, ids)
+                        .map_err(|_| Code::Unavailable)?;
+                }
+                Ok(body)
+            });
+            let outcome = if result.is_ok() { "delivered" } else { "failed" };
+            let audit = self.finish(&w.event, outcome, None);
+            w.route.send(w.epoch, audit.and(result));
+        }
+        changed
+    }
+}
+/// How long a declined project request stays quiet: the same pair naming the same project
+/// again receives the terminal outcome without a new request. Short, so a person who declined by
+/// mistake can run `setup` again and see the request. A time window was chosen over
+/// tracking the asking connection because it needs no per-connection state.
+const DECLINED_QUIET: Duration = Duration::from_secs(30);
+/// Longest project path the desktop stores or shows.
+const MAX_PROJECT_PATH: usize = 1024;
+
+/// One row of the Projects area: a canonical folder and one of its environments.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) struct ProjectKey {
+    pub path: PathBuf,
+    /// `None` is the default template.
+    pub environment: Option<String>,
+}
+
+/// The directory the user opened the binding picker for. Keeping it open prevents
+/// inode reuse while the user is choosing a vault field.
+#[derive(Clone, Debug)]
+pub(crate) struct BindingProject {
+    key: ProjectKey,
+    directory: Arc<fs::File>,
+}
+
+impl BindingProject {
+    pub(crate) fn open(key: &ProjectKey) -> Result<Self, String> {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let directory = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(nix::libc::O_DIRECTORY | nix::libc::O_NOFOLLOW)
+            .open(&key.path)
+            .map_err(|_| "The selected project folder is unavailable.")?;
+        let selection = Self {
+            key: key.clone(),
+            directory: Arc::new(directory),
+        };
+        selection.check()?;
+        Ok(selection)
+    }
+
+    fn check(&self) -> Result<(), String> {
+        use std::os::unix::fs::MetadataExt as _;
+        let changed = "The project folder changed. Reopen it before saving a binding.";
+        let meta = self.directory.metadata().map_err(|_| changed)?;
+        if launch::project(&self.key.path).ok().as_ref() != Some(&self.key.path)
+            || launch::directory_identity(&self.key.path).ok() != Some((meta.dev(), meta.ino()))
+        {
+            return Err(changed.into());
+        }
+        Ok(())
+    }
+}
+
+struct ProjectAsk {
+    route: Arc<Route>,
+    pair: String,
+    key: ProjectKey,
+}
+
+/// A paired terminal named a folder the desktop does not know. Nothing was read from it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ProjectRequest {
+    pub id: u64,
+    pub project: ProjectKey,
+    /// Label of the pair that asked.
+    pub client: String,
+    pub remaining: Duration,
+}
+
+/// Whether a known project's folder and template can be used now.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ProjectState {
+    Ready,
+    /// The folder was moved, removed or replaced by a link.
+    FolderMissing,
+    TemplateMissing,
+    /// Unreadable, too large, malformed, or it sets a forbidden key.
+    TemplateInvalid,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ProjectRow {
+    pub project: ProjectKey,
+    pub state: ProjectState,
+    /// Template aliases whose run binding resolves now, as `check` reports them.
+    pub ready: usize,
+    /// Template aliases, or bound aliases when the template cannot be read.
+    pub total: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum AliasState {
+    Unbound,
+    Ready,
+    EntryMissing,
+    EntryRecycled,
+    EntryExpired,
+    /// The bound field no longer exists or may no longer be selected.
+    FieldMissing,
+    /// A binding whose alias the template no longer declares. It can only be unbound.
+    NotInTemplate,
+}
+
+/// What an alias is bound to. The screen resolves the entry title when it draws the row.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct BoundField {
+    /// Binding identifier, for [`DesktopAccess::unbind`].
+    pub binding: String,
+    /// `None` when the stored entry identifier cannot be read.
+    pub entry: Option<EntryId>,
+    pub field: String,
+    pub purpose: BindingPurpose,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct AliasRow {
+    pub alias: String,
+    /// Template keys assigned from this alias. Never a literal value.
+    pub keys: Vec<String>,
+    pub state: AliasState,
+    pub bound: Option<BoundField>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ProjectAliases {
+    pub state: ProjectState,
+    /// One row per template alias and binding. When the template cannot be read, one row
+    /// per stored binding with its vault state and no keys.
+    pub rows: Vec<AliasRow>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ClientRow {
+    pub id: String,
+    pub role: Role,
+    pub label: String,
+    /// UTC, RFC 3339. `None` for a pair stored before the time was recorded.
+    pub created: Option<String>,
+}
+
+/// Accept a client-supplied folder for display without touching the disk: absolute, with no
+/// `.`, `..`, doubled or trailing separator. Resolving links waits for the user's confirmation.
+fn lexical_project(text: &str) -> Result<PathBuf, Code> {
+    use std::path::Component;
+    let path = Path::new(text);
+    let plain = text.len() <= MAX_PROJECT_PATH
+        && path.is_absolute()
+        && protocol::displayable(text)
+        && path
+            .components()
+            .all(|c| matches!(c, Component::RootDir | Component::Normal(_)))
+        // Iteration drops `/./` and repeated or trailing separators. Compare with the text.
+        && path.components().collect::<PathBuf>().as_os_str() == std::ffi::OsStr::new(text);
+    if plain {
+        Ok(path.to_path_buf())
+    } else {
+        Err(Code::InvalidRequest)
+    }
+}
+
+fn field_state(svc: &VaultService, binding: &Binding) -> AliasState {
+    let Ok(entry) = field_id(binding) else {
+        return AliasState::EntryMissing;
+    };
+    match svc.check_access_field(entry, &binding.field, clock()) {
+        Ok(()) => AliasState::Ready,
+        Err(AccessFieldError::EntryMissing) => AliasState::EntryMissing,
+        Err(AccessFieldError::Recycled) => AliasState::EntryRecycled,
+        Err(AccessFieldError::Expired) => AliasState::EntryExpired,
+        Err(AccessFieldError::IneligibleField | AccessFieldError::FieldMissing) => AliasState::FieldMissing,
+    }
+}
+
+fn bound(binding: &Binding) -> BoundField {
+    BoundField {
+        binding: binding.id.clone(),
+        entry: field_id(binding).ok(),
+        field: binding.field.clone(),
+        purpose: binding.purpose.clone(),
+    }
+}
+
+/// Projects, clients and history as the local access screen shows them.
+impl DesktopAccess {
+    fn project_bindings<'a>(&'a self, project: &'a Path, environment: Option<&'a str>) -> Vec<&'a Binding> {
+        let (Some(store), Some((vault, root))) = (&self.store, &self.vault_scope) else {
+            return vec![];
+        };
+        store
+            .state
+            .bindings
+            .iter()
+            .filter(|b| {
+                b.vault_path == *vault
+                    && b.vault_root == *root
+                    && b.project == project
+                    && b.environment.as_deref() == environment
+            })
+            .collect()
+    }
+
+    /// A project is known for the open vault when the user added it or it has a binding.
+    fn known(&self, project: &Path, environment: Option<&str>) -> bool {
+        let (Some(store), Some((vault, root))) = (&self.store, &self.vault_scope) else {
+            return false;
+        };
+        store.state.projects.iter().any(|p| {
+            p.vault_path == *vault
+                && p.vault_root == *root
+                && p.project == project
+                && p.environment.as_deref() == environment
+        }) || !self.project_bindings(project, environment).is_empty()
+    }
+
+    fn stored_project(&self, key: &ProjectKey) -> Result<store::Project, String> {
+        let (vault, root) = self.vault_scope.clone().ok_or("Local access is off.")?;
+        Ok(store::Project {
+            vault_path: vault,
+            vault_root: root,
+            project: key.path.clone(),
+            environment: key.environment.clone(),
+        })
+    }
+
+    /// Answer `show_project`. A known project becomes the focus hint. An unknown one is held
+    /// as a request for the user, one per pair. It shares the pair's one prompt slot with
+    /// approvals: neither starts while the other is pending. The folder is not opened,
+    /// listed or resolved.
+    fn show_project(
+        &mut self,
+        route: &Arc<Route>,
+        pair: &str,
+        project: &str,
+        environment: Option<String>,
+        now: Instant,
+    ) -> Result<(), Code> {
+        if environment
+            .as_deref()
+            .is_some_and(|name| !template::valid_environment(name))
+        {
+            return Err(Code::InvalidRequest);
+        }
+        let key = ProjectKey {
+            path: lexical_project(project)?,
+            environment,
+        };
+        if self.known(&key.path, key.environment.as_deref()) {
+            self.focus = Some(key);
+            return Ok(());
+        }
+        if let Some(ask) = self.queue.live(now).find_map(|(_, decision)| match decision {
+            Decision::Project(ask) if ask.pair == pair => Some(ask),
+            _ => None,
+        }) {
+            // Idempotence belongs to the connection that owns this request.
+            return if ask.route.connection == route.connection && ask.key == key {
+                Ok(())
+            } else {
+                Err(Code::Busy)
+            };
+        }
+        if let Some(code) = self.project_outcome(pair, &key.path, key.environment.as_deref(), now) {
+            return Err(code);
+        }
+        // A new request is a prompt, and a pair has one prompt at a time: it waits until
+        // the pair's pending approval is answered or ends.
+        let ask = ProjectAsk {
+            route: route.clone(),
+            pair: pair.to_owned(),
+            key,
+        };
+        self.queue
+            .enqueue(route.connection, Some(pair), Decision::Project(ask), now)
+            .map_err(|_| Code::Busy)?;
+        Ok(())
+    }
+
+    fn project_outcome(&self, pair: &str, path: &Path, environment: Option<&str>, now: Instant) -> Option<Code> {
+        self.declined.get(pair).and_then(|(key, code, until)| {
+            (key.path == path && key.environment.as_deref() == environment && now < *until).then_some(*code)
+        })
+    }
+
+    /// Show only the head of the shared approval FIFO. Reading it starts its visible window.
+    pub(crate) fn project_requests(&mut self, now: Instant) -> Vec<ProjectRequest> {
+        let Some((id, Decision::Project(ask))) = self.queue.visible(now) else {
+            return vec![];
+        };
+        let project = ask.key.clone();
+        let client = self
+            .store
+            .as_ref()
+            .and_then(|store| store.state.pairs.iter().find(|pair| pair.id == ask.pair))
+            .map(|pair| pair.label.clone())
+            .unwrap_or_default();
+        vec![ProjectRequest {
+            id: id.0,
+            project,
+            client,
+            remaining: self.queue.remaining(id, now),
+        }]
+    }
+
+    fn take_project_request(&mut self, id: u64, now: Instant) -> Result<ProjectAsk, String> {
+        let id = ApprovalId(id);
+        if !self
+            .queue
+            .live(now)
+            .any(|(ticket, decision)| ticket == id && matches!(decision, Decision::Project(_)))
+        {
+            return Err("This request is no longer active.".into());
+        }
+        let Decision::Project(ask) = self
+            .queue
+            .dismiss(id, now)
+            .map_err(|_| "This request is no longer active.")?
+        else {
+            return Err("This is not a project request.".into());
+        };
+        Ok(ask)
+    }
+
+    /// Drop a project request. Nothing is read from the folder. For [`DECLINED_QUIET`] the
+    /// same pair asking for the same project receives the previous refusal.
+    ///
+    /// # Errors
+    /// The request has expired or was already answered.
+    pub(crate) fn decline_project(&mut self, id: u64, now: Instant) -> Result<(), String> {
+        let ask = self.take_project_request(id, now)?;
+        self.declined
+            .insert(ask.pair, (ask.key, Code::Denied, now + DECLINED_QUIET));
+        Ok(())
+    }
+
+    /// Add the project of a request. This is the first moment the folder and its template
+    /// are read. The request is used up whether or not the project can be added.
+    ///
+    /// # Errors
+    /// The request is gone, the folder is missing or is not the path shown, the template
+    /// is missing or invalid, or the store cannot be written.
+    pub(crate) fn confirm_project(&mut self, s: &Session, id: u64, now: Instant) -> Result<ProjectKey, String> {
+        let ask = self.take_project_request(id, now)?;
+        if !ask.route.peer_connected() || !self.peers.contains_key(&ask.route.connection) {
+            return Err("The requesting terminal disconnected.".into());
+        }
+        let folder = launch::project(&ask.key.path).map_err(|_| "The folder is missing or cannot be read.")?;
+        if folder != ask.key.path {
+            // The user approved the path on screen, not the place a link leads to.
+            return Err("The folder resolves to a different location. Run setup from the folder itself.".into());
+        }
+        self.add_known(s, ask.key)
+    }
+
+    /// Add a folder chosen in the desktop's folder picker, with an optional environment.
+    ///
+    /// # Errors
+    /// The environment name is invalid, the folder or its template cannot be used, or the
+    /// store cannot be written.
+    pub(crate) fn add_project(
+        &mut self,
+        s: &Session,
+        folder: &Path,
+        environment: Option<&str>,
+    ) -> Result<ProjectKey, String> {
+        if environment.is_some_and(|name| !template::valid_environment(name)) {
+            return Err("Enter a valid environment name.".into());
+        }
+        let path = launch::project(folder).map_err(|_| "The folder is missing or cannot be read.")?;
+        if !path.to_str().is_some_and(oxidevault_access::protocol::displayable) {
+            return Err("Choose a folder with a displayable path.".into());
+        }
+        if path.as_os_str().len() > MAX_PROJECT_PATH {
+            return Err("The folder path is too long.".into());
+        }
+        self.add_known(
+            s,
+            ProjectKey {
+                path,
+                environment: environment.map(str::to_owned),
+            },
+        )
+    }
+
+    fn add_known(&mut self, s: &Session, key: ProjectKey) -> Result<ProjectKey, String> {
+        let (_, vault, root) = describe(vault(s))?;
+        let file = template::file_name(key.environment.as_deref()).ok_or("Enter a valid environment name.")?;
+        match launch::read_template(&key.path, key.environment.as_deref()) {
+            Ok(_) => {}
+            Err(launch::TemplateFault::Missing) => return Err(format!("This folder has no {file} file.")),
+            Err(launch::TemplateFault::Invalid) => {
+                return Err(format!("The {file} file in this folder cannot be used."));
+            }
+        }
+        describe(self.storage())?
+            .add_project(store::Project {
+                vault_path: vault,
+                vault_root: root,
+                project: key.path.clone(),
+                environment: key.environment.clone(),
+            })
+            .map_err(|_| "Could not save the project.")?;
+        self.focus = Some(key.clone());
+        Ok(key)
+    }
+
+    /// Forget a project and remove its bindings in one journal write. History receives an
+    /// `unbind` record for each. The screen asks for confirmation before calling this.
+    ///
+    /// # Errors
+    /// The project is not known for the open vault, or the store cannot be written.
+    pub(crate) fn remove_project(&mut self, key: &ProjectKey) -> Result<(), String> {
+        if !self.known(&key.path, key.environment.as_deref()) {
+            return Err("This project is no longer listed.".into());
+        }
+        let project = self.stored_project(key)?;
+        describe(self.storage())?
+            .remove_project(&project)
+            .map_err(|_| "Could not remove the project.")?;
+        if self.focus.as_ref() == Some(key) {
+            self.focus = None;
+        }
+        // A waiting approval may name one of the removed bindings.
+        self.invalidate();
+        Ok(())
+    }
+
+    /// The project a terminal last asked to show, or the one just added. Read once.
+    pub(crate) fn take_focus(&mut self) -> Option<ProjectKey> {
+        self.focus.take()
+    }
+
+    fn project_keys(&self) -> Vec<ProjectKey> {
+        let (Some(store), Some((vault, root))) = (&self.store, &self.vault_scope) else {
+            return vec![];
+        };
+        let added = store
+            .state
+            .projects
+            .iter()
+            .filter(|p| p.vault_path == *vault && p.vault_root == *root)
+            .map(|p| (&p.project, &p.environment));
+        let bound = store
+            .state
+            .bindings
+            .iter()
+            .filter(|b| b.vault_path == *vault && b.vault_root == *root)
+            .map(|b| (&b.project, &b.environment));
+        let keys: std::collections::BTreeSet<_> = added
+            .chain(bound)
+            .map(|(path, environment)| ProjectKey {
+                path: path.clone(),
+                environment: environment.clone(),
+            })
+            .collect();
+        keys.into_iter().collect()
+    }
+
+    /// Projects of the open vault, one row per folder and environment, sorted by path.
+    /// Reads each known project's template. Empty while local access is off or locked.
+    pub(crate) fn projects(&self, s: &Session) -> Vec<ProjectRow> {
+        self.project_keys()
+            .into_iter()
+            .map(|project| {
+                let aliases = self.project_aliases(s, &project);
+                let listed = |row: &&AliasRow| aliases.state != ProjectState::Ready || !row.keys.is_empty();
+                let mut names: Vec<_> = aliases.rows.iter().filter(listed).map(|row| &row.alias).collect();
+                names.dedup();
+                let ready = aliases
+                    .rows
+                    .iter()
+                    .filter(|row| {
+                        aliases.state == ProjectState::Ready
+                            && row.state == AliasState::Ready
+                            && row.bound.as_ref().is_some_and(|b| b.purpose == BindingPurpose::Run)
+                    })
+                    .count();
+                ProjectRow {
+                    project,
+                    state: aliases.state,
+                    ready,
+                    total: names.len(),
+                }
+            })
+            .collect()
+    }
+
+    /// Every alias of one known project with its keys, state and bound field. A project that
+    /// is not known is reported as a missing folder and is not read.
+    pub(crate) fn project_aliases(&self, s: &Session, key: &ProjectKey) -> ProjectAliases {
+        let environment = key.environment.as_deref();
+        let bindings = self.project_bindings(&key.path, environment);
+        let svc = s.access_service();
+        let row = |b: &Binding, keys: Vec<String>, in_template: bool| AliasRow {
+            alias: b.alias.clone(),
+            keys,
+            state: match svc {
+                Some(_) if !in_template => AliasState::NotInTemplate,
+                Some(svc) => field_state(svc, b),
+                None => AliasState::EntryMissing,
+            },
+            bound: Some(bound(b)),
+        };
+        // Check that the project is known first, so an unknown path is never opened.
+        let parsed =
+            if !self.known(&key.path, environment) || launch::project(&key.path).ok().as_ref() != Some(&key.path) {
+                Err(ProjectState::FolderMissing)
+            } else {
+                launch::read_template(&key.path, environment).map_err(|fault| match fault {
+                    launch::TemplateFault::Missing => ProjectState::TemplateMissing,
+                    launch::TemplateFault::Invalid => ProjectState::TemplateInvalid,
+                })
+            };
+        let (parsed, _) = match parsed {
+            Ok(parsed) => parsed,
+            Err(state) => {
+                return ProjectAliases {
+                    state,
+                    rows: bindings.iter().map(|b| row(b, vec![], true)).collect(),
+                };
+            }
+        };
+        let mut rows = vec![];
+        for alias in parsed.aliases() {
+            let keys: Vec<String> = parsed
+                .entries()
+                .iter()
+                .filter(|(_, value)| matches!(value, Value::Alias(name) if name == alias))
+                .map(|(key, _)| key.clone())
+                .collect();
+            let mut any = false;
+            for b in bindings.iter().filter(|b| b.alias == alias) {
+                rows.push(row(b, keys.clone(), true));
+                any = true;
+            }
+            if !any {
+                rows.push(AliasRow {
+                    alias: alias.into(),
+                    keys,
+                    state: AliasState::Unbound,
+                    bound: None,
+                });
+            }
+        }
+        let declared = parsed.aliases();
+        rows.extend(
+            bindings
+                .iter()
+                .filter(|b| !declared.contains(b.alias.as_str()))
+                .map(|b| row(b, vec![], false)),
+        );
+        ProjectAliases {
+            state: ProjectState::Ready,
+            rows,
+        }
+    }
+
+    /// Field names of an entry that may be bound, sorted. This is the core's
+    /// `access_field_names` projection: user name, password, URL and custom fields appear.
+    /// Title, notes, one-time-code and passkey fields do not. No value is read.
+    ///
+    /// # Errors
+    /// The vault is locked, or the entry is missing, recycled or expired.
+    pub(crate) fn eligible_fields(&self, s: &Session, entry: EntryId) -> Result<Vec<String>, String> {
+        let (svc, _, _) = describe(vault(s))?;
+        svc.access_field_names(entry, clock()).map_err(|e| e.to_string())
+    }
+
+    /// Remove one binding of the open vault. History receives an `unbind` record in the
+    /// same journal write.
+    ///
+    /// # Errors
+    /// The identifier is not a binding of this vault, or the store cannot be written.
+    pub(crate) fn unbind(&mut self, id: &str) -> Result<(), String> {
+        let (Some(store), Some((vault, root))) = (&self.store, &self.vault_scope) else {
+            return Err("Local access is off.".into());
+        };
+        if !store
+            .state
+            .bindings
+            .iter()
+            .any(|b| b.id == id && b.vault_path == *vault && b.vault_root == *root)
+        {
+            return Err("This binding is no longer available.".into());
+        }
+        self.remove_record(id).map(|_| ())
+    }
+
+    /// Revoke one pair. Its connections close, its project request is dropped and history
+    /// receives a `revoke` record in the same journal write.
+    ///
+    /// # Errors
+    /// The identifier is not a pair, or the store cannot be written.
+    pub(crate) fn revoke_client(&mut self, id: &str) -> Result<(), String> {
+        if !self.clients().iter().any(|client| client.id == id) {
+            return Err("This client is no longer paired.".into());
+        }
+        self.remove_record(id).map(|_| ())
+    }
+
+    /// Terminal and browser pairs in the order they were created.
+    pub(crate) fn clients(&self) -> Vec<ClientRow> {
+        let Some(store) = &self.store else { return vec![] };
+        store
+            .state
+            .pairs
+            .iter()
+            .map(|pair| ClientRow {
+                id: pair.id.clone(),
+                role: pair.role,
+                label: pair.label.clone(),
+                created: pair.created.clone(),
+            })
+            .collect()
+    }
+
+    /// History of the open vault, newest first, with a typed operation and outcome to filter on.
+    pub(crate) fn history_rows(&self) -> Vec<HistoryRow> {
+        self.store.as_ref().map(Store::history_rows).unwrap_or_default()
+    }
+}
+fn bounded(id: &str, body: ResultBody) -> Result<ResultBody, Code> {
+    use oxidevault_access::protocol::{Outcome, Reply, write_reply};
+    let reply = Reply::success(id, body).map_err(|_| Code::InvalidRequest)?;
+    write_reply(&mut std::io::sink(), &reply).map_err(|_| Code::ResultTooLarge)?;
+    if let Outcome::Success(body) = reply.into_outcome() {
+        Ok(body)
+    } else {
+        Err(Code::Unavailable)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::net::UnixStream;
+
+    use gpui::{AppContext as _, Entity, TestAppContext};
+    use oxidevault_access::protocol::{Outcome as Answer, Reply};
+    use oxidevault_core::{Command, Credentials, CustomField, EntryEdit};
+
+    use super::*;
+
+    struct Desk {
+        setup_connections: Vec<UnixStream>,
+        temp: tempfile::TempDir,
+        access: DesktopAccess,
+        session: Entity<Session>,
+        project: PathBuf,
+        entries: [EntryId; 2],
+    }
+
+    /// A broker over a copy of the synthetic vault, with a private profile and an empty project.
+    fn desk(cx: &mut TestAppContext) -> Desk {
+        desk_from("interop-sample.kdbx", cx)
+    }
+
+    fn desk_from(fixture: &str, cx: &mut TestAppContext) -> Desk {
+        let temp = tempfile::Builder::new()
+            .prefix("ov-model-")
+            .tempdir_in("/private/tmp")
+            .expect("short private directory");
+        crate::prefs::set_file_override(temp.path().join("prefs.conf"));
+        let vault = temp.path().join("vault.kdbx");
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/kdbx")
+            .join(fixture);
+        fs::copy(source, &vault).expect("synthetic vault");
+        let service = VaultService::unlock(&vault, Credentials::password("ov-fixture-password".to_owned().into()))
+            .expect("unlock synthetic vault");
+        let session = cx.new(|cx| Session::new(service, cx));
+        let entries = session.read_with(cx, |s, _| [s.results[0].id, s.results[1].id]);
+        fs::create_dir(temp.path().join("project")).expect("project");
+        let project = temp.path().join("project").canonicalize().expect("canonical project");
+        let mut access = DesktopAccess::at(temp.path().join("profile"));
+        session.read_with(cx, |s, _| access.enable(s)).expect("enable");
+        Desk {
+            setup_connections: vec![],
+            temp,
+            access,
+            session,
+            project,
+            entries,
+        }
+    }
+
+    #[gpui::test]
+    fn binding_requires_the_enrolled_directory_that_the_picker_opened(cx: &mut TestAppContext) {
+        let mut desk = desk(cx);
+        desk.template(None, "SAMPLE={{sample}}\n");
+        let key = desk.key(None);
+        let picker = BindingProject::open(&key).unwrap();
+        let id = desk.entries[0];
+        let save = |desk: &mut Desk, cx: &mut TestAppContext| {
+            desk.session.read_with(cx, |s, _| {
+                desk.access
+                    .bind(s, &picker, "sample", id, "Password", BindingPurpose::Run)
+            })
+        };
+        assert!(save(&mut desk, cx).is_err());
+        desk.session
+            .read_with(cx, |s, _| desk.access.add_project(s, &key.path, None))
+            .unwrap();
+        let old = desk.temp.path().join("moved");
+        fs::rename(&key.path, &old).unwrap();
+        fs::create_dir(&key.path).unwrap();
+        desk.template(None, "SAMPLE={{sample}}\n");
+        assert!(save(&mut desk, cx).is_err());
+        fs::rename(&key.path, desk.temp.path().join("replacement")).unwrap();
+        std::os::unix::fs::symlink(&old, &key.path).unwrap();
+        assert!(save(&mut desk, cx).is_err());
+        assert!(desk.access.project_bindings(&key.path, None).is_empty());
+        assert!(!desk.access.known(&old, None));
+    }
+
+    #[gpui::test]
+    fn workflow_bindings_require_the_unnamed_environment(cx: &mut TestAppContext) {
+        let mut desk = desk(cx);
+        desk.template(Some("default"), "CI={{ci_status}}\n");
+        let key = desk.key(Some("default"));
+        let picker = BindingProject::open(&key).unwrap();
+        desk.session.read_with(cx, |s, _| {
+            desk.access.add_project(s, &key.path, Some("default")).unwrap();
+            let workflow = BindingPurpose::Workflow {
+                owner: "fixture".into(),
+                repo: "sample".into(),
+                workflow: "check.yml".into(),
+            };
+            assert!(
+                desk.access
+                    .bind(s, &picker, "ci_status", desk.entries[0], "Password", workflow)
+                    .is_err()
+            );
+        });
+        assert!(desk.access.project_bindings(&key.path, Some("default")).is_empty());
+    }
+
+    impl Desk {
+        fn template(&self, environment: Option<&str>, text: &str) {
+            let name = template::file_name(environment).expect("environment name");
+            fs::write(self.project.join(name), text).expect("template");
+        }
+
+        fn bind(&mut self, environment: Option<&str>, alias: &str, entry: usize, field: &str, cx: &mut TestAppContext) {
+            let (key, id) = (self.key(environment), self.entries[entry]);
+            let access = &mut self.access;
+            self.session
+                .read_with(cx, |s, _| {
+                    if !access.known(&key.path, environment) {
+                        access.add_project(s, &key.path, environment)?;
+                    }
+                    access.bind(s, &BindingProject::open(&key)?, alias, id, field, BindingPurpose::Run)
+                })
+                .expect("bind");
+        }
+
+        /// Pair a client in the store and authenticate one connection as it.
+        fn client(&mut self, connection: u64, role: Role, label: &str) -> String {
+            let pair = self
+                .access
+                .storage()
+                .expect("store")
+                .add_pair(role, label, &random_id())
+                .expect("pair");
+            self.access.peers.insert(connection, (pair.clone(), role));
+            pair
+        }
+
+        fn send(&mut self, connection: u64, op: Operation, cx: &mut TestAppContext) -> Sent {
+            let (route, peer, replies) = Route::for_test(connection, "r1");
+            if matches!(op, Operation::ShowProject { .. }) {
+                self.setup_connections.push(peer.try_clone().unwrap());
+            }
+            let route = Arc::new(route);
+            let access = &mut self.access;
+            let result = self
+                .session
+                .read_with(cx, |s, _| access.request(s, &route, op, Instant::now()));
+            Sent {
+                result,
+                _peer: peer,
+                replies,
+            }
+        }
+
+        fn show(&mut self, connection: u64, path: &Path, environment: Option<&str>, cx: &mut TestAppContext) -> Sent {
+            self.send(
+                connection,
+                Operation::ShowProject {
+                    project: path.to_str().expect("test path").into(),
+                    environment: environment.map(str::to_owned),
+                },
+                cx,
+            )
+        }
+
+        fn key(&self, environment: Option<&str>) -> ProjectKey {
+            ProjectKey {
+                path: self.project.clone(),
+                environment: environment.map(str::to_owned),
+            }
+        }
+
+        fn aliases(&self, environment: Option<&str>, cx: &mut TestAppContext) -> ProjectAliases {
+            let key = self.key(environment);
+            self.session.read_with(cx, |s, _| self.access.project_aliases(s, &key))
+        }
+
+        fn projects(&self, cx: &mut TestAppContext) -> Vec<ProjectRow> {
+            self.session.read_with(cx, |s, _| self.access.projects(s))
+        }
+
+        fn edit(&self, entry: usize, change: impl FnOnce(&mut EntryEdit), cx: &mut TestAppContext) {
+            let id = self.entries[entry];
+            self.session.update(cx, |s, cx| {
+                let Ok(oxidevault_core::Outcome::Entry(detail)) = s.execute(Command::Entry(id), cx) else {
+                    panic!("entry detail");
+                };
+                let mut edit = EntryEdit::from(&*detail);
+                change(&mut edit);
+                s.execute(Command::UpdateEntry { id, edit }, cx).expect("update entry");
+            });
+        }
+
+        /// After a failed write every request is refused, since no intent can be recorded.
+        fn client_refused(&mut self) {
+            assert_eq!(self.access.storage().err(), Some(Code::Unavailable));
+            assert!(self.access.unbind("any").is_err());
+        }
+
+        fn journal(&self) -> String {
+            fs::read_to_string(self.temp.path().join("profile/policy.log")).expect("journal")
+        }
+    }
+
+    struct Sent {
+        result: Result<Option<ResultBody>, Code>,
+        _peer: UnixStream,
+        replies: mpsc::Receiver<(u64, Reply)>,
+    }
+
+    impl Sent {
+        fn code(&self) -> Option<Code> {
+            self.result.as_ref().err().copied()
+        }
+
+        fn shown(&self) -> bool {
+            matches!(self.result, Ok(Some(ResultBody::Shown)))
+        }
+
+        fn reply(&self) -> Answer {
+            self.replies.try_recv().expect("reply").1.into_outcome()
+        }
+    }
+
+    fn operations(access: &DesktopAccess) -> Vec<HistoryOperation> {
+        access.history_rows().iter().map(|row| row.operation).collect()
+    }
+
+    #[derive(Default)]
+    struct Posted(usize);
+
+    impl notify::Sink for Posted {
+        fn request_waiting(&mut self) {
+            self.0 += 1;
+        }
+
+        fn pending_count(&mut self, _: usize) {}
+    }
+
+    impl Desk {
+        /// Authenticate another connection as an existing pair.
+        fn attach(&mut self, connection: u64, pair: &str, role: Role) {
+            self.access.peers.insert(connection, (pair.to_owned(), role));
+        }
+
+        fn run(&mut self, connection: u64, project: &Path, executable: &str, cx: &mut TestAppContext) -> Sent {
+            self.send(
+                connection,
+                Operation::Launch {
+                    project: project.to_str().expect("test path").into(),
+                    environment: None,
+                    executable: executable.into(),
+                    argv: vec![],
+                },
+                cx,
+            )
+        }
+
+        fn launch(&mut self, connection: u64, cx: &mut TestAppContext) -> Sent {
+            let project = self.project.clone();
+            self.run(connection, &project, "/bin/echo", cx)
+        }
+
+        fn fill(&mut self, connection: u64, cx: &mut TestAppContext) -> Sent {
+            self.send(
+                connection,
+                Operation::PrepareFill {
+                    tab_id: 1,
+                    document_id: "d1".into(),
+                    origin: "https://login.example.com".into(),
+                    action: "https://login.example.com/login".into(),
+                    nonce: "n1".into(),
+                },
+                cx,
+            )
+        }
+
+        fn decide(&mut self, id: ApprovalId, allow: bool, now: Instant, cx: &mut TestAppContext) -> Result<(), String> {
+            let access = &mut self.access;
+            self.session.read_with(cx, |s, _| access.decide(id, allow, s, now))
+        }
+
+        fn tick(&mut self, now: Instant, cx: &mut TestAppContext) -> bool {
+            let access = &mut self.access;
+            self.session.read_with(cx, |s, _| access.tick(s, now))
+        }
+
+        /// What the desktop's watch does on each look: announce every new waiting request once.
+        fn announce(&self, watch: &mut notify::Watch, sink: &mut Posted) -> usize {
+            watch.observe(self.access.waiting_requests(Instant::now()), sink);
+            sink.0
+        }
+
+        /// One history row per intent. A refused request must not add one.
+        fn intents(&self, operation: HistoryOperation) -> usize {
+            operations(&self.access).iter().filter(|op| **op == operation).count()
+        }
+
+        /// A desk whose project is ready to run, with pair A on connections 1 and 2.
+        fn ready(cx: &mut TestAppContext) -> (Self, String) {
+            let mut desk = desk(cx);
+            desk.template(None, "SAMPLE={{sample}}\n");
+            desk.bind(None, "sample", 0, "Password", cx);
+            let pair = desk.client(1, Role::Terminal, "Terminal A");
+            desk.attach(2, &pair, Role::Terminal);
+            (desk, pair)
+        }
+    }
+
+    /// The pair a run prompt names as its recipient.
+    fn recipient(prompt: &PromptSummary) -> String {
+        prompt.run.as_ref().expect("run prompt").recipient.clone()
+    }
+
+    #[gpui::test]
+    fn one_pair_holds_one_pending_approval_while_it_is_queued_and_while_it_is_visible(cx: &mut TestAppContext) {
+        // `behind`: pair A's request waits behind another pair's visible prompt.
+        for behind in [false, true] {
+            let (mut desk, pair) = Desk::ready(cx);
+            desk.client(3, Role::Terminal, "Terminal B");
+            desk.client(4, Role::Terminal, "Terminal C");
+            let browser = desk.client(5, Role::Browser, "Browser D");
+            desk.attach(6, &browser, Role::Browser);
+            let (mut watch, mut sink) = (notify::Watch::default(), Posted::default());
+            let now = Instant::now();
+            let _head = behind.then(|| {
+                let head = desk.launch(4, cx);
+                assert!(matches!(head.result, Ok(None)));
+                assert!(recipient(&desk.access.pending(now).expect("head")).starts_with("Terminal C"));
+                head
+            });
+            let first = desk.launch(1, cx);
+            assert!(matches!(first.result, Ok(None)), "behind: {behind}");
+            let visible = desk.access.pending(now).expect("visible prompt");
+            assert_eq!(recipient(&visible).starts_with("Terminal A"), !behind);
+            let held = desk.access.queue.holder(&pair).expect("pair A holds its slot");
+            assert_eq!(held == visible.id, !behind);
+            let posted = desk.announce(&mut watch, &mut sink);
+            assert_eq!(posted, 1 + usize::from(behind));
+            let (journal, cards) = (desk.journal(), desk.access.waiting.len());
+
+            // Every request from pair A's other connection that needs a decision is refused.
+            // Each would fail with another code if the broker had looked at the project, the
+            // template, the program or a binding first, so `busy` shows it looked at nothing.
+            let absent = desk.temp.path().join("absent");
+            let project = desk.project.clone();
+            let refused = [
+                desk.launch(2, cx),
+                desk.run(2, &absent, "/bin/echo", cx),
+                desk.run(2, &project, "/synthetic/missing-program", cx),
+                desk.send(
+                    2,
+                    Operation::WorkflowStatus {
+                        project: project.to_str().expect("test path").into(),
+                        binding: "unbound".into(),
+                        revision: "0".repeat(40),
+                    },
+                    cx,
+                ),
+                // A new project request is a prompt too.
+                desk.show(2, &absent, None, cx),
+            ];
+            for sent in &refused {
+                assert_eq!(sent.code(), Some(Code::Busy), "behind: {behind}");
+                assert!(sent.replies.try_recv().is_err(), "nothing was dispatched");
+            }
+            // No intent, no card and no notification: the journal is byte for byte the same.
+            assert_eq!(desk.journal(), journal);
+            assert_eq!(desk.access.waiting.len(), cards);
+            assert!(
+                desk.access
+                    .queue
+                    .live(Instant::now())
+                    .all(|(_, item)| !matches!(item, Decision::Project(_)))
+            );
+            assert_eq!(desk.announce(&mut watch, &mut sink), posted);
+            assert_eq!(desk.access.queue.holder(&pair), Some(held));
+            assert_eq!(desk.intents(HistoryOperation::Run), cards);
+            assert!(first.replies.try_recv().is_err(), "the first request still waits");
+            // Requests that need no decision are not refused by the slot.
+            let check = desk.send(
+                2,
+                Operation::CheckBindings {
+                    project: project.to_str().expect("test path").into(),
+                    environment: None,
+                },
+                cx,
+            );
+            assert!(matches!(check.result, Ok(Some(ResultBody::Bindings { .. }))));
+
+            // A different pair queues and is announced once.
+            let other = desk.launch(3, cx);
+            assert!(matches!(other.result, Ok(None)));
+            assert_eq!(desk.announce(&mut watch, &mut sink), posted + 1);
+            assert_eq!(desk.access.waiting.len(), cards + 1);
+
+            // The same holds for a browser pair asking to fill.
+            let fill = desk.fill(5, cx);
+            assert!(matches!(fill.result, Ok(None)));
+            let journal = desk.journal();
+            let second = desk.fill(6, cx);
+            assert_eq!(second.code(), Some(Code::Busy));
+            assert_eq!(desk.journal(), journal);
+            assert_eq!(desk.announce(&mut watch, &mut sink), posted + 2);
+            assert_eq!(desk.access.waiting.len(), cards + 2);
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum End {
+        Approved,
+        ApprovedThenRefusedAtRelease,
+        Denied,
+        TimedOut,
+        ExpiredInQueue,
+        Disconnected,
+        Disabled,
+        Suspended,
+        Revoked,
+        BindingEdited,
+        VaultChanged,
+    }
+
+    #[gpui::test]
+    fn each_terminal_path_frees_the_pair_slot_for_a_new_request(cx: &mut TestAppContext) {
+        for end in [
+            End::Approved,
+            End::ApprovedThenRefusedAtRelease,
+            End::Denied,
+            End::TimedOut,
+            End::ExpiredInQueue,
+            End::Disconnected,
+            End::Disabled,
+            End::Suspended,
+            End::Revoked,
+            End::BindingEdited,
+            End::VaultChanged,
+        ] {
+            let (mut desk, pair) = Desk::ready(cx);
+            let now = Instant::now();
+            // For expiry in the queue, another pair's prompt is the visible one.
+            let _head = (end == End::ExpiredInQueue).then(|| {
+                desk.client(4, Role::Terminal, "Terminal C");
+                let head = desk.launch(4, cx);
+                assert!(matches!(head.result, Ok(None)));
+                head
+            });
+            let first = desk.launch(1, cx);
+            assert!(matches!(first.result, Ok(None)), "{end:?}");
+            let prompt = desk.access.pending(now).expect("prompt");
+            let old = desk.access.queue.holder(&pair).expect("slot");
+            assert_eq!(old == prompt.id, end != End::ExpiredInQueue);
+            assert_eq!(desk.launch(2, cx).code(), Some(Code::Busy), "{end:?}");
+            let intents = desk.intents(HistoryOperation::Run);
+
+            let mut later = now;
+            let mut answer = None;
+            let mut first = Some(first);
+            let reply = |first: &Option<Sent>| first.as_ref().expect("first request").reply();
+            match end {
+                End::Approved => {
+                    desk.decide(old, true, now, cx).expect("approve");
+                    assert!(matches!(reply(&first), Answer::Success(ResultBody::Released { .. })));
+                }
+                End::ApprovedThenRefusedAtRelease => {
+                    desk.template(None, "SAMPLE={{sample}}\nCHANGED=yes\n");
+                    assert!(desk.decide(old, true, now, cx).is_err());
+                    answer = Some(Code::PlanChanged);
+                }
+                End::Denied => {
+                    desk.decide(old, false, now, cx).expect("deny");
+                    answer = Some(Code::Denied);
+                }
+                End::TimedOut | End::ExpiredInQueue => {
+                    later = now + Duration::from_secs(61);
+                    assert!(desk.tick(later, cx));
+                    answer = Some(Code::Expired);
+                }
+                End::Disconnected => {
+                    // The client goes away. The next tick notices and cancels its request.
+                    first = None;
+                    assert!(desk.tick(now, cx));
+                }
+                End::Disabled => {
+                    // Lock and vault switch end here too.
+                    desk.access.disable().expect("disable");
+                    let access = &mut desk.access;
+                    desk.session.read_with(cx, |s, _| access.enable(s)).expect("enable");
+                }
+                End::Suspended => {
+                    desk.access.suspend();
+                    assert_eq!(desk.launch(2, cx).code(), Some(Code::Unpaired));
+                    desk.access.resume();
+                }
+                End::Revoked => desk.access.revoke_client(&pair).expect("revoke"),
+                End::BindingEdited => desk.bind(None, "sample", 1, "Password", cx),
+                End::VaultChanged => {
+                    desk.edit(1, |edit| edit.title = "Synthetic changed title".into(), cx);
+                    let revision = desk.session.read_with(cx, |s, _| s.revision);
+                    assert!(desk.access.observe_revision(revision));
+                }
+            }
+            if let Some(code) = answer {
+                assert!(matches!(reply(&first), Answer::Failure(c) if c == code), "{end:?}");
+            }
+            assert_eq!(desk.access.queue.holder(&pair), None, "{end:?}");
+            assert!(desk.access.waiting.iter().all(|w| w.id != old), "{end:?}");
+
+            // The same pair claims the freed slot from its other connection, when it is
+            // still authorized. A revoked pair is not, and another pair can queue.
+            let next = if end == End::Revoked {
+                assert!(desk.access.clients().is_empty());
+                assert_eq!(desk.launch(2, cx).code(), Some(Code::Unpaired));
+                desk.client(2, Role::Terminal, "Terminal E")
+            } else {
+                desk.attach(2, &pair, Role::Terminal);
+                pair.clone()
+            };
+            let second = desk.launch(2, cx);
+            assert!(matches!(second.result, Ok(None)), "{end:?}: {:?}", second.code());
+            let new = desk.access.queue.holder(&next).expect("new slot");
+            assert_ne!(new, old, "{end:?}");
+            assert_eq!(desk.intents(HistoryOperation::Run), intents + 1, "{end:?}");
+            // The earlier ticket cannot decide or release the new request.
+            assert!(desk.decide(old, true, later, cx).is_err(), "{end:?}");
+            assert!(desk.decide(old, false, later, cx).is_err(), "{end:?}");
+            assert_eq!(desk.access.queue.holder(&next), Some(new), "{end:?}");
+            desk.attach(7, &next, Role::Terminal);
+            assert_eq!(desk.launch(7, cx).code(), Some(Code::Busy), "{end:?}");
+            assert!(second.replies.try_recv().is_err(), "{end:?}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_late_cleanup_from_the_previous_request_cannot_clear_the_new_slot(cx: &mut TestAppContext) {
+        let (mut desk, pair) = Desk::ready(cx);
+        let now = Instant::now();
+        let first = desk.launch(1, cx);
+        let old = desk.access.pending(now).expect("first prompt").id;
+        desk.decide(old, false, now, cx).expect("deny");
+        assert!(matches!(first.reply(), Answer::Failure(Code::Denied)));
+        let second = desk.launch(2, cx);
+        assert!(matches!(second.result, Ok(None)));
+        let new = desk.access.queue.holder(&pair).expect("new slot");
+        assert_ne!(new, old);
+        let journal = desk.journal();
+
+        // The first connection closes only now, after the new request claimed the slot.
+        drop(first);
+        desk.access.closed(1);
+        // A click on the old card and an expiry sweep for the old ticket arrive late too.
+        assert!(desk.decide(old, true, now, cx).is_err());
+        assert!(desk.decide(old, false, now, cx).is_err());
+        assert!(desk.access.queue.expire(now).is_empty());
+
+        assert_eq!(desk.access.queue.holder(&pair), Some(new));
+        assert_eq!(desk.access.waiting.len(), 1);
+        assert_eq!(desk.journal(), journal, "the late cleanup recorded nothing");
+        assert!(second.replies.try_recv().is_err(), "the new request still waits");
+        desk.attach(3, &pair, Role::Terminal);
+        assert_eq!(desk.launch(3, cx).code(), Some(Code::Busy));
+        // The new request is the one the user decides, and its own end frees the slot.
+        assert_eq!(desk.access.pending(now).expect("new prompt").id, new);
+        desk.decide(new, true, now, cx).expect("approve");
+        assert!(matches!(second.reply(), Answer::Success(ResultBody::Released { .. })));
+        assert_eq!(desk.access.queue.holder(&pair), None);
+        assert!(matches!(desk.launch(3, cx).result, Ok(None)));
+    }
+
+    #[gpui::test]
+    fn a_template_that_sets_a_reserved_key_is_refused_before_any_card(cx: &mut TestAppContext) {
+        let (mut desk, pair) = Desk::ready(cx);
+        for line in [
+            "PATH=/synthetic/bin",
+            "DYLD_INSERT_LIBRARIES=/synthetic/lib",
+            "Path=/synthetic/bin",
+            "node_options=--synthetic",
+        ] {
+            // The project was bound with a valid template. The reserved key arrives later.
+            desk.template(None, &format!("SAMPLE={{{{sample}}}}\n{line}\n"));
+            let journal = desk.journal();
+            let sent = desk.launch(1, cx);
+            assert_eq!(sent.code(), Some(Code::InvalidTemplate), "{line}");
+            assert!(sent.replies.try_recv().is_err());
+            assert!(!desk.access.has_pending() && desk.access.pending(Instant::now()).is_none());
+            assert_eq!(
+                desk.access.queue.holder(&pair),
+                None,
+                "a refused template holds no slot"
+            );
+            assert_eq!(desk.journal(), journal, "no intent for {line}");
+        }
+        desk.template(None, "SAMPLE={{sample}}\nMY_PATH=/synthetic/bin\n");
+        assert!(matches!(desk.launch(1, cx).result, Ok(None)));
+    }
+
+    #[gpui::test]
+    fn a_project_request_and_an_approval_share_the_pair_slot(cx: &mut TestAppContext) {
+        let (mut desk, _pair) = Desk::ready(cx);
+        desk.client(3, Role::Terminal, "Terminal B");
+        let (absent, other) = (desk.temp.path().join("absent"), desk.temp.path().join("other"));
+        let now = Instant::now();
+        // An unanswered "add this project?" request holds the pair's slot.
+        assert!(desk.show(1, &absent, None, cx).shown());
+        let journal = desk.journal();
+        assert_eq!(desk.launch(2, cx).code(), Some(Code::Busy));
+        assert_eq!(desk.journal(), journal);
+        assert!(desk.access.has_pending());
+        // Another pair is not held back, and its approval does not hold pair A back later.
+        let theirs = desk.launch(3, cx);
+        assert!(matches!(theirs.result, Ok(None)));
+        // Answering the request frees the slot.
+        let ask = desk.access.project_requests(now)[0].id;
+        desk.access.decline_project(ask, now).expect("decline");
+        let run = desk.launch(2, cx);
+        assert!(matches!(run.result, Ok(None)));
+        // While the approval is pending, a new project request is refused. Showing a
+        // project the desktop already knows asks nothing, so it is still answered.
+        assert_eq!(desk.show(1, &other, None, cx).code(), Some(Code::Busy));
+        assert!(desk.access.project_requests(now).is_empty());
+        assert!(desk.show(1, &desk.project.clone(), None, cx).shown());
+        let head = desk.access.pending(now).expect("pair B first").id;
+        desk.decide(head, false, now, cx).expect("deny B");
+        let mine = desk.access.pending(now).expect("pair A next").id;
+        desk.decide(mine, false, now, cx).expect("deny A");
+        assert!(desk.show(1, &other, None, cx).shown());
+        assert_eq!(desk.access.project_requests(now).len(), 1);
+    }
+
+    #[gpui::test]
+    fn mixed_requests_share_capacity_and_only_the_head_is_actionable(cx: &mut TestAppContext) {
+        let (mut desk, pair) = Desk::ready(cx);
+        let first = desk.launch(1, cx);
+        let unknown = desk.temp.path().join("unknown");
+        for conn in 3..=9 {
+            desk.client(conn, Role::Terminal, "Synthetic terminal");
+            assert!(desk.show(conn, &unknown, None, cx).shown());
+        }
+        desk.client(10, Role::Terminal, "Last terminal");
+        assert_eq!(desk.show(10, &unknown, None, cx).code(), Some(Code::Busy));
+        assert_eq!(desk.launch(10, cx).code(), Some(Code::Busy));
+        let now = Instant::now();
+        assert!(desk.access.project_requests(now).is_empty());
+        let head = desk.access.pending(now).expect("release first").id;
+        assert_eq!(desk.access.queue.holder(&pair), Some(head));
+        desk.decide(head, false, now, cx).unwrap();
+        assert!(matches!(first.reply(), Answer::Failure(Code::Denied)));
+        let ask = desk.access.project_requests(now)[0].id;
+        let later = desk.access.queue.live(now).nth(1).unwrap().0;
+        assert!(desk.access.decline_project(later.0, now).is_err());
+        desk.access.closed(3);
+        assert!(desk.access.decline_project(ask, now).is_err());
+        assert_eq!(desk.access.project_requests(now)[0].id, later.0);
+        assert!(desk.show(10, &unknown, None, cx).shown());
+        desk.access.closed(3);
+        assert_eq!(desk.access.project_requests(now)[0].id, later.0);
+    }
+
+    #[gpui::test]
+    fn checks_use_the_template_and_bindings_of_the_requested_environment(cx: &mut TestAppContext) {
+        let mut desk = desk(cx);
+        desk.template(None, "SAMPLE={{sample}}\n");
+        desk.template(Some("staging"), "SAMPLE={{sample}}\nEXTRA={{extra}}\n");
+        desk.template(Some("prod"), "SAMPLE={{sample}}\n");
+        desk.bind(None, "sample", 0, "Password", cx);
+        desk.bind(Some("staging"), "sample", 1, "Password", cx);
+        desk.client(1, Role::Terminal, "Synthetic terminal");
+        let check = |desk: &mut Desk, environment: Option<&str>, cx: &mut TestAppContext| {
+            let project = desk.project.to_str().expect("test path").to_owned();
+            desk.send(
+                1,
+                Operation::CheckBindings {
+                    project,
+                    environment: environment.map(str::to_owned),
+                },
+                cx,
+            )
+            .result
+        };
+        let Ok(Some(ResultBody::Bindings { bindings })) = check(&mut desk, None, cx) else {
+            panic!("default readiness");
+        };
+        assert_eq!(bindings.len(), 1);
+        assert_eq!(bindings.get("sample"), Some(&BindingState::Ready));
+        let Ok(Some(ResultBody::Bindings { bindings })) = check(&mut desk, Some("staging"), cx) else {
+            panic!("staging readiness");
+        };
+        assert_eq!(bindings.get("sample"), Some(&BindingState::Ready));
+        assert_eq!(bindings.get("extra"), Some(&BindingState::Missing));
+        // No binding and no added project for this environment. The default never stands in.
+        assert_eq!(check(&mut desk, Some("prod"), cx).err(), Some(Code::MissingBinding));
+        let stored = &desk.access.store.as_ref().expect("store").state.bindings;
+        assert_eq!(stored.len(), 2);
+        assert_ne!(stored[0].entry, stored[1].entry);
+    }
+
+    #[gpui::test]
+    fn an_approval_covers_one_environment_and_the_prompt_names_it(cx: &mut TestAppContext) {
+        let mut desk = desk(cx);
+        desk.template(Some("staging"), "SAMPLE={{sample}}\n");
+        desk.template(Some("prod"), "SAMPLE={{sample}}\n");
+        desk.bind(Some("staging"), "sample", 0, "UserName", cx);
+        desk.bind(Some("prod"), "sample", 1, "UserName", cx);
+        desk.client(1, Role::Terminal, "Synthetic terminal");
+        desk.client(2, Role::Terminal, "Second terminal");
+        let launch = |desk: &mut Desk, connection: u64, environment: &str, cx: &mut TestAppContext| {
+            let project = desk.project.to_str().expect("test path").to_owned();
+            desk.send(
+                connection,
+                Operation::Launch {
+                    project,
+                    environment: Some(environment.into()),
+                    executable: "/bin/echo".into(),
+                    argv: vec![],
+                },
+                cx,
+            )
+        };
+        let staging = launch(&mut desk, 1, "staging", cx);
+        let prod = launch(&mut desk, 2, "prod", cx);
+        assert!(matches!(staging.result, Ok(None)) && matches!(prod.result, Ok(None)));
+        let now = Instant::now();
+        let prompt = desk.access.pending(now).expect("staging prompt");
+        assert_eq!(prompt.environment.as_deref(), Some("staging"));
+        assert_eq!(prompt.project.as_deref(), Some(desk.project.as_path()));
+        assert!(prompt.details.contains(&"Environment: staging".to_owned()));
+        let access = &mut desk.access;
+        desk.session
+            .read_with(cx, |s, _| access.decide(prompt.id, true, s, now))
+            .expect("approve staging");
+        let Answer::Success(ResultBody::Released { env: first }) = staging.reply() else {
+            panic!("staging release");
+        };
+        // Approving staging released nothing for prod. Its own prompt is still waiting.
+        assert!(prod.replies.try_recv().is_err());
+        let prompt = desk.access.pending(now).expect("prod prompt");
+        assert_eq!(prompt.environment.as_deref(), Some("prod"));
+        assert!(prompt.details.contains(&"Environment: prod".to_owned()));
+        let access = &mut desk.access;
+        desk.session
+            .read_with(cx, |s, _| access.decide(prompt.id, true, s, now))
+            .expect("approve prod");
+        let Answer::Success(ResultBody::Released { env: second }) = prod.reply() else {
+            panic!("prod release");
+        };
+        // Each run received the field bound for its own environment.
+        let (first, second) = (
+            first.get("SAMPLE").expect("value"),
+            second.get("SAMPLE").expect("value"),
+        );
+        assert!(
+            first.expose() != second.expose(),
+            "environments must release their own bindings"
+        );
+        let runs: Vec<_> = desk
+            .access
+            .history_rows()
+            .into_iter()
+            .filter(|row| row.operation == HistoryOperation::Run)
+            .map(|row| (row.environment, row.caller))
+            .collect();
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].0.as_deref(), Some("prod"));
+        assert!(runs[0].1.starts_with("Second terminal"));
+        assert_eq!(runs[1].0.as_deref(), Some("staging"));
+    }
+
+    #[gpui::test]
+    fn a_default_run_prompt_names_the_default_environment(cx: &mut TestAppContext) {
+        let mut desk = desk(cx);
+        desk.template(None, "SAMPLE={{sample}}\n");
+        desk.template(Some("staging"), "SAMPLE={{sample}}\n");
+        desk.bind(None, "sample", 0, "Password", cx);
+        desk.client(1, Role::Terminal, "Synthetic terminal");
+        let project = desk.project.to_str().expect("test path").to_owned();
+        let launch = |environment: Option<&str>| Operation::Launch {
+            project: project.clone(),
+            environment: environment.map(str::to_owned),
+            executable: "/bin/echo".into(),
+            argv: vec![],
+        };
+        // The default binding does not make the staging template runnable.
+        assert_eq!(
+            desk.send(1, launch(Some("staging")), cx).code(),
+            Some(Code::MissingBinding)
+        );
+        assert!(desk.access.pending(Instant::now()).is_none());
+        let sent = desk.send(1, launch(None), cx);
+        assert!(matches!(sent.result, Ok(None)));
+        let prompt = desk.access.pending(Instant::now()).expect("prompt");
+        assert_eq!(prompt.environment, None);
+        assert!(prompt.details.contains(&"Environment: default".to_owned()));
+    }
+
+    #[gpui::test]
+    fn show_project_holds_one_request_per_pair_and_reads_nothing_until_confirmed(cx: &mut TestAppContext) {
+        let mut desk = desk(cx);
+        let absent = desk.temp.path().join("absent/project");
+        // No pair on the connection, and a browser pair, are refused before anything is kept.
+        assert_eq!(desk.show(9, &absent, None, cx).code(), Some(Code::Unpaired));
+        desk.client(3, Role::Browser, "Synthetic browser");
+        assert_eq!(desk.show(3, &absent, None, cx).code(), Some(Code::WrongCapability));
+        let first = desk.client(1, Role::Terminal, "First terminal");
+        desk.client(2, Role::Terminal, "Second terminal");
+        for text in [
+            "relative/project",
+            "/synthetic/../project",
+            "/synthetic/project/",
+            "/synthetic//project",
+            "/synthetic/./project",
+            // Marks that reorder or hide text would make the card show another path.
+            "/synthetic/\u{202e}tcejorp",
+            "/synthetic/\u{2066}project\u{2069}",
+            "/synthetic/\u{200f}project",
+            "/synthetic/project\u{200e}",
+            "/synthetic/\u{061c}project",
+            "/synthetic/\u{feff}project",
+        ] {
+            assert_eq!(
+                desk.show(1, Path::new(text), None, cx).code(),
+                Some(Code::InvalidRequest),
+                "{text}"
+            );
+        }
+        assert!(desk.access.project_requests(Instant::now()).is_empty());
+        // The folder does not exist. Accepting it for display proves nothing was resolved or read.
+        assert!(desk.show(1, &absent, Some("staging"), cx).shown());
+        assert_eq!(desk.show(1, &desk.project.clone(), None, cx).code(), Some(Code::Busy));
+        assert!(desk.show(2, &absent, None, cx).shown());
+        let now = Instant::now();
+        let asks = desk.access.project_requests(now);
+        assert_eq!(asks.len(), 1);
+        assert_eq!(asks[0].client, "First terminal");
+        assert_eq!(asks[0].project.path, absent);
+        assert_eq!(asks[0].project.environment.as_deref(), Some("staging"));
+        assert!(asks[0].remaining <= policy::TIMEOUT);
+        let journal = desk.journal();
+        desk.access.decline_project(asks[0].id, now).expect("decline");
+        assert!(desk.access.decline_project(asks[0].id, now).is_err());
+        // Declining wrote nothing and added nothing. The pair may ask again.
+        assert_eq!(desk.journal(), journal);
+        assert!(desk.projects(cx).is_empty());
+        assert!(desk.show(1, &absent, None, cx).shown());
+        // Only confirming reaches the disk, and a missing folder fails there.
+        let next = desk.access.project_requests(now)[0].id;
+        let access = &mut desk.access;
+        let confirmed = desk.session.read_with(cx, |s, _| access.confirm_project(s, next, now));
+        assert!(confirmed.is_err());
+        assert!(desk.projects(cx).is_empty());
+        assert_eq!(desk.access.project_requests(now).len(), 1);
+        // Revoking the pair drops its request.
+        desk.access.revoke_client(&first).expect("revoke");
+        assert!(desk.access.project_requests(now).is_empty());
+    }
+
+    #[gpui::test]
+    fn a_repeated_show_project_keeps_one_card_and_a_declined_one_stays_away(cx: &mut TestAppContext) {
+        let mut desk = desk(cx);
+        let absent = desk.temp.path().join("absent/project");
+        let other = desk.temp.path().join("absent/other");
+        let first = desk.client(1, Role::Terminal, "First terminal");
+        // The same pair on a second connection, as a second `setup` in the same folder.
+        desk.access.peers.insert(2, (first.clone(), Role::Terminal));
+        let start = Instant::now();
+        let show = |desk: &mut Desk, connection: u64, path: &Path, at: Instant, cx: &mut TestAppContext| {
+            let (route, _peer, _replies) = Route::for_test(connection, "r1");
+            let op = Operation::ShowProject {
+                project: path.to_str().expect("test path").into(),
+                environment: None,
+            };
+            let access = &mut desk.access;
+            desk.session
+                .read_with(cx, |s, _| access.request(s, &Arc::new(route), op, at))
+                .map(|body| matches!(body, Some(ResultBody::Shown)))
+        };
+        assert_eq!(show(&mut desk, 1, &absent, start, cx), Ok(true));
+        let id = desk.access.project_requests(start)[0].id;
+        // A repeat is answered `shown` and leaves the one request, with its expiry, as it was.
+        let later = start + Duration::from_secs(5);
+        assert_eq!(show(&mut desk, 1, &absent, later, cx), Ok(true));
+        assert_eq!(show(&mut desk, 2, &absent, later, cx), Err(Code::Busy));
+        let asks = desk.access.project_requests(later);
+        assert_eq!((asks.len(), asks[0].id), (1, id));
+        assert_eq!(asks[0].remaining, policy::TIMEOUT - Duration::from_secs(5));
+        // Another project from that pair still waits for the first answer.
+        assert_eq!(show(&mut desk, 1, &other, later, cx), Err(Code::Busy));
+
+        // Declined: the same project stays away for the quiet time, on either connection.
+        desk.access.decline_project(id, later).expect("decline");
+        let quiet = later + DECLINED_QUIET - Duration::from_millis(1);
+        for connection in [1, 2] {
+            assert_eq!(show(&mut desk, connection, &absent, quiet, cx), Err(Code::Denied));
+        }
+        assert!(desk.access.project_requests(quiet).is_empty());
+        assert!(desk.access.take_focus().is_none() && desk.projects(cx).is_empty());
+        // Past it, a new `setup` shows the request again, as a new one.
+        let after = later + DECLINED_QUIET;
+        assert_eq!(show(&mut desk, 1, &absent, after, cx), Ok(true));
+        let again = desk.access.project_requests(after);
+        assert_eq!(again.len(), 1);
+        assert_ne!(again[0].id, id);
+
+        // The memory holds one project per pair, and only the declined one is quiet.
+        desk.access.decline_project(again[0].id, after).expect("decline");
+        assert_eq!(show(&mut desk, 1, &other, after, cx), Ok(true));
+        let pending = desk.access.project_requests(after)[0].id;
+        desk.access.decline_project(pending, after).expect("decline");
+        assert_eq!(desk.access.declined.len(), 1);
+        assert_eq!(show(&mut desk, 1, &absent, after, cx), Ok(true));
+        assert_eq!(desk.access.project_requests(after)[0].project.path, absent);
+
+        // It is dropped by the tick once it is over, and with the pair, a suspension or a lock.
+        let pending = desk.access.project_requests(after)[0].id;
+        desk.access.decline_project(pending, after).expect("decline");
+        let access = &mut desk.access;
+        desk.session
+            .read_with(cx, |s, _| access.tick(s, after + DECLINED_QUIET));
+        assert!(desk.access.declined.is_empty());
+        // The tick also forgets this test's connection, which has no worker behind it.
+        desk.access.peers.insert(1, (first.clone(), Role::Terminal));
+        let late = after + policy::TIMEOUT;
+        let decline_one = |desk: &mut Desk, cx: &mut TestAppContext| {
+            assert_eq!(show(desk, 1, &absent, late, cx), Ok(true));
+            let pending = desk.access.project_requests(late)[0].id;
+            desk.access.decline_project(pending, late).expect("decline");
+            assert_eq!(desk.access.declined.len(), 1);
+        };
+        decline_one(&mut desk, cx);
+        desk.access.suspend();
+        assert!(desk.access.declined.is_empty());
+        desk.access.resume();
+        desk.access.peers.insert(1, (first.clone(), Role::Terminal));
+        decline_one(&mut desk, cx);
+        desk.access.revoke_client(&first).expect("revoke");
+        assert!(desk.access.declined.is_empty());
+        desk.client(1, Role::Terminal, "Second terminal");
+        decline_one(&mut desk, cx);
+        desk.access.disable().expect("disable");
+        assert!(desk.access.declined.is_empty());
+    }
+
+    #[gpui::test]
+    fn the_tick_forgets_a_connection_whose_closing_message_was_lost(cx: &mut TestAppContext) {
+        let mut desk = desk(cx);
+        // Authenticated on a connection no worker serves, as after a dropped `Closed`.
+        desk.client(41, Role::Terminal, "Synthetic terminal");
+        assert!(desk.access.peers.contains_key(&41));
+        let access = &mut desk.access;
+        assert!(desk.session.read_with(cx, |s, _| access.tick(s, Instant::now())));
+        assert!(desk.access.peers.is_empty());
+        // The pair itself is untouched: only the connection is forgotten.
+        assert_eq!(desk.access.clients().len(), 1);
+        let access = &mut desk.access;
+        assert!(!desk.session.read_with(cx, |s, _| access.tick(s, Instant::now())));
+    }
+
+    #[gpui::test]
+    fn a_confirmed_project_survives_restart_and_a_known_one_is_focused(cx: &mut TestAppContext) {
+        let mut desk = desk(cx);
+        desk.template(Some("staging"), "SAMPLE={{sample}}\nLITERAL=plain\n");
+        desk.client(1, Role::Terminal, "Synthetic terminal");
+        let project = desk.project.clone();
+        // A link to the folder is not the path the user would be shown as canonical.
+        let link = desk.temp.path().join("link");
+        std::os::unix::fs::symlink(&project, &link).expect("link");
+        assert!(desk.show(1, &link, Some("staging"), cx).shown());
+        let now = Instant::now();
+        let id = desk.access.project_requests(now)[0].id;
+        let access = &mut desk.access;
+        let refused = desk.session.read_with(cx, |s, _| access.confirm_project(s, id, now));
+        assert!(refused.expect_err("link").contains("different location"));
+        // No template for the default environment, so confirming it adds nothing.
+        assert!(desk.show(1, &project, None, cx).shown());
+        let id = desk.access.project_requests(now)[0].id;
+        let access = &mut desk.access;
+        let missing = desk.session.read_with(cx, |s, _| access.confirm_project(s, id, now));
+        assert!(missing.expect_err("no template").contains(".env.oxidevault"));
+        assert!(desk.projects(cx).is_empty());
+        assert!(desk.show(1, &project, Some("staging"), cx).shown());
+        assert!(desk.access.take_focus().is_none());
+        let id = desk.access.project_requests(now)[0].id;
+        let access = &mut desk.access;
+        let key = desk
+            .session
+            .read_with(cx, |s, _| access.confirm_project(s, id, now))
+            .expect("confirm");
+        assert_eq!(key, desk.key(Some("staging")));
+        assert_eq!(desk.access.take_focus(), Some(key.clone()));
+        assert!(desk.access.project_requests(now).is_empty());
+        let rows = desk.projects(cx);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (rows[0].state, rows[0].ready, rows[0].total),
+            (ProjectState::Ready, 0, 1)
+        );
+        // Known now: the next request asks nothing and leaves a focus hint.
+        assert!(desk.show(1, &project, Some("staging"), cx).shown());
+        assert!(desk.access.project_requests(now).is_empty());
+        assert_eq!(desk.access.take_focus(), Some(key.clone()));
+        assert_eq!(desk.access.take_focus(), None);
+        // The project has no binding. It is still listed after the broker restarts.
+        desk.access.disable().expect("disable");
+        assert!(desk.projects(cx).is_empty());
+        let access = &mut desk.access;
+        desk.session
+            .read_with(cx, |s, _| access.enable(s))
+            .expect("enable again");
+        assert_eq!(desk.projects(cx)[0].project, key);
+        desk.access.remove_project(&key).expect("remove");
+        assert!(desk.projects(cx).is_empty());
+        assert!(desk.access.remove_project(&key).is_err());
+    }
+
+    #[gpui::test]
+    fn project_requests_expire_are_capped_and_drop_with_the_session(cx: &mut TestAppContext) {
+        let mut desk = desk(cx);
+        let absent = desk.temp.path().join("absent");
+        for connection in 0..=policy::LIMIT as u64 {
+            desk.client(connection, Role::Terminal, "Synthetic terminal");
+        }
+        for connection in 0..policy::LIMIT as u64 {
+            assert!(desk.show(connection, &absent, None, cx).shown());
+        }
+        assert_eq!(
+            desk.show(policy::LIMIT as u64, &absent, None, cx).code(),
+            Some(Code::Busy)
+        );
+        let now = Instant::now();
+        assert_eq!(desk.access.project_requests(now).len(), 1);
+        assert_eq!(desk.access.waiting_requests(now).len(), policy::LIMIT);
+        // Past the bounded time the list is empty, and the next tick drops the requests.
+        let late = now + policy::TIMEOUT + Duration::from_secs(1);
+        assert!(desk.access.project_requests(late).is_empty());
+        let access = &mut desk.access;
+        assert!(desk.session.read_with(cx, |s, _| access.tick(s, late)));
+        assert!(!desk.access.has_pending());
+        // The polling caller learns the request expired. Other folders can still be requested.
+        let owner = desk.access.clients()[1].id.clone();
+        assert_eq!(
+            desk.access.project_outcome(&owner, &absent, None, late),
+            Some(Code::Expired)
+        );
+        let absent = desk.temp.path().join("another-folder");
+        // Suspension, as on idle or a vault action, drops a request and refuses new ones.
+        desk.access
+            .peers
+            .insert(1, (desk.access.clients()[1].id.clone(), Role::Terminal));
+        assert!(desk.show(1, &absent, None, cx).shown());
+        desk.access.suspend();
+        assert!(!desk.access.has_pending());
+        desk.access
+            .peers
+            .insert(1, (desk.access.clients()[1].id.clone(), Role::Terminal));
+        assert_eq!(desk.show(1, &absent, None, cx).code(), Some(Code::Suspended));
+        desk.access.resume();
+        assert!(desk.show(1, &absent, None, cx).shown());
+        // Lock and vault switch disable the broker, which drops the request too.
+        desk.access.disable().expect("disable");
+        assert!(!desk.access.has_pending());
+        assert_eq!(desk.show(1, &absent, None, cx).code(), Some(Code::Unavailable));
+    }
+
+    #[gpui::test]
+    fn alias_rows_show_keys_states_and_bindings_the_template_dropped(cx: &mut TestAppContext) {
+        // This vault has its recycle bin on, so a deleted entry is recycled before it is gone.
+        let mut desk = desk_from("recycle-bin-sample.kdbx", cx);
+        desk.template(
+            None,
+            "API_KEY={{api}}\nAPI_COPY={{api}}\nDB={{db}}\nOLD={{old}}\nLITERAL=plain-text\n",
+        );
+        let access = &mut desk.access;
+        let (session, project) = (&desk.session, &desk.project);
+        assert!(
+            session
+                .read_with(cx, |s, _| access.add_project(s, project, Some("Not Valid")))
+                .is_err()
+        );
+        assert!(
+            session
+                .read_with(cx, |s, _| access.add_project(s, project, Some("staging")))
+                .is_err()
+        );
+        let key = session
+            .read_with(cx, |s, _| access.add_project(s, project, None))
+            .expect("add from the folder picker");
+        assert_eq!(key, desk.key(None));
+        let listed = desk.aliases(None, cx);
+        assert_eq!(listed.state, ProjectState::Ready);
+        assert_eq!(
+            listed
+                .rows
+                .iter()
+                .map(|r| (r.alias.as_str(), r.keys.join(","), r.state))
+                .collect::<Vec<_>>(),
+            [
+                ("api", "API_COPY,API_KEY".to_owned(), AliasState::Unbound),
+                ("db", "DB".to_owned(), AliasState::Unbound),
+                ("old", "OLD".to_owned(), AliasState::Unbound),
+            ]
+        );
+        assert!(listed.rows.iter().all(|r| r.bound.is_none()));
+        // A custom field can be bound. Title, notes, one-time-code and passkey fields cannot.
+        desk.edit(
+            0,
+            |edit| {
+                for name in ["Synthetic token", "otp", "KPEX_PASSKEY_SYNTHETIC"] {
+                    edit.custom_fields.push(CustomField {
+                        name: name.into(),
+                        value: "synthetic-marker-value".to_owned().into(),
+                        protected: true,
+                    });
+                }
+            },
+            cx,
+        );
+        let fields = desk
+            .session
+            .read_with(cx, |s, _| desk.access.eligible_fields(s, desk.entries[0]))
+            .expect("fields");
+        for name in ["Password", "UserName", "Synthetic token"] {
+            assert!(fields.iter().any(|f| f == name), "{name}");
+        }
+        for name in ["Title", "Notes", "otp", "KPEX_PASSKEY_SYNTHETIC"] {
+            assert!(!fields.iter().any(|f| f == name), "{name}");
+        }
+        let access = &mut desk.access;
+        let entry = desk.entries[0];
+        for field in ["Title", "otp", "KPEX_PASSKEY_SYNTHETIC", "Absent field"] {
+            let refused = desk.session.read_with(cx, |s, _| {
+                access.bind(
+                    s,
+                    &BindingProject::open(&key)?,
+                    "api",
+                    entry,
+                    field,
+                    BindingPurpose::Run,
+                )
+            });
+            assert!(refused.is_err(), "{field}");
+        }
+        desk.bind(None, "api", 0, "Synthetic token", cx);
+        desk.bind(None, "db", 1, "Password", cx);
+        desk.bind(None, "old", 1, "UserName", cx);
+        desk.template(None, "API_KEY={{api}}\nDB={{db}}\nNEW={{new}}\n");
+        let rows = desk.aliases(None, cx).rows;
+        assert_eq!(
+            rows.iter().map(|r| (r.alias.as_str(), r.state)).collect::<Vec<_>>(),
+            [
+                ("api", AliasState::Ready),
+                ("db", AliasState::Ready),
+                ("new", AliasState::Unbound),
+                ("old", AliasState::NotInTemplate),
+            ]
+        );
+        let api = rows[0].bound.clone().expect("bound field");
+        assert_eq!(
+            (api.entry, api.field.as_str()),
+            (Some(desk.entries[0]), "Synthetic token")
+        );
+        assert_eq!(api.purpose, BindingPurpose::Run);
+        let row = &desk.projects(cx)[0];
+        assert_eq!((row.state, row.ready, row.total), (ProjectState::Ready, 2, 3));
+        // The dropped alias can be unbound by its binding identifier.
+        let old = rows[3].bound.clone().expect("stale binding").binding;
+        desk.access.unbind(&old).expect("unbind");
+        assert!(desk.access.unbind(&old).is_err());
+        assert_eq!(desk.aliases(None, cx).rows.len(), 3);
+        // Each way a bound field stops resolving has its own state.
+        desk.edit(0, |edit| edit.custom_fields.retain(|f| f.name != "Synthetic token"), cx);
+        assert_eq!(desk.aliases(None, cx).rows[0].state, AliasState::FieldMissing);
+        desk.edit(1, |edit| edit.expires = Some(1), cx);
+        assert_eq!(desk.aliases(None, cx).rows[1].state, AliasState::EntryExpired);
+        let row = &desk.projects(cx)[0];
+        assert_eq!((row.ready, row.total), (0, 3));
+        let id = desk.entries[1];
+        desk.session
+            .update(cx, |s, cx| s.execute(Command::DeleteEntry(id), cx))
+            .expect("recycle");
+        assert_eq!(desk.aliases(None, cx).rows[1].state, AliasState::EntryRecycled);
+        desk.session
+            .update(cx, |s, cx| s.execute(Command::DeleteEntry(id), cx))
+            .expect("delete");
+        assert_eq!(desk.aliases(None, cx).rows[1].state, AliasState::EntryMissing);
+        // An unusable template, then a moved folder, are project states. Bindings stay listed.
+        desk.template(None, "PATH={{api}}\n");
+        assert_eq!(desk.aliases(None, cx).state, ProjectState::TemplateInvalid);
+        fs::remove_file(desk.project.join(template::FILE_NAME)).expect("remove template");
+        let listed = desk.aliases(None, cx);
+        assert_eq!(listed.state, ProjectState::TemplateMissing);
+        assert_eq!(listed.rows.len(), 2);
+        assert!(listed.rows.iter().all(|r| r.keys.is_empty() && r.bound.is_some()));
+        fs::rename(&desk.project, desk.temp.path().join("moved")).expect("move project");
+        assert_eq!(desk.aliases(None, cx).state, ProjectState::FolderMissing);
+        let row = &desk.projects(cx)[0];
+        assert_eq!((row.state, row.ready, row.total), (ProjectState::FolderMissing, 0, 2));
+        // A project the desktop does not know is never read.
+        let unknown = ProjectKey {
+            path: desk.temp.path().join("moved"),
+            environment: None,
+        };
+        let listed = desk
+            .session
+            .read_with(cx, |s, _| desk.access.project_aliases(s, &unknown));
+        assert!(listed.state == ProjectState::FolderMissing && listed.rows.is_empty());
+        // History and the journal name aliases and identifiers, never a title or a value.
+        let journal = desk.journal();
+        assert!(!journal.contains("synthetic-marker-value"));
+        let titles = desk
+            .session
+            .read_with(cx, |s, _| s.results.iter().map(|e| e.title.clone()).collect::<Vec<_>>());
+        assert!(
+            titles
+                .iter()
+                .all(|title| title.is_empty() || !journal.contains(title.as_str()))
+        );
+    }
+
+    #[gpui::test]
+    fn administrative_actions_reach_history_with_their_kind(cx: &mut TestAppContext) {
+        let mut desk = desk(cx);
+        desk.template(Some("staging"), "SAMPLE={{sample}}\n");
+        assert_eq!(operations(&desk.access), [HistoryOperation::Admin(AdminKind::Enable)]);
+        let pair = desk.client(1, Role::Terminal, "Synthetic terminal");
+        let clients = desk.access.clients();
+        assert_eq!(clients.len(), 1);
+        assert_eq!(
+            (clients[0].id.as_str(), clients[0].role),
+            (pair.as_str(), Role::Terminal)
+        );
+        assert_eq!(clients[0].label, "Synthetic terminal");
+        assert!(clients[0].created.as_deref().is_some_and(|utc| utc.ends_with('Z')));
+        desk.bind(Some("staging"), "sample", 0, "Password", cx);
+        // Binding the same identity again replaces it: one unbind and one bind.
+        desk.bind(Some("staging"), "sample", 1, "Password", cx);
+        let binding = desk.aliases(Some("staging"), cx).rows[0]
+            .bound
+            .clone()
+            .expect("binding")
+            .binding;
+        // The screen removes a binding and a pair through their own calls. Neither accepts
+        // the other's identifier.
+        assert!(desk.access.unbind(&pair).is_err());
+        assert!(desk.access.revoke_client(&binding).is_err());
+        desk.access.unbind(&binding).expect("unbind");
+        desk.access.revoke_client(&pair).expect("revoke pair");
+        assert!(desk.access.revoke_client(&pair).is_err());
+        desk.access.disable().expect("disable");
+        let access = &mut desk.access;
+        desk.session
+            .read_with(cx, |s, _| access.enable(s))
+            .expect("enable again");
+        use AdminKind::{Bind, Disable, Enable, Pair, Revoke, Unbind};
+        assert_eq!(
+            operations(&desk.access),
+            [Enable, Disable, Revoke, Unbind, Bind, Unbind, Bind, Pair, Enable].map(HistoryOperation::Admin)
+        );
+        let rows = desk.access.history_rows();
+        assert!(
+            rows.iter()
+                .all(|row| row.outcome == HistoryOutcome::Done && row.time.ends_with('Z'))
+        );
+        assert_eq!(rows[3].environment.as_deref(), Some("staging"));
+        assert!(rows[3].scope.starts_with("sample · "));
+        assert!(rows[2].scope.contains("Terminal"));
+        assert_eq!(desk.access.history().len(), rows.len());
+        assert!(HistoryOperation::ALL.iter().all(|op| !op.label().is_empty()));
+        // A store that cannot be written refuses the change and stays closed.
+        desk.bind(Some("staging"), "sample", 0, "Password", cx);
+        let log = desk.temp.path().join("profile/policy.log");
+        let saved = desk.temp.path().join("profile/saved");
+        fs::rename(&log, &saved).expect("move journal");
+        std::os::unix::fs::symlink(&saved, &log).expect("swap journal");
+        let before = fs::read(&saved).expect("journal");
+        let binding = desk.aliases(Some("staging"), cx).rows[0]
+            .bound
+            .clone()
+            .expect("binding")
+            .binding;
+        assert!(desk.access.unbind(&binding).is_err());
+        assert_eq!(desk.aliases(Some("staging"), cx).rows[0].state, AliasState::Ready);
+        assert_eq!(fs::read(&saved).expect("journal"), before);
+        desk.client_refused();
+    }
+}

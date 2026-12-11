@@ -46,6 +46,18 @@ The `keepass` crate and its dependencies handle KDBX encryption, key derivation 
 - **UI toolkit** (`gpui-pre`, `gpui-pre-platform`, `gpui-component`, pinned): chosen deliberately by the maintainer and treated as trusted.
 - **Network**: OxideVault works offline. It has no online account or built-in cloud sync and collects no analytics or telemetry.
 
+## Paired local clients on macOS
+
+Local access starts disabled. An unlocked desktop checks the Unix peer credentials and a separately enrolled terminal or browser bearer. The operating-system account controls these files. A pair identifies its enrollment. Other software controlling that account can impersonate an enrolled client or tamper with user-owned executables.
+
+Terminal pairing compares codes on the controlling terminal. A paired terminal may ask the desktop to add a project. The desktop shows the folder and template name before opening a new project. A folder confirmation occupies the same queue and client slot as a release request. The binding picker checks that the chosen directory still has the same identity when the user saves.
+
+For a terminal launch, **Allow once** releases the listed environment values to that terminal. The CLI builds a fresh child environment from the documented baseline and approved template keys. Each named environment has its own template and bindings. Child processes, their descendants and their output can expose an approved value. A changed executable or template invalidates the prepared request. Executable identity checks cannot freeze interpreters, dependencies or project source files. For a workflow lookup the desktop sends the token only to the configured GitHub API operation over HTTPS. The caller receives build metadata.
+
+A browser fill releases username and password to the paired native host and extension for the selected HTTPS origin. Page scripts can read both fields and handle input events. The extension checks the tab, document, form action and original controls before writing. The browser and extensions already able to inspect the page remain trusted. Chromium keeps its bearer in trusted extension storage. The Firefox build uses session storage and requires a new pairing after the browser exits. Each browser has its own native-host registration, and the desktop checks ownership before repair or removal.
+
+The desktop records intent before delivery. A missing receipt leaves the outcome unknown. Locking, suspending and revoking invalidate outstanding authority. A recipient can retain any value it already received.
+
 ## Reporting a problem
 
 Use the [security policy](../../SECURITY.md) to report suspected vulnerabilities privately.

@@ -1,0 +1,24 @@
+{
+  "name": "oxidevault-browser-extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Fill a login from your desktop vault after approval.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "prepare-types": "wxt prepare",
+    "typecheck": "tsc --noEmit",
+    "build:chromium": "wxt build -b chrome",
+    "build:firefox": "wxt build -b firefox --mv3",
+    "build": "npm run build:chromium && npm run build:firefox",
+    "test": "node --test tests/extension.test.mjs"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "vite": "8.4.2",
+    "wxt": "0.21.5"
+  }
+}

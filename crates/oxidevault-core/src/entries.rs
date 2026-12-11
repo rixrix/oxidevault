@@ -8,9 +8,12 @@ use zeroize::Zeroizing;
 
 use crate::error::VaultError;
 use crate::groups;
-use crate::model::{AttachmentInfo, CustomField, EntryDetail, EntryEdit, EntryId, EntrySummary, GroupId, Timestamp};
-use crate::totp;
+use crate::model::{
+    AccessCandidate, AccessFieldError, AccessFieldValue, AttachmentInfo, CustomField, EntryDetail, EntryEdit, EntryId,
+    EntrySummary, GroupId, Timestamp,
+};
 use crate::vault::Vault;
+use crate::{search, totp};
 
 /// Attribute names KeePassXC uses for TOTP and passkeys.
 const OTP_FIELDS: &[&str] = &[
@@ -68,6 +71,81 @@ pub(crate) fn summary(entry: &EntryRef<'_>) -> EntrySummary {
         has_totp: OTP_FIELDS.iter().any(|f| entry.fields.contains_key(*f)),
         has_passkey: has_passkey(entry),
     }
+}
+
+fn access_entry(vault: &Vault, id: EntryId, at: Timestamp) -> Result<EntryRef<'_>, AccessFieldError> {
+    let entry = vault.db.entry(id).ok_or(AccessFieldError::EntryMissing)?;
+    if groups::in_recycle_bin(vault, entry.parent().id()) {
+        return Err(AccessFieldError::Recycled);
+    }
+    if expiry(&entry).is_some_and(|end| end <= at) {
+        return Err(AccessFieldError::Expired);
+    }
+    Ok(entry)
+}
+
+fn selectable_field(name: &str) -> bool {
+    // OTP and passkey attributes use the same KDBX string map as ordinary custom fields.
+    !name.is_empty()
+        && ![fields::TITLE, fields::NOTES, "otp", "TOTP Seed", "TOTP Settings"]
+            .iter()
+            .any(|reserved| name.eq_ignore_ascii_case(reserved))
+        && !["TimeOtp-", "HmacOtp-", "KPEX_PASSKEY_"].iter().any(|prefix| {
+            name.get(..prefix.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+        })
+}
+
+fn access_value<'a>(entry: &'a EntryRef<'_>, name: &str) -> Result<&'a Value<String>, AccessFieldError> {
+    if !selectable_field(name) {
+        return Err(AccessFieldError::IneligibleField);
+    }
+    entry.fields.get(name).ok_or(AccessFieldError::FieldMissing)
+}
+
+pub(crate) fn access_field_names(vault: &Vault, id: EntryId, at: Timestamp) -> Result<Vec<String>, AccessFieldError> {
+    let entry = access_entry(vault, id, at)?;
+    let mut names: Vec<_> = entry
+        .fields
+        .keys()
+        .filter(|name| selectable_field(name))
+        .cloned()
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+pub(crate) fn check_access_field(
+    vault: &Vault,
+    id: EntryId,
+    name: &str,
+    at: Timestamp,
+) -> Result<(), AccessFieldError> {
+    let entry = access_entry(vault, id, at)?;
+    access_value(&entry, name).map(|_| ())
+}
+
+pub(crate) fn read_access_field(
+    vault: &Vault,
+    id: EntryId,
+    name: &str,
+    at: Timestamp,
+) -> Result<AccessFieldValue, AccessFieldError> {
+    let entry = access_entry(vault, id, at)?;
+    let value = access_value(&entry, name)?;
+    Ok(AccessFieldValue(Zeroizing::new(value.get().clone())))
+}
+
+pub(crate) fn access_candidates(vault: &Vault, at: Timestamp) -> Vec<AccessCandidate> {
+    search::active_ids(vault)
+        .into_iter()
+        .filter_map(|id| access_entry(vault, id, at).ok())
+        .map(|entry| AccessCandidate {
+            id: entry.id(),
+            title: entry.get_title().unwrap_or_default().to_owned(),
+            url: Zeroizing::new(entry.get_url().unwrap_or_default().to_owned()),
+        })
+        .collect()
 }
 
 pub(crate) fn detail(vault: &Vault, id: EntryId) -> Option<EntryDetail> {
