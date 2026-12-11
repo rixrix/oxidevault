@@ -6,16 +6,100 @@ import https from "node:https";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
+import { CHROMIUM_ID, outputDirectory } from "./built.mjs";
 
-export async function withBrowser({ nativeHost, accessRoot }, test) {
+/** Write the scripted native helper into `temporary` and return its path. */
+export async function writeFixtureHost(temporary) {
+  const host = path.join(temporary, "fixture-host");
+  const hostTemplate = await fs.readFile(
+    new URL("./fixture-host.cjs", import.meta.url),
+    "utf8",
+  );
+  await fs.writeFile(host, "#!" + process.execPath + "\n" + hostTemplate, {
+    mode: 0o700,
+  });
+  return host;
+}
+
+const LOGIN_FORM =
+  '<!doctype html><form action="/session"><input autocomplete="username"><input type="password" autocomplete="current-password"></form>';
+
+/**
+ * Serve one login form over loopback HTTPS with a one-day certificate made for this run.
+ * `count` starts that many listeners, each its own origin, sharing the certificate. Every
+ * request is appended to `requests` in memory with its method, address and body.
+ */
+export async function startFixtureSite(
+  temporary,
+  { html = LOGIN_FORM, count = 1 } = {},
+) {
+  const key = path.join(temporary, "tls-key.pem"),
+    cert = path.join(temporary, "tls-cert.pem");
+  execFileSync(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-keyout",
+      key,
+      "-out",
+      cert,
+      "-days",
+      "1",
+      "-nodes",
+      "-subj",
+      "/CN=127.0.0.1",
+    ],
+    { stdio: "ignore" },
+  );
+  const publicCert = await fs.readFile(cert);
+  const spki = createHash("sha256")
+    .update(
+      new X509Certificate(publicCert).publicKey.export({
+        type: "spki",
+        format: "der",
+      }),
+    )
+    .digest("base64");
+  const requests = [];
+  const options = { key: await fs.readFile(key), cert: publicCert };
+  const servers = [];
+  for (let n = 0; n < count; n++) {
+    const server = https.createServer(options, (req, res) => {
+      const entry = {
+        method: req.method,
+        host: req.headers.host,
+        url: req.url,
+        referer: req.headers.referer ?? "",
+        body: "",
+      };
+      requests.push(entry);
+      req.setEncoding("latin1");
+      req.on("data", (chunk) => {
+        if (entry.body.length < 65536) entry.body += chunk;
+      });
+      res.setHeader("content-type", "text/html; charset=utf-8");
+      res.end(html);
+    });
+    await new Promise((resolve, reject) =>
+      server.once("error", reject).listen(0, "127.0.0.1", resolve),
+    );
+    servers.push(server);
+  }
+  return { server: servers[0], servers, spki, requests };
+}
+
+export async function withBrowser({ nativeHost, accessRoot, site }, test) {
   if (process.platform === "win32")
     throw new Error("Windows requires an isolated registry harness.");
   const { chromium } = createRequire(import.meta.url)(
     process.env.PLAYWRIGHT_MODULE || "playwright",
   );
-  const source = fileURLToPath(new URL("../", import.meta.url));
+  // Load the built Chromium output, the same files a user loads unpacked.
+  const source = outputDirectory("chromium");
   const temporary = await fs.mkdtemp(
     path.join(
       accessRoot ? path.dirname(accessRoot) : tmpdir(),
@@ -24,8 +108,8 @@ export async function withBrowser({ nativeHost, accessRoot }, test) {
   );
   const profile = path.join(temporary, "profile");
   const extension = path.join(temporary, "extension");
-  const extensionId = "bnalilkmbijhjcklmbgpdcbaldnjdfna";
-  let context, server;
+  const extensionId = CHROMIUM_ID;
+  let context, server, servers, requests;
 
   async function until(check) {
     const deadline = Date.now() + 8000;
@@ -37,26 +121,10 @@ export async function withBrowser({ nativeHost, accessRoot }, test) {
   }
 
   try {
-    await fs.mkdir(extension);
-    for (const f of await fs.readdir(source, { withFileTypes: true })) {
-      if (f.isFile() && /\.(html|mjs|css|json)$/.test(f.name))
-        await fs.copyFile(
-          path.join(source, f.name),
-          path.join(extension, f.name),
-        );
-    }
+    await fs.cp(source, extension, { recursive: true });
     const hostDirectory = path.join(profile, "NativeMessagingHosts");
     await fs.mkdir(hostDirectory, { recursive: true });
-    const host = nativeHost || path.join(temporary, "fixture-host");
-    if (!nativeHost) {
-      const hostTemplate = await fs.readFile(
-        new URL("./fixture-host.cjs", import.meta.url),
-        "utf8",
-      );
-      await fs.writeFile(host, "#!" + process.execPath + "\n" + hostTemplate, {
-        mode: 0o700,
-      });
-    }
+    const host = nativeHost || (await writeFixtureHost(temporary));
     const registration = path.join(
       hostDirectory,
       "dev.oxidevault.browser.json",
@@ -71,45 +139,11 @@ export async function withBrowser({ nativeHost, accessRoot }, test) {
         allowed_origins: ["chrome-extension://" + extensionId + "/"],
       }),
     );
-    const key = path.join(temporary, "tls-key.pem"),
-      cert = path.join(temporary, "tls-cert.pem");
-    execFileSync(
-      "openssl",
-      [
-        "req",
-        "-x509",
-        "-newkey",
-        "rsa:2048",
-        "-keyout",
-        key,
-        "-out",
-        cert,
-        "-days",
-        "1",
-        "-nodes",
-        "-subj",
-        "/CN=127.0.0.1",
-      ],
-      { stdio: "ignore" },
-    );
-    const publicCert = await fs.readFile(cert);
-    const spki = createHash("sha256")
-      .update(
-        new X509Certificate(publicCert).publicKey.export({
-          type: "spki",
-          format: "der",
-        }),
-      )
-      .digest("base64");
-    const html =
-      '<!doctype html><form action="/session"><input autocomplete="username"><input type="password" autocomplete="current-password"></form>';
-    server = https.createServer(
-      { key: await fs.readFile(key), cert: publicCert },
-      (req, res) => res.end(html),
-    );
-    await new Promise((resolve, reject) =>
-      server.once("error", reject).listen(0, "127.0.0.1", resolve),
-    );
+    let spki;
+    ({ server, servers, spki, requests } = await startFixtureSite(
+      temporary,
+      site,
+    ));
     const isolatedHome = path.join(temporary, "home");
     await fs.mkdir(isolatedHome);
     context = await chromium.launchPersistentContext(profile, {
@@ -179,6 +213,9 @@ export async function withBrowser({ nativeHost, accessRoot }, test) {
       ui,
       page,
       url,
+      urls: servers.map((s) => "https://127.0.0.1:" + s.address().port),
+      requests,
+      home: isolatedHome,
       temporary,
       registration,
       command,
@@ -190,7 +227,8 @@ export async function withBrowser({ nativeHost, accessRoot }, test) {
     try {
       await context?.close();
     } finally {
-      if (server) await new Promise((resolve) => server.close(resolve));
+      for (const s of servers ?? [])
+        await new Promise((resolve) => s.close(resolve));
       await fs.rm(temporary, { recursive: true, force: true });
     }
   }

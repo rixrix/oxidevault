@@ -95,7 +95,7 @@ await withBrowser(
         (await inspector.send("Target.getTargets")).targetInfos.find(
           (t) =>
             t.type === "service_worker" &&
-            t.url === new URL("background.mjs", ui.url()).href,
+            t.url === new URL("background.js", ui.url()).href,
         );
       assert.equal((await command("state")).phase, "filled");
       const old = await findWorker();
@@ -142,7 +142,24 @@ await withBrowser(
     // that port before sending fill_ack. The broker cannot infer receipt from a completed write.
     process.stdout.write("dropping receipt\n");
     const receiptLost = await ui.evaluate(async () => {
-      const { openHost } = await import(chrome.runtime.getURL("native.mjs"));
+      // The built extension exposes no module to import, so this client speaks the native
+      // envelope directly on its own port.
+      const port = chrome.runtime.connectNative("dev.oxidevault.browser");
+      let waiting;
+      port.onMessage.addListener((reply) => waiting?.(reply));
+      port.onDisconnect.addListener(() => {
+        void chrome.runtime.lastError;
+        waiting?.(null);
+      });
+      const request = (op, fields) =>
+        new Promise((resolve, reject) => {
+          const id = crypto.randomUUID();
+          waiting = (reply) =>
+            reply?.v === 2 && reply.id === id && reply.ok === true
+              ? resolve(reply.result)
+              : reject(new Error("refused"));
+          port.postMessage({ ...fields, v: 2, id, op });
+        });
       const { pairBearer } = await chrome.storage.local.get("pairBearer");
       const [tab] = await chrome.tabs.query({
         active: true,
@@ -156,25 +173,21 @@ await withBrowser(
           action: window.document.forms[0].action,
         }),
       });
-      const host = openHost();
       try {
-        await host.request("authenticate", {
-          role: "browser",
-          bearer: pairBearer,
-        });
-        const { ticket } = await host.request("prepare_fill", {
+        await request("authenticate", { role: "browser", bearer: pairBearer });
+        const { ticket } = await request("prepare_fill", {
           tab_id: tab.id,
           document_id: document.documentId,
           ...document.result,
           nonce: crypto.randomUUID(),
         });
-        const data = await host.request("redeem_fill", { ticket });
+        const data = await request("redeem_fill", { ticket });
         return (
           data.username === "synthetic-user" &&
           data.password === "synthetic-password"
         );
       } finally {
-        host.close();
+        port.disconnect();
       }
     });
     assert.equal(receiptLost, true);

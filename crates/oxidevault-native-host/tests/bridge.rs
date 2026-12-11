@@ -1,4 +1,4 @@
-//! Subprocess coverage for origin filtering, bounded framing and the verified macOS broker.
+//! Subprocess coverage for caller filtering, bounded framing and the verified macOS broker.
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -7,16 +7,22 @@ use std::process::{Child, Command, Stdio};
 use serde_json::{Value, json};
 
 const ORIGIN: &str = "chrome-extension://bnalilkmbijhjcklmbgpdcbaldnjdfna/";
+const GECKO_ID: &str = "browser@oxidevault.dev";
+const FIREFOX_MANIFEST: &str = "/synthetic/Mozilla/NativeMessagingHosts/dev.oxidevault.browser.json";
 
-fn host(root: &Path, origin: &str) -> Child {
+fn host_with(root: &Path, arguments: &[&str]) -> Child {
     Command::new(env!("CARGO_BIN_EXE_oxidevault-native-host"))
-        .arg(origin)
+        .args(arguments)
         .env("OXIDEVAULT_ACCESS_DIR", root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn native host")
+}
+
+fn host(root: &Path, origin: &str) -> Child {
+    host_with(root, &[origin])
 }
 
 fn send(child: &mut Child, value: &Value) {
@@ -60,9 +66,66 @@ fn unsupported_or_missing_desktop_and_terminal_roles_return_stable_failures() {
     let root = tempfile::tempdir().unwrap();
     for (role, code) in [("browser", "unavailable"), ("terminal", "wrong_capability")] {
         let mut child = host(root.path(), ORIGIN);
-        send(&mut child, &json!({"v":1,"id":"r1","op":"pair_begin","role":role}));
-        assert_eq!(response(&mut child), json!({"v":1,"id":"r1","ok":false,"code":code}));
+        send(&mut child, &json!({"v":2,"id":"r1","op":"pair_begin","role":role}));
+        assert_eq!(response(&mut child), json!({"v":2,"id":"r1","ok":false,"code":code}));
         assert!(child.wait_with_output().unwrap().stderr.is_empty());
+    }
+}
+
+#[test]
+fn both_browser_launch_forms_are_served_and_other_forms_exit_silently() {
+    let root = tempfile::tempdir().unwrap();
+    for arguments in [&[ORIGIN][..], &[FIREFOX_MANIFEST, GECKO_ID]] {
+        let mut child = host_with(root.path(), arguments);
+        send(&mut child, &json!({"v":2,"id":"r1","op":"pair_begin","role":"browser"}));
+        assert_eq!(
+            response(&mut child),
+            json!({"v":2,"id":"r1","ok":false,"code":"unavailable"})
+        );
+        assert!(child.wait_with_output().unwrap().stderr.is_empty());
+    }
+    for arguments in [
+        &[][..],
+        &[GECKO_ID],
+        &[FIREFOX_MANIFEST],
+        &[FIREFOX_MANIFEST, "other@oxidevault.dev"],
+        &[FIREFOX_MANIFEST, ORIGIN],
+        &[GECKO_ID, FIREFOX_MANIFEST],
+        &["/synthetic/other.json", GECKO_ID],
+        &[FIREFOX_MANIFEST, GECKO_ID, "extra"],
+        &[ORIGIN, "extra"],
+        &[ORIGIN, GECKO_ID],
+    ] {
+        let mut child = host_with(root.path(), arguments);
+        // A rejected caller gets no reply, even to a well-formed request. The host may
+        // already have exited, so a failed write is expected.
+        let frame = br#"{"v":2,"id":"r1","op":"pair_begin","role":"browser"}"#;
+        let mut input = child.stdin.take().unwrap();
+        let _ = input.write_all(&(frame.len() as u32).to_ne_bytes());
+        let _ = input.write_all(frame);
+        drop(input);
+        let result = child.wait_with_output().unwrap();
+        assert!(!result.status.success(), "{arguments:?} must be rejected");
+        assert!(result.stdout.is_empty() && result.stderr.is_empty());
+    }
+}
+
+#[test]
+fn another_protocol_version_is_refused_in_native_framing() {
+    let root = tempfile::tempdir().unwrap();
+    for version in [1, 3] {
+        let mut child = host(root.path(), ORIGIN);
+        send(
+            &mut child,
+            &json!({"v":version,"id":"old-1","op":"pair_begin","role":"browser","later":true}),
+        );
+        assert_eq!(
+            response(&mut child),
+            json!({"v":version,"id":"old-1","ok":false,"code":"unsupported_version"})
+        );
+        let result = child.wait_with_output().unwrap();
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty() && result.stderr.is_empty());
     }
 }
 
@@ -76,7 +139,7 @@ fn browser_sequence_uses_one_connection_and_disconnect_closes_a_pending_approval
     let root = tempfile::tempdir_in("/private/tmp").unwrap();
     let listener = LocalListener::bind(&root.path().join("ipc")).unwrap();
     let mut child = host(root.path(), ORIGIN);
-    send(&mut child, &json!({"v":1,"id":"r1","op":"pair_begin","role":"browser"}));
+    send(&mut child, &json!({"v":2,"id":"r1","op":"pair_begin","role":"browser"}));
     let mut stream = listener.accept().unwrap();
     stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
     let req = protocol::read_request(&mut stream).unwrap();
@@ -88,7 +151,7 @@ fn browser_sequence_uses_one_connection_and_disconnect_closes_a_pending_approval
     assert_eq!(response(&mut child)["result"]["code"], "123456");
     send(
         &mut child,
-        &json!({"v":1,"id":"r2","op":"pair_confirm","code":"123456"}),
+        &json!({"v":2,"id":"r2","op":"pair_confirm","code":"123456"}),
     );
     assert_eq!(protocol::read_request(&mut stream).unwrap().id(), "r2");
     // Chrome closes the port during a pending GPUI decision. The desktop's reader sees EOF.

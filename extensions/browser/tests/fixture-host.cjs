@@ -61,7 +61,7 @@ async function reply(request) {
     const data = Buffer.from(
       JSON.stringify({
         id: request.id,
-        v: 1,
+        v: 2,
         ok: true,
         result: await reply(request),
       }),

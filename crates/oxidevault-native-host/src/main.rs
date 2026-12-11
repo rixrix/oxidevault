@@ -1,36 +1,86 @@
-//! Chrome launches one host per native port. Validate its extension origin and limit messages
-//! to browser operations. Pairing and authorization still belong to the desktop broker.
+//! A browser launches one host per native port. Validate the calling extension and limit
+//! messages to browser operations. Pairing and authorization still belong to the desktop broker.
 
+use std::ffi::OsString;
 use std::io::{self, Read, Write};
+use std::path::Path;
 use std::process::ExitCode;
 
-use oxidevault_access::protocol::{self, Code, MAX_FRAME, Operation, Reply, Request, Role};
+use oxidevault_access::protocol::{self, Code, Incoming, MAX_FRAME, Operation, Reply, Request, Role};
 use zeroize::Zeroizing;
 
 const ORIGIN: &str = "chrome-extension://bnalilkmbijhjcklmbgpdcbaldnjdfna/";
+const GECKO_ID: &str = "browser@oxidevault.dev";
+const MANIFEST: &str = "dev.oxidevault.browser.json";
 
 fn invalid() -> io::Error {
     io::ErrorKind::InvalidData.into()
 }
 
-/// Chromium framing uses host byte order. The shared protocol has a fixed little-endian prefix.
-fn read_native(input: &mut impl Read) -> io::Result<Request> {
+/// Accept the two launch forms and nothing else. `arguments` excludes the program name.
+///
+/// Chromium passes the calling origin first. On Windows it may add one window handle
+/// argument. Firefox passes the absolute path of the host manifest first and the extension
+/// identifier second. Neither form proves the parent is a browser, so the pair credential
+/// and the desktop approval remain the controls.
+fn caller_allowed(arguments: &[OsString]) -> bool {
+    match arguments {
+        [origin] => origin == ORIGIN,
+        #[cfg(windows)]
+        [first, second] if first == ORIGIN => second
+            .to_str()
+            .and_then(|handle| handle.strip_prefix("--parent-window="))
+            .is_some_and(|handle| !handle.is_empty() && handle.bytes().all(|b| b.is_ascii_digit())),
+        [manifest, extension] => {
+            let manifest = Path::new(manifest);
+            extension == GECKO_ID && manifest.is_absolute() && manifest.file_name().is_some_and(|name| name == MANIFEST)
+        }
+        _ => false,
+    }
+}
+
+/// Browser framing uses host byte order. The shared protocol has a fixed little-endian prefix.
+fn read_native(input: &mut impl Read) -> io::Result<Incoming> {
     let mut prefix = [0; 4];
     input.read_exact(&mut prefix)?;
     let size = u32::from_ne_bytes(prefix);
     if size == 0 || size as usize > MAX_FRAME {
         return Err(invalid());
     }
-    protocol::read_request(&mut size.to_le_bytes().as_slice().chain(input.take(u64::from(size))))
+    protocol::read_incoming(&mut size.to_le_bytes().as_slice().chain(input.take(u64::from(size))))
+}
+
+fn write_frame(output: &mut impl Write, mut frame: Zeroizing<Vec<u8>>) -> io::Result<()> {
+    let size: u32 = frame
+        .len()
+        .checked_sub(4)
+        .ok_or_else(invalid)?
+        .try_into()
+        .map_err(|_| invalid())?;
+    frame[..4].copy_from_slice(&size.to_ne_bytes());
+    output.write_all(&frame)?;
+    output.flush()
 }
 
 fn write_native(output: &mut impl Write, reply: &Reply) -> io::Result<()> {
     let mut frame = Zeroizing::new(Vec::new());
     protocol::write_reply(&mut *frame, reply)?;
-    let size: u32 = (frame.len() - 4).try_into().map_err(|_| invalid())?;
-    frame[..4].copy_from_slice(&size.to_ne_bytes());
-    output.write_all(&frame)?;
-    output.flush()
+    write_frame(output, frame)
+}
+
+/// Read one request. An extension in another protocol version gets a refusal it can show,
+/// then the port closes. Standard output is locked only to write that refusal: the reply
+/// thread must be able to write while this read waits.
+fn read_supported(input: &mut impl Read) -> io::Result<Request> {
+    match read_native(input)? {
+        Incoming::Request(request) => Ok(request),
+        Incoming::UnsupportedVersion { id, version } => {
+            let mut frame = Zeroizing::new(Vec::new());
+            protocol::write_unsupported_version(&mut *frame, &id, version)?;
+            write_frame(&mut io::stdout().lock(), frame)?;
+            Err(invalid())
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -67,14 +117,14 @@ mod desktop {
     use oxidevault_access::protocol::{Outcome, ResultBody};
     use oxidevault_access::transport;
 
-    use super::{Code, Expected, Reply, Request, expected, invalid, io, protocol, read_native, write_native};
+    use super::{Code, Expected, Reply, Request, expected, invalid, io, protocol, read_supported, write_native};
 
     type Pending = Arc<Mutex<Option<(String, Expected)>>>;
 
     fn input_loop(mut socket: UnixStream, pending: &Pending) -> io::Result<()> {
         let mut input = io::stdin().lock();
         loop {
-            let request = read_native(&mut input)?;
+            let request = read_supported(&mut input)?;
             let Some(body) = expected(request.operation()) else {
                 write_native(
                     &mut io::stdout().lock(),
@@ -111,7 +161,7 @@ mod desktop {
         let outgoing = socket.try_clone()?;
         let stop = socket.try_clone()?;
         let writer_state = Arc::clone(&pending);
-        // Also watch Chrome's stdin during desktop consent. An abandoned browser port must
+        // Also watch the browser's stdin during desktop consent. An abandoned browser port must
         // close the broker connection before an outstanding approval can deliver a response.
         std::thread::Builder::new()
             .name("browser-input".into())
@@ -142,10 +192,11 @@ mod desktop {
 }
 
 fn run() -> io::Result<()> {
-    if std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new(ORIGIN)) {
+    let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if !caller_allowed(&arguments) {
         return Err(invalid());
     }
-    let request = read_native(&mut io::stdin().lock())?;
+    let request = read_supported(&mut io::stdin().lock())?;
     let Some(kind) = expected(request.operation()) else {
         return write_native(
             &mut io::stdout().lock(),
@@ -172,5 +223,59 @@ fn main() -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn allowed(arguments: &[&str]) -> bool {
+        caller_allowed(&arguments.iter().map(OsString::from).collect::<Vec<_>>())
+    }
+
+    const PATH: &str = "/synthetic/Mozilla/NativeMessagingHosts/dev.oxidevault.browser.json";
+
+    #[test]
+    fn accepts_the_chromium_and_firefox_launch_forms() {
+        assert!(allowed(&[ORIGIN]));
+        assert_eq!(allowed(&[ORIGIN, "--parent-window=0"]), cfg!(windows));
+        assert_eq!(allowed(&[ORIGIN, "--parent-window=1312"]), cfg!(windows));
+        assert!(allowed(&[PATH, GECKO_ID]));
+    }
+
+    #[test]
+    fn rejects_every_other_launch_form() {
+        let no_slash = ORIGIN.trim_end_matches('/');
+        for arguments in [
+            &[][..],
+            &[""],
+            &["chrome-extension://different/"],
+            &[no_slash],
+            &["chrome-extension://BNALILKMBIJHJCKLMBGPDCBALDNJDFNA/"],
+            &[ORIGIN, ORIGIN],
+            &[ORIGIN, "extra"],
+            &[ORIGIN, "--parent-window="],
+            &[ORIGIN, "--parent-window=1 --other"],
+            &[ORIGIN, "--parent-window=1", "extra"],
+            // The Firefox identifier alone, or in the Chromium position.
+            &[GECKO_ID],
+            &[GECKO_ID, PATH],
+            &[PATH],
+            &[PATH, "other@oxidevault.dev"],
+            &[PATH, "BROWSER@oxidevault.dev"],
+            &[PATH, GECKO_ID, "extra"],
+            // A Chromium origin in the Firefox position.
+            &[PATH, ORIGIN],
+            &[ORIGIN, GECKO_ID],
+            // The manifest must be this host's own, named by an absolute path.
+            &["dev.oxidevault.browser.json", GECKO_ID],
+            &["/synthetic/other.json", GECKO_ID],
+            &["/synthetic/dev.oxidevault.browser.json/", ORIGIN],
+            &["/synthetic/dev.oxidevault.browser.json.bak", GECKO_ID],
+            &["", GECKO_ID],
+        ] {
+            assert!(!allowed(arguments), "{arguments:?} must be rejected");
+        }
     }
 }
