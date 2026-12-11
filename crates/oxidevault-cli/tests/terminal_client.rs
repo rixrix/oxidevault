@@ -101,25 +101,34 @@ fn foreground_cli_runs_child_once_and_preserves_exit_code() -> io::Result<()> {
         std::process::exit(23);
     }
     let setup = Setup::new()?;
+    // The child receives none of the caller's variables, so the template selects its mode.
+    fs::write(
+        setup.project.join(".env.oxidevault"),
+        "TEST_VALUE={{synthetic}}\nOV_CLI_CHILD_MODE=1\n",
+    )?;
     for allow in [false, true] {
         let mut p = setup
             .cli()
             .args(["run", "--"])
             .arg(std::env::current_exe()?)
             .args(["--exact", "foreground_cli_runs_child_once_and_preserves_exit_code"])
-            .env("OV_CLI_CHILD_MODE", "1")
             .env("TEST_VALUE", "older")
             .spawn()?;
         let mut stream = setup.authenticate(&mut p)?;
         let req = read_request(&mut stream)?;
-        assert!(matches!(req.operation(),Operation::Launch{project,..} if Path::new(project)==setup.project));
+        assert!(
+            matches!(req.operation(),Operation::Launch{project,environment:None,..} if Path::new(project)==setup.project)
+        );
         if allow {
             write_reply(
                 &mut stream,
                 &Reply::success(
                     req.id(),
                     ResultBody::Released {
-                        env: BTreeMap::from([("TEST_VALUE".into(), Secret::new(MARKER.into()))]),
+                        env: BTreeMap::from([
+                            ("OV_CLI_CHILD_MODE".into(), Secret::new("1".into())),
+                            ("TEST_VALUE".into(), Secret::new(MARKER.into())),
+                        ]),
                     },
                 )?,
             )?;
@@ -148,7 +157,9 @@ fn readiness_and_offline_discovery() -> io::Result<()> {
         let mut p = setup.cli().arg("check").spawn()?;
         let mut stream = setup.authenticate(&mut p)?;
         let req = read_request(&mut stream)?;
-        assert!(matches!(req.operation(), Operation::CheckBindings{project} if Path::new(project)==setup.project));
+        assert!(
+            matches!(req.operation(), Operation::CheckBindings{project,environment:None} if Path::new(project)==setup.project)
+        );
         write_reply(
             &mut stream,
             &Reply::success(
@@ -167,7 +178,14 @@ fn readiness_and_offline_discovery() -> io::Result<()> {
 fn enrollment_persists_bearer_only_after_comparison() -> io::Result<()> {
     let setup = Setup::new()?;
     credential::remove(&setup.root)?;
-    let mut p = setup.cli().arg("pair").stdin(Stdio::piped()).spawn()?;
+    let mut p = Command::new("/usr/bin/script")
+        .args(["-q", "/dev/null", env!("CARGO_BIN_EXE_oxidevault-cli"), "pair"])
+        .current_dir(&setup.project)
+        .env("OXIDEVAULT_ACCESS_DIR", &setup.root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
     let mut stream = setup.accept(&mut p)?;
     let first = read_request(&mut stream)?;
     assert!(matches!(
@@ -180,7 +198,7 @@ fn enrollment_persists_bearer_only_after_comparison() -> io::Result<()> {
         &mut stream,
         &Reply::success(first.id(), ResultBody::PairCode { code: "135790".into() })?,
     )?;
-    p.stdin.take().expect("child input").write_all(b"135790\n")?;
+    p.stdin.as_mut().expect("terminal input").write_all(b"135790\n")?;
     let confirmation = read_request(&mut stream)?;
     assert_ne!(first.id(), confirmation.id());
     assert!(matches!(confirmation.operation(),Operation::PairConfirm{code} if code=="135790"));

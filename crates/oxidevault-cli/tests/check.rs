@@ -47,7 +47,9 @@ fn invalid_input_is_bounded_and_redacted() {
         assert!(output.stdout.is_empty());
         assert_eq!(
             String::from_utf8(output.stderr).expect("UTF-8 diagnostics"),
-            format!("oxidevault-cli: {message}\n")
+            format!(
+                "oxidevault-cli: {message}\nNext step: correct that line in .env.oxidevault. Each line is KEY=value or KEY={{{{alias}}}}.\n"
+            )
         );
     }
     for contents in [
@@ -70,4 +72,46 @@ fn invalid_input_is_bounded_and_redacted() {
 fn missing_template_and_unknown_options_are_errors() {
     assert_eq!(check(None, &["check", "--offline"]).status.code(), Some(2));
     assert_eq!(check(Some(b"X=1"), &["check", "--other"]).status.code(), Some(2));
+}
+
+#[cfg(unix)]
+#[test]
+fn template_must_be_a_regular_file_inside_the_project() {
+    use std::os::unix::fs::symlink;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let project = tempfile::tempdir().expect("temporary project");
+    let outside = tempfile::NamedTempFile::new().expect("synthetic external file");
+    fs::write(outside.path(), "SYNTHETIC_ALIAS={{outside}}").expect("valid external template");
+    symlink(outside.path(), project.path().join(".env.oxidevault")).expect("linked template");
+    assert!(
+        Command::new("mkfifo")
+            .arg(project.path().join(".env.oxidevault.test"))
+            .status()
+            .expect("create a named pipe")
+            .success()
+    );
+    for args in [&["check", "--offline"][..], &["check", "--offline", "--env", "test"]] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_oxidevault-cli"))
+            .current_dir(project.path())
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start check");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while child.try_wait().expect("poll check").is_none() {
+            if Instant::now() > deadline {
+                child.kill().expect("stop blocked reader");
+                child.wait().expect("reap blocked reader");
+                panic!("template reader blocked on a special file");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let output = child.wait_with_output().expect("collect check");
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("must be a regular project file"));
+    }
 }

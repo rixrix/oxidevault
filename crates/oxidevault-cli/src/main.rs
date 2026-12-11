@@ -1,26 +1,35 @@
 //! Public terminal interface for project templates and attended local vault access.
 //!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-1] [FR-2] [FR-4] [FR-5]
+//! Results that a tool parses are written to stdout. Guidance, the waiting line and
+//! failures are written to stderr. Exit statuses: 0 the command completed, 2 invalid
+//! input or template, 3 unavailable bindings or session, 4 denied, cancelled or expired,
+//! 5 transport, launch or provider failure.
+//!
+//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-1] [FR-2] [FR-4] [FR-5] [FR-9] [FR-10]
 
 #[cfg(target_os = "macos")]
 mod client;
+mod guide;
 #[cfg(target_os = "macos")]
 mod run;
+#[cfg(target_os = "macos")]
+mod status;
 
 use std::env;
 use std::ffi::OsString;
-use std::fs::File;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
 use oxidevault_access::protocol::Code;
-use oxidevault_access::template::Template;
+use oxidevault_access::template::{self, Template};
 
-const USAGE: &str = "Usage: oxidevault-cli check [--offline] | pair | run -- <command> [args...] | agent workflow-status --binding <alias> --ref <40-hex-sha>";
+use guide::Topic;
 
 struct Failure {
     status: u8,
     message: String,
+    /// What the person does next. Printed on stderr after the message.
+    next: Option<String>,
     #[cfg(target_os = "macos")]
     remote: Option<Code>,
 }
@@ -30,6 +39,7 @@ impl Failure {
         Self {
             status,
             message: message.into(),
+            next: None,
             #[cfg(target_os = "macos")]
             remote: None,
         }
@@ -37,8 +47,15 @@ impl Failure {
     fn input(message: &str) -> Self {
         Self::local(2, message)
     }
+    fn usage(topic: Topic, message: &str) -> Self {
+        Self::input(message).with_next(format!("Run `oxidevault-cli {}--help` for usage.", topic.command()))
+    }
     fn transport() -> Self {
         Self::local(5, "local protocol or transport error")
+    }
+    fn with_next(mut self, next: String) -> Self {
+        self.next = Some(next);
+        self
     }
     fn remote(code: Code) -> Self {
         let (status, msg) = match code {
@@ -72,61 +89,214 @@ impl Failure {
         Self {
             status,
             message: msg.into(),
+            next: guide::next_step(code),
             #[cfg(target_os = "macos")]
             remote: Some(code),
         }
     }
 }
 
+/// The template a command reads and the environment its requests carry.
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(
+        dead_code,
+        reason = "every command is parsed on each platform and runs only where local access is qualified"
+    )
+)]
+struct Scope {
+    environment: Option<String>,
+    /// `.env.oxidevault`, or `.env.oxidevault.<name>` for a named environment.
+    file: String,
+}
+
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(
+        dead_code,
+        reason = "every command is parsed on each platform and runs only where local access is qualified"
+    )
+)]
+enum Command {
+    Help(Topic),
+    Version,
+    Check { offline: bool, scope: Scope },
+    Status { json: bool, scope: Scope },
+    Setup { scope: Scope },
+    Pair,
+    Run { scope: Scope, child: Vec<OsString> },
+    WorkflowStatus { binding: String, revision: String },
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    match dispatch(&args) {
+    match parse(&args).and_then(dispatch) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            let _ = writeln!(io::stderr().lock(), "oxidevault-cli: {}", err.message);
+            let mut stderr = io::stderr().lock();
+            let _ = writeln!(stderr, "oxidevault-cli: {}", err.message);
+            if let Some(next) = &err.next {
+                let _ = writeln!(stderr, "{next}");
+            }
             ExitCode::from(err.status)
         }
     }
 }
 
-fn dispatch(args: &[OsString]) -> Result<(), Failure> {
+fn is_help(arg: &OsString) -> bool {
+    arg == "--help" || arg == "-h"
+}
+
+/// Build the scope from an optional `--env` name. The name is checked here, while the
+/// arguments are parsed, so an invalid one never reaches a path, a file or a socket.
+fn scope(environment: Option<&OsString>) -> Result<Scope, Failure> {
+    let invalid = || Failure::input("invalid environment name").with_next(guide::ENVIRONMENT_RULE.into());
+    let environment = match environment {
+        None => None,
+        Some(name) => Some(name.to_str().ok_or_else(invalid)?.to_owned()),
+    };
+    let file = template::file_name(environment.as_deref()).ok_or_else(invalid)?;
+    Ok(Scope { environment, file })
+}
+
+/// Read `--offline`, `--json` and `--env <name>` in any order. A flag the command does
+/// not have is an error, and so is a repeated one.
+fn options(topic: Topic, args: &[OsString], offline: bool, json: bool) -> Result<(bool, bool, Scope), Failure> {
+    let (mut seen_offline, mut seen_json, mut environment) = (false, false, None);
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        if arg == "--offline" && offline && !seen_offline {
+            seen_offline = true;
+        } else if arg == "--json" && json && !seen_json {
+            seen_json = true;
+        } else if arg == "--env" && environment.is_none() {
+            environment = Some(
+                rest.next()
+                    .ok_or_else(|| Failure::usage(topic, "--env requires a name"))?,
+            );
+        } else {
+            return Err(Failure::usage(topic, "unknown or repeated option"));
+        }
+    }
+    Ok((seen_offline, seen_json, scope(environment)?))
+}
+
+fn parse(args: &[OsString]) -> Result<Command, Failure> {
+    let Some((command, rest)) = args.split_first() else {
+        return Err(Failure::usage(Topic::Top, "a command is required"));
+    };
+    let topic = match command.to_str() {
+        Some("--help" | "-h") if rest.is_empty() => return Ok(Command::Help(Topic::Top)),
+        Some("--version") if rest.is_empty() => return Ok(Command::Version),
+        Some("check") => Topic::Check,
+        Some("status") => Topic::Status,
+        Some("setup") => Topic::Setup,
+        Some("pair") => Topic::Pair,
+        Some("run") => Topic::Run,
+        Some("agent") => Topic::Agent,
+        _ => return Err(Failure::usage(Topic::Top, "unknown command or option")),
+    };
+    match topic {
+        Topic::Run => {
+            // Everything after the separator belongs to the child, including `--help`.
+            let split = rest.iter().position(|arg| arg == "--");
+            let own = &rest[..split.unwrap_or(rest.len())];
+            if own.iter().any(is_help) {
+                return Ok(Command::Help(topic));
+            }
+            let child = split.map(|at| &rest[at + 1..]).unwrap_or_default();
+            if child.is_empty() {
+                return Err(Failure::usage(topic, "run requires -- and a command"));
+            }
+            let (_, _, scope) = options(topic, own, false, false)?;
+            Ok(Command::Run {
+                scope,
+                child: child.to_vec(),
+            })
+        }
+        Topic::Agent => match rest {
+            [] => Err(Failure::usage(topic, "agent requires an operation")),
+            [operation, rest @ ..] if operation == "workflow-status" => {
+                if rest.iter().any(is_help) {
+                    return Ok(Command::Help(Topic::WorkflowStatus));
+                }
+                let [opt_binding, binding, opt_ref, revision] = rest else {
+                    return Err(Failure::usage(
+                        Topic::WorkflowStatus,
+                        "expected --binding <alias> --ref <40-hex-sha>",
+                    ));
+                };
+                if opt_binding != "--binding" || opt_ref != "--ref" {
+                    return Err(Failure::usage(
+                        Topic::WorkflowStatus,
+                        "expected --binding <alias> --ref <40-hex-sha>",
+                    ));
+                }
+                let binding = binding.to_str().ok_or_else(|| Failure::input("invalid binding"))?;
+                let revision = revision.to_str().ok_or_else(|| Failure::input("invalid commit"))?;
+                if binding.is_empty()
+                    || !binding.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric())
+                    || binding.as_bytes()[0].is_ascii_digit()
+                    || revision.len() != 40
+                    || !revision.bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    return Err(Failure::usage(
+                        Topic::WorkflowStatus,
+                        "expected a binding alias and 40-hex commit",
+                    ));
+                }
+                Ok(Command::WorkflowStatus {
+                    binding: binding.to_owned(),
+                    revision: revision.to_ascii_lowercase(),
+                })
+            }
+            _ if rest.iter().any(is_help) => Ok(Command::Help(topic)),
+            _ => Err(Failure::usage(topic, "unknown agent operation")),
+        },
+        _ if rest.iter().any(is_help) => Ok(Command::Help(topic)),
+        Topic::Check => {
+            let (offline, _, scope) = options(topic, rest, true, false)?;
+            Ok(Command::Check { offline, scope })
+        }
+        Topic::Status => {
+            let (_, json, scope) = options(topic, rest, false, true)?;
+            Ok(Command::Status { json, scope })
+        }
+        Topic::Setup => {
+            let (_, _, scope) = options(topic, rest, false, false)?;
+            Ok(Command::Setup { scope })
+        }
+        _ if rest.is_empty() => Ok(Command::Pair),
+        _ => Err(Failure::usage(topic, "pair takes no option")),
+    }
+}
+
+fn dispatch(command: Command) -> Result<(), Failure> {
     let output = &mut io::stdout().lock();
-    match args {
-        [flag] if flag == "--help" || flag == "-h" => writeln!(output, "{USAGE}").map_err(|_| Failure::transport()),
-        [flag] if flag == "--version" => {
+    match command {
+        Command::Help(topic) => write!(output, "{}", guide::help(topic)).map_err(|_| Failure::transport()),
+        Command::Version => {
             writeln!(output, "oxidevault-cli {}", env!("CARGO_PKG_VERSION")).map_err(|_| Failure::transport())
         }
-        [command] if command == "check" => check(false, output),
-        [command, flag] if command == "check" && flag == "--offline" => check(true, output),
+        Command::Check { offline, scope } => check(offline, &scope, output),
         #[cfg(target_os = "macos")]
-        [command] if command == "pair" => client::pair(),
+        Command::Status { json, scope } => status::status(json, &scope, output),
         #[cfg(target_os = "macos")]
-        [command, separator, child @ ..] if command == "run" && separator == "--" && !child.is_empty() => {
-            run::launch(child)
-        }
+        Command::Setup { scope } => status::setup(&scope, output),
         #[cfg(target_os = "macos")]
-        [agent, operation, opt_binding, binding, opt_ref, revision]
-            if agent == "agent"
-                && operation == "workflow-status"
-                && opt_binding == "--binding"
-                && opt_ref == "--ref" =>
-        {
+        Command::Pair => client::pair(output),
+        #[cfg(target_os = "macos")]
+        Command::Run { scope, child } => run::launch(&child, &scope),
+        #[cfg(target_os = "macos")]
+        Command::WorkflowStatus { binding, revision } => {
             use oxidevault_access::protocol::{Operation, ResultBody};
-            let binding = binding.to_str().ok_or_else(|| Failure::input("invalid binding"))?;
-            let revision = revision.to_str().ok_or_else(|| Failure::input("invalid commit"))?;
-            if binding.is_empty()
-                || !binding.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric())
-                || binding.as_bytes()[0].is_ascii_digit()
-                || revision.len() != 40
-                || !revision.bytes().all(|b| b.is_ascii_hexdigit())
-            {
-                return Err(Failure::input("expected a binding alias and 40-hex commit"));
-            }
             let op = Operation::WorkflowStatus {
                 project: project()?,
-                binding: binding.into(),
-                revision: revision.to_ascii_lowercase(),
+                binding,
+                revision,
             };
+            let mut client = client::Client::authenticated()?;
+            guide::note(guide::WAITING);
             let (
                 _,
                 ResultBody::Workflow {
@@ -134,7 +304,7 @@ fn dispatch(args: &[OsString]) -> Result<(), Failure> {
                     conclusion,
                     failed_job,
                 },
-            ) = client::Client::authenticated()?.request(op)?
+            ) = client.request(op)?
             else {
                 return Err(Failure::transport());
             };
@@ -144,18 +314,28 @@ fn dispatch(args: &[OsString]) -> Result<(), Failure> {
             }
             writeln!(output, "{result}").map_err(|_| Failure::transport())
         }
+        // Local access is offered only where its transport is qualified.
         #[cfg(not(target_os = "macos"))]
-        [command, ..] if command == "pair" || command == "run" || command == "agent" => {
-            Err(Failure::remote(Code::Unavailable))
-        }
-        _ => Err(Failure::input(USAGE)),
+        Command::Status { .. }
+        | Command::Setup { .. }
+        | Command::Pair
+        | Command::Run { .. }
+        | Command::WorkflowStatus { .. } => Err(Failure::remote(Code::Unavailable)),
     }
 }
 
-fn read_template() -> Result<Template, Failure> {
-    let file = File::open(".env.oxidevault")
-        .map_err(|_| Failure::input("cannot open .env.oxidevault in the working directory"))?;
-    Template::read(file).map_err(|e| Failure::input(&e.to_string()))
+fn read_template(scope: &Scope) -> Result<Template, Failure> {
+    let file = template::open_file(scope.file.as_ref()).map_err(|err| {
+        if err.kind() == io::ErrorKind::InvalidInput {
+            return Failure::input(&format!("{} must be a regular project file", scope.file)).with_next(format!(
+                "Next step: place a regular template file named {} in the project folder.",
+                scope.file
+            ));
+        }
+        Failure::input(&format!("cannot open {} in the working directory", scope.file))
+            .with_next(guide::template_absent(&scope.file))
+    })?;
+    Template::read(file).map_err(|e| Failure::input(&e.to_string()).with_next(guide::template_syntax(&scope.file)))
 }
 
 #[cfg(target_os = "macos")]
@@ -168,8 +348,8 @@ fn project() -> Result<String, Failure> {
         .map_err(|_| Failure::input("project path must be UTF-8"))
 }
 
-fn check(offline: bool, out: &mut impl Write) -> Result<(), Failure> {
-    let template = read_template()?;
+fn check(offline: bool, scope: &Scope, out: &mut impl Write) -> Result<(), Failure> {
+    let template = read_template(scope)?;
     let aliases: Vec<_> = template.aliases().into_iter().collect();
     let required = if aliases.is_empty() {
         "none".to_owned()
@@ -181,50 +361,25 @@ fn check(offline: bool, out: &mut impl Write) -> Result<(), Failure> {
     } else {
         #[cfg(target_os = "macos")]
         {
-            use oxidevault_access::protocol::BindingState;
-            match client::readiness(project()?) {
-                Ok(bindings) => {
-                    if bindings.keys().map(String::as_str).ne(aliases.iter().copied()) {
-                        return Err(Failure::remote(Code::PlanChanged));
-                    }
-                    writeln!(out, "syntax: valid").map_err(|_| Failure::transport())?;
-                    for (key, state) in &bindings {
-                        let display = match state {
-                            BindingState::Ready => "ready",
-                            BindingState::Missing => "missing",
-                        };
-                        writeln!(out, "{key}: {display}").map_err(|_| Failure::transport())?;
-                    }
-                    if bindings.values().any(|s| *s == BindingState::Missing) {
-                        return Err(Failure::remote(Code::MissingBinding));
-                    }
-                    writeln!(out, "required: {required}").map_err(|_| Failure::transport())?;
-                    return Ok(());
+            let facts = status::probe(scope, &aliases)?;
+            if facts.answered {
+                writeln!(out, "syntax: valid").map_err(|_| Failure::transport())?;
+                for (alias, state) in &facts.aliases {
+                    writeln!(out, "{alias}: {state}").map_err(|_| Failure::transport())?;
                 }
-                Err(err) if err.remote == Some(Code::MissingBinding) => {
-                    writeln!(out, "syntax: valid").map_err(|_| Failure::transport())?;
-                    for alias in aliases {
-                        writeln!(out, "{alias}: missing").map_err(|_| Failure::transport())?;
-                    }
-                    return Err(err);
+                if let Some(missing) = facts.failure {
+                    return Err(missing);
                 }
-                Err(err)
-                    if matches!(
-                        err.remote,
-                        Some(
-                            Code::Unpaired
-                                | Code::Unavailable
-                                | Code::Locked
-                                | Code::Disabled
-                                | Code::Busy
-                                | Code::Suspended
-                        )
-                    ) =>
-                {
-                    err.message
-                }
-                Err(err) => return Err(err),
+                writeln!(out, "required: {required}").map_err(|_| Failure::transport())?;
+                return Ok(());
             }
+            // Readiness could not be asked. The syntax result stands, so the status stays
+            // 0, and stderr says how to make the desktop answer.
+            let state = facts.failure.unwrap_or_else(|| Failure::remote(Code::Unavailable));
+            if let Some(next) = &state.next {
+                guide::note(next);
+            }
+            state.message
         }
         #[cfg(not(target_os = "macos"))]
         {
