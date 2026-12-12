@@ -237,7 +237,9 @@ fn conversation(id: u64, mut stream: UnixStream, inbox: &mpsc::SyncSender<Messag
     }
 }
 
+// Only the broker tests build routes this way, and they exist only where local access can be enabled.
 #[cfg(test)]
+#[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
 impl Route {
     /// A route over a socket pair. Keep the returned client end open while the request is live.
     pub(super) fn for_test(connection: u64, id: &str) -> (Self, UnixStream, mpsc::Receiver<Delivery>) {

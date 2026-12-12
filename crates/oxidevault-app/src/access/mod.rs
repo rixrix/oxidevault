@@ -3068,7 +3068,11 @@ fn bounded(id: &str, body: ResultBody) -> Result<ResultBody, Code> {
     }
 }
 
+// These tests drive the real broker, which `enable` refuses outside Apple silicon development
+// builds, so they carry the same gate as the workflow end-to-end test. The plain `cfg(test)` stays
+// on its own line so that tooling still recognises a test module.
 #[cfg(test)]
+#[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
 mod tests {
     mod grant_tests;
 
