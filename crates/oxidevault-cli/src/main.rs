@@ -5,11 +5,12 @@
 //! input or template, 3 unavailable bindings or session, 4 denied, cancelled or expired,
 //! 5 transport, launch or provider failure.
 //!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-1] [FR-2] [FR-4] [FR-5] [FR-9] [FR-10]
+//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-1] [FR-2] [FR-4] [FR-5] [FR-9] [FR-10] [FR-15] [FR-17] [DES-OUTPUT]
 
 #[cfg(target_os = "macos")]
 mod client;
 mod guide;
+mod render;
 #[cfg(target_os = "macos")]
 mod run;
 #[cfg(target_os = "macos")]
@@ -21,15 +22,18 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use oxidevault_access::protocol::Code;
-use oxidevault_access::template::{self, Template};
+use oxidevault_access::status::{Access, AliasState, Desktop, Pair, StatusAlias, StatusDocument, StatusError, Vault};
+use oxidevault_access::template::{self, Template, Value};
 
-use guide::Topic;
+use guide::{Guidance, Topic};
 
 struct Failure {
     status: u8,
     message: String,
     /// What the person does next. Printed on stderr after the message.
-    next: Option<String>,
+    next: Option<Guidance>,
+    /// The state a `status --json` document reports for this failure.
+    state: Option<StatusError>,
     #[cfg(target_os = "macos")]
     remote: Option<Code>,
 }
@@ -40,6 +44,7 @@ impl Failure {
             status,
             message: message.into(),
             next: None,
+            state: None,
             #[cfg(target_os = "macos")]
             remote: None,
         }
@@ -48,13 +53,20 @@ impl Failure {
         Self::local(2, message)
     }
     fn usage(topic: Topic, message: &str) -> Self {
-        Self::input(message).with_next(format!("Run `oxidevault-cli {}--help` for usage.", topic.command()))
+        Self::input(message).with_next(Guidance::new(format!(
+            "run `oxidevault-cli {}--help` for usage.",
+            topic.command()
+        )))
     }
     fn transport() -> Self {
-        Self::local(5, "local protocol or transport error")
+        Self::local(5, "local protocol or transport error").with_state(StatusError::TransportError)
     }
-    fn with_next(mut self, next: String) -> Self {
+    fn with_next(mut self, next: Guidance) -> Self {
         self.next = Some(next);
+        self
+    }
+    fn with_state(mut self, state: StatusError) -> Self {
+        self.state = Some(state);
         self
     }
     fn remote(code: Code) -> Self {
@@ -66,7 +78,7 @@ impl Failure {
             Code::Disabled => (3, "disabled"),
             Code::Suspended => (3, "suspended"),
             Code::Busy => (3, "busy"),
-            Code::Unavailable => (3, "desktop unavailable"),
+            Code::Unavailable => (3, "OxideVault is not accepting requests"),
             Code::ResultTooLarge => (5, "result exceeds the local message limit"),
             Code::MissingBinding => (3, "missing binding"),
             Code::Denied => (4, "denied"),
@@ -90,6 +102,12 @@ impl Failure {
             status,
             message: msg.into(),
             next: guide::next_step(code),
+            // A plan that differs from the template means the desktop reads it differently.
+            state: Some(if code == Code::PlanChanged {
+                StatusError::InvalidTemplate
+            } else {
+                StatusError::from(code)
+            }),
             #[cfg(target_os = "macos")]
             remote: Some(code),
         }
@@ -121,7 +139,8 @@ enum Command {
     Help(Topic),
     Version,
     Check { offline: bool, scope: Scope },
-    Status { json: bool, scope: Scope },
+    Status { json: bool, all: bool, scope: Scope },
+    Projects { json: bool },
     Setup { scope: Scope },
     Pair,
     Run { scope: Scope, child: Vec<OsString> },
@@ -136,7 +155,7 @@ fn main() -> ExitCode {
             let mut stderr = io::stderr().lock();
             let _ = writeln!(stderr, "oxidevault-cli: {}", err.message);
             if let Some(next) = &err.next {
-                let _ = writeln!(stderr, "{next}");
+                let _ = write!(stderr, "{}", next.lines());
             }
             ExitCode::from(err.status)
         }
@@ -150,7 +169,7 @@ fn is_help(arg: &OsString) -> bool {
 /// Build the scope from an optional `--env` name. The name is checked here, while the
 /// arguments are parsed, so an invalid one never reaches a path, a file or a socket.
 fn scope(environment: Option<&OsString>) -> Result<Scope, Failure> {
-    let invalid = || Failure::input("invalid environment name").with_next(guide::ENVIRONMENT_RULE.into());
+    let invalid = || Failure::input("invalid environment name").with_next(guide::environment_rule());
     let environment = match environment {
         None => None,
         Some(name) => Some(name.to_str().ok_or_else(invalid)?.to_owned()),
@@ -159,26 +178,46 @@ fn scope(environment: Option<&OsString>) -> Result<Scope, Failure> {
     Ok(Scope { environment, file })
 }
 
-/// Read `--offline`, `--json` and `--env <name>` in any order. A flag the command does
-/// not have is an error, and so is a repeated one.
-fn options(topic: Topic, args: &[OsString], offline: bool, json: bool) -> Result<(bool, bool, Scope), Failure> {
-    let (mut seen_offline, mut seen_json, mut environment) = (false, false, None);
+/// The options a command took.
+struct Flags {
+    offline: bool,
+    json: bool,
+    all: bool,
+    scope: Scope,
+}
+
+/// Read the options a command has, in any order. An option the command does not have is an
+/// error, and so is a repeated one. `--all` reads every environment, so `--env` cannot join it.
+fn options(topic: Topic, args: &[OsString], allowed: &[&str]) -> Result<Flags, Failure> {
+    let (mut offline, mut json, mut all, mut environment) = (false, false, false, None);
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
-        if arg == "--offline" && offline && !seen_offline {
-            seen_offline = true;
-        } else if arg == "--json" && json && !seen_json {
-            seen_json = true;
-        } else if arg == "--env" && environment.is_none() {
-            environment = Some(
-                rest.next()
-                    .ok_or_else(|| Failure::usage(topic, "--env requires a name"))?,
-            );
-        } else {
-            return Err(Failure::usage(topic, "unknown or repeated option"));
+        let name = arg.to_str().filter(|name| allowed.contains(name));
+        match name {
+            Some("--offline") if !offline => offline = true,
+            Some("--json") if !json => json = true,
+            Some("--all") if !all => all = true,
+            Some("--env") if environment.is_none() => {
+                environment = Some(
+                    rest.next()
+                        .ok_or_else(|| Failure::usage(topic, "--env requires a name"))?,
+                );
+            }
+            _ => return Err(Failure::usage(topic, "unknown or repeated option")),
         }
     }
-    Ok((seen_offline, seen_json, scope(environment)?))
+    if all && environment.is_some() {
+        return Err(Failure::usage(
+            topic,
+            "--all reads every environment and takes no --env",
+        ));
+    }
+    Ok(Flags {
+        offline,
+        json,
+        all,
+        scope: scope(environment)?,
+    })
 }
 
 fn parse(args: &[OsString]) -> Result<Command, Failure> {
@@ -190,6 +229,7 @@ fn parse(args: &[OsString]) -> Result<Command, Failure> {
         Some("--version") if rest.is_empty() => return Ok(Command::Version),
         Some("check") => Topic::Check,
         Some("status") => Topic::Status,
+        Some("projects") => Topic::Projects,
         Some("setup") => Topic::Setup,
         Some("pair") => Topic::Pair,
         Some("run") => Topic::Run,
@@ -208,9 +248,9 @@ fn parse(args: &[OsString]) -> Result<Command, Failure> {
             if child.is_empty() {
                 return Err(Failure::usage(topic, "run requires -- and a command"));
             }
-            let (_, _, scope) = options(topic, own, false, false)?;
+            let flags = options(topic, own, &["--env"])?;
             Ok(Command::Run {
-                scope,
+                scope: flags.scope,
                 child: child.to_vec(),
             })
         }
@@ -255,16 +295,27 @@ fn parse(args: &[OsString]) -> Result<Command, Failure> {
         },
         _ if rest.iter().any(is_help) => Ok(Command::Help(topic)),
         Topic::Check => {
-            let (offline, _, scope) = options(topic, rest, true, false)?;
-            Ok(Command::Check { offline, scope })
+            let flags = options(topic, rest, &["--offline", "--env"])?;
+            Ok(Command::Check {
+                offline: flags.offline,
+                scope: flags.scope,
+            })
         }
         Topic::Status => {
-            let (_, json, scope) = options(topic, rest, false, true)?;
-            Ok(Command::Status { json, scope })
+            let flags = options(topic, rest, &["--json", "--all", "--env"])?;
+            Ok(Command::Status {
+                json: flags.json,
+                all: flags.all,
+                scope: flags.scope,
+            })
+        }
+        Topic::Projects => {
+            let flags = options(topic, rest, &["--json"])?;
+            Ok(Command::Projects { json: flags.json })
         }
         Topic::Setup => {
-            let (_, _, scope) = options(topic, rest, false, false)?;
-            Ok(Command::Setup { scope })
+            let flags = options(topic, rest, &["--env"])?;
+            Ok(Command::Setup { scope: flags.scope })
         }
         _ if rest.is_empty() => Ok(Command::Pair),
         _ => Err(Failure::usage(topic, "pair takes no option")),
@@ -272,6 +323,22 @@ fn parse(args: &[OsString]) -> Result<Command, Failure> {
 }
 
 fn dispatch(command: Command) -> Result<(), Failure> {
+    // The client label is checked before any file or socket is opened, by any command
+    // that would talk to the desktop.
+    #[cfg(target_os = "macos")]
+    if !matches!(
+        command,
+        Command::Help(_) | Command::Version | Command::Check { offline: true, .. }
+    ) && let Err(failure) = client::select_label()
+    {
+        // `--json` still prints its one document, so a parser never reads an empty stdout.
+        return match &command {
+            Command::Status { json: true, all, scope } => {
+                status::refused((!all).then_some(scope), failure, &mut io::stdout().lock())
+            }
+            _ => Err(failure),
+        };
+    }
     let output = &mut io::stdout().lock();
     match command {
         Command::Help(topic) => write!(output, "{}", guide::help(topic)).map_err(|_| Failure::transport()),
@@ -280,7 +347,9 @@ fn dispatch(command: Command) -> Result<(), Failure> {
         }
         Command::Check { offline, scope } => check(offline, &scope, output),
         #[cfg(target_os = "macos")]
-        Command::Status { json, scope } => status::status(json, &scope, output),
+        Command::Status { json, all, scope } => status::status(json, all, &scope, output),
+        #[cfg(target_os = "macos")]
+        Command::Projects { json } => status::projects(json, output),
         #[cfg(target_os = "macos")]
         Command::Setup { scope } => status::setup(&scope, output),
         #[cfg(target_os = "macos")]
@@ -296,7 +365,6 @@ fn dispatch(command: Command) -> Result<(), Failure> {
                 revision,
             };
             let mut client = client::Client::authenticated()?;
-            guide::note(guide::WAITING);
             let (
                 _,
                 ResultBody::Workflow {
@@ -304,7 +372,7 @@ fn dispatch(command: Command) -> Result<(), Failure> {
                     conclusion,
                     failed_job,
                 },
-            ) = client.request(op)?
+            ) = client.request_asking(op, guide::WAITING_AFTER, guide::WAITING)?
             else {
                 return Err(Failure::transport());
             };
@@ -317,6 +385,7 @@ fn dispatch(command: Command) -> Result<(), Failure> {
         // Local access is offered only where its transport is qualified.
         #[cfg(not(target_os = "macos"))]
         Command::Status { .. }
+        | Command::Projects { .. }
         | Command::Setup { .. }
         | Command::Pair
         | Command::Run { .. }
@@ -327,15 +396,19 @@ fn dispatch(command: Command) -> Result<(), Failure> {
 fn read_template(scope: &Scope) -> Result<Template, Failure> {
     let file = template::open_file(scope.file.as_ref()).map_err(|err| {
         if err.kind() == io::ErrorKind::InvalidInput {
-            return Failure::input(&format!("{} must be a regular project file", scope.file)).with_next(format!(
-                "Next step: place a regular template file named {} in the project folder.",
-                scope.file
-            ));
+            return Failure::input(&format!("{} must be a regular project file", scope.file))
+                .with_next(guide::template_irregular(&scope.file))
+                .with_state(StatusError::InvalidTemplate);
         }
         Failure::input(&format!("cannot open {} in the working directory", scope.file))
             .with_next(guide::template_absent(&scope.file))
+            .with_state(StatusError::NoTemplate)
     })?;
-    Template::read(file).map_err(|e| Failure::input(&e.to_string()).with_next(guide::template_syntax(&scope.file)))
+    Template::read(file).map_err(|e| {
+        Failure::input(&e.to_string())
+            .with_next(guide::template_syntax(&scope.file))
+            .with_state(StatusError::InvalidTemplate)
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -348,47 +421,86 @@ fn project() -> Result<String, Failure> {
         .map_err(|_| Failure::input("project path must be UTF-8"))
 }
 
+/// One declaration of a template: the alias it names and the key it sets, in key order.
+#[derive(Clone)]
+struct Declaration {
+    alias: String,
+    key: String,
+}
+
+fn declarations(template: &Template) -> Vec<Declaration> {
+    template
+        .entries()
+        .iter()
+        .filter_map(|(key, value)| match value {
+            Value::Alias(alias) => Some(Declaration {
+                alias: alias.clone(),
+                key: key.clone(),
+            }),
+            Value::Literal(_) => None,
+        })
+        .collect()
+}
+
+/// Every declaration as a row nobody has asked about yet.
+fn unchecked(declarations: &[Declaration]) -> Vec<StatusAlias> {
+    declarations
+        .iter()
+        .map(|declaration| StatusAlias {
+            name: declaration.alias.clone(),
+            key: declaration.key.clone(),
+            state: AliasState::Unchecked,
+        })
+        .collect()
+}
+
 fn check(offline: bool, scope: &Scope, out: &mut impl Write) -> Result<(), Failure> {
     let template = read_template(scope)?;
-    let aliases: Vec<_> = template.aliases().into_iter().collect();
-    let required = if aliases.is_empty() {
-        "none".to_owned()
-    } else {
-        aliases.join(", ")
+    let declarations = declarations(&template);
+    let style = render::Style::detect();
+    let write = |out: &mut dyn Write, doc: &StatusDocument, reason: Option<&str>| {
+        out.write_all(render::check_text(doc, scope.environment.as_deref(), reason, style.color).as_bytes())
+            .and_then(|()| out.flush())
+            .map_err(|_| Failure::transport())
+    };
+    let document = |aliases: Vec<StatusAlias>| StatusDocument {
+        desktop: Desktop::Unreachable,
+        access: Access::Unknown,
+        vault: Vault::Unknown,
+        pair: Pair::Unknown,
+        project: String::new(),
+        environment: scope.environment.clone(),
+        aliases,
+        environments: None,
+        ready: false,
+        error: None,
+        next_step: None,
     };
     let reason = if offline {
         "offline".to_owned()
     } else {
         #[cfg(target_os = "macos")]
         {
-            let facts = status::probe(scope, &aliases)?;
+            let mut facts = status::probe(scope, &declarations);
+            if facts.fault {
+                return Err(facts.failure.take().unwrap_or_else(Failure::transport));
+            }
             if facts.answered {
-                writeln!(out, "syntax: valid").map_err(|_| Failure::transport())?;
-                for (alias, state) in &facts.aliases {
-                    writeln!(out, "{alias}: {state}").map_err(|_| Failure::transport())?;
-                }
-                if let Some(missing) = facts.failure {
-                    return Err(missing);
-                }
-                writeln!(out, "required: {required}").map_err(|_| Failure::transport())?;
-                return Ok(());
+                write(out, &document(facts.aliases.clone()), None)?;
+                return facts.failure.map_or(Ok(()), Err);
             }
             // Readiness could not be asked. The syntax result stands, so the status stays
             // 0, and stderr says how to make the desktop answer.
             let state = facts.failure.unwrap_or_else(|| Failure::remote(Code::Unavailable));
             if let Some(next) = &state.next {
-                guide::note(next);
+                guide::show(next);
             }
             state.message
         }
         #[cfg(not(target_os = "macos"))]
         {
-            "desktop unavailable".to_owned()
+            "OxideVault is not accepting requests".to_owned()
         }
     };
-    writeln!(
-        out,
-        "syntax: valid\nbindings: unchecked ({reason})\nrequired: {required}"
-    )
-    .map_err(|_| Failure::transport())
+    write(out, &document(unchecked(&declarations)), Some(&reason))
 }

@@ -1,0 +1,4 @@
+oxidevault-cli: missing binding
+Not bound: second.
+Next: bind them under this project (environment staging) in the Local access
+      screen of OxideVault, or run `oxidevault-cli setup`.

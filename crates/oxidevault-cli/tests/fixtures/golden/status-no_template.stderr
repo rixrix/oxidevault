@@ -1,0 +1,3 @@
+oxidevault-cli: cannot open .env.oxidevault in the working directory
+Next: run this in the project folder, or create .env.oxidevault there with one
+      line per value, such as API_TOKEN={{api_token}}.

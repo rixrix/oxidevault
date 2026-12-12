@@ -20,9 +20,12 @@ fn offline_lists_case_sensitive_aliases_without_values() {
     let fixture = b"# local project\r\nPORT=8080\r\nA={{ci_read}}\r\nB={{CI_READ}}\r\nC={{ci_read}}\r\nEMPTY=\r\nHASH= #one=two \r\n";
     let output = check(Some(fixture), &["check", "--offline"]);
     assert!(output.status.success());
+    // Aliases are listed with their keys, once for each declaration, in key order.
     assert_eq!(
-        output.stdout,
-        b"syntax: valid\nbindings: unchecked (offline)\nrequired: CI_READ, ci_read\n"
+        String::from_utf8(output.stdout).expect("UTF-8 result"),
+        "\n  Template       valid\n  Environment    default  (.env.oxidevault)\n\n  Alias          Key            State\n  \
+         ci_read        A              not checked\n  CI_READ        B              not checked\n  ci_read        C              \
+         not checked\n\n  3 declared, not checked (offline).\n"
     );
     assert!(output.stderr.is_empty());
 }
@@ -48,7 +51,7 @@ fn invalid_input_is_bounded_and_redacted() {
         assert_eq!(
             String::from_utf8(output.stderr).expect("UTF-8 diagnostics"),
             format!(
-                "oxidevault-cli: {message}\nNext step: correct that line in .env.oxidevault. Each line is KEY=value or KEY={{{{alias}}}}.\n"
+                "oxidevault-cli: {message}\nNext: correct that line in .env.oxidevault. Each line is KEY=value or\n      KEY={{{{alias}}}}.\n"
             )
         );
     }

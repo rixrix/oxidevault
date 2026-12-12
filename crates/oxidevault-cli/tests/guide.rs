@@ -4,15 +4,15 @@
 
 #![cfg(target_os = "macos")]
 
-#[path = "../../oxidevault-access/tests/support/scripted_broker.rs"]
-mod scripted_broker;
+#[path = "fixtures/harness.rs"]
+#[allow(dead_code, reason = "each test binary uses a part of the shared harness")]
+mod harness;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, ErrorKind, Write as _};
+use std::io::{self, ErrorKind};
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -23,231 +23,51 @@ use oxidevault_access::protocol::{
 };
 use oxidevault_access::transport::LocalListener;
 
-use scripted_broker::{Environment, Script, serve};
+use harness::scripted_broker::{Script, serve};
+use harness::{Done, LITERAL, MARKER, Setup, WAITING, ready, status_json};
 
-const WAITING: &str = "Waiting for approval in OxideVault (60 s)…";
-/// Stands for a vault field value and for a literal pasted into a template.
-const MARKER: &str = "SYNTHETIC_FIELD_MARKER";
-const LITERAL: &str = "SYNTHETIC_LITERAL_MARKER";
-
-struct Done {
-    code: Option<i32>,
-    stdout: String,
-    stderr: String,
+/// The alias table of a result, one row for each declaration, as the CLI aligns it.
+fn rows(rows: &[(&str, &str, &str)]) -> String {
+    let mut text = String::from("  Alias          Key            State\n");
+    for (alias, key, state) in rows {
+        text.push_str(&format!("  {alias:<15}{key:<15}{state}\n"));
+    }
+    text
 }
 
-impl Done {
-    fn assert_no_value(&self) {
-        for text in [&self.stdout, &self.stderr] {
-            assert!(!text.contains(MARKER) && !text.contains(LITERAL));
-        }
-    }
+/// The sections `check` prints above the aliases.
+fn template(environment: Option<&str>) -> String {
+    let file = environment.map_or_else(
+        || ".env.oxidevault".to_owned(),
+        |name| format!(".env.oxidevault.{name}"),
+    );
+    format!(
+        "\n  Template       valid\n  Environment    {}  ({file})\n\n",
+        environment.unwrap_or("default")
+    )
 }
 
-struct Setup {
-    _tmp: tempfile::TempDir,
-    root: PathBuf,
-    project: PathBuf,
-    listener: Option<LocalListener>,
+/// What `setup` prints on stdout once every alias is ready.
+fn setup_result(setup: &Setup, environment: Option<&str>, listed: &[(&str, &str, &str)], command: &str) -> String {
+    let file = environment.map_or_else(
+        || ".env.oxidevault".to_owned(),
+        |name| format!(".env.oxidevault.{name}"),
+    );
+    format!(
+        "\n  This terminal  paired\n\n  Project        {}\n  Environment    {}  ({file})\n\n{}\n  {n} of {n} ready.\n\n  \
+         Try            {command}\n",
+        setup.project.display(),
+        environment.unwrap_or("default"),
+        rows(listed),
+        n = listed.len()
+    )
 }
 
-impl Setup {
-    /// A paired profile, a listening endpoint and a project whose default template
-    /// declares one literal and the alias `synthetic`.
-    fn new() -> io::Result<Self> {
-        let tmp = tempfile::tempdir_in("/private/tmp")?;
-        let root = tmp.path().join("profile");
-        let project = tmp.path().join("project");
-        credential::save(&root, &Bearer::new(bearer())?)?;
-        fs::create_dir(&project)?;
-        fs::write(
-            project.join(".env.oxidevault"),
-            format!("PORT={LITERAL}\nTEST_VALUE={{{{synthetic}}}}\n"),
-        )?;
-        let listener = LocalListener::bind(&root.join("ipc"))?;
-        listener.set_nonblocking(true)?;
-        Ok(Self {
-            _tmp: tmp,
-            root,
-            project,
-            listener: Some(listener),
-        })
-    }
-
-    fn cli(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_oxidevault-cli"));
-        cmd.current_dir(&self.project)
-            .env("OXIDEVAULT_ACCESS_DIR", &self.root)
-            .env("OV_CLI_POLL_MS", "1")
-            .args(args);
-        cmd
-    }
-
-    /// One environment of this project, as the scripted broker knows it.
-    fn script(
-        &self,
-        environment: Option<&str>,
-        bindings: &[(&str, BindingState)],
-        release: Result<(), Code>,
-    ) -> Script {
-        let known = Environment {
-            bindings: bindings
-                .iter()
-                .map(|(alias, state)| ((*alias).to_owned(), *state))
-                .collect(),
-            // A release carries every key of the template: the default one also declares PORT.
-            release: release.map(|()| {
-                let mut values = BTreeMap::from([("TEST_VALUE".to_owned(), MARKER.to_owned())]);
-                if environment.is_none() {
-                    values.insert("PORT".to_owned(), "8080".to_owned());
-                }
-                values
-            }),
-        };
-        Script {
-            bearer: bearer(),
-            project: self.project.to_str().expect("UTF-8 temporary path").to_owned(),
-            environments: BTreeMap::from([(environment.map(str::to_owned), known)]),
-            show: Ok(()),
-        }
-    }
-
-    /// Run the client to completion. `connection` answers each connection it opens, in order.
-    fn drive(
-        &self,
-        cmd: &mut Command,
-        input: &[u8],
-        mut connection: impl FnMut(&mut UnixStream) -> io::Result<()>,
-    ) -> io::Result<Done> {
-        let mut child = cmd
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        // Held open until the client exits: a terminal echoes an end of input.
-        let mut stdin = child.stdin.take().expect("piped input");
-        stdin.write_all(input)?;
-        let end = Instant::now() + Duration::from_secs(20);
-        loop {
-            match self.listener.as_ref().map(LocalListener::accept) {
-                Some(Ok(mut stream)) => {
-                    // Darwin refuses socket options once the client has already closed its end.
-                    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-                    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
-                    connection(&mut stream)?;
-                }
-                Some(Err(err)) if err.kind() != ErrorKind::WouldBlock => return Err(err),
-                _ => {
-                    if child.try_wait()?.is_some() {
-                        break;
-                    }
-                    if Instant::now() >= end {
-                        child.kill()?;
-                        child.wait()?;
-                        return Err(io::Error::other("the client did not finish"));
-                    }
-                    sleep(Duration::from_millis(5));
-                }
-            }
-        }
-        drop(stdin);
-        let out = child.wait_with_output()?;
-        Ok(Done {
-            code: out.status.code(),
-            stdout: String::from_utf8(out.stdout).expect("UTF-8 output"),
-            stderr: String::from_utf8(out.stderr).expect("UTF-8 diagnostics"),
-        })
-    }
-
-    /// Run the client against one script. Returns the operations the broker saw.
-    fn scripted(&self, args: &[&str], script: &Script) -> io::Result<(Done, Vec<String>)> {
-        let mut seen = Vec::new();
-        let done = self.drive(&mut self.cli(args), b"", |stream| {
-            seen.extend(serve(stream, script)?);
-            Ok(())
-        })?;
-        Ok((done, seen))
-    }
-
-    /// Run the client against a broker that accepts the credential and answers every
-    /// later request from `reply`. For the states the shared script cannot express.
-    fn answered(
-        &self,
-        cmd: &mut Command,
-        input: &[u8],
-        mut reply: impl FnMut(&Operation) -> Option<Result<ResultBody, Code>>,
-    ) -> io::Result<Done> {
-        self.drive(cmd, input, |stream| {
-            loop {
-                let request = match read_request(stream) {
-                    Ok(request) => request,
-                    Err(err) if matches!(err.kind(), ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset) => {
-                        return Ok(());
-                    }
-                    Err(err) => return Err(err),
-                };
-                let answer = match request.operation() {
-                    Operation::Authenticate { .. } => Ok(ResultBody::Authenticated),
-                    // `None` closes the connection without an answer.
-                    operation => match reply(operation) {
-                        Some(answer) => answer,
-                        None => return Ok(()),
-                    },
-                };
-                let frame = match answer {
-                    Ok(body) => Reply::success(request.id(), body)?,
-                    Err(code) => Reply::failure(request.id(), code)?,
-                };
-                write_reply(stream, &frame)?;
-            }
-        })
-    }
-}
-
-fn bearer() -> String {
-    "91".repeat(32)
-}
-
-fn ready(names: &[&str]) -> ResultBody {
-    ResultBody::Bindings {
-        bindings: names
-            .iter()
-            .map(|name| ((*name).to_owned(), BindingState::Ready))
-            .collect(),
-    }
-}
-
-/// Compare a value with the hand-written shape in the fixture: a list of strings is the
-/// set of allowed values, a one-object list describes every element, and a type name
-/// stands for itself. An object must have exactly the fixture's keys.
-fn conforms(value: &serde_json::Value, shape: &serde_json::Value) -> bool {
-    use serde_json::Value;
-    match shape {
-        Value::String(kind) => match kind.as_str() {
-            "string" => value.is_string(),
-            "boolean" => value.is_boolean(),
-            "string-or-null" => value.is_string() || value.is_null(),
-            _ => false,
-        },
-        Value::Array(allowed) if allowed.iter().all(Value::is_string) => allowed.contains(value),
-        Value::Array(element) => value
-            .as_array()
-            .is_some_and(|items| items.iter().all(|item| conforms(item, &element[0]))),
-        Value::Object(fields) => value.as_object().is_some_and(|object| {
-            object.keys().eq(fields.keys()) && fields.iter().all(|(key, shape)| conforms(&object[key], shape))
-        }),
-        _ => false,
-    }
-}
-
-fn status_json(done: &Done) -> serde_json::Value {
-    let shape: serde_json::Value =
-        serde_json::from_str(include_str!("fixtures/status.schema.json")).expect("schema fixture");
-    assert_eq!(done.stdout.lines().count(), 1, "one object on one line");
-    let value: serde_json::Value = serde_json::from_str(&done.stdout).expect("status --json parses");
-    assert!(conforms(&value, &shape), "{value} does not match the schema fixture");
-    done.assert_no_value();
-    value
+/// The four connection rows of `status`.
+fn status_head(desktop: &str, access: &str, vault: &str, pair: &str) -> String {
+    format!(
+        "\n  Desktop        {desktop}\n  Local access   {access}\n  Vault          {vault}\n  This terminal  {pair}\n"
+    )
 }
 
 #[test]
@@ -257,6 +77,7 @@ fn every_command_has_help_with_one_example() -> io::Result<()> {
         &[][..],
         &["check"],
         &["status"],
+        &["projects"],
         &["setup"],
         &["pair"],
         &["run"],
@@ -287,6 +108,83 @@ fn every_command_has_help_with_one_example() -> io::Result<()> {
     assert!(
         matches!(setup.listener.as_ref().map(LocalListener::accept), Some(Err(e)) if e.kind() == ErrorKind::WouldBlock)
     );
+    Ok(())
+}
+
+/// The one example line of a help text.
+fn example(help: &str) -> String {
+    let (_, after) = help.split_once("Example:\n").expect("an example");
+    after.lines().next().expect("an example line").trim().to_owned()
+}
+
+#[test]
+fn every_help_names_its_usage_flags_and_an_example_that_runs_under_the_minimal_environment() -> io::Result<()> {
+    let setup = Setup::new()?;
+    // The flags each command documents are the flags it accepts, and no others.
+    for (command, flags) in [
+        (&["check"][..], &["--offline", "--env", "-h, --help"][..]),
+        (&["status"], &["--json", "--all", "--env", "-h, --help"]),
+        (&["projects"], &["--json", "-h, --help"]),
+        (&["setup"], &["--env", "-h, --help"]),
+        (&["run"], &["--env", "-h, --help"]),
+        (&["pair"], &["-h, --help"]),
+    ] {
+        let help = String::from_utf8(setup.cli(command).arg("--help").output()?.stdout).expect("UTF-8 help");
+        assert!(
+            help.starts_with(&format!("Usage:\n  oxidevault-cli {}", command[0])),
+            "{command:?}"
+        );
+        for flag in flags {
+            assert!(help.contains(&format!("\n  {flag}")), "{command:?} lists {flag}");
+        }
+        assert!(example(&help).contains("oxidevault-cli"), "{command:?}");
+    }
+
+    // The examples of `run` execute for real, from a shell with the minimal environment, with
+    // both templates in place. The child prints a word and no value.
+    fs::write(setup.project.join(".env.oxidevault"), "API_TOKEN={{synthetic}}\n")?;
+    fs::write(
+        setup.project.join(".env.oxidevault.staging"),
+        "API_TOKEN={{synthetic}}\n",
+    )?;
+    let mut script = setup.script(None, &[("synthetic", BindingState::Ready)], Ok(()));
+    for environment in [None, Some("staging".to_owned())] {
+        let mut known = harness::scripted_broker::Environment {
+            bindings: [("synthetic".to_owned(), BindingState::Ready)].into(),
+            release: Ok([("API_TOKEN".to_owned(), MARKER.to_owned())].into()),
+        };
+        std::mem::swap(
+            script
+                .environments
+                .entry(environment)
+                .or_insert_with(|| harness::scripted_broker::Environment {
+                    bindings: BTreeMap::new(),
+                    release: Err(Code::MissingBinding),
+                }),
+            &mut known,
+        );
+    }
+    let mut tried = 0;
+    for command in [&[][..], &["run"]] {
+        let help = String::from_utf8(setup.cli(command).arg("--help").output()?.stdout).expect("UTF-8 help");
+        let line = example(&help);
+        let line = line.replacen(
+            "oxidevault-cli",
+            &format!("'{}'", env!("CARGO_BIN_EXE_oxidevault-cli")),
+            1,
+        );
+        let mut cmd = Command::new("/usr/bin/env");
+        cmd.args(["-i", "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=/synthetic-home"])
+            .arg(format!("OXIDEVAULT_ACCESS_DIR={}", setup.root.display()))
+            .args(["/bin/sh", "-c", &line])
+            .current_dir(&setup.project);
+        let done = setup.drive(&mut cmd, b"", |stream| serve(stream, &script).map(drop))?;
+        assert_eq!(done.code, Some(0), "{line}: {}", done.stderr);
+        assert_eq!(done.stdout, "API_TOKEN is set\n", "{line}");
+        done.assert_no_value();
+        tried += 1;
+    }
+    assert_eq!(tried, 2);
     Ok(())
 }
 
@@ -355,8 +253,8 @@ fn an_invalid_environment_name_fails_before_any_file_or_socket() -> io::Result<(
             assert!(out.stdout.is_empty());
             assert_eq!(
                 String::from_utf8(out.stderr).expect("UTF-8 diagnostics"),
-                "oxidevault-cli: invalid environment name\nAn environment name is 1 to 32 characters: lowercase \
-                 letters, digits, '-' and '_', starting with a letter or digit.\n",
+                "oxidevault-cli: invalid environment name\nNext: choose a name of 1 to 32 characters: lowercase letters, \
+                 digits, '-' and\n      '_', starting with a letter or digit.\n",
                 "{command:?}"
             );
         }
@@ -382,8 +280,12 @@ fn an_environment_selects_its_template_and_scopes_every_request() -> io::Result<
     )?;
     let offline = setup.cli(&["check", "--offline", "--env", "staging"]).output()?;
     assert_eq!(
-        offline.stdout,
-        b"syntax: valid\nbindings: unchecked (offline)\nrequired: stage_token\n"
+        String::from_utf8(offline.stdout).expect("UTF-8 result"),
+        format!(
+            "{}{}\n  1 declared, not checked (offline).\n",
+            template(Some("staging")),
+            rows(&[("stage_token", "TEST_VALUE", "not checked")])
+        )
     );
 
     // The broker knows only the staging environment. The default one must not answer for it.
@@ -392,13 +294,24 @@ fn an_environment_selects_its_template_and_scopes_every_request() -> io::Result<
     assert_eq!(done.code, Some(0));
     assert_eq!(
         done.stdout,
-        "syntax: valid\nstage_token: ready\nrequired: stage_token\n"
+        format!(
+            "{}{}\n  1 of 1 ready.\n",
+            template(Some("staging")),
+            rows(&[("stage_token", "TEST_VALUE", "ready")])
+        )
     );
     assert_eq!(seen, ["Authenticate", "CheckBindings staging"]);
 
     let (done, seen) = setup.scripted(&["check"], &staging)?;
     assert_eq!(done.code, Some(3));
-    assert_eq!(done.stdout, "syntax: valid\nsynthetic: missing\n");
+    assert_eq!(
+        done.stdout,
+        format!(
+            "{}{}\n  0 of 1 ready.\n",
+            template(None),
+            rows(&[("synthetic", "TEST_VALUE", "not bound")])
+        )
+    );
     assert_eq!(seen, ["Authenticate", "CheckBindings"]);
 
     let (done, seen) = setup.scripted(&["status", "--json", "--env", "staging"], &staging)?;
@@ -410,7 +323,12 @@ fn an_environment_selects_its_template_and_scopes_every_request() -> io::Result<
     assert_eq!(done.code, Some(0));
     assert_eq!(
         done.stdout,
-        "stage_token: ready\noxidevault-cli run --env staging -- /bin/pwd\n"
+        setup_result(
+            &setup,
+            Some("staging"),
+            &[("stage_token", "TEST_VALUE", "ready")],
+            "oxidevault-cli run --env staging -- /bin/pwd"
+        )
     );
     assert_eq!(seen, ["Authenticate", "ShowProject staging", "CheckBindings staging"]);
 
@@ -443,21 +361,34 @@ fn status_reports_every_fact_in_order_and_matches_the_schema() -> io::Result<()>
     let all_ready = setup.script(None, &[("synthetic", BindingState::Ready)], Ok(()));
     let (done, seen) = setup.scripted(&["status"], &all_ready)?;
     assert_eq!(done.code, Some(0));
+    let project_block = format!(
+        "\n  Project        {}\n  Environment    default  (.env.oxidevault)\n\n",
+        setup.project.display()
+    );
     assert_eq!(
         done.stdout,
-        "desktop: reachable\naccess: enabled\nvault: unlocked\npair: paired\nalias synthetic: ready\n"
+        format!(
+            "{}{project_block}{}\n  1 of 1 ready.\n",
+            status_head("reachable", "on", "unlocked", "paired"),
+            rows(&[("synthetic", "TEST_VALUE", "ready")])
+        )
     );
     assert!(done.stderr.is_empty());
     assert_eq!(seen, ["Authenticate", "CheckBindings"]);
 
     let (done, _) = setup.scripted(&["status", "--json"], &all_ready)?;
     assert_eq!(done.code, Some(0));
+    // The document is compared parsed: key order is not part of the contract.
     assert_eq!(
-        done.stdout,
-        "{\"desktop\":\"reachable\",\"access\":\"enabled\",\"vault\":\"unlocked\",\"pair\":\"paired\",\
-         \"environment\":null,\"aliases\":[{\"name\":\"synthetic\",\"state\":\"ready\"}],\"ready\":true}\n"
+        status_json(&done),
+        serde_json::json!({
+            "desktop": "reachable", "access": "enabled", "vault": "unlocked", "pair": "paired",
+            "project": setup.project.to_str().expect("UTF-8 path"), "environment": null,
+            "aliases": [{"name": "synthetic", "key": "TEST_VALUE", "state": "ready"}],
+            "ready": true, "error": null, "next_step": null
+        })
     );
-    status_json(&done);
+    assert_eq!(done.stdout.lines().count(), 1, "one line when piped");
 
     let one_missing = setup.script(None, &[("synthetic", BindingState::Missing)], Ok(()));
     let (done, _) = setup.scripted(&["status", "--json"], &one_missing)?;
@@ -465,6 +396,7 @@ fn status_reports_every_fact_in_order_and_matches_the_schema() -> io::Result<()>
     let value = status_json(&done);
     assert_eq!(value["aliases"][0]["state"], "missing");
     assert_eq!(value["ready"], false);
+    assert_eq!(value["error"], "missing_binding");
     assert!(done.stderr.contains("Not bound: synthetic."));
 
     let mut other_pair = setup.script(None, &[("synthetic", BindingState::Ready)], Ok(()));
@@ -483,6 +415,13 @@ fn status_reports_every_fact_in_order_and_matches_the_schema() -> io::Result<()>
         (Code::Disabled, "disabled", "unknown", "disabled"),
         (Code::Suspended, "suspended", "unknown", "suspended"),
     ] {
+        let words = |access: &'static str| -> &'static str {
+            match access {
+                "enabled" => "on",
+                "disabled" => "off",
+                other => other,
+            }
+        };
         let done = setup.answered(&mut setup.cli(&["status", "--json"]), b"", |_| Some(Err(code)))?;
         assert_eq!(done.code, Some(3));
         let value = status_json(&done);
@@ -491,27 +430,43 @@ fn status_reports_every_fact_in_order_and_matches_the_schema() -> io::Result<()>
             (&access.into(), &vault.into(), &"paired".into())
         );
         assert_eq!(value["aliases"][0]["state"], "unchecked");
-        assert!(
-            done.stderr
-                .starts_with(&format!("oxidevault-cli: {message}\nNext step: "))
-        );
+        assert!(done.stderr.starts_with(&format!("oxidevault-cli: {message}\nNext: ")));
         let text = setup.answered(&mut setup.cli(&["status"]), b"", |_| Some(Err(code)))?;
         assert_eq!(text.code, Some(3));
         assert_eq!(
             text.stdout,
-            format!("desktop: reachable\naccess: {access}\nvault: {vault}\npair: paired\nalias synthetic: unchecked\n")
+            format!(
+                "{}\n  Project        {}\n  Environment    default  (.env.oxidevault)\n\n  Aliases        1 declared, not \
+                 checked\n",
+                status_head("reachable", words(access), vault, "paired"),
+                setup.project.display()
+            )
         );
     }
 
-    // An invalid template is reported as input, and no object is printed.
+    // An invalid template is reported as input, with status 2. In text nothing is printed
+    // on stdout. With `--json` stdout holds the document of that state, and stderr the message.
     fs::write(
         setup.project.join(".env.oxidevault.bad"),
         format!("KEY=prefix{{{{{MARKER}}}}}\n"),
     )?;
-    let out = setup.cli(&["status", "--json", "--env", "bad"]).output()?;
+    let out = setup.cli(&["status", "--env", "bad"]).output()?;
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
     assert!(!String::from_utf8_lossy(&out.stderr).contains(MARKER));
+    let out = setup.cli(&["status", "--json", "--env", "bad"]).output()?;
+    assert_eq!(out.status.code(), Some(2));
+    let done = Done {
+        code: out.status.code(),
+        stdout: String::from_utf8(out.stdout).expect("UTF-8 output"),
+        stderr: String::from_utf8(out.stderr).expect("UTF-8 diagnostics"),
+    };
+    let value = status_json(&done);
+    assert_eq!(
+        (&value["error"], &value["environment"]),
+        (&"invalid_template".into(), &"bad".into())
+    );
+    assert!(done.stderr.starts_with("oxidevault-cli: line 1, key KEY: "));
     Ok(())
 }
 
@@ -521,8 +476,8 @@ fn an_unreachable_desktop_prints_the_socket_path_and_the_sandbox_hint() -> io::R
     let folder = setup.root.join("ipc");
     let socket = folder.join("broker.sock");
     let next = format!(
-        "Next step: open OxideVault and enable local access for the vault.\nLocal access socket: {}\nInside a \
-         coding tool's sandbox, allow that socket path in the tool's settings.\n",
+        "Next: open OxideVault, unlock the vault and check that local access is on.\nHint: inside a coding tool's sandbox, allow \
+         this socket path in the tool's\n      settings:\n      {}\n",
         socket.display()
     );
     // First with the socket folder closed to this user, as a sandbox leaves it. Then with no desktop listening.
@@ -550,15 +505,19 @@ fn an_unreachable_desktop_prints_the_socket_path_and_the_sandbox_hint() -> io::R
             assert!(out.stdout.is_empty());
             assert_eq!(
                 String::from_utf8(out.stderr).expect("UTF-8 diagnostics"),
-                format!("oxidevault-cli: desktop unavailable\n{next}")
+                format!("oxidevault-cli: OxideVault is not accepting requests\n{next}")
             );
         }
         // `check` keeps its syntax result and status, and explains on stderr.
         let out = setup.cli(&["check"]).output()?;
         assert_eq!(out.status.code(), Some(0));
         assert_eq!(
-            out.stdout,
-            b"syntax: valid\nbindings: unchecked (desktop unavailable)\nrequired: synthetic\n"
+            String::from_utf8(out.stdout).expect("UTF-8 result"),
+            format!(
+                "{}{}\n  1 declared, not checked (OxideVault is not accepting requests).\n",
+                template(None),
+                rows(&[("synthetic", "TEST_VALUE", "not checked")])
+            )
         );
         assert_eq!(String::from_utf8(out.stderr).expect("UTF-8 diagnostics"), next);
 
@@ -585,44 +544,44 @@ fn every_terminal_state_names_its_next_step_and_keeps_its_status() -> io::Result
     let setup = Setup::new()?;
     let run = ["run", "--", "/usr/bin/true"];
     for (code, status, message, next) in [
-        (Code::Locked, 3, "locked", "Next step: unlock the vault in OxideVault"),
+        (Code::Locked, 3, "locked", "Next: unlock the vault in OxideVault"),
         (
             Code::Suspended,
             3,
             "suspended",
-            "Next step: resume local access in the Local access screen",
+            "Next: resume local access in the Local access screen",
         ),
         (
             Code::Disabled,
             3,
             "disabled",
-            "Next step: enable local access in the Local access screen",
+            "Next: enable local access in the Local access screen",
         ),
         (
             Code::Busy,
             3,
             "busy",
-            "Next step: answer the earlier request in OxideVault",
+            "Next: answer a waiting request in OxideVault, then run this again. It holds one\n      request per client and eight in total.\n",
         ),
         (
             Code::Unavailable,
             3,
-            "desktop unavailable",
-            "allow that socket path in the tool's settings",
+            "OxideVault is not accepting requests",
+            "allow this socket path in the tool's",
         ),
         (
             Code::Denied,
             4,
             "denied",
-            "The request was denied in OxideVault. Next step: run this again",
+            "The request was denied in OxideVault.\nNext: run this again",
         ),
         (
             Code::Expired,
             4,
             "expired",
-            "The request timed out after 60 seconds. Next step: run this again and answer in OxideVault.",
+            "The request timed out after 60 seconds.\nNext: run this again and answer in OxideVault.",
         ),
-        (Code::Cancelled, 4, "cancelled", "Next step: run this again."),
+        (Code::Cancelled, 4, "cancelled", "Next: run this again."),
         (
             Code::PlanChanged,
             4,
@@ -639,13 +598,13 @@ fn every_terminal_state_names_its_next_step_and_keeps_its_status() -> io::Result
             Code::InvalidTemplate,
             2,
             "invalid request",
-            "Next step: correct the project template.",
+            "Next: correct the project template.",
         ),
         (
             Code::UnsupportedVersion,
             5,
             "unsupported protocol version",
-            "The CLI and desktop builds differ. Next step: rebuild or update both so they match.",
+            "The CLI and desktop builds differ.\nNext: rebuild or update both so they match.",
         ),
     ] {
         let script = setup.script(None, &[("synthetic", BindingState::Ready)], Err(code));
@@ -653,12 +612,18 @@ fn every_terminal_state_names_its_next_step_and_keeps_its_status() -> io::Result
         assert_eq!(done.code, Some(status), "{message}");
         assert!(done.stdout.is_empty());
         assert!(
-            done.stderr
-                .starts_with(&format!("{WAITING}\noxidevault-cli: {message}\n")),
+            done.stderr.starts_with(&format!("oxidevault-cli: {message}\n")),
             "{}",
             done.stderr
         );
         assert!(done.stderr.contains(next), "{}", done.stderr);
+        // Every state that is not ready names one next step on its own line.
+        assert_eq!(
+            done.stderr.lines().filter(|line| line.starts_with("Next: ")).count(),
+            1,
+            "{}",
+            done.stderr
+        );
         assert_eq!(seen, ["Authenticate", "Launch"]);
 
         // The lookup reports the same state with the same status.
@@ -681,17 +646,15 @@ fn every_terminal_state_names_its_next_step_and_keeps_its_status() -> io::Result
     assert_eq!(done.code, Some(3));
     assert_eq!(
         done.stderr,
-        format!(
-            "{WAITING}\noxidevault-cli: missing binding\nNot bound: synthetic.\nNext step: bind them under this \
-             project in the Local access screen of OxideVault, or run `oxidevault-cli setup`.\n"
-        )
+        "oxidevault-cli: missing binding\nNot bound: synthetic.\nNext: bind them under this \
+             project in the Local access screen of OxideVault, or\n      run `oxidevault-cli setup`.\n"
     );
     assert_eq!(seen, ["Authenticate", "Launch", "CheckBindings"]);
     let (done, _) = setup.scripted(&["check"], &unbound)?;
     assert_eq!(done.code, Some(3));
     assert!(
         done.stderr
-            .contains("Not bound: synthetic.\nNext step: bind them under this project")
+            .contains("Not bound: synthetic.\nNext: bind them under this project")
     );
 
     // A credential the desktop does not know.
@@ -701,13 +664,17 @@ fn every_terminal_state_names_its_next_step_and_keeps_its_status() -> io::Result
     assert_eq!(done.code, Some(3));
     assert_eq!(
         done.stderr,
-        "oxidevault-cli: unpaired\nNext step: run `oxidevault-cli setup` in this folder, or `oxidevault-cli pair`.\n"
+        "oxidevault-cli: unpaired\nNext: run `oxidevault-cli setup` in this folder, or `oxidevault-cli pair`.\n"
     );
     let (done, _) = setup.scripted(&["check"], &other_pair)?;
     assert_eq!(done.code, Some(0));
     assert_eq!(
         done.stdout,
-        "syntax: valid\nbindings: unchecked (unpaired)\nrequired: synthetic\n"
+        format!(
+            "{}{}\n  1 declared, not checked (unpaired).\n",
+            template(None),
+            rows(&[("synthetic", "TEST_VALUE", "not checked")])
+        )
     );
     assert!(done.stderr.contains("oxidevault-cli setup"));
 
@@ -720,16 +687,16 @@ fn every_terminal_state_names_its_next_step_and_keeps_its_status() -> io::Result
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(
         String::from_utf8(out.stderr).expect("UTF-8 diagnostics"),
-        "oxidevault-cli: line 2, key KEY: duplicate key\nNext step: correct that line in .env.oxidevault. Each line \
-         is KEY=value or KEY={{alias}}.\n"
+        "oxidevault-cli: line 2, key KEY: duplicate key\nNext: correct that line in .env.oxidevault. Each line \
+         is KEY=value or\n      KEY={{alias}}.\n"
     );
     fs::remove_file(setup.project.join(".env.oxidevault"))?;
     let out = setup.cli(&run).output()?;
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(
         String::from_utf8(out.stderr).expect("UTF-8 diagnostics"),
-        "oxidevault-cli: cannot open .env.oxidevault in the working directory\nNext step: run this in the project \
-         folder, or create .env.oxidevault there with one line per value, such as API_TOKEN={{api_token}}.\n"
+        "oxidevault-cli: cannot open .env.oxidevault in the working directory\nNext: run this in the project \
+         folder, or create .env.oxidevault there with one\n      line per value, such as API_TOKEN={{api_token}}.\n"
     );
     Ok(())
 }
@@ -755,7 +722,8 @@ fn the_waiting_line_is_printed_once_without_control_characters() -> io::Result<(
         Ok(())
     })?;
     assert_eq!(approved.code, Some(0), "the child received the released value");
-    assert_eq!(approved.stderr, format!("{WAITING}\n"));
+    // The waiting line once, then whether the request was approved. No argument is named.
+    assert_eq!(approved.stderr, format!("{WAITING}\nApproved. Running /bin/sh\n"));
     assert!(approved.stdout.is_empty());
     approved.assert_no_value();
     assert_eq!(seen, ["Authenticate", "Launch", "LaunchAck"]);
@@ -771,6 +739,8 @@ fn the_waiting_line_is_printed_once_without_control_characters() -> io::Result<(
     let done = setup.answered(&mut setup.cli(&lookup), b"", |operation| {
         assert!(matches!(operation, Operation::WorkflowStatus { binding, revision, .. }
             if binding == "ci_status" && *revision == "b".repeat(40)));
+        // A person answers in the desktop, which takes a moment.
+        sleep(Duration::from_millis(900));
         Some(Ok(ResultBody::Workflow {
             status: "completed".into(),
             conclusion: Some("failure".into()),
@@ -862,12 +832,21 @@ fn setup_reports_each_alias_once_as_it_becomes_ready() -> io::Result<()> {
     assert_eq!(done.code, Some(0), "{}", done.stderr);
     assert_eq!(
         done.stdout,
-        "second: ready\nfirst: ready\noxidevault-cli run -- /bin/pwd\n"
+        setup_result(
+            &setup,
+            None,
+            &[
+                ("second", "B", "ready"),
+                ("first", "A", "ready"),
+                ("first", "C", "ready"),
+            ],
+            "oxidevault-cli run -- /bin/pwd",
+        )
     );
     assert_eq!(
         done.stderr,
-        "The project is shown in the Local access screen of OxideVault. Bind each alias there. Each one is listed \
-         here when it is ready. Press Ctrl-C to stop.\nEvery alias is ready. Try:\n"
+        "The project is shown in the Local access screen of OxideVault.\nBind each alias there. Each one is listed \
+         here when it is ready.\nPress Ctrl-C to stop.\nEvery alias is ready.\n"
     );
     assert_eq!((polls, shown), (6, 1));
     done.assert_no_value();
@@ -881,11 +860,19 @@ fn setup_completes_at_once_without_aliases_and_keeps_polling_when_busy() -> io::
     busy.show = Err(Code::Busy);
     let (done, seen) = setup.scripted(&["setup"], &busy)?;
     assert_eq!(done.code, Some(0));
-    assert_eq!(done.stdout, "synthetic: ready\noxidevault-cli run -- /bin/pwd\n");
+    assert_eq!(
+        done.stdout,
+        setup_result(
+            &setup,
+            None,
+            &[("synthetic", "TEST_VALUE", "ready")],
+            "oxidevault-cli run -- /bin/pwd"
+        )
+    );
     assert_eq!(
         done.stderr,
-        "OxideVault is busy with an earlier request. Next step: answer it in the desktop. This command keeps \
-         checking.\nEvery alias is ready. Try:\n"
+        "OxideVault is busy with an earlier request.\nNext: answer it in the desktop. This command keeps \
+         checking.\nEvery alias is ready.\n"
     );
     assert_eq!(seen, ["Authenticate", "ShowProject", "CheckBindings"]);
 
@@ -906,8 +893,8 @@ fn setup_completes_at_once_without_aliases_and_keeps_polling_when_busy() -> io::
     assert!(done.stdout.is_empty());
     assert_eq!(done.stderr.matches("busy with an earlier request").count(), 1);
     assert!(done.stderr.ends_with(
-        "oxidevault-cli: missing binding\nNot bound: synthetic.\nNext step: bind them under this project in the \
-         Local access screen of OxideVault, or run `oxidevault-cli setup`.\n"
+        "oxidevault-cli: missing binding\nNot bound: synthetic.\nNext: bind them under this project in the \
+         Local access screen of OxideVault, or\n      run `oxidevault-cli setup`.\n"
     ));
     assert_eq!(seen.iter().filter(|op| *op == "ShowProject").count(), 1);
     assert_eq!(seen.iter().filter(|op| *op == "CheckBindings").count(), 3);
@@ -929,7 +916,14 @@ fn setup_completes_at_once_without_aliases_and_keeps_polling_when_busy() -> io::
     let none = setup.script(None, &[], Ok(()));
     let (done, seen) = setup.scripted(&["setup"], &none)?;
     assert_eq!(done.code, Some(0));
-    assert_eq!(done.stdout, "oxidevault-cli run -- /bin/pwd\n");
+    assert_eq!(
+        done.stdout,
+        format!(
+            "\n  This terminal  paired\n\n  Project        {}\n  Environment    default  (.env.oxidevault)\n\n  Aliases        \
+             none declared\n\n  Try            oxidevault-cli run -- /bin/pwd\n",
+            setup.project.display()
+        )
+    );
     assert_eq!(seen, ["Authenticate", "ShowProject", "CheckBindings"]);
     done.assert_no_value();
     Ok(())
@@ -957,8 +951,8 @@ fn setup_ends_when_the_shown_project_is_never_added() -> io::Result<()> {
     assert!(done.stdout.is_empty());
     assert!(
         done.stderr.ends_with(
-            "oxidevault-cli: missing binding\nThis project is not added in OxideVault yet.\nNext step: run \
-             `oxidevault-cli setup` again and choose Add in OxideVault, or add the folder in the Local access \
+            "oxidevault-cli: missing binding\nThis project is not added in OxideVault yet.\nNext: run \
+             `oxidevault-cli setup` again and choose Add in OxideVault, or add the\n      folder in the Local access \
              screen of OxideVault.\n"
         ),
         "{}",
@@ -996,7 +990,7 @@ fn setup_stops_with_the_state_that_ended_polling() -> io::Result<()> {
         (Code::Disabled, 3, "disabled"),
         (Code::Suspended, 3, "suspended"),
         (Code::Unpaired, 3, "unpaired"),
-        (Code::Unavailable, 3, "desktop unavailable"),
+        (Code::Unavailable, 3, "OxideVault is not accepting requests"),
     ] {
         let mut polls = 0;
         let done = setup.answered(&mut setup.cli(&["setup"]), b"", |operation| match operation {
@@ -1009,8 +1003,7 @@ fn setup_stops_with_the_state_that_ended_polling() -> io::Result<()> {
         assert_eq!(done.code, Some(status), "{message}");
         assert!(done.stdout.is_empty());
         assert!(
-            done.stderr
-                .contains(&format!("\noxidevault-cli: {message}\nNext step: ")),
+            done.stderr.contains(&format!("\noxidevault-cli: {message}\nNext: ")),
             "{}",
             done.stderr
         );
@@ -1024,7 +1017,7 @@ fn setup_stops_with_the_state_that_ended_polling() -> io::Result<()> {
     assert_eq!(done.code, Some(3));
     assert!(
         done.stderr
-            .starts_with("oxidevault-cli: locked\nNext step: unlock the vault")
+            .starts_with("oxidevault-cli: locked\nNext: unlock the vault")
     );
     Ok(())
 }
@@ -1075,9 +1068,17 @@ fn setup_pairs_an_unpaired_terminal_and_explains_a_closed_pairing_window() -> io
     assert_eq!(done.code, Some(0), "{}", done.stderr);
     assert!(!done.stdout.contains("135790") && !done.stderr.contains("135790"));
     // Stdout carries only the alias results and the command to try.
-    assert_eq!(done.stdout, "synthetic: ready\noxidevault-cli run -- /bin/pwd\n");
+    assert_eq!(
+        done.stdout,
+        setup_result(
+            &setup,
+            None,
+            &[("synthetic", "TEST_VALUE", "ready")],
+            "oxidevault-cli run -- /bin/pwd"
+        )
+    );
     assert!(done.stderr.starts_with(
-        "This terminal is not paired. In OxideVault, open Local access and click \"Pair terminal\" if no pairing \
+        "This terminal is not paired.\nIn OxideVault, open Local access and click \"Pair terminal\" if no pairing\n\
          window is open.\nTerminal paired.\nThe project is shown"
     ));
     assert!(!done.stderr.contains(&token) && !done.stdout.contains(&token));
@@ -1092,8 +1093,8 @@ fn setup_pairs_an_unpaired_terminal_and_explains_a_closed_pairing_window() -> io
         assert_eq!(done.code, Some(4));
         assert!(done.stdout.is_empty());
         assert!(done.stderr.ends_with(
-            "oxidevault-cli: denied\nNo pairing window is open for a terminal. Next step: in OxideVault, open Local \
-             access and click \"Pair terminal\", then run this again.\n"
+            "oxidevault-cli: denied\nNo pairing window is open for a terminal.\nNext: in OxideVault, open Local \
+             access and click \"Pair terminal\", then run this\n      again.\n"
         ));
     }
     let done = cli_output(setup.answered(&mut in_terminal("pair"), b"000000\n", |operation| {
@@ -1103,7 +1104,7 @@ fn setup_pairs_an_unpaired_terminal_and_explains_a_closed_pairing_window() -> io
     assert!(!done.stdout.contains("135790") && !done.stderr.contains("135790"));
     assert_eq!(done.code, Some(4));
     assert!(done.stderr.ends_with(
-        "oxidevault-cli: cancelled\nThe code did not match. Next step: run this again and type the code shown in \
+        "oxidevault-cli: cancelled\nThe code did not match.\nNext: run this again and type the code shown in \
          OxideVault.\n"
     ));
     assert!(credential::load(&setup.root).is_err());
@@ -1204,13 +1205,18 @@ fn setup_reconnects_when_the_desktop_closes_the_connection_and_reports_each_alia
     assert_eq!(done.code, Some(0), "{}", done.stderr);
     assert_eq!(
         done.stdout,
-        "first: ready\nsecond: ready\noxidevault-cli run -- /bin/pwd\n"
+        setup_result(
+            &setup,
+            None,
+            &[("first", "A", "ready"), ("second", "B", "ready")],
+            "oxidevault-cli run -- /bin/pwd",
+        )
     );
     // The project is shown once, on the first connection, and its note is printed once.
     assert_eq!(
         done.stderr,
-        "The project is shown in the Local access screen of OxideVault. Bind each alias there. Each one is listed \
-         here when it is ready. Press Ctrl-C to stop.\nEvery alias is ready. Try:\n"
+        "The project is shown in the Local access screen of OxideVault.\nBind each alias there. Each one is listed \
+         here when it is ready.\nPress Ctrl-C to stop.\nEvery alias is ready.\n"
     );
     assert_eq!((connections, shown, polls), (4, 1, 4));
     done.assert_no_value();
@@ -1252,7 +1258,7 @@ fn setup_reconnects_when_the_desktop_closes_the_connection_and_reports_each_alia
     assert_eq!((done.code, connections), (Some(3), 2));
     assert!(done.stdout.is_empty());
     assert!(done.stderr.ends_with(
-        "oxidevault-cli: unpaired\nNext step: run `oxidevault-cli setup` in this folder, or `oxidevault-cli pair`.\n"
+        "oxidevault-cli: unpaired\nNext: run `oxidevault-cli setup` in this folder, or `oxidevault-cli pair`.\n"
     ));
     Ok(())
 }
@@ -1276,7 +1282,7 @@ fn setup_gives_up_after_five_polls_without_an_answer() -> io::Result<()> {
     assert!(done.stdout.is_empty());
     assert!(
         done.stderr
-            .contains("\noxidevault-cli: desktop unavailable\nNext step: "),
+            .contains("\noxidevault-cli: OxideVault is not accepting requests\nNext: "),
         "{}",
         done.stderr
     );
@@ -1318,9 +1324,8 @@ fn setup_gives_up_after_five_polls_without_an_answer() -> io::Result<()> {
     let stderr = String::from_utf8(out.stderr).expect("UTF-8 diagnostics");
     assert!(
         stderr.ends_with(&format!(
-            "oxidevault-cli: desktop unavailable\nNext step: open OxideVault and enable local access for the \
-             vault.\nLocal access socket: {}\nInside a coding tool's sandbox, allow that socket path in the tool's \
-             settings.\n",
+            "oxidevault-cli: OxideVault is not accepting requests\nNext: open OxideVault, unlock the vault and check \
+             that local access is on.\nHint: inside a coding tool's sandbox, allow this socket path in the tool's\n      settings:\n      {}\n",
             setup.root.join("ipc/broker.sock").display()
         )),
         "{stderr}"

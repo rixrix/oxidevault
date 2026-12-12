@@ -129,6 +129,7 @@ fn foreground_cli_runs_child_once_and_preserves_exit_code() -> io::Result<()> {
                             ("OV_CLI_CHILD_MODE".into(), Secret::new("1".into())),
                             ("TEST_VALUE".into(), Secret::new(MARKER.into())),
                         ]),
+                        release: oxidevault_access::protocol::Release::Approved,
                     },
                 )?,
             )?;
@@ -191,7 +192,8 @@ fn enrollment_persists_bearer_only_after_comparison() -> io::Result<()> {
     assert!(matches!(
         first.operation(),
         Operation::PairBegin {
-            role: oxidevault_access::protocol::Role::Terminal
+            role: oxidevault_access::protocol::Role::Terminal,
+            ..
         }
     ));
     write_reply(
@@ -252,6 +254,7 @@ fn python_child_reads_a_real_terminal_and_returns_its_own_status() -> io::Result
             req.id(),
             ResultBody::Released {
                 env: BTreeMap::from([("TEST_VALUE".into(), Secret::new("x".repeat(13)))]),
+                release: oxidevault_access::protocol::Release::Approved,
             },
         )?,
     )?;
@@ -302,6 +305,7 @@ fn an_acknowledged_release_still_refuses_an_implicit_shell_or_replaced_project()
                 launch.id(),
                 ResultBody::Released {
                     env: BTreeMap::from([("TEST_VALUE".into(), Secret::new("SYNTHETIC_LOCAL_MARKER".into()))]),
+                    release: oxidevault_access::protocol::Release::Approved,
                 },
             )?,
         )?;
@@ -319,6 +323,54 @@ fn an_acknowledged_release_still_refuses_an_implicit_shell_or_replaced_project()
         assert_eq!(out.status.code(), Some(if swap_project { 4 } else { 5 }));
         assert!(out.stdout.is_empty());
         assert!(!String::from_utf8_lossy(&out.stderr).contains("SYNTHETIC_LOCAL_MARKER"));
+    }
+    Ok(())
+}
+
+/// Two sessions under their own `OXIDEVAULT_CLIENT` present their own token files, never
+/// the default one or each other's. A desktop that holds its eight requests answers `busy`,
+/// and the terminal says what the limit is.
+///
+/// @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-17] [DES-MULTI]
+#[test]
+fn each_labelled_session_presents_its_own_token_and_a_full_desktop_names_the_limit() -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt as _;
+
+    let setup = Setup::new()?;
+    let clients = setup.root.join("clients");
+    fs::DirBuilder::new().mode(0o700).create(&clients)?;
+    let sessions = [("editor-1", "a2".repeat(32)), ("editor-2", "b3".repeat(32))];
+    for (label, token) in &sessions {
+        credential::save(&clients.join(label), &Bearer::new(token.clone())?)?;
+    }
+    for (label, token) in &sessions {
+        let mut p = setup
+            .cli()
+            .env("OXIDEVAULT_CLIENT", label)
+            .args(["run", "--", "/usr/bin/true"])
+            .spawn()?;
+        let mut stream = setup.accept(&mut p)?;
+        let req = read_request(&mut stream)?;
+        let Operation::Authenticate { bearer, .. } = req.operation() else {
+            panic!("unexpected request {:?}", req.operation());
+        };
+        assert!(bearer.expose() == token, "{label} presented another session's token");
+        write_reply(&mut stream, &Reply::success(req.id(), ResultBody::Authenticated)?)?;
+        let req = read_request(&mut stream)?;
+        assert!(matches!(req.operation(), Operation::Launch { .. }));
+        write_reply(&mut stream, &Reply::failure(req.id(), Code::Busy)?)?;
+        let out = p.wait_with_output()?;
+        assert_eq!(out.status.code(), Some(3));
+        assert!(out.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.ends_with(
+                "oxidevault-cli: busy\nNext: answer a waiting request in OxideVault, then run this again. It holds one\n      \
+                 request per client and eight in total.\n"
+            ),
+            "{stderr}"
+        );
+        assert!(!stderr.contains(token.as_str()), "a token reached the terminal");
     }
     Ok(())
 }

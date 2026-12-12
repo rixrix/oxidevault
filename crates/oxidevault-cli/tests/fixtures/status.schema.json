@@ -1,9 +1,0 @@
-{
-  "desktop": ["reachable", "unreachable"],
-  "access": ["enabled", "disabled", "suspended", "unknown"],
-  "vault": ["unlocked", "locked", "unknown"],
-  "pair": ["paired", "unpaired", "unknown"],
-  "environment": "string-or-null",
-  "aliases": [{ "name": "string", "state": ["ready", "missing", "unchecked"] }],
-  "ready": "boolean"
-}

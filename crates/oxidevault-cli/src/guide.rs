@@ -10,10 +10,103 @@ use std::path::PathBuf;
 
 use oxidevault_access::protocol::Code;
 
+/// What a person does after a state that is not ready: an optional explanation, the one
+/// next step, and a hint only where the cause is known. It goes to stderr as lines that
+/// start `Next:` and `Hint:`, and its next step is the `next_step` of a `--json` document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Guidance {
+    /// Explanation lines printed before `Next:`.
+    pub(crate) note: Option<String>,
+    /// One command or one desktop action, starting in lower case so it reads after `Next:`.
+    pub(crate) next: String,
+    /// Continuation lines are indented by six spaces so they align under the text.
+    pub(crate) hint: Option<String>,
+}
+
+/// The continuation indent of `Next:` and `Hint:` text, as wide as the label.
+const HANG: &str = "      ";
+/// The widest line of guidance, in columns.
+const WIDTH: usize = 80;
+
+/// Break `text` at spaces into lines that start with `first` or `indent`. A word wider than
+/// the line stays whole on a line of its own.
+fn wrap(first: &str, indent: &str, text: &str) -> String {
+    let mut out = String::new();
+    let mut line = first.to_owned();
+    let mut empty = true;
+    for word in text.split_whitespace() {
+        let width = line.chars().count() + usize::from(!empty) + word.chars().count();
+        if !empty && width > WIDTH {
+            out.push_str(&line);
+            out.push('\n');
+            line = indent.to_owned();
+            empty = true;
+        }
+        if !empty {
+            line.push(' ');
+        }
+        line.push_str(word);
+        empty = false;
+    }
+    out.push_str(&line);
+    out.push('\n');
+    out
+}
+
+impl Guidance {
+    pub(crate) fn new(next: impl Into<String>) -> Self {
+        Self {
+            note: None,
+            next: next.into(),
+            hint: None,
+        }
+    }
+
+    pub(crate) fn note(mut self, note: impl Into<String>) -> Self {
+        self.note = Some(note.into());
+        self
+    }
+
+    pub(crate) fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    /// The lines for stderr, each ended by a line feed and none wider than 80 columns.
+    /// `Next:` and `Hint:` text continues under itself, six columns in. A hint line that
+    /// follows a line feed starts its own paragraph, so a long path stays whole on one line.
+    pub(crate) fn lines(&self) -> String {
+        let mut text = String::new();
+        if let Some(note) = &self.note {
+            text.push_str(&wrap("", "", note));
+        }
+        text.push_str(&wrap("Next: ", HANG, &self.next));
+        if let Some(hint) = &self.hint {
+            for (at, paragraph) in hint.split('\n').enumerate() {
+                text.push_str(&wrap(if at == 0 { "Hint: " } else { HANG }, HANG, paragraph));
+            }
+        }
+        text
+    }
+
+    /// The next step as one sentence for a `--json` document.
+    pub(crate) fn sentence(&self) -> String {
+        let mut chars = self.next.chars();
+        chars
+            .next()
+            .map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
+    }
+}
+
 /// Printed once before a request that waits for a decision in the desktop. The same plain
 /// line is used with and without a terminal, so a captured log shows why a command paused.
 #[cfg(target_os = "macos")]
 pub(crate) const WAITING: &str = "Waiting for approval in OxideVault (60 s)…";
+
+/// How long a request goes unanswered before [`WAITING`] is printed. A request a timed approval
+/// covers is answered at once and prints nothing.
+#[cfg(target_os = "macos")]
+pub(crate) const WAITING_AFTER: std::time::Duration = std::time::Duration::from_millis(400);
 
 /// Socket file name inside the `ipc` folder of the local access directory. The transport
 /// keeps its own copy private; this one is only ever printed.
@@ -24,6 +117,7 @@ pub(crate) enum Topic {
     Top,
     Check,
     Status,
+    Projects,
     Setup,
     Pair,
     Run,
@@ -38,6 +132,7 @@ impl Topic {
             Self::Top => "",
             Self::Check => "check ",
             Self::Status => "status ",
+            Self::Projects => "projects ",
             Self::Setup => "setup ",
             Self::Pair => "pair ",
             Self::Run => "run ",
@@ -47,6 +142,8 @@ impl Topic {
     }
 }
 
+/// Every example below runs under the minimal child environment: it names an absolute
+/// program in a folder of the fixed `PATH` and needs nothing from the caller's `PATH`.
 pub(crate) fn help(topic: Topic) -> &'static str {
     match topic {
         Topic::Top => {
@@ -56,16 +153,20 @@ Usage:
   oxidevault-cli <command> [options]
 
 Commands:
-  setup    Pair this terminal and bind the project's aliases in OxideVault
-  status   Report the desktop, local access, vault, pair and each alias
-  check    Check the template and report each alias as ready or missing
-  run      Run a command with the template's values after approval
-  pair     Pair this terminal with OxideVault
-  agent    Purpose-limited lookups: workflow-status
+  setup      Pair this terminal and bind the project's aliases in OxideVault
+  status     Report the desktop, local access, vault, pair and each alias
+  check      Check the template and report each alias as ready or not bound
+  projects   List the projects bound in the open vault
+  run        Run a command with the template's values after approval
+  pair       Pair this terminal with OxideVault
+  agent      Purpose-limited lookups: workflow-status
 
 Options:
   -h, --help   Show this help, or the help of one command
   --version    Show the version
+
+Environment:
+  OXIDEVAULT_CLIENT=<label>   Pair and act as this named client, one per terminal session
 
 First time:
   1. In OxideVault, open Local access, enable it for the vault and choose Pair terminal.
@@ -73,14 +174,14 @@ First time:
   3. Approve a command that prints the project folder: oxidevault-cli run -- /bin/pwd
 
 Example:
-  oxidevault-cli run -- cargo test
+  oxidevault-cli run -- /bin/sh -c 'test -n \"$API_TOKEN\" && echo API_TOKEN is set'
 "
         }
         Topic::Check => {
             "Usage:
   oxidevault-cli check [--offline] [--env <name>]
 
-Check the template in the working directory and report each alias as ready or missing.
+Check the template in the working directory and report each alias as ready or not bound.
 
 Options:
   --offline      Check the syntax only and contact nothing
@@ -88,7 +189,7 @@ Options:
   -h, --help     Show this help
 
 Exit status: 0 when the template is valid, 2 for an invalid template or option,
-3 when an alias is missing.
+3 when an alias is not bound.
 
 Example:
   oxidevault-cli check --offline
@@ -96,20 +197,47 @@ Example:
         }
         Topic::Status => {
             "Usage:
-  oxidevault-cli status [--json] [--env <name>]
+  oxidevault-cli status [--json] [--all | --env <name>]
 
-Report, in this order: desktop, access, vault, pair, then each alias of the template.
+Report, in this order: desktop, local access, vault, this terminal, then each alias of
+the template. The result goes to stdout. Next steps and hints go to stderr.
 
 Options:
-  --json         Print one JSON object with the same facts
+  --json         Print exactly one JSON document, in every state. It is indented on a
+                 terminal and on one line when piped.
+  --all          Report every environment the folder declares: .env.oxidevault and
+                 each .env.oxidevault.<name>
   --env <name>   Read .env.oxidevault.<name> and use that environment's bindings
   -h, --help     Show this help
+
+Environment:
+  OXIDEVAULT_CLIENT=<label>   Report for this named client
+  NO_COLOR                    Never use colour
 
 Exit status: 0 when everything is ready, 2 for an invalid template or option,
 3 when the desktop, local access, the vault, the pair or an alias is not ready.
 
 Example:
   oxidevault-cli status --json
+"
+        }
+        Topic::Projects => {
+            "Usage:
+  oxidevault-cli projects [--json]
+
+List every project folder and environment bound in the open vault, with how many of
+its aliases are ready. Names and states only, never a value. Needs a paired terminal.
+
+Options:
+  --json       Print exactly one JSON document: projects, truncated and, when the
+               desktop refuses, error and next_step
+  -h, --help   Show this help
+
+Environment:
+  OXIDEVAULT_CLIENT=<label>   List as this named client
+
+Example:
+  oxidevault-cli projects
 "
         }
         Topic::Setup => {
@@ -122,6 +250,9 @@ report each alias as it becomes ready. Press Ctrl-C to stop waiting.
 Options:
   --env <name>   Read .env.oxidevault.<name> and use that environment's bindings
   -h, --help     Show this help
+
+Environment:
+  OXIDEVAULT_CLIENT=<label>   Pair as this named client and keep its own token file
 
 Example:
   oxidevault-cli setup
@@ -137,8 +268,13 @@ screen of the desktop, then compare and enter the code in your interactive termi
 Options:
   -h, --help   Show this help
 
+Environment:
+  OXIDEVAULT_CLIENT=<label>   Pair as this named client: 1 to 32 characters of a-z,
+                              0-9, '-' and '_'. Its token file is kept apart from
+                              the default one, so sessions do not share a pair.
+
 Example:
-  oxidevault-cli pair
+  OXIDEVAULT_CLIENT=editor oxidevault-cli pair
 "
         }
         Topic::Run => {
@@ -146,18 +282,24 @@ Example:
   oxidevault-cli run [--env <name>] -- <command> [args...]
 
 Ask OxideVault to approve one release of the template's values, then run the command
-with them in its environment. The exit status is the command's own.
+with them in its environment. The exit status is the command's own. Standard error says
+whether you approved the request or an active grant covered it.
 
-The command receives a minimal environment: PATH=/usr/bin:/bin:/usr/sbin:/sbin, the
-caller's HOME, TMPDIR, TERM, LANG, LC_ALL and LC_CTYPE, and the template's keys.
+The command receives a minimal environment: PATH=/usr/bin:/bin:/usr/sbin:/sbin, HOME
+from the account database (never from your environment), your TMPDIR when it is a private
+folder you own, your TERM, LANG, LC_ALL and LC_CTYPE when they are plain names, and the
+template's keys.
 
 Options:
   --env <name>   Read .env.oxidevault.<name> and use that environment's bindings.
                  Place it before the -- separator.
   -h, --help     Show this help
 
+Environment:
+  OXIDEVAULT_CLIENT=<label>   Ask as this named client
+
 Example:
-  oxidevault-cli run --env staging -- /bin/pwd
+  oxidevault-cli run --env staging -- /bin/sh -c 'test -n \"$API_TOKEN\" && echo API_TOKEN is set'
 "
         }
         Topic::Agent => {
@@ -193,6 +335,12 @@ Example:
     }
 }
 
+/// Write the guidance lines to stderr. A closed stderr never changes a command's result.
+#[cfg(target_os = "macos")]
+pub(crate) fn show(guidance: &Guidance) {
+    let _ = io::stderr().lock().write_all(guidance.lines().as_bytes());
+}
+
 /// Write one guidance line to stderr. A closed stderr never changes a command's result.
 #[cfg(target_os = "macos")]
 pub(crate) fn note(text: &str) {
@@ -207,7 +355,8 @@ pub(crate) fn access_root() -> Option<PathBuf> {
         .filter(|dir| dir.is_absolute())
 }
 
-fn socket_path() -> String {
+/// The socket path to print, or the reason there is none.
+pub(crate) fn socket_path() -> String {
     access_root().map_or_else(
         || "unknown, because neither OXIDEVAULT_ACCESS_DIR nor HOME names an absolute folder".to_owned(),
         |root| root.join("ipc").join(SOCKET).display().to_string(),
@@ -215,100 +364,121 @@ fn socket_path() -> String {
 }
 
 /// The next step for a state reported by the desktop or found on the way to it.
-pub(crate) fn next_step(code: Code) -> Option<String> {
-    let text = match code {
-        Code::Unpaired => "Next step: run `oxidevault-cli setup` in this folder, or `oxidevault-cli pair`.",
-        Code::MissingBinding => {
-            "Next step: bind the aliases under this project in the Local access screen of OxideVault, \
-             or run `oxidevault-cli setup`."
-        }
-        Code::Unavailable => {
-            return Some(format!(
-                "Next step: open OxideVault and enable local access for the vault.\n\
-                 Local access socket: {}\n\
-                 Inside a coding tool's sandbox, allow that socket path in the tool's settings.",
+pub(crate) fn next_step(code: Code) -> Option<Guidance> {
+    let guidance = match code {
+        Code::Unpaired => Guidance::new("run `oxidevault-cli setup` in this folder, or `oxidevault-cli pair`."),
+        Code::MissingBinding => Guidance::new(
+            "bind the aliases under this project in the Local access screen of OxideVault, \
+             or run `oxidevault-cli setup`.",
+        ),
+        Code::Unavailable => Guidance::new("open OxideVault, unlock the vault and check that local access is on.")
+            .hint(format!(
+                "inside a coding tool's sandbox, allow this socket path in the tool's settings:\n{}",
                 socket_path()
-            ));
-        }
-        Code::Locked => "Next step: unlock the vault in OxideVault, then run this again.",
+            )),
+        Code::Locked => Guidance::new("unlock the vault in OxideVault, then run this again."),
         Code::Suspended => {
-            "Next step: resume local access in the Local access screen of OxideVault, then run this again."
+            Guidance::new("resume local access in the Local access screen of OxideVault, then run this again.")
         }
         Code::Disabled => {
-            "Next step: enable local access in the Local access screen of OxideVault, then run this again."
+            Guidance::new("enable local access in the Local access screen of OxideVault, then run this again.")
         }
-        Code::Busy => "Next step: answer the earlier request in OxideVault, then run this again.",
-        Code::Denied => {
-            "The request was denied in OxideVault. Next step: run this again and choose Allow once to let it proceed."
+        Code::Busy => Guidance::new(
+            "answer a waiting request in OxideVault, then run this again. It holds one request per client \
+             and eight in total.",
+        ),
+        Code::Denied => Guidance::new("run this again and choose Allow once to let it proceed.")
+            .note("The request was denied in OxideVault."),
+        Code::Cancelled => Guidance::new("run this again.").note("The request was cancelled before a decision."),
+        Code::Expired => {
+            Guidance::new("run this again and answer in OxideVault.").note("The request timed out after 60 seconds.")
         }
-        Code::Cancelled => "The request was cancelled before a decision. Next step: run this again.",
-        Code::Expired => "The request timed out after 60 seconds. Next step: run this again and answer in OxideVault.",
-        Code::PlanChanged | Code::BindingChanged => {
-            "The project or a binding changed since the request, so a new approval is needed. \
-             Next step: run this again."
-        }
-        Code::InvalidTemplate => {
-            "Next step: correct the project template. Each line is KEY=value or KEY={{alias}}. \
-             `oxidevault-cli check --offline` names the line."
-        }
+        Code::PlanChanged | Code::BindingChanged => Guidance::new("run this again.")
+            .note("The project or a binding changed since the request, so a new approval is needed."),
+        Code::InvalidTemplate => Guidance::new(
+            "correct the project template. Each line is KEY=value or KEY={{alias}}. \
+             `oxidevault-cli check --offline` names the line.",
+        ),
         Code::UnsupportedVersion => {
-            "The CLI and desktop builds differ. Next step: rebuild or update both so they match."
+            Guidance::new("rebuild or update both so they match.").note("The CLI and desktop builds differ.")
         }
-        Code::WrongCapability => "Next step: pair this terminal again with `oxidevault-cli pair`.",
+        Code::WrongCapability => Guidance::new("pair this terminal again with `oxidevault-cli pair`."),
         Code::DeliveryUnknown | Code::Replay => {
-            "Next step: check Activity in the Local access screen of OxideVault, then run this again."
+            Guidance::new("check Activity in the Local access screen of OxideVault, then run this again.")
         }
         _ => return None,
     };
-    Some(text.to_owned())
+    Some(guidance)
 }
 
 /// Name the aliases that are not bound and where to bind them.
 #[cfg(target_os = "macos")]
-pub(crate) fn missing(aliases: &[&str], environment: Option<&str>) -> String {
+pub(crate) fn missing(aliases: &[&str], environment: Option<&str>) -> Guidance {
     let scope = environment.map_or_else(String::new, |name| format!(" (environment {name})"));
     if aliases.is_empty() {
-        return format!(
-            "This project{scope} is not added in OxideVault yet.\nNext step: run `oxidevault-cli setup` in this \
-             folder, or add the project in the Local access screen of OxideVault."
-        );
+        return Guidance::new(
+            "run `oxidevault-cli setup` in this folder, or add the project in the Local access screen of OxideVault.",
+        )
+        .note(format!("This project{scope} is not added in OxideVault yet."));
     }
-    format!(
-        "Not bound: {}.\nNext step: bind them under this project{scope} in the Local access screen of \
-         OxideVault, or run `oxidevault-cli setup`.",
-        aliases.join(", ")
-    )
+    Guidance::new(format!(
+        "bind them under this project{scope} in the Local access screen of OxideVault, or run \
+         `oxidevault-cli setup`."
+    ))
+    .note(format!("Not bound: {}.", aliases.join(", ")))
 }
 
 /// `setup` showed the project, and the desktop still does not know it after the time a
 /// request to add it stays open.
 #[cfg(target_os = "macos")]
-pub(crate) fn not_added(environment: Option<&str>) -> String {
+pub(crate) fn not_added(environment: Option<&str>) -> Guidance {
     let scope = environment.map_or_else(String::new, |name| format!(" (environment {name})"));
-    format!(
-        "This project{scope} is not added in OxideVault yet.\nNext step: run `oxidevault-cli setup` again and \
-         choose Add in OxideVault, or add the folder in the Local access screen of OxideVault."
+    Guidance::new(
+        "run `oxidevault-cli setup` again and choose Add in OxideVault, or add the folder in the Local access \
+         screen of OxideVault.",
     )
+    .note(format!("This project{scope} is not added in OxideVault yet."))
 }
 
-pub(crate) fn template_syntax(file: &str) -> String {
-    format!("Next step: correct that line in {file}. Each line is KEY=value or KEY={{{{alias}}}}.")
+pub(crate) fn template_syntax(file: &str) -> Guidance {
+    Guidance::new(format!(
+        "correct that line in {file}. Each line is KEY=value or KEY={{{{alias}}}}."
+    ))
 }
 
-pub(crate) fn template_absent(file: &str) -> String {
-    format!(
-        "Next step: run this in the project folder, or create {file} there with one line per value, \
+pub(crate) fn template_absent(file: &str) -> Guidance {
+    Guidance::new(format!(
+        "run this in the project folder, or create {file} there with one line per value, \
          such as API_TOKEN={{{{api_token}}}}."
+    ))
+}
+
+pub(crate) fn template_irregular(file: &str) -> Guidance {
+    Guidance::new(format!(
+        "place a regular template file named {file} in the project folder."
+    ))
+}
+
+pub(crate) fn environment_rule() -> Guidance {
+    Guidance::new(
+        "choose a name of 1 to 32 characters: lowercase letters, digits, '-' and '_', starting with a letter or digit.",
     )
 }
 
-pub(crate) const ENVIRONMENT_RULE: &str = "An environment name is 1 to 32 characters: lowercase letters, digits, '-' and '_', \
-     starting with a letter or digit.";
+pub(crate) fn client_rule() -> Guidance {
+    Guidance::new(
+        "set OXIDEVAULT_CLIENT to 1 to 32 characters: lowercase letters, digits, '-' and '_', starting with a \
+         letter or digit, or unset it.",
+    )
+}
 
 #[cfg(target_os = "macos")]
-pub(crate) const NO_PAIRING_WINDOW: &str = "No pairing window is open for a terminal. Next step: in OxideVault, open Local access and click \
-     \"Pair terminal\", then run this again.";
+pub(crate) fn no_pairing_window() -> Guidance {
+    Guidance::new("in OxideVault, open Local access and click \"Pair terminal\", then run this again.")
+        .note("No pairing window is open for a terminal.")
+}
 
 #[cfg(target_os = "macos")]
-pub(crate) const CODE_MISMATCH: &str =
-    "The code did not match. Next step: run this again and type the code shown in OxideVault.";
+pub(crate) fn code_mismatch() -> Guidance {
+    Guidance::new("run this again and type the code shown in OxideVault.").note("The code did not match.")
+}

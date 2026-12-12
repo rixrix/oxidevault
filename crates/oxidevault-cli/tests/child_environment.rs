@@ -135,6 +135,8 @@ impl Setup {
                 },
             )]),
             show: Ok(()),
+            release: oxidevault_access::protocol::Release::Approved,
+            projects: Ok(Vec::new()),
         }
     }
 
@@ -213,7 +215,12 @@ fn the_child_receives_the_baseline_present_in_the_caller_and_the_template_keys()
         ("none", &[]),
     ] {
         let mut caller = caller_only();
-        caller.extend(present.iter().map(|key| (*key, "synthetic-baseline")));
+        // `/synthetic/tmp` is no existing private folder, so the child never gets it.
+        caller.extend(present.iter().map(|key| match *key {
+            "HOME" => (*key, "/synthetic/planted-home"),
+            "TMPDIR" => (*key, "/synthetic/tmp"),
+            _ => (*key, "synthetic-baseline"),
+        }));
         let run = ["run", "--", "/usr/bin/awk", RECORD_KEYS, name, CHILD_PATH];
         let (done, seen) = setup.drive(&mut setup.cli(&run, &caller), &script)?;
         // 31: the child's search path is the fixed one, not the caller's.
@@ -221,15 +228,21 @@ fn the_child_receives_the_baseline_present_in_the_caller_and_the_template_keys()
         assert_eq!(seen, ["Authenticate", "Launch", "LaunchAck"]);
         done.assert_no_value();
 
-        let mut expected = set(&["PATH", "PORT", "TEST_VALUE"]);
-        expected.extend(set(present));
+        // HOME always comes from the account database. TMPDIR was refused above.
+        let mut expected = set(&["PATH", "PORT", "TEST_VALUE", "HOME"]);
+        expected.extend(set(present).into_iter().filter(|key| key != "TMPDIR"));
         let keys = setup.recorded(name)?;
         assert_eq!(keys, expected, "{name}");
         for key in CALLER_ONLY {
             assert!(!keys.contains(key), "{name}: {key} reached the child");
         }
         for key in BASELINE {
-            assert_eq!(keys.contains(key), present.contains(&key), "{name}: {key}");
+            let expected = match key {
+                "HOME" => true,
+                "TMPDIR" => false,
+                _ => present.contains(&key),
+            };
+            assert_eq!(keys.contains(key), expected, "{name}: {key}");
         }
     }
     Ok(())
@@ -256,13 +269,18 @@ fn template_values_arrive_and_replace_a_baseline_key_of_the_same_name() -> io::R
         digest(MARKER)?,
         digest(LITERAL)?,
         digest(TERM_LITERAL)?,
-        digest("/synthetic/home")?,
+        digest(
+            oxidevault_access::account::effective_home()
+                .and_then(|home| home.into_os_string().into_string().ok())
+                .expect("the test user has a home folder")
+                .as_str(),
+        )?,
     ];
     let mut run = vec!["run", "--", "/bin/sh", "-c", check, "sh"];
     run.extend(digests.iter().map(String::as_str));
     run.push(CHILD_PATH);
     let mut caller = caller_only();
-    caller.extend([("HOME", "/synthetic/home"), ("TERM", "caller-term")]);
+    caller.extend([("HOME", "/synthetic/planted-home"), ("TERM", "caller-term")]);
     let (done, seen) = setup.drive(&mut setup.cli(&run, &caller), &script)?;
     assert_eq!(done.code, Some(37), "{}", done.stderr);
     assert_eq!(seen, ["Authenticate", "Launch", "LaunchAck"]);
