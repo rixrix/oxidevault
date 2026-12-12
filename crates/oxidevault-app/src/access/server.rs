@@ -266,7 +266,7 @@ mod tests {
     fn an_older_client_is_told_its_version_is_unsupported_and_reaches_no_handler() {
         let (mut client, broker) = UnixStream::pair().expect("socket pair");
         let (tx, inbox) = mpsc::sync_channel(1);
-        let payload = br#"{"v":1,"id":"old-1","op":"check_bindings","project":"/synthetic/project"}"#;
+        let payload = br#"{"v":2,"id":"old-1","op":"check_bindings","project":"/synthetic/project"}"#;
         client
             .write_all(&u32::try_from(payload.len()).expect("short frame").to_le_bytes())
             .expect("prefix");
@@ -277,7 +277,7 @@ mod tests {
         client.read_to_end(&mut reply).expect("reply then close");
         assert_eq!(
             &reply[4..],
-            br#"{"v":1,"id":"old-1","ok":false,"code":"unsupported_version"}"#
+            br#"{"v":2,"id":"old-1","ok":false,"code":"unsupported_version"}"#
         );
     }
 
@@ -328,6 +328,7 @@ mod tests {
             "r1",
             protocol::Operation::PairBegin {
                 role: protocol::Role::Terminal,
+                label: None,
             },
         )
         .unwrap();
@@ -359,6 +360,7 @@ mod tests {
             "r1",
             protocol::Operation::PairBegin {
                 role: protocol::Role::Terminal,
+                label: None,
             },
         )
         .expect("request");

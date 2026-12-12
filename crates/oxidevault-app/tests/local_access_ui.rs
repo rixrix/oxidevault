@@ -41,8 +41,14 @@ fn confirm(runtime: PathBuf) -> thread::JoinHandle<io::Result<Outcome>> {
     thread::spawn(move || {
         let mut peer = transport::connect(&runtime)?;
         peer.set_read_timeout(Some(Duration::from_secs(10)))?;
-        let Outcome::Success(ResultBody::PairCode { code }) =
-            exchange(&mut peer, "begin", Operation::PairBegin { role: Role::Terminal })?
+        let Outcome::Success(ResultBody::PairCode { code }) = exchange(
+            &mut peer,
+            "begin",
+            Operation::PairBegin {
+                role: Role::Terminal,
+                label: None,
+            },
+        )?
         else {
             return Err(io::Error::other("comparison code unavailable"));
         };
@@ -284,13 +290,17 @@ fn pairing_requires_a_desktop_decision_and_lock_removes_the_endpoint(cx: &mut Te
     assert_eq!(finish_cli(&mut interrupted, cx), Some(3));
     let output = interrupted.wait_with_output().expect("read bounded failure output");
     assert!(output.stdout.is_empty());
-    // The CLI prints its waiting line first and a next step after the unchanged failure line.
+    // The CLI prints its waiting line only when the answer takes a moment, and then first. A next
+    // step follows the unchanged failure line.
     let stderr = String::from_utf8(output.stderr).expect("CLI guidance is UTF-8");
+    let stderr = stderr
+        .strip_prefix("Waiting for approval in OxideVault (60 s)…\n")
+        .unwrap_or(&stderr);
     assert!(
-        stderr.starts_with("Waiting for approval in OxideVault (60 s)…\noxidevault-cli: desktop unavailable\n"),
+        stderr.starts_with("oxidevault-cli: OxideVault is not accepting requests\n"),
         "unexpected failure text"
     );
-    assert!(stderr.contains("Next step:"));
+    assert!(stderr.contains("Next:"));
     assert!(!sentinel.exists());
     let journal = fs::read_to_string(&held).expect("read local test journal");
     assert!(!journal.contains(private_arg));
@@ -359,9 +369,12 @@ fn pairing_requires_a_desktop_decision_and_lock_removes_the_endpoint(cx: &mut Te
     assert_eq!(finish_cli(&mut oversized, cx), Some(5));
     let output = oversized.wait_with_output().expect("bounded error");
     assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).expect("CLI guidance is UTF-8");
     assert_eq!(
-        String::from_utf8(output.stderr).expect("CLI guidance is UTF-8"),
-        "Waiting for approval in OxideVault (60 s)…\noxidevault-cli: result exceeds the local message limit\n"
+        stderr
+            .strip_prefix("Waiting for approval in OxideVault (60 s)…\n")
+            .unwrap_or(&stderr),
+        "oxidevault-cli: result exceeds the local message limit\n"
     );
     assert!(
         !fs::read_to_string(&journal_path)
@@ -593,9 +606,13 @@ fn pair_terminal(ipc: &Path, label: &str, cx: &mut VisualTestContext) -> Bearer 
     cx.simulate_input(label);
     click("access-pair-terminal", cx);
     let peer = Peer::open(ipc);
-    let Outcome::Success(ResultBody::PairCode { code }) =
-        peer.exchange(Operation::PairBegin { role: Role::Terminal }, cx)
-    else {
+    let Outcome::Success(ResultBody::PairCode { code }) = peer.exchange(
+        Operation::PairBegin {
+            role: Role::Terminal,
+            label: None,
+        },
+        cx,
+    ) else {
         panic!("expected comparison code")
     };
     peer.send(Operation::PairConfirm { code });

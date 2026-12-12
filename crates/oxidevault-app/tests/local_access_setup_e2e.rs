@@ -169,7 +169,47 @@ impl Ended {
     }
 }
 
+/// The lines `setup` prints before its first alias row: the terminal, the project, the
+/// environment and the table header, each block after a blank line.
+fn setup_head(project: &Path, environment: Option<&str>) -> Vec<String> {
+    let project = project.canonicalize().expect("synthetic project path");
+    let (name, file) = environment.map_or(("default", ".env.oxidevault".to_owned()), |name| {
+        (name, format!(".env.oxidevault.{name}"))
+    });
+    vec![
+        String::new(),
+        "  This terminal  paired".into(),
+        String::new(),
+        format!("  Project        {}", project.display()),
+        format!("  Environment    {name}  ({file})"),
+        String::new(),
+        "  Alias          Key            State".into(),
+    ]
+}
+
+/// One table row of `setup`, written when its alias becomes ready.
+fn setup_row(alias: &str, key: &str) -> String {
+    format!("  {alias:<15}{key:<15}ready")
+}
+
+/// The lines after the last row: the count and the command to try.
+fn setup_tail(count: usize, command: &str) -> Vec<String> {
+    vec![
+        String::new(),
+        format!("  {count} of {count} ready."),
+        String::new(),
+        format!("  Try            {command}"),
+    ]
+}
+
 impl Running {
+    /// Read the next lines and compare each with the expected one.
+    fn expect(&mut self, cx: &mut VisualTestContext, expected: &[String]) {
+        for line in expected {
+            assert_eq!(&self.line(cx), line);
+        }
+    }
+
     fn start(command: &mut Command) -> Self {
         let mut child = command
             .stdout(Stdio::piped())
@@ -258,9 +298,21 @@ impl Desk<'_> {
 
     /// Pair this profile's terminal with the real `pair` command and the screen's controls.
     fn pair(&mut self) {
+        self.pair_as(None);
+    }
+
+    /// Pair a terminal session, under its own client label when one is given.
+    fn pair_as(&mut self, client: Option<&str>) {
         let mut command = cli::pairing_cli(&self.cli, &self.profile);
         command.current_dir(&self.root).stdin(Stdio::piped());
+        if let Some(label) = client {
+            command.env("OXIDEVAULT_CLIENT", label);
+        }
         let cx = &mut *self.cx;
+        // The pairing controls are in the guide until the first pair, then on the Clients tab.
+        if !shown("access-pair-label", cx) {
+            click("access-tab-clients", cx);
+        }
         click("access-pair-label", cx);
         cx.simulate_input("Synthetic build terminal");
         click("access-pair-terminal", cx);
@@ -299,15 +351,18 @@ impl Desk<'_> {
             assert!(shown(named(format!("alias-state-{alias}-not-bound")), cx), "{alias}");
         }
         // The alias comes from the template. Only an entry title is typed.
-        for (alias, title, field) in [
-            ("db_user", DATABASE, "UserName"),
-            ("db_password", DATABASE, "Password"),
-            ("api_token", SERVICE, "Password"),
+        for (alias, key, title, field) in [
+            ("db_user", "DB_USER", DATABASE, "UserName"),
+            ("db_password", "DB_PASSWORD", DATABASE, "Password"),
+            ("api_token", "API_TOKEN", SERVICE, "Password"),
         ] {
             bind(alias, title, field, cx);
-            assert_eq!(setup.line(cx), format!("{alias}: ready"));
+            if alias == "db_user" {
+                setup.expect(cx, &setup_head(project, None));
+            }
+            assert_eq!(setup.line(cx), setup_row(alias, key));
         }
-        assert_eq!(setup.line(cx), "oxidevault-cli run -- /bin/pwd");
+        setup.expect(cx, &setup_tail(3, "oxidevault-cli run -- /bin/pwd"));
         setup.finish(cx)
     }
 
@@ -378,27 +433,29 @@ fn setup_reports_each_alias_as_it_is_bound_then_status_and_run_work(cx: &mut Tes
 
     let setup = desk.setup_default(&project);
     assert_eq!(setup.code, Some(0), "{}", setup.stderr);
-    assert_eq!(
-        setup.stdout,
-        [
-            "db_user: ready",
-            "db_password: ready",
-            "api_token: ready",
-            "oxidevault-cli run -- /bin/pwd"
-        ]
-    );
+    let mut expected = setup_head(&project, None);
+    expected.extend([
+        setup_row("db_user", "DB_USER"),
+        setup_row("db_password", "DB_PASSWORD"),
+        setup_row("api_token", "API_TOKEN"),
+    ]);
+    expected.extend(setup_tail(3, "oxidevault-cli run -- /bin/pwd"));
+    assert_eq!(setup.stdout, expected);
     assert!(
         setup
             .stderr
             .starts_with("The project is shown in the Local access screen")
     );
-    assert!(setup.stderr.ends_with("Every alias is ready. Try:\n"));
+    assert!(setup.stderr.ends_with("Every alias is ready.\n"));
     setup.assert_no_value();
     assert!(shown("project-run-line", desk.cx));
 
     // Execute the exact example setup gave the user, using the freshly paired CLI.
     let example = setup.stdout.last().expect("setup run example");
-    let mut words = example.split_ascii_whitespace();
+    let mut words = example
+        .strip_prefix("  Try            ")
+        .expect("the example line")
+        .split_ascii_whitespace();
     assert_eq!(words.next(), Some("oxidevault-cli"));
     let args: Vec<_> = words.collect();
     let child = Running::start(&mut desk.terminal(&project, &args));
@@ -494,11 +551,13 @@ fn a_staging_run_asks_again_and_receives_its_own_environments_value(cx: &mut Tes
     assert!(shown("alias-state-api_token-not-bound", desk.cx));
     assert!(!shown("alias-row-1", desk.cx), "staging declares one alias");
     bind("api_token", DATABASE, "Password", desk.cx);
-    assert_eq!(setup.line(desk.cx), "api_token: ready");
-    assert_eq!(setup.line(desk.cx), "oxidevault-cli run --env staging -- /bin/pwd");
+    let mut expected = setup_head(&project, Some("staging"));
+    expected.push(setup_row("api_token", "API_TOKEN"));
+    expected.extend(setup_tail(1, "oxidevault-cli run --env staging -- /bin/pwd"));
+    setup.expect(desk.cx, &expected);
     let setup = setup.finish(desk.cx);
     assert_eq!(setup.code, Some(0), "{}", setup.stderr);
-    assert_eq!(setup.stdout.len(), 2, "each line once");
+    assert_eq!(setup.stdout, expected, "each line once");
     setup.assert_no_value();
 
     let _ = desk.verifier(&project);
@@ -575,10 +634,13 @@ fn setup_keeps_waiting_past_the_request_limit_of_one_connection(cx: &mut TestApp
         "setup is still waiting"
     );
     bind("api_token", SERVICE, "Password", desk.cx);
-    assert_eq!(setup.line(desk.cx), "api_token: ready");
+    let mut expected = setup_head(&project, None);
+    expected.push(setup_row("api_token", "API_TOKEN"));
+    setup.expect(desk.cx, &expected);
     let setup = setup.finish(desk.cx);
     assert_eq!(setup.code, Some(0), "{}", setup.stderr);
-    assert_eq!(setup.stdout, ["api_token: ready", "oxidevault-cli run -- /bin/pwd"]);
+    expected.extend(setup_tail(1, "oxidevault-cli run -- /bin/pwd"));
+    assert_eq!(setup.stdout, expected);
     click("access-disable", desk.cx);
     drop(desk.temp);
 }
@@ -632,12 +694,13 @@ fn a_second_desktop_is_refused_and_a_revoked_terminal_is_told_to_pair(cx: &mut T
     let status = Running::start(&mut desk.terminal(&project, &["status"])).finish(desk.cx);
     assert_eq!(status.code, Some(3), "{}", status.stderr);
     assert_eq!(
-        status.stdout[..4],
+        status.stdout[..5],
         [
-            "desktop: reachable",
-            "access: enabled",
-            "vault: unlocked",
-            "pair: paired"
+            "",
+            "  Desktop        reachable",
+            "  Local access   on",
+            "  Vault          unlocked",
+            "  This terminal  paired"
         ],
         "the first desktop still answers"
     );
@@ -652,17 +715,18 @@ fn a_second_desktop_is_refused_and_a_revoked_terminal_is_told_to_pair(cx: &mut T
     let status = Running::start(&mut desk.terminal(&project, &["status"])).finish(desk.cx);
     assert_eq!(status.code, Some(3));
     assert_eq!(
-        status.stdout[..4],
+        status.stdout[..5],
         [
-            "desktop: reachable",
-            "access: unknown",
-            "vault: unknown",
-            "pair: unpaired"
+            "",
+            "  Desktop        reachable",
+            "  Local access   unknown",
+            "  Vault          unknown",
+            "  This terminal  not paired"
         ]
     );
     assert_eq!(
         status.stderr,
-        "oxidevault-cli: unpaired\nNext step: run `oxidevault-cli setup` in this folder, or `oxidevault-cli pair`.\n"
+        "oxidevault-cli: unpaired\nNext: run `oxidevault-cli setup` in this folder, or `oxidevault-cli pair`.\n"
     );
     let json = Running::start(&mut desk.terminal(&project, &["status", "--json"])).finish(desk.cx);
     assert_eq!(json.code, Some(3));
@@ -674,13 +738,72 @@ fn a_second_desktop_is_refused_and_a_revoked_terminal_is_told_to_pair(cx: &mut T
     assert_eq!(run.code, Some(3));
     assert_eq!(
         run.stderr,
-        "oxidevault-cli: unpaired\nNext step: run `oxidevault-cli setup` in this folder, or `oxidevault-cli pair`.\n"
+        "oxidevault-cli: unpaired\nNext: run `oxidevault-cli setup` in this folder, or `oxidevault-cli pair`.\n"
     );
     assert!(
         !shown("access-pending", desk.cx),
         "a revoked terminal reaches no approval card"
     );
     assert!(!project.join("revoked-ran").exists());
+    click("access-disable", desk.cx);
+    drop(desk.temp);
+}
+
+/// Two sessions, each under its own client label, run `setup` in two new folders at the
+/// same time. Each is its own client, so neither is told to wait for the other's request.
+///
+/// @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-17] [DES-MULTI]
+#[gpui::test]
+fn two_labelled_sessions_run_setup_at_once_and_neither_waits_on_the_other(cx: &mut TestAppContext) {
+    let mut desk = desk(cx);
+    desk.pair_as(Some("editor-1"));
+    desk.pair_as(Some("editor-2"));
+    for label in ["editor-1", "editor-2"] {
+        assert!(desk.profile.join("clients").join(label).join("terminal.pair").is_file());
+    }
+    assert!(!desk.profile.join("terminal.pair").exists());
+    click("access-tab-projects", desk.cx);
+    let folders = [desk.project("first-project"), desk.project("second-project")];
+    let mut sessions = Vec::new();
+    for (index, (folder, label)) in folders.iter().zip(["editor-1", "editor-2"]).enumerate() {
+        fs::write(folder.join(".env.oxidevault"), "API_TOKEN={{api_token}}\n").expect("synthetic template");
+        let mut command = desk.terminal(folder, &["setup"]);
+        command.env("OXIDEVAULT_CLIENT", label);
+        sessions.push(Running::start(&mut command));
+        // The desktop holds both requests at once. The first to arrive has its card.
+        wait_for("project-request-0", desk.cx);
+        for _ in 0..200 {
+            if desk.app.read_with(desk.cx, |app, _| app.access_pending_approvals()) == index + 1 {
+                break;
+            }
+            pump(desk.cx);
+        }
+        assert_eq!(
+            desk.app.read_with(desk.cx, |app, _| app.access_pending_approvals()),
+            index + 1,
+            "each session's request waits beside the other's"
+        );
+    }
+    for ((folder, mut setup), label) in folders.iter().zip(sessions).zip(["editor-1", "editor-2"]) {
+        click("access-tab-projects", desk.cx);
+        wait_for("project-request-0", desk.cx);
+        click("project-request-add-0", desk.cx);
+        bind("api_token", SERVICE, "Password", desk.cx);
+        let mut expected = setup_head(folder, None);
+        // Each session reports the client it is paired as.
+        expected[1] = format!("  This terminal  paired as \"{label}\"");
+        expected.push(setup_row("api_token", "API_TOKEN"));
+        setup.expect(desk.cx, &expected);
+        let setup = setup.finish(desk.cx);
+        assert_eq!(setup.code, Some(0), "{}", setup.stderr);
+        assert!(!setup.stderr.contains("busy"), "{}", setup.stderr);
+        setup.assert_no_value();
+        click("project-back", desk.cx);
+    }
+    let journal = desk.journal();
+    for value in VALUES {
+        assert!(!journal.contains(value), "no field value reaches the journal");
+    }
     click("access-disable", desk.cx);
     drop(desk.temp);
 }

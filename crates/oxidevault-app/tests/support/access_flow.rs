@@ -19,20 +19,30 @@ pub(crate) fn shown(selector: &'static str, cx: &mut VisualTestContext) -> bool 
     cx.debug_bounds(selector).is_some()
 }
 
-/// Add a folder from the project list with the folder picker. The screen then opens the
-/// project's alias list.
+/// Choose folders in the folder picker without confirming any of them. The screen then shows
+/// the first folder for confirmation and has read nothing from any of them.
 #[allow(dead_code, reason = "not every test binary adds a project from the folder picker")]
-pub(crate) fn add_project(folder: &Path, environment: Option<&str>, cx: &mut VisualTestContext) {
+pub(crate) fn pick_folders(folders: &[&Path], environment: Option<&str>, cx: &mut VisualTestContext) {
     if let Some(name) = environment {
         click("access-environment", cx);
         cx.simulate_input(name);
     }
     click("access-add-project", cx);
-    let folder = folder.to_path_buf();
+    let folders: Vec<_> = folders.iter().map(|folder| folder.to_path_buf()).collect();
     cx.simulate_path_prompt_response(move |options| {
-        assert!(options.directories && !options.files && !options.multiple);
-        Some(vec![folder])
+        assert!(options.directories && !options.files);
+        Some(folders)
     });
+    draw(cx);
+}
+
+/// Add a folder from the project list with the folder picker and confirm it. The screen
+/// then opens the project's alias list.
+#[allow(dead_code, reason = "not every test binary adds a project from the folder picker")]
+pub(crate) fn add_project(folder: &Path, environment: Option<&str>, cx: &mut VisualTestContext) {
+    pick_folders(&[folder], environment, cx);
+    assert!(shown("access-add-card", cx), "a chosen folder waits for confirmation");
+    click("access-add-confirm", cx);
     draw(cx);
 }
 
@@ -65,4 +75,17 @@ pub(crate) fn confirm(selector: &'static str, cx: &mut VisualTestContext) {
     assert!(shown("access-confirm", cx), "{selector} asks before acting");
     click("access-confirm-ok", cx);
     assert!(!shown("access-confirm", cx));
+}
+
+/// Answer the visible run card with **Allow for…**: open it, choose `lifetime` (the selector of
+/// one of its options, such as `access-lifetime-15m`), tick **Keep working after the vault
+/// locks** when `keep`, and confirm. Every step is a click on the real control.
+#[allow(dead_code, reason = "not every test binary approves for a time")]
+pub(crate) fn allow_for(lifetime: &'static str, keep: bool, cx: &mut VisualTestContext) {
+    click("access-allow-for", cx);
+    click(lifetime, cx);
+    if keep {
+        click("access-keep", cx);
+    }
+    click("access-allow-for-confirm", cx);
 }

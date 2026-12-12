@@ -1,0 +1,561 @@
+//! The waiting area: every request that needs the user, above the tabs.
+//!
+//! It holds the approval card, the project requests from terminals and the folder the user
+//! chose in the picker and has not confirmed yet. A run card is a description list and a table of
+//! keys with **Deny**, **Allow for…** and **Allow once**; no other card offers a time. A new card
+//! is one more child of [`Panel::waiting_area`].
+
+use gpui::prelude::FluentBuilder as _;
+use gpui::{AnyElement, ClickEvent, Context, Div, IntoElement, ParentElement as _, Styled as _, div, px};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::description_list::DescriptionList;
+use gpui_component::progress::Progress;
+use gpui_component::table::TableRow;
+use gpui_component::{ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, h_flex, v_flex};
+
+use super::copy::CopyText;
+use super::{
+    Action, Cells, Col, Panel, ProjectName, arguments_text, choice, compact_empty, display_text, environment_scope,
+    group, table, tagged,
+};
+use crate::access::{ProjectRequest, PromptSummary, RunSummary};
+use crate::theme::hint;
+
+/// The keys table of a run card: the source is the long column.
+const COLS: [Col; 2] = [Col::flex(110.), Col::Flex { min: 160., grow: 2. }];
+const HEADS: [(&str, Col); 2] = [("Key", COLS[0]), ("Source", COLS[1])];
+
+impl Panel {
+    /// How many requests wait for the person: the visible card, those behind it, the project
+    /// requests and the folder in the picker.
+    pub(super) fn waiting_count(&self) -> usize {
+        let state = &self.state;
+        usize::from(state.pending.is_some()) + state.behind + state.project_requests.len() + self.adding.len().min(1)
+    }
+
+    /// The area above the tabs. Drawn while local access is on or something still waits.
+    pub(super) fn waiting_area(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let state = &self.state;
+        if !state.enabled && state.pending.is_none() && state.project_requests.is_empty() {
+            return None;
+        }
+        let count = self.waiting_count();
+        self.note("access-waiting-title", format!("Waiting for you ({count})"));
+        let mut body = v_flex().gap_3();
+        if let Some(pending) = state.pending.as_ref() {
+            body = body.child(self.pending(pending, cx));
+            // The other cards are not drawn and the queue is not changed: the person is told
+            // that they exist and that this one comes first.
+            if state.behind > 0 {
+                let text = if state.behind == 1 {
+                    "1 more request is waiting behind this one.".to_owned()
+                } else {
+                    format!("{} more requests are waiting behind this one.", state.behind)
+                };
+                body = body.child(
+                    self.said("access-waiting-behind", text)
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground),
+                );
+            }
+        }
+        for (index, request) in state.project_requests.iter().enumerate() {
+            body = body.child(self.project_request(index, request, cx));
+        }
+        if let Some(folder) = self.adding.front() {
+            body = body.child(self.add_folder_card(folder, cx));
+        }
+        if count == 0 {
+            let (next, copy) = if state.projects.is_empty() {
+                (
+                    "Nothing is waiting. Add a project first: run `oxidevault-cli setup` in a project folder.",
+                    CopyText::SetupCommand { environment: None },
+                )
+            } else {
+                (
+                    "Nothing is waiting. Run a command through the CLI and its request appears here.",
+                    CopyText::RunCommand { environment: None },
+                )
+            };
+            self.note("access-waiting-next", next);
+            body = body.child(compact_empty(
+                "access-waiting-empty",
+                next,
+                self.copy_control("waiting", copy, cx),
+                cx,
+            ));
+        }
+        Some(
+            group("access-waiting")
+                .title(tagged(
+                    "access-waiting-title",
+                    div()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(format!("Waiting for you ({count})")),
+                ))
+                .child(body)
+                .into_any_element(),
+        )
+    }
+
+    /// A folder from the picker. Nothing in it is read until **Add**, the rule that holds
+    /// for a folder a terminal names.
+    fn add_folder_card(&self, folder: &super::Adding, cx: &Context<Self>) -> Div {
+        let name = ProjectName::new(&folder.folder, self.home());
+        let queued = self.adding.len();
+        let muted = cx.theme().muted_foreground;
+        let environment = environment_scope(folder.environment.as_deref());
+        tagged(
+            "access-add-card",
+            v_flex()
+                .gap_1()
+                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Add this folder?"))
+                .child(
+                    self.said("access-add-folder", format!("Folder: {}", name.full))
+                        .text_sm(),
+                )
+                .child(
+                    self.said("access-add-environment", format!("Environment: {environment}"))
+                        .text_sm(),
+                )
+                .when(queued > 1, |el| {
+                    let text = if queued == 2 {
+                        "1 more folder waits after this one.".to_owned()
+                    } else {
+                        format!("{} more folders wait after this one.", queued - 1)
+                    };
+                    el.child(self.said("access-add-queued", text).text_sm().text_color(muted))
+                })
+                .child(hint("Nothing in this folder is read until you add it.", cx))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .pt_1()
+                        .child(tagged(
+                            "access-add-cancel",
+                            Button::new("access-add-cancel")
+                                .small()
+                                .label("Not now")
+                                .on_click(cx.listener(|panel, _, _, cx| panel.skip_folder(cx))),
+                        ))
+                        .child(tagged(
+                            "access-add-confirm",
+                            Button::new("access-add-confirm")
+                                .primary()
+                                .small()
+                                .label("Add")
+                                .on_click(cx.listener(|panel, _, _, cx| panel.confirm_folder(cx))),
+                        )),
+                ),
+        )
+        .p_3()
+        .border_1()
+        .rounded_md()
+        .border_color(cx.theme().border)
+    }
+
+    /// One approval card. A run is a description list of what runs and where, then a table of
+    /// each key and where its value comes from. Every path, program and argument is shown
+    /// whole, with control and bidirectional characters escaped.
+    fn pending(&self, request: &PromptSummary, cx: &Context<Self>) -> Div {
+        let id = request.id;
+        let muted = cx.theme().muted_foreground;
+        let selected = self
+            .login
+            .filter(|(request_id, _)| *request_id == id)
+            .map(|(_, entry)| entry);
+        let chosen = request.choices.is_empty()
+            || selected.is_some_and(|entry| request.choices.iter().any(|login| login.id == entry));
+        let guarded = self.state.allow_guarded;
+        let allow_reason = if chosen {
+            "Available in a moment, so a stray click cannot approve this request."
+        } else {
+            "Choose the login to fill first."
+        };
+        // A value that wraps instead of being cut off: the text of a path or an argument is
+        // what the person approves.
+        let whole =
+            |selector: &'static str, text: String| self.said(selector, text).text_sm().min_w_0().whitespace_normal();
+        let mut body = v_flex().gap_2().child(
+            div()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(request.heading.clone()),
+        );
+        if let Some(run) = &request.run {
+            let arguments = arguments_text(&run.arguments);
+            let project = request
+                .project
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default();
+            let facts = DescriptionList::horizontal()
+                .small()
+                .columns(1)
+                .label_width(px(110.))
+                .item(
+                    "Program",
+                    whole("approval-program", display_text(&run.program)).into_any_element(),
+                    1,
+                )
+                .item(
+                    "Arguments",
+                    whole("approval-arguments", arguments).into_any_element(),
+                    1,
+                )
+                .item(
+                    "Project",
+                    whole("approval-project", display_text(&project)).into_any_element(),
+                    1,
+                )
+                .item(
+                    "Environment",
+                    whole(
+                        "approval-environment",
+                        environment_scope(request.environment.as_deref()),
+                    )
+                    .into_any_element(),
+                    1,
+                )
+                .item(
+                    "Requested by",
+                    whole("approval-recipient", display_text(&run.recipient)).into_any_element(),
+                    1,
+                );
+            body = body.child(facts);
+            let rows: Vec<TableRow> = run
+                .values
+                .iter()
+                .enumerate()
+                .map(|(index, value)| {
+                    let source = format!(
+                        "{} of \u{201c}{}\u{201d}",
+                        display_text(&value.field),
+                        display_text(&value.entry)
+                    );
+                    self.note(
+                        format!("approval-value-{index}"),
+                        format!("{} receives {source} (alias {})", value.key, value.alias),
+                    );
+                    let cells = Cells::new(&COLS, "keys", index);
+                    TableRow::new()
+                        .id(("approval-key-row", index))
+                        .child(cells.put(tagged(format!("approval-value-{index}"), value.key.clone())))
+                        .child(
+                            cells.put(
+                                v_flex()
+                                    .child(self.said(format!("approval-source-{index}"), source).text_sm())
+                                    .child(
+                                        self.said(format!("approval-alias-{index}"), format!("alias {}", value.alias))
+                                            .text_xs()
+                                            .text_color(muted),
+                                    ),
+                            ),
+                        )
+                })
+                .collect();
+            body = if rows.is_empty() {
+                body.child(
+                    self.said("approval-no-keys", "No key receives a vault value.")
+                        .text_sm()
+                        .text_color(muted),
+                )
+            } else {
+                body.child(table("Keys and where each value comes from", &HEADS, rows))
+            };
+            body = body.children(self.literal_keys(run, cx));
+            body = body.child(
+                self.said(
+                    "approval-disclosure",
+                    "The approved child can read and print these values.",
+                )
+                .text_sm(),
+            );
+        } else {
+            body = body.children(
+                request
+                    .details
+                    .iter()
+                    .map(|text| div().text_sm().child(display_text(text))),
+            );
+        }
+        if let Some(remaining) = self.state.remaining {
+            body = body
+                .child(
+                    self.said("approval-remaining", format!("Expires in {} s", remaining.as_secs()))
+                        .text_sm()
+                        .text_color(muted),
+                )
+                .child(
+                    tagged(
+                        "approval-remaining-bar",
+                        Progress::new("approval-remaining-bar")
+                            .accessibility_label("Time left to answer this request")
+                            .value(remaining.as_secs_f32() / 60. * 100.),
+                    )
+                    .w_48(),
+                );
+        }
+        let timed_offered = request.run.is_some() && !self.state.grant_cap;
+        let timed_open = self.timed.as_ref().is_some_and(|timed| timed.id == id);
+        let fill = !request.choices.is_empty();
+        tagged("access-pending", body)
+            .p_3()
+            .border_1()
+            .rounded_md()
+            .border_color(cx.theme().primary)
+            .child(
+                v_flex()
+                    .gap_2()
+                    .pt_2()
+                    .when(fill, |el| {
+                        el.child(
+                            self.said(
+                                "access-login-title",
+                                "Choose one entry to fill. Nothing is filled until you choose.",
+                            )
+                            .text_sm()
+                            .text_color(muted),
+                        )
+                    })
+                    .children(request.choices.iter().enumerate().map(|(index, login)| {
+                        let entry = login.id;
+                        // The title and the user name beside it, whole: a long title wraps
+                        // inside the button and is never cut.
+                        let text = if login.user.is_empty() {
+                            display_text(&login.title)
+                        } else {
+                            format!("{} \u{b7} {}", display_text(&login.title), display_text(&login.user))
+                        };
+                        choice(
+                            format!("access-login-{index}"),
+                            format!("access-login-selected-{index}"),
+                            Button::new(("choose-login", index))
+                                .small()
+                                .h_auto()
+                                .py_1()
+                                .child(
+                                    self.said(format!("access-login-text-{index}"), text)
+                                        .min_w_0()
+                                        .whitespace_normal(),
+                                )
+                                .on_click(cx.listener(move |panel, _, _, cx| {
+                                    panel.login = Some((id, entry));
+                                    cx.notify();
+                                })),
+                            selected == Some(entry),
+                        )
+                    }))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(tagged(
+                                "access-deny",
+                                Button::new("access-deny")
+                                    .label("Deny")
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        cx.emit(Action::Decide {
+                                            id,
+                                            allow: false,
+                                            login: None,
+                                        });
+                                    })),
+                            ))
+                            .when(timed_offered, |row| {
+                                row.child(
+                                    tagged(
+                                        "access-allow-for",
+                                        Button::new("access-allow-for")
+                                            .label("Allow for…")
+                                            .selected(timed_open)
+                                            .disabled(guarded)
+                                            .on_click(cx.listener(move |panel, event: &ClickEvent, window, cx| {
+                                                // The click that brought the window forward is not a choice.
+                                                if event.first_focus() {
+                                                    return;
+                                                }
+                                                panel.toggle_timed(id, window, cx);
+                                            })),
+                                    )
+                                    .when(timed_open, |el| el.child(tagged("access-allow-for-open", div()))),
+                                )
+                            })
+                            .child(
+                                tagged(
+                                    "access-allow",
+                                    Button::new("access-allow")
+                                        .primary()
+                                        .label("Allow once")
+                                        // Greyed out while the guard runs. Deny stays available.
+                                        .disabled(!chosen || guarded)
+                                        .on_click(cx.listener(move |panel, event: &ClickEvent, _, cx| {
+                                            // The click that brought the window forward is not an answer.
+                                            if panel.state.allow_guarded || event.first_focus() {
+                                                return;
+                                            }
+                                            cx.emit(Action::Decide {
+                                                id,
+                                                allow: true,
+                                                login: selected,
+                                            });
+                                        })),
+                                )
+                                .when(guarded, |el| el.child(tagged("access-allow-guarded", div()))),
+                            ),
+                    )
+                    .children(self.gate("access-allow", !chosen || guarded, allow_reason, cx))
+                    .when(timed_offered, |el| {
+                        // Recorded with the other gates. The reason is the one drawn above.
+                        let _ = self.gate("access-allow-for", guarded, allow_reason, cx);
+                        el
+                    })
+                    .when(request.run.is_some() && self.state.grant_cap, |el| {
+                        el.child(
+                            self.said(
+                                "access-allow-for-absent",
+                                "Allow for… is not offered while 8 timed approvals are active. \
+                                 Stop one in the list above, or use Allow once.",
+                            )
+                            .text_xs()
+                            .text_color(muted),
+                        )
+                    })
+                    .children(
+                        request
+                            .run
+                            .as_ref()
+                            .filter(|_| timed_offered && timed_open)
+                            .and_then(|run| self.timed_panel(run, cx)),
+                    ),
+            )
+    }
+
+    /// The template's literal keys. The names are always listed. The values stay behind **Show**,
+    /// collapsed by default, because a literal may have been pasted into the file by mistake.
+    /// Both come from the template file and never from the vault, go through the same escaping
+    /// as the arguments and wrap whole.
+    fn literal_keys(&self, run: &RunSummary, cx: &Context<Self>) -> Vec<AnyElement> {
+        if run.literals.is_empty() {
+            return Vec::new();
+        }
+        let muted = cx.theme().muted_foreground;
+        let count = run.literals.len();
+        let noun = if count == 1 { "key" } else { "keys" };
+        let names = run
+            .literals
+            .iter()
+            .map(|literal| display_text(&literal.key))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let open = self.literals_open;
+        let mut rows = vec![
+            h_flex()
+                .gap_2()
+                .items_start()
+                .child(
+                    self.said("approval-literals", format!("{count} literal {noun}: {names}"))
+                        .text_sm()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .text_color(muted),
+                )
+                .child(tagged(
+                    "approval-literals-show",
+                    Button::new("approval-literals-show")
+                        .small()
+                        .label(if open { "Hide" } else { "Show" })
+                        .selected(open)
+                        .on_click(cx.listener(|panel, _, _, cx| {
+                            panel.literals_open = !panel.literals_open;
+                            cx.notify();
+                        })),
+                ))
+                .into_any_element(),
+        ];
+        if open {
+            rows.extend(run.literals.iter().enumerate().map(|(index, literal)| {
+                self.said(
+                    format!("approval-literal-{index}"),
+                    format!("{} = \"{}\"", display_text(&literal.key), display_text(&literal.value)),
+                )
+                .text_sm()
+                .min_w_0()
+                .whitespace_normal()
+                .into_any_element()
+            }));
+        }
+        rows
+    }
+
+    /// A terminal named a folder the desktop does not know. Nothing is read until Add.
+    fn project_request(&self, index: usize, request: &ProjectRequest, cx: &Context<Self>) -> Div {
+        let id = request.id;
+        let guarded = self.state.add_guarded.contains(&id);
+        let muted = cx.theme().muted_foreground;
+        let seconds = request.remaining.as_secs();
+        tagged(
+            format!("project-request-{index}"),
+            v_flex()
+                .gap_1()
+                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Add this project?"))
+                .child(div().text_sm().child(format!(
+                    "Folder: {}",
+                    display_text(&request.project.path.display().to_string())
+                )))
+                .child(div().text_sm().child(format!(
+                    "Environment: {}",
+                    environment_scope(request.project.environment.as_deref())
+                )))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(muted)
+                        .child(format!("Requested by: {}", display_text(&request.client))),
+                )
+                .child(div().text_sm().text_color(muted).child(format!(
+                    "Nothing in this folder is read until you add it. Expires in {seconds} s"
+                )))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .pt_1()
+                        .child(tagged(
+                            format!("project-request-decline-{index}"),
+                            Button::new(("project-request-decline", index))
+                                .small()
+                                .label("Not now")
+                                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Action::DeclineProject(id)))),
+                        ))
+                        .child(
+                            tagged(
+                                format!("project-request-add-{index}"),
+                                Button::new(("project-request-add", index))
+                                    .primary()
+                                    .small()
+                                    .label("Add")
+                                    // Greyed out while the guard runs. Not now stays available.
+                                    .disabled(guarded)
+                                    .on_click(cx.listener(move |panel, _, _, cx| {
+                                        if panel.state.add_guarded.contains(&id) {
+                                            return;
+                                        }
+                                        cx.emit(Action::ConfirmProject(id));
+                                    })),
+                            )
+                            .when(guarded, |el| {
+                                el.child(tagged(format!("project-request-add-guarded-{index}"), div()))
+                            }),
+                        ),
+                )
+                .children(self.gate(
+                    &format!("project-request-add-{index}"),
+                    guarded,
+                    "Available in a moment, so a stray click cannot add this project.",
+                    cx,
+                )),
+        )
+        .p_3()
+        .border_1()
+        .rounded_md()
+        .border_color(cx.theme().border)
+    }
+}

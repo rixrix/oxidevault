@@ -1,0 +1,445 @@
+//! Approvals for a limited time. Each covers one exact run plan and lives in this process's
+//! memory only: nothing here is serialized, logged or formatted, and no type derives `Debug`.
+//!
+//! A grant marked to keep working after the vault locks owns a [`Holder`]: a copy of the
+//! values of its own bindings in the core's wiping container. Dropping the grant wipes them.
+//!
+//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-18] [DES-GRANT]
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+use oxidevault_access::history::{GrantEndReason, MAX_ACTIVE_GRANTS, grant_use_limit, valid_grant_lifetime};
+use oxidevault_core::AccessFieldValue;
+
+use super::launch;
+use super::store::Binding;
+
+/// Time since this clock was made, counting time the machine was asleep.
+///
+/// The standard monotonic clock stops while the machine sleeps, and the wall clock can be
+/// set. Each reading adds the larger of the two steps since the last reading, so the total
+/// never goes back, never runs slower than awake time, and includes sleep whenever the wall
+/// clock moved across it. A wall clock set forward ends a grant early. A wall clock set back
+/// during sleep is the one case that hides that sleep.
+pub(super) struct Continuous {
+    awake: Instant,
+    dated: SystemTime,
+    total: Duration,
+}
+
+impl Continuous {
+    pub(super) fn new() -> Self {
+        Self {
+            awake: Instant::now(),
+            dated: SystemTime::now(),
+            total: Duration::ZERO,
+        }
+    }
+
+    pub(super) fn now(&mut self) -> Duration {
+        let (awake, dated) = (Instant::now(), SystemTime::now());
+        let step = awake
+            .saturating_duration_since(self.awake)
+            .max(dated.duration_since(self.dated).unwrap_or_default());
+        self.total = self.total.saturating_add(step);
+        (self.awake, self.dated) = (awake, dated);
+        self.total
+    }
+}
+
+/// The values of one grant's bindings, by binding identifier. Separate from the vault
+/// session: it is filled once at approval and never refreshed.
+pub(super) struct Holder(BTreeMap<String, AccessFieldValue>);
+
+impl Holder {
+    pub(super) fn new(values: BTreeMap<String, AccessFieldValue>) -> Self {
+        Self(values)
+    }
+
+    pub(super) fn value(&self, binding: &str) -> Option<&AccessFieldValue> {
+        self.0.get(binding)
+    }
+
+    pub(super) fn values(&self) -> impl Iterator<Item = &AccessFieldValue> {
+        self.0.values()
+    }
+}
+
+/// Releases made from a holder while the vault was locked or local access was idle.
+#[derive(Clone, Default)]
+pub(super) struct Unattended {
+    pub count: u32,
+    /// UTC, RFC 3339.
+    pub first: Option<String>,
+    pub last: Option<String>,
+}
+
+/// What the person approved, and the limits of the approval.
+pub(super) struct Terms {
+    pub pair: String,
+    pub scope: launch::Scope,
+    pub program: PathBuf,
+    pub identity: launch::Identity,
+    pub argv: Vec<String>,
+    pub bindings: Vec<Binding>,
+    /// Template keys that receive a vault field. Names only.
+    pub keys: Vec<String>,
+    pub lifetime_secs: u32,
+    pub holder: Option<Holder>,
+    /// What each bound field held at approval, by binding identifier, as a digest keyed
+    /// with `salt`. Compared after a vault change, so only a grant whose own field
+    /// changed ends. The salt is random per grant and both stay in memory.
+    pub marks: BTreeMap<String, [u8; 32]>,
+    pub salt: [u8; 32],
+    /// Wall-clock end in Unix seconds, for display only.
+    pub expires_at: u64,
+}
+
+/// The mark of one field value under a grant's salt.
+pub(super) fn mark(salt: &[u8; 32], value: &AccessFieldValue) -> [u8; 32] {
+    use sha2::Digest as _;
+    let mut hash = sha2::Sha256::new();
+    hash.update(salt);
+    hash.update(value.as_str().as_bytes());
+    hash.finalize().into()
+}
+
+pub(super) struct Grant {
+    /// Counted per desktop process. History names the grant by it. No client receives it.
+    pub ordinal: u64,
+    pub terms: Terms,
+    /// End on the continuous clock. Fixed at approval: a use never moves it.
+    pub ends: Duration,
+    pub used: u32,
+    pub limit: u32,
+    pub unattended: Unattended,
+}
+
+impl Grant {
+    pub(super) fn name(&self) -> String {
+        format!("grant-{}", self.ordinal)
+    }
+
+    pub(super) fn held(&self) -> bool {
+        self.terms.holder.is_some()
+    }
+
+    /// The parts of a request that are compared without reading a file. The template
+    /// digest, the program's identity and the bindings are compared by the broker next.
+    fn names(&self, pair: &str, project: &Path, environment: Option<&str>, program: &Path, argv: &[String]) -> bool {
+        self.terms.pair == pair
+            && self.terms.scope.project == project
+            && self.terms.scope.environment.as_deref() == environment
+            && self.terms.program == program
+            && self.terms.argv == argv
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Refused {
+    /// Not one of the fixed options and not a custom time inside the allowed range.
+    Lifetime,
+    /// [`MAX_ACTIVE_GRANTS`] grants are active.
+    Full,
+}
+
+#[derive(Default)]
+pub(super) struct Grants {
+    last: u64,
+    active: Vec<Grant>,
+}
+
+impl Grants {
+    pub(super) fn full(&self) -> bool {
+        self.active.len() >= MAX_ACTIVE_GRANTS
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.active.is_empty()
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = &Grant> {
+        self.active.iter()
+    }
+
+    pub(super) fn held(&self) -> usize {
+        self.active.iter().filter(|grant| grant.held()).count()
+    }
+
+    pub(super) fn get(&self, ordinal: u64) -> Option<&Grant> {
+        self.active.iter().find(|grant| grant.ordinal == ordinal)
+    }
+
+    pub(super) fn get_mut(&mut self, ordinal: u64) -> Option<&mut Grant> {
+        self.active.iter_mut().find(|grant| grant.ordinal == ordinal)
+    }
+
+    /// Check the lifetime and the cap without changing anything, so a refusal can be
+    /// reported before the approval is consumed.
+    pub(super) fn admits(&self, lifetime_secs: u32) -> Result<u32, Refused> {
+        if !valid_grant_lifetime(lifetime_secs) {
+            return Err(Refused::Lifetime);
+        }
+        let limit = grant_use_limit(lifetime_secs).ok_or(Refused::Lifetime)?;
+        if self.full() {
+            return Err(Refused::Full);
+        }
+        Ok(limit)
+    }
+
+    /// Add a grant. The lifetime and the cap are checked again here, under the same
+    /// exclusive borrow as the insertion.
+    pub(super) fn create(&mut self, terms: Terms, now: Duration) -> Result<u64, Refused> {
+        let limit = self.admits(terms.lifetime_secs)?;
+        self.last += 1;
+        self.active.push(Grant {
+            ordinal: self.last,
+            ends: now.saturating_add(Duration::from_secs(u64::from(terms.lifetime_secs))),
+            terms,
+            used: 0,
+            limit,
+            unattended: Unattended::default(),
+        });
+        Ok(self.last)
+    }
+
+    /// The grant that names this pair, project, environment, program and argument list.
+    pub(super) fn covering(
+        &self,
+        pair: &str,
+        project: &Path,
+        environment: Option<&str>,
+        program: &Path,
+        argv: &[String],
+    ) -> Option<u64> {
+        self.active
+            .iter()
+            .find(|grant| grant.names(pair, project, environment, program, argv))
+            .map(|grant| grant.ordinal)
+    }
+
+    /// Why a grant can no longer be used, by time or by count.
+    pub(super) fn spent(&self, ordinal: u64, now: Duration) -> Option<GrantEndReason> {
+        let grant = self.get(ordinal)?;
+        if now >= grant.ends {
+            Some(GrantEndReason::Lifetime)
+        } else if grant.used >= grant.limit {
+            Some(GrantEndReason::UseCount)
+        } else {
+            None
+        }
+    }
+
+    /// Count one use. The time and count limits are checked under the same exclusive
+    /// borrow as the increment, so no two callers can take the last use.
+    ///
+    /// # Errors
+    /// The reason the grant must end. `Stopped` when it no longer exists.
+    pub(super) fn take_use(&mut self, ordinal: u64, now: Duration) -> Result<u32, GrantEndReason> {
+        if let Some(reason) = self.spent(ordinal, now) {
+            return Err(reason);
+        }
+        let grant = self.get_mut(ordinal).ok_or(GrantEndReason::Stopped)?;
+        grant.used += 1;
+        Ok(grant.used)
+    }
+
+    /// Take a grant out. Dropping it wipes its holder.
+    pub(super) fn remove(&mut self, ordinal: u64) -> Option<Grant> {
+        let index = self.active.iter().position(|grant| grant.ordinal == ordinal)?;
+        Some(self.active.remove(index))
+    }
+
+    pub(super) fn matching(&self, ends: impl Fn(&Grant) -> bool) -> Vec<u64> {
+        self.active
+            .iter()
+            .filter(|grant| ends(grant))
+            .map(|grant| grant.ordinal)
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Barrier, Mutex};
+    use std::thread;
+
+    use oxidevault_access::history::{GRANT_LIFETIMES, MAX_GRANT_LIFETIME, MIN_GRANT_LIFETIME};
+
+    use super::*;
+
+    fn terms(project: &Path, lifetime_secs: u32, argument: &str) -> Terms {
+        let program = PathBuf::from("/bin/echo");
+        let (scope, _) = launch::Scope::prepare(project.to_path_buf(), None).expect("synthetic scope");
+        Terms {
+            pair: "pair-a".into(),
+            scope,
+            identity: launch::Identity::executable(&program).expect("program"),
+            program,
+            argv: vec![argument.into()],
+            bindings: vec![],
+            keys: vec![],
+            lifetime_secs,
+            holder: None,
+            marks: BTreeMap::new(),
+            salt: [0; 32],
+            expires_at: 1,
+        }
+    }
+
+    fn project() -> (tempfile::TempDir, PathBuf) {
+        let temp = tempfile::tempdir().expect("project");
+        let dir = launch::project(temp.path()).expect("canonical project");
+        std::fs::write(dir.join(".env.oxidevault"), "SAMPLE={{sample}}\n").expect("template");
+        (temp, dir)
+    }
+
+    #[test]
+    fn the_broker_accepts_the_four_options_and_a_custom_time_in_range_only() {
+        let (_temp, dir) = project();
+        for (seconds, uses) in [
+            (GRANT_LIFETIMES[0], 100),
+            (GRANT_LIFETIMES[1], 200),
+            (GRANT_LIFETIMES[2], 400),
+            (GRANT_LIFETIMES[3], 1_600),
+            (MIN_GRANT_LIFETIME, 100),
+            (MAX_GRANT_LIFETIME, 4_800),
+            (901, 200),
+        ] {
+            let mut grants = Grants::default();
+            let id = grants
+                .create(terms(&dir, seconds, "a"), Duration::from_secs(10))
+                .expect("lifetime in range");
+            let grant = grants.get(id).expect("grant");
+            assert_eq!(grant.limit, uses, "{seconds} s");
+            assert_eq!(grant.ends, Duration::from_secs(10 + u64::from(seconds)));
+        }
+        for seconds in [0, 1, MIN_GRANT_LIFETIME - 1, MAX_GRANT_LIFETIME + 1, u32::MAX] {
+            let mut grants = Grants::default();
+            assert_eq!(grants.admits(seconds), Err(Refused::Lifetime), "{seconds} s");
+            assert_eq!(
+                grants.create(terms(&dir, seconds, "a"), Duration::ZERO).err(),
+                Some(Refused::Lifetime)
+            );
+            assert!(grants.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_grant_ends_on_time_and_a_use_does_not_extend_it() {
+        let (_temp, dir) = project();
+        let mut grants = Grants::default();
+        let start = Duration::from_secs(1_000);
+        let id = grants.create(terms(&dir, 900, "a"), start).expect("grant");
+        let last = start + Duration::from_secs(899);
+        assert_eq!(grants.take_use(id, last), Ok(1));
+        assert_eq!(grants.take_use(id, last), Ok(2));
+        // Two uses in the last second did not move the end.
+        assert_eq!(grants.get(id).expect("grant").ends, start + Duration::from_secs(900));
+        assert_eq!(
+            grants.take_use(id, start + Duration::from_secs(900)),
+            Err(GrantEndReason::Lifetime)
+        );
+        assert_eq!(grants.get(id).expect("grant").used, 2);
+    }
+
+    #[test]
+    fn the_sleep_counting_clock_never_goes_back_and_never_runs_slower_than_awake_time() {
+        let mut clock = Continuous::new();
+        let first = clock.now();
+        // The wall clock was set far back: the reading still follows awake time.
+        clock.dated = SystemTime::now() + Duration::from_secs(86_400);
+        thread::sleep(Duration::from_millis(20));
+        let second = clock.now();
+        assert!(second >= first + Duration::from_millis(20));
+        // The wall clock moved an hour while the awake clock did not: that hour counts.
+        clock.dated = SystemTime::now() - Duration::from_secs(3_600);
+        let third = clock.now();
+        assert!(third >= second + Duration::from_secs(3_600));
+        assert!(clock.now() >= third);
+    }
+
+    #[test]
+    fn competing_requests_take_exactly_the_use_limit() {
+        let (_temp, dir) = project();
+        let mut grants = Grants::default();
+        let id = grants.create(terms(&dir, 300, "a"), Duration::ZERO).expect("grant");
+        let limit = grants.get(id).expect("grant").limit as usize;
+        let grants = Arc::new(Mutex::new(grants));
+        let workers = 8;
+        let start = Arc::new(Barrier::new(workers));
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                let (grants, start) = (grants.clone(), start.clone());
+                thread::spawn(move || {
+                    start.wait();
+                    (0..limit)
+                        .filter(|_| {
+                            grants
+                                .lock()
+                                .expect("grants")
+                                .take_use(id, Duration::from_secs(1))
+                                .is_ok()
+                        })
+                        .count()
+                })
+            })
+            .collect();
+        let taken: usize = handles.into_iter().map(|h| h.join().expect("worker")).sum();
+        assert_eq!(taken, limit);
+        let grants = grants.lock().expect("grants");
+        assert_eq!(grants.get(id).expect("grant").used as usize, limit);
+        assert_eq!(grants.spent(id, Duration::from_secs(1)), Some(GrantEndReason::UseCount));
+    }
+
+    #[test]
+    fn competing_approvals_create_at_most_eight_grants() {
+        let (_temp, dir) = project();
+        let grants = Arc::new(Mutex::new(Grants::default()));
+        let workers = 24;
+        let start = Arc::new(Barrier::new(workers));
+        let handles: Vec<_> = (0..workers)
+            .map(|worker| {
+                let (grants, start) = (grants.clone(), start.clone());
+                let terms = terms(&dir, 900, &format!("argument-{worker}"));
+                thread::spawn(move || {
+                    start.wait();
+                    grants.lock().expect("grants").create(terms, Duration::ZERO)
+                })
+            })
+            .collect();
+        let results: Vec<_> = handles.into_iter().map(|h| h.join().expect("worker")).collect();
+        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), MAX_ACTIVE_GRANTS);
+        assert!(results.iter().all(|r| r.is_ok() || *r == Err(Refused::Full)));
+        let mut grants = grants.lock().expect("grants");
+        assert!(grants.full());
+        assert_eq!(grants.admits(900), Err(Refused::Full));
+        // An ended grant frees one place, and ordinals are never reused.
+        let first = grants.iter().map(|g| g.ordinal).min().expect("a grant");
+        assert!(grants.remove(first).is_some());
+        let next = grants.create(terms(&dir, 900, "later"), Duration::ZERO).expect("place");
+        assert_eq!(next, MAX_ACTIVE_GRANTS as u64 + 1);
+    }
+
+    #[test]
+    fn only_the_named_plan_is_covered() {
+        let (_temp, dir) = project();
+        let mut grants = Grants::default();
+        let id = grants.create(terms(&dir, 900, "a"), Duration::ZERO).expect("grant");
+        let echo = Path::new("/bin/echo");
+        let argv = vec!["a".to_owned()];
+        assert_eq!(grants.covering("pair-a", &dir, None, echo, &argv), Some(id));
+        assert_eq!(grants.covering("pair-b", &dir, None, echo, &argv), None);
+        assert_eq!(grants.covering("pair-a", Path::new("/"), None, echo, &argv), None);
+        assert_eq!(grants.covering("pair-a", &dir, Some("staging"), echo, &argv), None);
+        assert_eq!(
+            grants.covering("pair-a", &dir, None, Path::new("/bin/cat"), &argv),
+            None
+        );
+        for other in [vec![], vec!["b".to_owned()], vec!["a".to_owned(), "a".to_owned()]] {
+            assert_eq!(grants.covering("pair-a", &dir, None, echo, &other), None);
+        }
+    }
+}

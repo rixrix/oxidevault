@@ -50,6 +50,11 @@ pub enum Prompt {
     MoveEntry {
         id: EntryId,
     },
+    /// The entry is bound in local access. Deleting or moving it needs this confirmation first.
+    ConfirmBoundEntry {
+        id: EntryId,
+        moving: bool,
+    },
     /// Permanent delete of an entry (it is in the recycle bin).
     ConfirmDeleteEntry(EntryId),
     ConfirmDeleteGroup(GroupId),
@@ -491,6 +496,14 @@ impl Dialogs {
                     }
                 }
             }
+            Prompt::ConfirmBoundEntry { id, moving } => self.session.update(cx, |s, cx| {
+                s.prompt = None;
+                if moving {
+                    s.set_prompt(Some(Prompt::MoveEntry { id }), cx);
+                } else {
+                    s.delete_entry_checked(id, cx);
+                }
+            }),
             Prompt::ConfirmDeleteEntry(id) => self.session.update(cx, |s, cx| {
                 s.prompt = None;
                 s.delete_entry_now(id, cx);
@@ -587,6 +600,8 @@ fn title_of(prompt: &Prompt) -> &'static str {
         Prompt::RenameGroup { .. } => "Rename group",
         Prompt::MoveGroup { .. } => "Move group to",
         Prompt::MoveEntry { .. } => "Move entry to",
+        Prompt::ConfirmBoundEntry { moving: true, .. } => "Move an entry that local access uses?",
+        Prompt::ConfirmBoundEntry { moving: false, .. } => "Delete an entry that local access uses?",
         Prompt::ConfirmDeleteEntry(_) => "Delete permanently?",
         Prompt::ConfirmDeleteGroup(_) => "Delete group?",
         Prompt::ConfirmEmptyBin => "Empty the recycle bin?",
@@ -672,6 +687,50 @@ impl Render for Dialogs {
                         .label("Cancel")
                         .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                 );
+            }
+            Prompt::ConfirmBoundEntry { id, moving } => {
+                let session = self.session.read(cx);
+                let title = session
+                    .detail
+                    .as_ref()
+                    .filter(|detail| detail.summary.id == *id)
+                    .map(|detail| detail.summary.title.clone())
+                    .or_else(|| {
+                        session
+                            .results
+                            .iter()
+                            .find(|entry| entry.id == *id)
+                            .map(|entry| entry.title.clone())
+                    })
+                    .unwrap_or_default();
+                let warning = crate::session::bound_entry_warning(&title, &session.uses_of(*id), *moving);
+                body = body.child(
+                    div()
+                        .debug_selector(|| "bound-entry-warning".into())
+                        .text_sm()
+                        .text_color(muted)
+                        .child(warning),
+                );
+                buttons = buttons
+                    .child(
+                        Button::new("cancel")
+                            .icon(icon(Ph::X))
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                    )
+                    .child(if *moving {
+                        Button::new("ok")
+                            .primary()
+                            .icon(icon(Ph::Folder))
+                            .label("Choose where to move it")
+                            .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx)))
+                    } else {
+                        Button::new("ok")
+                            .danger()
+                            .icon(icon(Ph::Trash))
+                            .label("Delete anyway")
+                            .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx)))
+                    });
             }
             Prompt::ConfirmDeleteEntry(_) => {
                 body = body.child(div().text_sm().text_color(muted).child(
@@ -1161,8 +1220,12 @@ fn dialog_icon(prompt: &Prompt) -> Ph {
     match prompt {
         Prompt::NewGroup { .. } => Ph::FolderPlus,
         Prompt::RenameGroup { .. } | Prompt::UnsavedOnSwitch { .. } => Ph::PencilSimple,
-        Prompt::MoveGroup { .. } | Prompt::MoveEntry { .. } => Ph::Folder,
-        Prompt::ConfirmDeleteEntry(_) | Prompt::ConfirmDeleteGroup(_) => Ph::Trash,
+        Prompt::MoveGroup { .. } | Prompt::MoveEntry { .. } | Prompt::ConfirmBoundEntry { moving: true, .. } => {
+            Ph::Folder
+        }
+        Prompt::ConfirmDeleteEntry(_)
+        | Prompt::ConfirmDeleteGroup(_)
+        | Prompt::ConfirmBoundEntry { moving: false, .. } => Ph::Trash,
         Prompt::ConfirmEmptyBin => Ph::Recycle,
         Prompt::History(_) => Ph::ClockCounterClockwise,
         Prompt::UnsavedOnLock | Prompt::UnsavedOnVaultSwitch(_) => Ph::Lock,

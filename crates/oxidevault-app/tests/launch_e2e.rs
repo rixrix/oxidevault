@@ -430,3 +430,75 @@ fn a_child_on_a_terminal_reads_a_line_receives_ctrl_c_and_returns_its_status(cx:
     desk.assert_caller_unchanged(&project, &baseline);
     desk.end();
 }
+
+/// The real client, the real screen and a timed approval: the same command runs again
+/// with no card, and one changed argument asks again.
+///
+/// @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-18] [DES-GRANT]
+#[gpui::test]
+fn a_timed_approval_covers_the_same_command_and_a_changed_argument_asks_again(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.pair();
+    let project = desk.project();
+    let run = |desk: &Desk<'_>, argument: &str| {
+        let mut command = Command::new(&desk.cli);
+        command
+            .args(["run", "--", "/bin/echo", "synthetic-fixed", argument])
+            .current_dir(&project)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        desk.caller(&mut command, &["HOME"]);
+        command.spawn().expect("start the real terminal client")
+    };
+    let grants = |desk: &mut Desk<'_>| desk.app.update(desk.cx, |app, _| app.access_grants());
+
+    // The first run asks. The person allows it for 15 minutes.
+    let first = run(&desk, "synthetic-argument-71");
+    wait_for("access-allow", desk.cx);
+    desk.cx.background_executor.advance_clock(Duration::from_millis(700));
+    desk.app
+        .update(desk.cx, |app, cx| app.access_approve_for(900, false, cx))
+        .expect("allow for a time");
+    let ended = finish(first, desk.cx);
+    assert_eq!(ended.code, Some(0), "{}", ended.stderr);
+    assert_eq!(ended.stdout, "synthetic-fixed synthetic-argument-71\n");
+    ended.assert_no_value();
+    assert_eq!(grants(&mut desk), [(1, 1, 100, false)]);
+
+    // The same command again: no card is ever waiting, and the answer is `granted`.
+    let mut second = run(&desk, "synthetic-argument-71");
+    let mut done = false;
+    until("the covered run to end", desk.cx, || {
+        done = second.try_wait().expect("poll the caller").is_some();
+        done
+    });
+    assert_eq!(desk.app.read_with(desk.cx, |app, _| app.access_pending_approvals()), 0);
+    let ended = finish(second, desk.cx);
+    assert_eq!(ended.code, Some(0), "{}", ended.stderr);
+    assert_eq!(ended.stdout, "synthetic-fixed synthetic-argument-71\n");
+    assert!(
+        ended.stderr.contains("Covered by a grant until") && ended.stderr.contains("(use 2 of 100)"),
+        "the client reports the granted release"
+    );
+    ended.assert_no_value();
+    assert_eq!(grants(&mut desk), [(1, 2, 100, false)]);
+
+    // One changed argument is another plan: it asks, and a denial starts nothing.
+    let third = run(&desk, "synthetic-argument-72");
+    wait_for("access-allow", desk.cx);
+    assert_eq!(desk.app.read_with(desk.cx, |app, _| app.access_pending_approvals()), 1);
+    click("access-deny", desk.cx);
+    let ended = finish(third, desk.cx);
+    assert_ne!(ended.code, Some(0));
+    assert!(ended.stdout.is_empty(), "the denied command did not run");
+    assert_eq!(grants(&mut desk), [(1, 2, 100, false)]);
+
+    // History names the grant for both uses and holds no argument.
+    let journal = fs::read_to_string(desk.profile.join("policy.log")).expect("local access journal");
+    let state = journal.lines().last().expect("a committed state");
+    assert_eq!(state.matches("\"kind\":\"grant_used\"").count(), 2);
+    assert_eq!(state.matches("\"kind\":\"grant_created\"").count(), 1);
+    assert!(!journal.contains("synthetic-argument") && !journal.contains("synthetic-fixed"));
+    desk.end();
+}

@@ -1,37 +1,67 @@
 //! Attended controls for the unlocked desktop. Only metadata reaches this view: names of
 //! projects, aliases, entries and fields. It never receives a field value.
 //!
-//! The screen has six areas. Status and pending requests stay above the tabs, so a request
-//! can be answered from any tab. Projects, Clients, Browser and Activity are tabs.
+//! The screen follows [DES-SCREENS]: a status header with counts, the waiting and grants
+//! areas, the setup guide while setup is open, then four tabs with a table each. The
+//! waiting and grants areas sit above the tabs, so a request can be answered from any tab.
 //!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-3] [FR-8] [FR-11] [DES-FLOW]
+//! One file per area: `home` (header and tab bar), `waiting`, `grants`, `guide`, `projects`,
+//! `clients`, `browsers`, `activity`, and `copy` for the only clipboard path.
+//!
+//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-3] [FR-8] [FR-11] [FR-13] [FR-14] [FR-17] [NFR-6] [DES-FLOW] [DES-UX] [DES-SCREENS]
 
-mod areas;
+mod activity;
+mod bind;
+mod browsers;
+#[cfg(test)]
+mod card_tests;
+mod clients;
+mod columns;
 mod copy;
+mod grants;
+mod guide;
+mod home;
+pub(crate) mod lock;
 mod projects;
+pub(crate) mod report;
+#[cfg(test)]
+mod screen_tests;
+mod timed;
+mod waiting;
 
-use std::cell::RefCell;
-use std::path::PathBuf;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement,
+    Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle};
+use gpui_component::group_box::{GroupBox, GroupBoxVariants as _};
 use gpui_component::input::{InputEvent, InputState};
-use gpui_component::{ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_component::table::{Table, TableBody, TableHeader, TableRow};
+use gpui_component::tag::Tag;
+use gpui_component::{ActiveTheme as _, Selectable as _, Sizable as _, h_flex, v_flex};
 use oxidevault_access::protocol::Role;
 use oxidevault_core::EntryId;
 
+pub(crate) use timed::lifetime_text;
+
+use columns::{Cells, Col};
+
 use super::registration::{Browser, State as BrowserState};
 use super::{
-    AliasState, ApprovalId, BindingProject, BindingPurpose, ClientRow, HistoryOperation, HistoryRow, ProjectAliases,
-    ProjectKey, ProjectRequest, ProjectRow, ProjectState, PromptSummary,
+    AliasState, ApprovalId, BindingProject, BindingPurpose, ClientRow, GrantRow, HistoryOperation, HistoryRow,
+    ProjectAliases, ProjectKey, ProjectRequest, ProjectRow, ProjectState, PromptSummary,
 };
 use crate::icons::{Ph, icon};
-use crate::theme::{card, scrim};
+use crate::theme::scrim;
 
 /// Entry titles listed at once in the binding picker.
 pub(crate) const MATCH_LIMIT: usize = 8;
@@ -54,6 +84,19 @@ pub(crate) enum Action {
         allow: bool,
         login: Option<EntryId>,
     },
+    /// **Allow for…** on a run card: approve for a time, optionally keeping the grant after the
+    /// vault locks. The desktop applies the same guard as for **Allow once**.
+    AllowFor {
+        id: ApprovalId,
+        lifetime_secs: u32,
+        keep: bool,
+    },
+    /// **Stop** on a grant row. The id is the broker's own and is never drawn.
+    StopGrant(u64),
+    /// **Pause** on the header: refuse every request and end every grant.
+    Pause,
+    PauseProject(ProjectKey),
+    ResumeProject(ProjectKey),
     ConfirmProject(u64),
     DeclineProject(u64),
     AddProject {
@@ -88,6 +131,8 @@ pub(crate) struct Query {
     pub search: Option<String>,
     /// The entry chosen in the picker, whose eligible fields are needed.
     pub entry: Option<EntryId>,
+    /// The alias of the open picker, whose binding in other projects may be suggested.
+    pub suggest: Option<String>,
 }
 
 #[derive(Default)]
@@ -101,6 +146,8 @@ pub(crate) struct ViewState {
     /// does not answer yet.
     pub allow_guarded: bool,
     pub project_requests: Vec<ProjectRequest>,
+    /// Approvals that wait behind the visible card. Only the visible card is drawn.
+    pub behind: usize,
     /// Requests whose card appeared less than [`ALLOW_GUARD`] ago, so **Add** does not
     /// answer yet. **Not now** always answers.
     pub add_guarded: Vec<u64>,
@@ -120,6 +167,28 @@ pub(crate) struct ViewState {
     /// `None` when a browser's folder could not be read.
     pub browsers: Vec<(Browser, Option<BrowserState>)>,
     pub history: Vec<HistoryRow>,
+    /// Active timed approvals, in approval order. Names and counts only.
+    pub grants: Vec<GrantRow>,
+    /// Eight timed approvals are active, so a run card offers **Allow once** only.
+    pub grant_cap: bool,
+    /// Minutes without input after which the vault locks, for the card's warning.
+    pub idle_minutes: u64,
+    /// Projects that are paused on their own.
+    pub paused: Vec<ProjectKey>,
+    /// An entry and field already bound to the open alias in another project of this vault.
+    pub suggestion: Option<Suggestion>,
+    /// The home folder, so project paths can be shown as `~/…`. `None` shows them whole.
+    pub home: Option<PathBuf>,
+}
+
+/// A binding the person already made for the same alias name in another project. It is only
+/// offered: nothing is bound until the person saves.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Suggestion {
+    pub project: ProjectKey,
+    pub entry: EntryId,
+    pub title: String,
+    pub field: String,
 }
 
 /// The result of the last action, shown under the status line.
@@ -143,10 +212,35 @@ impl Tab {
         match self {
             Self::Projects => "Projects",
             Self::Clients => "Clients",
-            Self::Browser => "Browser",
+            Self::Browser => "Browsers",
             Self::Activity => "Activity",
         }
     }
+
+    /// The name test selectors use: `access-tab-<key>`. It stays the singular it always was.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Projects => "projects",
+            Self::Clients => "clients",
+            Self::Browser => "browser",
+            Self::Activity => "activity",
+        }
+    }
+}
+
+/// A folder chosen in the folder picker. Its template is not read until the user confirms.
+struct Adding {
+    folder: PathBuf,
+    environment: Option<String>,
+}
+
+/// A control that may be disabled, as drawn in the last frame, with the reason it states.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Gate {
+    pub name: String,
+    pub disabled: bool,
+    /// The sentence drawn beside the control while it is disabled. Empty while it is enabled.
+    pub reason: String,
 }
 
 /// A revoke, unbind or removal that waits for the user's confirmation.
@@ -177,8 +271,38 @@ pub(crate) struct Panel {
     removal: Option<Removal>,
     /// Names of the copy controls in the frame being drawn, so they can be enumerated.
     copy_controls: RefCell<Vec<String>>,
+    /// Text of the labelled facts in the frame being drawn, by selector.
+    texts: RefCell<BTreeMap<String, String>>,
+    /// Every control that can be disabled in the frame being drawn.
+    gates: RefCell<Vec<Gate>>,
+    /// The track the guide shows. `None` follows what has been recorded.
+    track: Option<guide::Track>,
+    /// **Show setup guide** was chosen, so the guide stays even when a track is complete.
+    guide_shown: bool,
+    /// The **Not installed** browser group is open.
+    absent_open: bool,
+    /// Folders chosen in the picker and waiting for a confirmation, in order.
+    adding: VecDeque<Adding>,
     filter: Option<HistoryOperation>,
+    /// The Activity tab shows only rows about this project folder.
+    filter_project: Option<PathBuf>,
+    /// The Activity tab shows only rows of this pair, by its identifier.
+    filter_client: Option<String>,
     login: Option<(ApprovalId, EntryId)>,
+    /// A different card appeared. Focus moves to the screen's root at the next frame, so no
+    /// allow control keeps the focus of the card before it and Enter cannot answer the new one.
+    refocus: bool,
+    /// **Show** of the literal keys is open on the visible run card. Closed for every new card.
+    literals_open: bool,
+    /// The **Allow for…** choices on the visible run card. Dropped when another card shows.
+    timed: Option<timed::Timed>,
+    /// The person chose **Pause**, so the suspended state is named as paused.
+    paused_all: bool,
+    /// The scroll of the screen, and whether the confirming action of **Allow for…** still has
+    /// to be brought into view. The confirming action reports its place while it is laid out.
+    scroll: ScrollHandle,
+    reveal: Rc<Cell<bool>>,
+    custom_amount: Entity<InputState>,
     environment: Entity<InputState>,
     search: Entity<InputState>,
     pair_label: Entity<InputState>,
@@ -189,6 +313,12 @@ pub(crate) struct Panel {
 }
 
 impl EventEmitter<Action> for Panel {}
+
+/// A path for drawing: a zero-width break after each slash, so a long path wraps between its
+/// parts and not only at spaces. The text that tests and tooltips read stays as it was.
+fn breakable(path: &str) -> String {
+    path.replace('/', "/\u{200b}")
+}
 
 /// A stable name for test selectors: lower case, with every other character as a hyphen.
 pub(crate) fn slug(text: &str) -> String {
@@ -253,16 +383,80 @@ fn environment_scope(environment: Option<&str>) -> String {
     format!("{} ({filename})", environment_label(environment))
 }
 
-/// Escape formatting controls and literal backslashes at the final display boundary.
+/// Escape formatting controls and literal backslashes at the final display boundary. Letters
+/// and marks that draw as nothing or as blank space, and the bidirectional and zero-width
+/// format characters, are escaped too, so no text can look empty or reorder what is around it.
 pub(crate) fn display_text(text: &str) -> String {
-    text.escape_debug().to_string()
+    let mut out = String::with_capacity(text.len());
+    for c in text.escape_debug() {
+        if invisible(c) {
+            out.push_str(&format!("\\u{{{:x}}}", u32::from(c)));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// A character that draws as nothing or as blank space although it is not white space:
+/// the blank letters (Hangul fillers, braille blank), zero-width and soft characters, and
+/// the bidirectional controls and isolates.
+fn invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00ad}'
+            | '\u{034f}'
+            | '\u{061c}'
+            | '\u{115f}'
+            | '\u{1160}'
+            | '\u{17b4}'
+            | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{2000}'..='\u{200f}'
+            | '\u{2028}'..='\u{202f}'
+            | '\u{205f}'..='\u{206f}'
+            | '\u{2800}'
+            | '\u{3000}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{fff9}'..='\u{fffb}'
+            | '\u{e0000}'..='\u{e0fff}'
+    )
+}
+
+/// Arguments as the approval card shows them: each in double quotes and escaped, separated
+/// by a space, or `none`.
+pub(crate) fn arguments_text(arguments: &[String]) -> String {
+    if arguments.is_empty() {
+        "none".to_owned()
+    } else {
+        arguments
+            .iter()
+            .map(|argument| format!("\"{}\"", display_text(argument)))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+/// A command on one line: the program, then each argument quoted as on the card.
+pub(crate) fn command_text(program: &str, arguments: &[String]) -> String {
+    std::iter::once(display_text(program))
+        .chain(
+            arguments
+                .iter()
+                .map(|argument| format!("\"{}\"", display_text(argument))),
+        )
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// A project as notices and confirmations name it: its folder and its environment.
 pub(crate) fn project_label(key: &ProjectKey) -> String {
     format!(
         "{} (environment {})",
-        key.path.display(),
+        display_text(&key.path.display().to_string()),
         environment_label(key.environment.as_deref())
     )
 }
@@ -284,6 +478,183 @@ fn choice(selector: impl Into<String>, mark: impl Into<String>, button: Button, 
     tagged(selector, button.selected(selected)).when(selected, |el| el.child(tagged(mark, div())))
 }
 
+/// A project folder as the screen shows it: its name, its home-relative path, and the whole
+/// path for the tooltip. All three are escaped for control and bidirectional characters, so
+/// a folder name cannot reorder or hide the text around it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ProjectName {
+    pub name: String,
+    /// `~/Workspace/shop-api` below the home folder, the whole path elsewhere.
+    pub relative: String,
+    pub full: String,
+}
+
+impl ProjectName {
+    pub(crate) fn new(path: &Path, home: Option<&Path>) -> Self {
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        let relative = match home.and_then(|home| path.strip_prefix(home).ok()) {
+            Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+            Some(rest) => format!("~/{}", display_text(&rest.display().to_string())),
+            None => display_text(&path.display().to_string()),
+        };
+        Self {
+            name: display_text(&name),
+            relative,
+            full: display_text(&path.display().to_string()),
+        }
+    }
+}
+
+/// An empty area: what is missing, the next step, and the control that does it.
+fn empty_state(selector: &'static str, title: &'static str, next: impl Into<SharedString>, action: Option<Div>) -> Div {
+    tagged(
+        selector,
+        Empty::new()
+            .p_3()
+            .gap_2()
+            .header(
+                EmptyHeader::new()
+                    .title(EmptyTitle::new().child(title))
+                    .description(EmptyDescription::new().child(next.into())),
+            )
+            .when_some(action, |empty, action| empty.content(EmptyContent::new().child(action))),
+    )
+}
+
+/// The group box every area above the tabs uses. The library default pads each box with
+/// 16 px and gaps of 12 to 16 px, which leaves the tabs below a short window. These are the
+/// same box with tighter padding.
+fn group(id: &'static str) -> GroupBox {
+    GroupBox::new()
+        .id(id)
+        .outline()
+        .gap_1()
+        .content_style(StyleRefinement::default().p_2().gap_2())
+}
+
+/// A short empty area, for the areas above the tabs where height is scarce: one line that
+/// names the next step, and the control that does it.
+fn compact_empty(selector: &'static str, next: impl Into<SharedString>, action: Option<Div>, cx: &gpui::App) -> Div {
+    tagged(
+        selector,
+        h_flex()
+            .gap_2()
+            .items_center()
+            .flex_wrap()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(next.into()),
+            )
+            .children(action),
+    )
+}
+
+/// A table with its column heads. Every table of the screen is built here.
+///
+/// `heads` pairs each column head with its [`Col`], so a cell keeps to its column. Each head's
+/// text is named `table-head-<table>-<column>` for tests.
+fn table(name: &'static str, heads: &[(&'static str, Col)], rows: Vec<TableRow>) -> Table {
+    let table_name = slug(name);
+    Table::new()
+        .small()
+        .accessibility_label(name)
+        .child(TableHeader::new().child(
+            TableRow::new().children(heads.iter().enumerate().map(|(at, (text, col))| {
+                columns::head(*col).child(tagged(format!("table-head-{table_name}-{at}"), *text))
+            })),
+        ))
+        .child(TableBody::new().children(rows))
+}
+
+impl Panel {
+    /// A labelled fact. The text is kept by selector, so tests read what was drawn.
+    fn said(&self, selector: impl Into<String>, text: impl Into<String>) -> Div {
+        let (selector, text) = (selector.into(), text.into());
+        self.texts.borrow_mut().insert(selector.clone(), text.clone());
+        tagged(selector, text)
+    }
+
+    /// Record a fact without drawing it here, because it is drawn as part of a larger element.
+    fn note(&self, selector: impl Into<String>, text: impl Into<String>) {
+        self.texts.borrow_mut().insert(selector.into(), text.into());
+    }
+
+    /// A tag that carries a state word, named and recorded like [`Self::said`].
+    fn note_tag(&self, selector: String, text: &'static str, tag: Tag) -> Div {
+        self.note(selector.clone(), text);
+        tagged(selector, tag.small().child(text))
+    }
+
+    /// Record a control that may be disabled and, while it is, draw the reason beside it.
+    /// Every `disabled(…)` of the screen goes through here, so none is left without a reason.
+    fn gate(&self, name: &str, disabled: bool, reason: &'static str, cx: &Context<Self>) -> Option<Div> {
+        self.gate_text(name, disabled, reason, cx)
+    }
+
+    /// [`Self::gate`] with a reason built at run time, such as the reason a custom time is refused.
+    fn gate_text(&self, name: &str, disabled: bool, reason: impl Into<String>, cx: &Context<Self>) -> Option<Div> {
+        let reason = reason.into();
+        self.gates.borrow_mut().push(Gate {
+            name: name.to_owned(),
+            disabled,
+            reason: if disabled { reason.clone() } else { String::new() },
+        });
+        disabled.then(|| {
+            self.said(format!("{name}-reason"), reason)
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+        })
+    }
+
+    /// The home folder to shorten paths with.
+    fn home(&self) -> Option<&Path> {
+        self.state.home.as_deref()
+    }
+
+    /// The text of a labelled fact in the last frame.
+    pub(crate) fn text(&self, selector: &str) -> Option<String> {
+        self.texts.borrow().get(selector).cloned()
+    }
+
+    /// Every labelled fact of the last frame whose selector starts with `prefix`, in selector order.
+    pub(crate) fn texts_prefixed(&self, prefix: &str) -> Vec<(String, String)> {
+        self.texts
+            .borrow()
+            .iter()
+            .filter(|(selector, _)| selector.starts_with(prefix))
+            .map(|(selector, text)| (selector.clone(), text.clone()))
+            .collect()
+    }
+
+    /// Every disabled-capable control of the last frame with the reason it stated.
+    pub(crate) fn gates(&self) -> Vec<Gate> {
+        self.gates.borrow().clone()
+    }
+
+    /// The setup guide as drawn: the track and each step's title and state word. `None` while
+    /// the guide is not shown.
+    pub(crate) fn guide_steps(&self) -> Option<(&'static str, Vec<(&'static str, &'static str)>)> {
+        let track = self.guide_track()?;
+        Some((
+            track.label(),
+            guide::steps(&self.state, track)
+                .into_iter()
+                .map(|(title, state)| (title, state.word()))
+                .collect(),
+        ))
+    }
+
+    /// The tab on screen, by its selector name.
+    pub(crate) fn tab_key(&self) -> &'static str {
+        self.tab.key()
+    }
+}
+
 impl Panel {
     pub(crate) fn new(state: ViewState, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut input = |hint: &'static str| cx.new(|cx| InputState::new(window, cx).placeholder(hint));
@@ -293,9 +664,15 @@ impl Panel {
         let owner = input("Repository owner");
         let repo = input("Repository name");
         let workflow = input("Workflow file name");
+        let custom_amount = input("Number");
         let subscription = cx.subscribe(&search, |panel: &mut Self, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) && panel.picker.is_some() {
                 cx.emit(Action::Refresh);
+            }
+        });
+        let amount = cx.subscribe(&custom_amount, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
             }
         });
         Self {
@@ -307,15 +684,30 @@ impl Panel {
             picker: None,
             removal: None,
             copy_controls: RefCell::default(),
+            texts: RefCell::default(),
+            gates: RefCell::default(),
+            track: None,
+            guide_shown: false,
+            absent_open: false,
+            adding: VecDeque::new(),
             filter: None,
+            filter_project: None,
+            filter_client: None,
             login: None,
+            refocus: false,
+            scroll: ScrollHandle::new(),
+            reveal: Rc::new(Cell::new(false)),
+            literals_open: false,
+            timed: None,
+            paused_all: false,
+            custom_amount,
             environment,
             search,
             pair_label,
             owner,
             repo,
             workflow,
-            _subscriptions: vec![subscription],
+            _subscriptions: vec![subscription, amount],
         }
     }
 
@@ -333,10 +725,37 @@ impl Panel {
                 .as_ref()
                 .and_then(|picker| picker.entry.as_ref())
                 .map(|(id, _)| *id),
+            suggest: self.picker.as_ref().map(|picker| picker.alias.clone()),
         }
     }
 
     pub(crate) fn set_state(&mut self, state: ViewState, cx: &mut Context<Self>) {
+        // The lifetime choices belong to one card. Another card, or none, starts clean, so the
+        // last choice is never remembered.
+        if self.timed.as_ref().is_some_and(|timed| {
+            state
+                .pending
+                .as_ref()
+                .is_none_or(|pending| pending.id != timed.id || pending.run.is_none())
+        }) {
+            self.timed = None;
+        }
+        if !state.suspended {
+            self.paused_all = false;
+        }
+        if self.state.pending.as_ref().map(|pending| pending.id) != state.pending.as_ref().map(|pending| pending.id) {
+            self.refocus = true;
+            self.literals_open = false;
+        }
+        // A notice reports the last answered request. Once a new request arrives with nothing
+        // else waiting, that report is about an older request and would read as the outcome of
+        // the new one, so it goes. A failure stays until it is replaced.
+        if self.state.pending.is_none()
+            && state.pending.is_some()
+            && self.notice.as_ref().is_some_and(|notice| !notice.failed)
+        {
+            self.notice = None;
+        }
         self.state = state;
         cx.notify();
     }
@@ -410,16 +829,24 @@ impl Panel {
         let state = &self.state;
         let (title, body, confirm) = match &action {
             Action::Revoke { id, label } => {
-                let role = state
-                    .clients
-                    .iter()
-                    .find(|client| client.id == *id)
-                    .map_or("paired", |client| areas::role_label(client.role));
+                let client = state.clients.iter().find(|client| client.id == *id);
+                let role = client.map_or("paired", |client| clients::role_label(client.role));
+                // Two clients of one kind share a label, so the dialog also names the client's
+                // own label when it has one, and always the short id shown in the table.
+                let own = client
+                    .and_then(|client| client.client_label.as_deref())
+                    .map(display_text)
+                    .filter(|own| !own.is_empty());
+                let short: String = id.chars().take(8).collect();
+                let name = match own {
+                    Some(own) => format!("{label} \u{201c}{own}\u{201d} ({role} client {short})"),
+                    None => format!("{label} ({role} client {short})"),
+                };
                 (
                     "Revoke this client?",
                     format!(
-                        "\u{201c}{label}\u{201d} ({role} client) will no longer be able to send requests to this \
-                         desktop. Pair it again to restore access."
+                        "{name} will no longer be able to send requests to this desktop. Pair it again \
+                         to restore access."
                     ),
                     "Revoke client",
                 )
@@ -563,7 +990,7 @@ impl Panel {
     }
 
     /// Escape answers the most pressing thing first: close a confirmation without acting,
-    /// then deny a request, then leave the picker, then the alias list, then the screen.
+    /// then deny a request, then dismiss a chosen folder, then leave the picker, then the alias list, then the screen.
     fn escape(&mut self, cx: &mut Context<Self>) {
         if self.removal.is_some() {
             self.cancel_removal(cx);
@@ -573,7 +1000,8 @@ impl Panel {
                 allow: false,
                 login: None,
             });
-        } else if self.picker.take().is_some() {
+        } else if self.adding.pop_front().is_some() || self.picker.take().is_some() {
+            // A folder waiting for a decision is dismissed without reading it, then the picker.
             cx.notify();
         } else if self.tab == Tab::Projects && self.opened.take().is_some() {
             cx.emit(Action::Refresh);
@@ -582,320 +1010,21 @@ impl Panel {
             cx.emit(Action::Back);
         }
     }
-
-    fn status(&self, cx: &Context<Self>) -> Div {
-        let state = &self.state;
-        let (name, text) = if !state.enabled {
-            ("off", "Off for this vault")
-        } else if state.suspended {
-            ("suspended", "Suspended for this vault")
-        } else {
-            ("enabled", "Enabled for this vault")
-        };
-        let turn_off = || {
-            tagged(
-                "access-disable",
-                Button::new("access-disable")
-                    .small()
-                    .label("Turn off")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Action::Disable))),
-            )
-        };
-        h_flex()
-            .gap_2()
-            .items_center()
-            .justify_between()
-            .child(
-                tagged(format!("access-status-{name}"), text)
-                    .text_sm()
-                    .font_weight(gpui::FontWeight::SEMIBOLD),
-            )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .when(!state.enabled, |row| {
-                        row.child(tagged(
-                            "access-enable",
-                            Button::new("access-enable")
-                                .primary()
-                                .small()
-                                .label("Enable local access")
-                                .on_click(cx.listener(|_, _, _, cx| cx.emit(Action::Enable))),
-                        ))
-                    })
-                    .when(state.enabled && state.suspended, |row| {
-                        row.child(tagged(
-                            "access-resume",
-                            Button::new("access-resume")
-                                .primary()
-                                .small()
-                                .label("Resume local access")
-                                .on_click(cx.listener(|_, _, _, cx| cx.emit(Action::Resume))),
-                        ))
-                    })
-                    .when(state.enabled, |row| row.child(turn_off())),
-            )
-    }
-
-    /// One approval card. A run leads with the program and its arguments, then the project
-    /// and environment, then each released value by entry title and field name.
-    fn pending(&self, request: &PromptSummary, cx: &Context<Self>) -> Div {
-        let id = request.id;
-        let muted = cx.theme().muted_foreground;
-        let selected = self
-            .login
-            .filter(|(request_id, _)| *request_id == id)
-            .map(|(_, entry)| entry);
-        let chosen = request.choices.is_empty()
-            || selected.is_some_and(|entry| request.choices.iter().any(|(choice, _)| *choice == entry));
-        let guarded = self.state.allow_guarded;
-        let line = |selector: &'static str, text: String| tagged(selector, text).text_sm();
-        let mut body = v_flex().gap_1().child(
-            div()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(request.heading.clone()),
-        );
-        if let Some(run) = &request.run {
-            let arguments = if run.arguments.is_empty() {
-                "none".to_owned()
-            } else {
-                run.arguments
-                    .iter()
-                    .map(|argument| format!("{argument:?}"))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            };
-            let project = request
-                .project
-                .as_ref()
-                .map(|path| path.display().to_string())
-                .unwrap_or_default();
-            body = body
-                .child(line(
-                    "approval-program",
-                    format!("Program: {}", display_text(&run.program)),
-                ))
-                .child(line("approval-arguments", format!("Arguments: {arguments}")))
-                .child(line("approval-project", format!("Project: {}", display_text(&project))))
-                .child(line(
-                    "approval-environment",
-                    format!("Environment: {}", environment_scope(request.environment.as_deref())),
-                ))
-                .children(run.values.iter().enumerate().map(|(index, value)| {
-                    tagged(
-                        format!("approval-value-{index}"),
-                        format!(
-                            "{} receives {} of \u{201c}{}\u{201d} (alias {})",
-                            value.key,
-                            display_text(&value.field),
-                            display_text(&value.entry),
-                            value.alias
-                        ),
-                    )
-                    .text_sm()
-                }))
-                .when(run.literals > 0, |body| {
-                    let noun = if run.literals == 1 { "key" } else { "keys" };
-                    body.child(line("approval-literals", format!("{} literal {noun}", run.literals)).text_color(muted))
-                })
-                .child(
-                    line(
-                        "approval-recipient",
-                        format!("Requested by: {}", display_text(&run.recipient)),
-                    )
-                    .text_color(muted),
-                )
-                .child(line(
-                    "approval-disclosure",
-                    "The approved child can read and print these values.".into(),
-                ));
-        } else {
-            body = body.children(
-                request
-                    .details
-                    .iter()
-                    .map(|text| div().text_sm().child(display_text(text))),
-            );
-        }
-        if let Some(remaining) = self.state.remaining {
-            body = body
-                .child(line("approval-remaining", format!("Expires in {} s", remaining.as_secs())).text_color(muted));
-        }
-        tagged("access-pending", body)
-            .p_3()
-            .border_1()
-            .rounded_md()
-            .border_color(cx.theme().primary)
-            .child(
-                v_flex()
-                    .gap_2()
-                    .pt_2()
-                    .children(request.choices.iter().enumerate().map(|(index, (entry, title))| {
-                        let entry = *entry;
-                        choice(
-                            format!("access-login-{index}"),
-                            format!("access-login-selected-{index}"),
-                            Button::new(("choose-login", index))
-                                .small()
-                                .label(display_text(title))
-                                .on_click(cx.listener(move |panel, _, _, cx| {
-                                    panel.login = Some((id, entry));
-                                    cx.notify();
-                                })),
-                            selected == Some(entry),
-                        )
-                    }))
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(tagged(
-                                "access-deny",
-                                Button::new("access-deny")
-                                    .label("Deny")
-                                    .on_click(cx.listener(move |_, _, _, cx| {
-                                        cx.emit(Action::Decide {
-                                            id,
-                                            allow: false,
-                                            login: None,
-                                        });
-                                    })),
-                            ))
-                            .child(
-                                tagged(
-                                    "access-allow",
-                                    Button::new("access-allow")
-                                        .primary()
-                                        .label("Allow once")
-                                        // Greyed out while the guard runs. Deny stays available.
-                                        .disabled(!chosen || guarded)
-                                        .on_click(cx.listener(move |panel, _, _, cx| {
-                                            if panel.state.allow_guarded {
-                                                return;
-                                            }
-                                            cx.emit(Action::Decide {
-                                                id,
-                                                allow: true,
-                                                login: selected,
-                                            });
-                                        })),
-                                )
-                                .when(guarded, |el| el.child(tagged("access-allow-guarded", div()))),
-                            ),
-                    ),
-            )
-    }
-
-    /// A terminal named a folder the desktop does not know. Nothing is read until Add.
-    fn project_request(&self, index: usize, request: &ProjectRequest, cx: &Context<Self>) -> Div {
-        let id = request.id;
-        let guarded = self.state.add_guarded.contains(&id);
-        let muted = cx.theme().muted_foreground;
-        let seconds = request.remaining.as_secs();
-        tagged(
-            format!("project-request-{index}"),
-            v_flex()
-                .gap_1()
-                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Add this project?"))
-                .child(
-                    div()
-                        .text_sm()
-                        .child(format!("Folder: {}", request.project.path.display())),
-                )
-                .child(div().text_sm().child(format!(
-                    "Environment: {}",
-                    environment_scope(request.project.environment.as_deref())
-                )))
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(muted)
-                        .child(format!("Requested by: {}", display_text(&request.client))),
-                )
-                .child(div().text_sm().text_color(muted).child(format!(
-                    "Nothing in this folder is read until you add it. Expires in {seconds} s"
-                )))
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .pt_1()
-                        .child(tagged(
-                            format!("project-request-decline-{index}"),
-                            Button::new(("project-request-decline", index))
-                                .small()
-                                .label("Not now")
-                                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Action::DeclineProject(id)))),
-                        ))
-                        .child(
-                            tagged(
-                                format!("project-request-add-{index}"),
-                                Button::new(("project-request-add", index))
-                                    .primary()
-                                    .small()
-                                    .label("Add")
-                                    // Greyed out while the guard runs. Not now stays available.
-                                    .disabled(guarded)
-                                    .on_click(cx.listener(move |panel, _, _, cx| {
-                                        if panel.state.add_guarded.contains(&id) {
-                                            return;
-                                        }
-                                        cx.emit(Action::ConfirmProject(id));
-                                    })),
-                            )
-                            .when(guarded, |el| {
-                                el.child(tagged(format!("project-request-add-guarded-{index}"), div()))
-                            }),
-                        ),
-                ),
-        )
-        .p_3()
-        .border_1()
-        .rounded_md()
-        .border_color(cx.theme().border)
-    }
-
-    fn tabs(&self, cx: &Context<Self>) -> Div {
-        h_flex()
-            .gap_1()
-            .pb_2()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .children(Tab::ALL.into_iter().map(|tab| {
-                let count = match tab {
-                    Tab::Projects => self.state.projects.len(),
-                    Tab::Clients => self.state.clients.len(),
-                    Tab::Browser | Tab::Activity => 0,
-                };
-                let label = if count > 0 {
-                    format!("{} ({count})", tab.label())
-                } else {
-                    tab.label().to_owned()
-                };
-                let name = slug(tab.label());
-                choice(
-                    format!("access-tab-{name}"),
-                    format!("access-tab-selected-{name}"),
-                    Button::new(gpui::SharedString::from(format!("access-tab-{name}")))
-                        .small()
-                        .ghost()
-                        .label(label)
-                        .on_click(cx.listener(move |panel, _, _, cx| panel.select_tab(tab, cx))),
-                    self.tab == tab,
-                )
-            }))
-    }
 }
 
 impl Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Leaving the picker removes the focused search input. Without a focused element
         // inside the screen, Escape and the menu shortcuts would stop reaching it.
-        if !self.focus.contains_focused(window, cx) {
+        if self.refocus || !self.focus.contains_focused(window, cx) {
+            self.refocus = false;
             window.focus(&self.focus, cx);
         }
         self.copy_controls.borrow_mut().clear();
-        let state = &self.state;
+        self.texts.borrow_mut().clear();
+        self.gates.borrow_mut().clear();
         let theme = cx.theme();
-        let (border, muted, danger) = (theme.border, theme.muted_foreground, theme.danger);
+        let (border, danger) = (theme.border, theme.danger);
         let heading = h_flex()
             .justify_between()
             .items_center()
@@ -919,7 +1048,7 @@ impl Render for Panel {
             .w_full()
             .max_w(px(860.))
             .child(heading)
-            .child(card(cx).p_3().child(self.status(cx)))
+            .child(self.status_header(cx))
             .when_some(self.notice.as_ref(), |el, notice| {
                 el.child(
                     tagged("access-notice", notice.text.clone())
@@ -929,33 +1058,26 @@ impl Render for Panel {
                         }),
                 )
             });
-        if !state.enabled {
-            content =
-                content.child(div().text_sm().text_color(muted).child(
-                    "Let paired local clients request credentials or an operation. Each request is reviewed here.",
-                ));
-        }
-        // Requests stay above the tabs, so they can be answered from every tab.
-        if let Some(pending) = state.pending.as_ref() {
-            content = content.child(self.pending(pending, cx));
-        }
-        for (index, request) in state.project_requests.iter().enumerate() {
-            content = content.child(self.project_request(index, request, cx));
-        }
-        if let Some(guide) = self.guide(cx) {
-            content = content.child(guide);
-        }
-        content = content.child(self.tabs(cx)).child(match self.tab {
-            Tab::Projects => self.projects_tab(cx),
-            Tab::Clients => self.clients_tab(cx),
-            Tab::Browser => self.browser_tab(cx),
-            Tab::Activity => self.activity_tab(cx),
-        });
+        // Requests and grants stay above the tabs, so they can be answered from every tab.
+        content = content
+            .children(self.waiting_area(cx))
+            .children(self.grants_area(cx))
+            // Choosing an entry for a binding is the task in hand: the guide steps aside, and
+            // the request cards above stay. It returns when the picker closes.
+            .children(self.picker.is_none().then(|| self.guide(cx)).flatten())
+            .child(self.tab_bar(cx))
+            .child(match self.tab {
+                Tab::Projects => self.projects_tab(cx),
+                Tab::Clients => self.clients_tab(cx),
+                Tab::Browser => self.browser_tab(cx),
+                Tab::Activity => self.activity_tab(cx),
+            });
         let screen = div()
             .id("local-access-panel")
             .debug_selector(|| "local-access-panel".into())
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|panel, event: &gpui::KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
@@ -1028,6 +1150,30 @@ mod tests {
         assert_eq!(texts.len(), aliases.len() + projects.len());
         let selectors: BTreeSet<_> = texts.iter().map(|text| slug(text)).collect();
         assert_eq!(selectors.len(), texts.len());
+    }
+
+    #[test]
+    fn a_project_name_is_escaped_and_shortened_below_home() {
+        let home = Path::new("/synthetic/home");
+        let shown = ProjectName::new(Path::new("/synthetic/home/work/shop-api"), Some(home));
+        assert_eq!(
+            (shown.name.as_str(), shown.relative.as_str(), shown.full.as_str()),
+            ("shop-api", "~/work/shop-api", "/synthetic/home/work/shop-api")
+        );
+        assert_eq!(ProjectName::new(home, Some(home)).relative, "~");
+        // Outside the home folder, and a folder that only shares its prefix, show whole.
+        let other = ProjectName::new(Path::new("/synthetic/homework/a"), Some(home));
+        assert_eq!(other.relative, "/synthetic/homework/a");
+        // Control and bidirectional characters never reach the screen unescaped.
+        let hostile = ProjectName::new(Path::new("/synthetic/home/a\nb\u{202e}c\u{2066}d"), Some(home));
+        let hostile = [hostile.name, hostile.relative, hostile.full];
+        let _ = hostile;
+        let raw = Path::new("/synthetic/home/line\nbreak\u{202e}rtl");
+        let escaped = ProjectName::new(raw, Some(home));
+        for text in [&escaped.name, &escaped.relative, &escaped.full] {
+            assert!(oxidevault_access::protocol::displayable(text), "{text}");
+        }
+        assert!(escaped.name.contains("\\n") && escaped.name.contains("\\u{202e}"));
     }
 
     #[test]

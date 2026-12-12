@@ -186,8 +186,9 @@ fn browser_fills_once_through_the_desktop(cx: &mut TestAppContext) {
     access_ui::wait_for("access-login-0", cx);
     writeln!(input, "replace document").expect("replace original document while prompt is open");
     assert_eq!(next(&rx, cx), "replaced");
-    access_ui::click("access-login-0", cx);
-    access_ui::click("access-allow", cx);
+    // The extension ends the request as soon as the page it was made for is gone, so the
+    // desktop withdraws the card by itself and there is nothing left to approve.
+    access_ui::wait_gone("access-login-0", cx);
     assert_eq!(next(&rx, cx), "cancelled");
     wait_history(&root, "cancelled", None, cx);
     writeln!(input, "drop receipt").expect("exercise loss of acknowledgement");
@@ -299,9 +300,13 @@ fn enroll_terminal(root: &Path, cx: &mut VisualTestContext) {
             assert_eq!(reply.id(), id);
             reply.into_outcome()
         };
-        let protocol::Outcome::Success(ResultBody::PairCode { code }) =
-            request("begin", Operation::PairBegin { role: Role::Terminal })
-        else {
+        let protocol::Outcome::Success(ResultBody::PairCode { code }) = request(
+            "begin",
+            Operation::PairBegin {
+                role: Role::Terminal,
+                label: None,
+            },
+        ) else {
             panic!("expected a pairing challenge")
         };
         let protocol::Outcome::Success(ResultBody::Paired { bearer }) =
@@ -407,8 +412,9 @@ fn leak_matrix(browser_name: &str, cx: &mut TestAppContext) {
             "navigation" => {
                 writeln!(input, "navigate").expect("navigate while the prompt is open");
                 assert_eq!(next(&rx, cx), "navigated");
-                access_ui::click("access-login-0", cx);
-                access_ui::click("access-allow", cx);
+                // The extension ends the request when its page navigates, so the desktop
+                // withdraws the card and nothing is left to approve.
+                access_ui::wait_gone("access-login-0", cx);
             }
             _ => {
                 access_ui::click("access-login-0", cx);

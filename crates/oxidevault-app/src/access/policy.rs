@@ -39,6 +39,10 @@ struct Pending<P> {
     plan: P,
     queued: Instant,
     shown: Option<Instant>,
+    /// When the allow actions' guard last started: the first showing, or the latest time
+    /// the window came back to the front. Expiry is counted from `shown` alone, so
+    /// bringing the window forward never lengthens a request's life.
+    guarded: Option<Instant>,
     approved: bool,
 }
 
@@ -128,6 +132,7 @@ impl<P> ApprovalQueue<P> {
             plan,
             queued: now,
             shown: None,
+            guarded: None,
             approved: false,
         });
         Ok(id)
@@ -221,6 +226,22 @@ impl<P> ApprovalQueue<P> {
             }
         });
         expired
+    }
+
+    /// How long the head's card has been visible. `None` when `id` is not the head or its
+    /// card was never shown. The broker holds a timed approval back by this.
+    pub(super) fn shown_for(&self, id: ApprovalId, now: Instant) -> Option<Duration> {
+        let head = self.pending.front().filter(|head| head.id == id)?;
+        head.shown?;
+        Some(now.saturating_duration_since(head.guarded.or(head.shown)?))
+    }
+
+    /// Start the visible card's guard again, as when the window was brought back to the front.
+    /// A card that was never shown is left alone: it starts when it is first shown.
+    pub(super) fn restart_shown(&mut self, now: Instant) {
+        if let Some(head) = self.pending.front_mut().filter(|head| head.shown.is_some()) {
+            head.guarded = Some(now);
+        }
     }
 
     pub(crate) fn disconnect(&mut self, connection: u64) -> Option<ApprovalId> {

@@ -1,5 +1,6 @@
 //! macOS desktop broker. Only the unlocked desktop can resolve a vault field.
 //! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [DES-SESSION]
+mod grants;
 mod launch;
 pub(crate) mod notify;
 mod policy;
@@ -10,15 +11,18 @@ mod store;
 pub(crate) mod ui;
 
 use crate::session::Session;
-use oxidevault_access::history::{AdminKind, AdminRecord};
-use oxidevault_access::protocol::{self, Bearer, BindingState, Code, FillOutcome, Operation, ResultBody, Role, Secret};
+pub(crate) use oxidevault_access::history::GrantEndReason;
+use oxidevault_access::history::{AdminKind, AdminRecord, GrantCreated, GrantRecord};
+use oxidevault_access::protocol::{
+    self, Bearer, BindingState, Code, FillOutcome, Operation, Release, ResultBody, Role, Secret,
+};
 use oxidevault_access::template::{self, Value};
 use oxidevault_core::{AccessFieldError, EntryId, VaultService};
 pub(crate) use policy::ApprovalId;
 use policy::ApprovalQueue;
 use serde::{Deserialize, Serialize};
 use server::{Message, Route, Server};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
@@ -46,13 +50,22 @@ pub(crate) struct PromptSummary {
     pub id: ApprovalId,
     pub heading: String,
     pub details: Vec<String>,
-    pub choices: Vec<(EntryId, String)>,
+    /// Logins a fill may use: the entry, its title and its user name.
+    pub choices: Vec<Login>,
     /// Project folder of a run. `None` for other requests.
     pub project: Option<PathBuf>,
     /// Named environment of a run. `None` is the default template, or not a run.
     pub environment: Option<String>,
     /// The parts of a run in the order the approval card shows them. `None` for other requests.
     pub run: Option<RunSummary>,
+}
+/// A login a fill may use. The user name is shown beside the title so two entries with one
+/// title can be told apart. The password is never read for the card.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Login {
+    pub id: EntryId,
+    pub title: String,
+    pub user: String,
 }
 /// What a run would start and receive. It names fields and never holds a field value.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -62,8 +75,15 @@ pub(crate) struct RunSummary {
     /// The pair that asked: label, role and short identifier.
     pub recipient: String,
     pub values: Vec<ReleasedValue>,
-    /// Template keys set to literal text. The card shows only their count.
-    pub literals: usize,
+    /// Template keys set to literal text, in template order. A literal comes from the
+    /// template file and never from the vault, so the card can name and show every one.
+    pub literals: Vec<LiteralKey>,
+}
+/// One template key set to literal text: the key and the text the child receives.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct LiteralKey {
+    pub key: String,
+    pub value: String,
 }
 /// One template key that receives a vault field when the run is approved.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -76,19 +96,26 @@ pub(crate) struct ReleasedValue {
 }
 /// A template key as the approval names it.
 enum PromptKey {
-    Literal(String),
+    Literal(PromptLiteral),
     Value(ReleasedValue),
+}
+/// A literal template key with its text. The text is wiped on drop and never formatted.
+struct PromptLiteral {
+    key: String,
+    value: zeroize::Zeroizing<String>,
 }
 impl std::fmt::Display for PromptKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Literal(key) => write!(f, "{key} (literal)"),
+            Self::Literal(literal) => write!(f, "{} (literal)", literal.key),
             Self::Value(v) => write!(f, "{} = {{{{{}}}}} ({:?}, {:?})", v.key, v.alias, v.entry, v.field),
         }
     }
 }
 struct Enrollment {
     label: String,
+    /// The label the client sent with `pair_begin`, already checked.
+    client: Option<String>,
     role: Role,
     expires: Instant,
     challenge: Option<(u64, String)>,
@@ -104,7 +131,8 @@ struct Plan {
     action: Action,
 }
 enum Action {
-    Pair(Role, String, String),
+    /// Role, comparison code, the desktop's label and the client's own label.
+    Pair(Role, String, String, Option<String>),
     Launch {
         scope: launch::Scope,
         program: PathBuf,
@@ -119,7 +147,7 @@ enum Action {
         tab: u32,
         document: String,
         nonce: String,
-        choices: Vec<(EntryId, String)>,
+        choices: Vec<Login>,
     },
     Workflow {
         binding: Binding,
@@ -185,6 +213,8 @@ pub(crate) struct DesktopAccess {
     provider: provider::Client,
     root: PathBuf,
     vault_scope: Option<(PathBuf, String)>,
+    /// The vault the waiting unlock report belongs to. It outlives `vault_scope`.
+    report_scope: Option<(PathBuf, String)>,
     server: Option<Server>,
     store: Option<Store>,
     paused: bool,
@@ -201,6 +231,24 @@ pub(crate) struct DesktopAccess {
     /// time for it ends. One entry per pair.
     declined: BTreeMap<String, (ProjectKey, Code, Instant)>,
     focus: Option<ProjectKey>,
+    /// Approvals for a limited time. Memory only.
+    grants: grants::Grants,
+    /// Time for grant lifetimes, counting sleep. Injected so a test can move it.
+    grant_clock: Box<dyn FnMut() -> Duration>,
+    /// The vault locked while a holder existed. The endpoint stays open for held grants only.
+    locked: bool,
+    /// Suspended by a vault action or the person's pause, not by idleness: while this
+    /// holds not even a held grant is served.
+    frozen: bool,
+    /// When the last holder ended while locked. The endpoint closes shortly after, once
+    /// the answer to the final release has left.
+    unheld: Option<Instant>,
+    /// Projects the person paused. Their requests are answered `suspended`. Memory only.
+    paused_projects: BTreeSet<ProjectKey>,
+    /// What held grants released with nobody watching, for the report at the next unlock.
+    report: Vec<HeldRun>,
+    /// Vault revision and time of the last check of every grant against the disk and vault.
+    grants_checked: Option<(u64, Instant)>,
 }
 fn random_id() -> String {
     data_encoding::HEXLOWER.encode(&rand::random::<[u8; 32]>())
@@ -235,7 +283,7 @@ fn origin(url: &str) -> Result<String, Code> {
     }
     Ok(u.origin().ascii_serialization())
 }
-fn logins(svc: &VaultService, site: &str) -> Vec<(EntryId, String)> {
+fn logins(svc: &VaultService, site: &str) -> Vec<Login> {
     svc.access_candidates(clock())
         .into_iter()
         .filter(|c| {
@@ -244,7 +292,14 @@ fn logins(svc: &VaultService, site: &str) -> Vec<(EntryId, String)> {
                     .iter()
                     .all(|field| svc.check_access_field(c.id, field, clock()).is_ok())
         })
-        .map(|c| (c.id, c.title))
+        .map(|c| Login {
+            user: svc
+                .read_access_field(c.id, "UserName", clock())
+                .map(|user| user.as_str().to_owned())
+                .unwrap_or_default(),
+            id: c.id,
+            title: c.title,
+        })
         .collect()
 }
 impl Default for DesktopAccess {
@@ -263,6 +318,7 @@ impl DesktopAccess {
             provider: provider::Client::default(),
             root,
             vault_scope: None,
+            report_scope: None,
             server: None,
             store: None,
             paused: false,
@@ -277,14 +333,28 @@ impl DesktopAccess {
             work: vec![],
             declined: BTreeMap::new(),
             focus: None,
+            grants: grants::Grants::default(),
+            grant_clock: {
+                let mut clock = grants::Continuous::new();
+                Box::new(move || clock.now())
+            },
+            locked: false,
+            frozen: false,
+            unheld: None,
+            paused_projects: BTreeSet::new(),
+            report: vec![],
+            grants_checked: None,
         }
     }
-    #[cfg(test)]
+    // Only the workflow end-to-end test calls this, and it exists only where the feature is
+    // enabled, so the gate matches that test's.
+    #[cfg(all(test, target_os = "macos", target_arch = "aarch64", debug_assertions))]
     pub(crate) fn fixture_pages(&mut self, fixture: provider::Fixture) {
         self.provider.fixture = Some(fixture);
     }
+    /// Local access is on for the open vault. False while only held grants are served.
     pub(crate) fn enabled(&self) -> bool {
-        self.server.is_some()
+        self.server.is_some() && !self.locked
     }
     pub(crate) fn suspended(&self) -> bool {
         self.paused
@@ -302,6 +372,20 @@ impl DesktopAccess {
         let (_, path, root) = describe(vault(s))?;
         if self.enabled() {
             return Ok(());
+        }
+        if self.locked {
+            // Held grants kept the endpoint open across a lock. Join it again for the same
+            // vault. Another vault never inherits them.
+            if self.vault_scope.as_ref() == Some(&(path.clone(), root.clone())) && self.storage().is_ok() {
+                self.locked = false;
+                self.unheld = None;
+                self.paused = false;
+                self.frozen = false;
+                self.vault_revision = s.revision;
+                self.grants_checked = None;
+                return Ok(());
+            }
+            let _ = self.shutdown(GrantEndReason::VaultSwitched);
         }
         if !self.root.is_absolute() {
             return Err("A private access directory is required.".into());
@@ -366,8 +450,18 @@ impl DesktopAccess {
         }
     }
     /// Stop serving. Disabling always takes effect. Its history record is written first
-    /// when the store still accepts writes.
+    /// when the store still accepts writes. Every grant ends, held or not.
     pub(crate) fn disable(&mut self) -> Result<(), String> {
+        self.shutdown(GrantEndReason::TurnedOff)
+    }
+    /// Close the endpoint and the store. Every grant ends first, with `reason`.
+    fn shutdown(&mut self, reason: GrantEndReason) -> Result<(), String> {
+        self.end_grants(reason, |_| true);
+        self.locked = false;
+        self.frozen = false;
+        self.unheld = None;
+        self.paused_projects.clear();
+        self.grants_checked = None;
         self.invalidate();
         self.declined.clear();
         self.focus = None;
@@ -391,13 +485,29 @@ impl DesktopAccess {
         self.vault_revision = revision;
         true
     }
+    /// Stop serving until **Resume** because a save, upgrade or other vault action began.
+    /// Nothing is served meanwhile, a grant's plan included. No grant ends here: after
+    /// the action each grant is compared with the vault, and only one whose own bound
+    /// field changed ends. The person's own pause is [`Self::pause_all`].
     pub(crate) fn suspend(&mut self) {
+        self.invalidate();
+        self.declined.clear();
+        self.paused = true;
+        self.frozen = true;
+    }
+    /// Idle suspension. A grant marked to keep working stays and is served from its
+    /// holder. Every other grant ends.
+    pub(crate) fn suspend_idle(&mut self) {
+        self.end_grants(GrantEndReason::IdleSuspended, |grant| !grant.held());
         self.invalidate();
         self.declined.clear();
         self.paused = true;
     }
     pub(crate) fn resume(&mut self) {
         self.paused = false;
+        self.frozen = false;
+        // Compare every grant with the vault at the next look.
+        self.grants_checked = None;
     }
     pub(crate) fn pairing_code(&self) -> Option<&str> {
         self.enrollment
@@ -416,6 +526,7 @@ impl DesktopAccess {
         let label = if label.is_empty() { format!("{role:?}") } else { label };
         self.enrollment = Some(Enrollment {
             label,
+            client: None,
             role,
             expires: now + Duration::from_secs(120),
             challenge: None,
@@ -431,6 +542,11 @@ impl DesktopAccess {
         let kind = describe(self.storage().and_then(|s| s.revoke(id).map_err(|_| Code::Unavailable)))?;
         if kind == AdminKind::Revoke {
             self.declined.remove(id);
+            self.end_grants(GrantEndReason::PairRevoked, |grant| grant.terms.pair == id);
+        } else {
+            self.end_grants(GrantEndReason::BindingChanged, |grant| {
+                grant.terms.bindings.iter().any(|b| b.id == id)
+            });
         }
         self.invalidate();
         Ok(kind)
@@ -482,9 +598,14 @@ impl DesktopAccess {
             destination: None,
         };
         selection.check()?;
+        let replaced = b.clone();
         describe(self.storage())?
             .bind(b)
             .map_err(|_| "Could not persist the binding.")?;
+        // A grant covers the binding it was approved with, not the one that replaced it.
+        self.end_grants(GrantEndReason::BindingChanged, |grant| {
+            grant.terms.bindings.iter().any(|old| old.same_identity(&replaced))
+        });
         self.invalidate();
         Ok(())
     }
@@ -557,7 +678,7 @@ impl DesktopAccess {
             .map(|pair| {
                 format!(
                     "{} ({:?} · {})",
-                    pair.label,
+                    named_by_client(&pair.label, pair.client.as_deref()),
                     pair.role,
                     pair.id.chars().take(8).collect::<String>()
                 )
@@ -581,14 +702,27 @@ impl DesktopAccess {
                         PromptKey::Literal(_) => None,
                     })
                     .collect(),
-                literals: keys.iter().filter(|key| matches!(key, PromptKey::Literal(_))).count(),
+                literals: keys
+                    .iter()
+                    .filter_map(|key| match key {
+                        PromptKey::Literal(literal) => Some(LiteralKey {
+                            key: literal.key.clone(),
+                            value: literal.value.to_string(),
+                        }),
+                        PromptKey::Value(_) => None,
+                    })
+                    .collect(),
             }),
             _ => None,
         };
         let (heading, details, choices) = match &p.action {
-            Action::Pair(role, code, label) => (
+            Action::Pair(role, code, label, client) => (
                 format!("Pair this {role:?} client?"),
-                vec![label.clone(), format!("Comparison code: {code}")],
+                // The label the client asked for is shown before the person allows it.
+                vec![
+                    named_by_client(label, client.as_deref()),
+                    format!("Comparison code: {code}"),
+                ],
                 vec![],
             ),
             Action::Launch {
@@ -598,7 +732,7 @@ impl DesktopAccess {
                 keys,
                 ..
             } => (
-                "Release values to this terminal once?".into(),
+                "Release values to this terminal?".into(),
                 vec![
                     scope.project.display().to_string(),
                     format!("Environment: {}", scope.environment.as_deref().unwrap_or("default")),
@@ -704,6 +838,18 @@ impl DesktopAccess {
         }
     }
     pub(crate) fn decide(&mut self, id: ApprovalId, allow: bool, s: &Session, now: Instant) -> Result<(), String> {
+        self.answer(id, allow, None, s, now)
+    }
+    /// Answer the visible approval. `grant` is the lifetime in seconds and the
+    /// keep-working marker of [`Self::approve_for`], which is its only source.
+    fn answer(
+        &mut self,
+        id: ApprovalId,
+        allow: bool,
+        grant: Option<(u32, bool)>,
+        s: &Session,
+        now: Instant,
+    ) -> Result<(), String> {
         let i = self
             .waiting
             .iter()
@@ -730,7 +876,7 @@ impl DesktopAccess {
             if !w.route.connected() || self.paused || s.access_service().is_none() || plan.revision != s.revision {
                 Err(Code::Cancelled)
             } else {
-                self.release(s, &w, *plan, choice, now)
+                self.release(s, &w, *plan, choice, grant, now)
             };
         match result {
             Ok(Some(body)) => {
@@ -751,16 +897,17 @@ impl DesktopAccess {
         w: &Waiting,
         plan: Plan,
         choice: Option<EntryId>,
+        grant: Option<(u32, bool)>,
         now: Instant,
     ) -> Result<Option<ResultBody>, Code> {
         let (svc, _, _) = vault(s)?;
         self.finish(&w.event, "intent", None)?;
         let conn = w.route.connection;
         match plan.action {
-            Action::Pair(role, _, label) => {
+            Action::Pair(role, _, label, client) => {
                 let bearer = Bearer::new(random_id()).map_err(|_| Code::Unavailable)?;
                 self.storage()?
-                    .add_pair(role, &label, bearer.expose())
+                    .add_labelled_pair(role, &label, client.as_deref(), bearer.expose())
                     .map_err(|_| Code::Unavailable)?;
                 self.finish(&w.event, "approved", None)?;
                 Ok(Some(ResultBody::Paired { bearer }))
@@ -769,8 +916,9 @@ impl DesktopAccess {
                 scope,
                 program,
                 identity,
+                argv,
                 bindings,
-                ..
+                keys,
             } => {
                 if program.canonicalize().ok().as_ref() != Some(&program)
                     || launch::Identity::executable(&program)? != identity
@@ -809,8 +957,67 @@ impl DesktopAccess {
                     };
                     env.insert(key.clone(), value);
                 }
-                let body = ResultBody::Released { env };
-                let body = bounded(&w.route.id, body)?;
+                // Checked before a grant exists, so a result that cannot be sent creates none.
+                let ResultBody::Released { env, .. } = bounded(
+                    &w.route.id,
+                    ResultBody::Released {
+                        env,
+                        release: Release::Approved,
+                    },
+                )?
+                else {
+                    return Err(Code::Unavailable);
+                };
+                let (release, created) = match grant {
+                    None => (Release::Approved, None),
+                    Some((lifetime_secs, keep)) => {
+                        let (mut values, mut marks) = (BTreeMap::new(), BTreeMap::new());
+                        let salt: [u8; 32] = rand::random();
+                        for b in &bindings {
+                            let value = svc
+                                .read_access_field(field_id(b)?, &b.field, clock())
+                                .map_err(|_| Code::BindingChanged)?;
+                            marks.insert(b.id.clone(), grants::mark(&salt, &value));
+                            if keep {
+                                // Only this grant's own bindings are copied, in the core's wiping container.
+                                values.insert(b.id.clone(), value);
+                            }
+                        }
+                        let terms = grants::Terms {
+                            pair: plan.peer.clone(),
+                            scope,
+                            program,
+                            identity,
+                            argv,
+                            keys: keys
+                                .iter()
+                                .filter_map(|key| match key {
+                                    PromptKey::Value(value) => Some(value.key.clone()),
+                                    PromptKey::Literal(_) => None,
+                                })
+                                .collect(),
+                            bindings,
+                            lifetime_secs,
+                            holder: keep.then(|| grants::Holder::new(values)),
+                            marks,
+                            salt,
+                            expires_at: u64::try_from(clock())
+                                .unwrap_or_default()
+                                .saturating_add(u64::from(lifetime_secs)),
+                        };
+                        let (release, ordinal) = self.open_grant(terms)?;
+                        (release, Some(ordinal))
+                    }
+                };
+                let body = match bounded(&w.route.id, ResultBody::Released { env, release }) {
+                    Ok(body) => body,
+                    Err(code) => {
+                        if let Some(ordinal) = created {
+                            self.end_grant(ordinal, GrantEndReason::Stopped);
+                        }
+                        return Err(code);
+                    }
+                };
                 self.receipts.insert(
                     (conn, w.route.id.clone()),
                     Delivery {
@@ -829,8 +1036,8 @@ impl DesktopAccess {
                 choices,
             } => {
                 let entry = choice.ok_or(Code::Denied)?;
-                if !choices.iter().any(|(id, _)| *id == entry)
-                    || !logins(svc, &origin).iter().any(|(id, _)| *id == entry)
+                if !choices.iter().any(|login| login.id == entry)
+                    || !logins(svc, &origin).iter().any(|login| login.id == entry)
                 {
                     return Err(Code::BindingChanged);
                 }
@@ -909,7 +1116,7 @@ impl DesktopAccess {
     }
     fn request(
         &mut self,
-        s: &Session,
+        s: Option<&Session>,
         route: &Arc<Route>,
         op: Operation,
         now: Instant,
@@ -934,20 +1141,43 @@ impl DesktopAccess {
         if !is_pair && !self.peers.contains_key(&conn) {
             return Err(Code::Unpaired);
         }
-        if self.paused || s.is_busy() || s.prompt.is_some() {
-            return Err(if is_pair {
-                Code::Denied
-            } else if self.paused {
-                Code::Suspended
-            } else {
-                Code::Busy
-            });
+        // With the vault locked only a held grant is served. Everything else, pairing
+        // included, is answered `locked` before any project, template or program is read.
+        let Some(s) = s.filter(|_| !self.locked) else {
+            if let Some(open) = s {
+                // Unlocked but not yet rejoined: holders still serve, so compare them
+                // with the open vault before this request is answered.
+                self.grants_checked = None;
+                self.keep_grants(Some(open), now);
+            }
+            return self.held_only(route, op, Code::Locked, now);
+        };
+        if self.paused {
+            if is_pair {
+                return Err(Code::Denied);
+            }
+            // A vault action or the person's pause: nothing is served, a grant's plan included.
+            if self.frozen {
+                return Err(Code::Suspended);
+            }
+            // Idle suspension spares a held grant. It is served from its holder.
+            return self.held_only(route, op, Code::Suspended, now);
+        }
+        if s.is_busy() || s.prompt.is_some() {
+            return Err(if is_pair { Code::Denied } else { Code::Busy });
         }
         let (svc, _, _) = vault(s)?;
         match op {
-            Operation::PairBegin { role } => {
+            Operation::PairBegin { role, label } => {
                 if self.peers.contains_key(&conn) {
                     return Err(Code::Replay);
+                }
+                // The frame reader checked the label. Check it again where it is stored.
+                if label
+                    .as_deref()
+                    .is_some_and(|label| !template::valid_client_label(label))
+                {
+                    return Err(Code::InvalidRequest);
                 }
                 let en = self
                     .enrollment
@@ -955,6 +1185,7 @@ impl DesktopAccess {
                     .filter(|e| e.role == role && now < e.expires && e.challenge.is_none())
                     .ok_or(Code::Denied)?;
                 let code = format!("{:06}", rand::random_range(0..1_000_000));
+                en.client = label;
                 en.challenge = Some((conn, code.clone()));
                 Ok(Some(ResultBody::PairCode { code }))
             }
@@ -966,12 +1197,13 @@ impl DesktopAccess {
                     .ok_or(Code::Denied)?;
                 let role = en.role;
                 let label = en.label.clone();
+                let client = en.client.clone();
                 self.enrollment = None;
                 self.enqueue(
                     route,
                     "enrollment".into(),
                     s.revision,
-                    Action::Pair(role, code, label),
+                    Action::Pair(role, code, label, client),
                     now,
                 )?;
                 Ok(None)
@@ -993,6 +1225,7 @@ impl DesktopAccess {
                                 code
                             }
                         })?;
+                        self.served(&project, environment)?;
                         let parsed = launch::template(&project, environment)?.0;
                         let bindings = parsed
                             .aliases()
@@ -1018,6 +1251,7 @@ impl DesktopAccess {
                     } if role == Role::Terminal => {
                         self.admit(conn, Some(&peer))?;
                         let project = self.registered_project(&project, environment.as_deref())?;
+                        self.served(&project, environment.as_deref())?;
                         // Template digest, bindings and prompt all come from this one scope.
                         let (scope, parsed) = launch::Scope::prepare(project, environment)?;
                         let program = PathBuf::from(executable)
@@ -1027,6 +1261,18 @@ impl DesktopAccess {
                             return Err(Code::InvalidRequest);
                         }
                         let identity = launch::Identity::executable(&program)?;
+                        // A grant that covers this exact plan releases without a prompt.
+                        // Anything else, one changed argument included, asks as before.
+                        if let Some(body) = self.grant_release(
+                            Some(s),
+                            route,
+                            &peer,
+                            (&scope.project, scope.environment.as_deref()),
+                            &program,
+                            &argv,
+                        )? {
+                            return Ok(Some(body));
+                        }
                         let bindings = parsed
                             .aliases()
                             .into_iter()
@@ -1037,7 +1283,10 @@ impl DesktopAccess {
                             .entries()
                             .iter()
                             .map(|(key, value)| match value {
-                                Value::Literal(_) => Ok(PromptKey::Literal(key.clone())),
+                                Value::Literal(text) => Ok(PromptKey::Literal(PromptLiteral {
+                                    key: key.clone(),
+                                    value: zeroize::Zeroizing::new(text.to_string()),
+                                })),
                                 Value::Alias(alias) => {
                                     let b = bindings
                                         .iter()
@@ -1074,24 +1323,8 @@ impl DesktopAccess {
                         )?;
                         Ok(None)
                     }
-                    Operation::LaunchAck { request } if role == Role::Terminal => {
-                        let d = self
-                            .receipts
-                            .get_mut(&(conn, request))
-                            .filter(|d| !d.acked)
-                            .ok_or(Code::Replay)?;
-                        d.acked = true;
-                        let event = d.event.clone();
-                        self.finish(&event, "delivered", Some("received"))?;
-                        Ok(Some(ResultBody::Authenticated))
-                    }
-                    Operation::LaunchFailed { request } if role == Role::Terminal => {
-                        let key = (conn, request);
-                        let d = self.receipts.get(&key).filter(|d| d.acked).ok_or(Code::Replay)?;
-                        let event = d.event.clone();
-                        self.receipts.remove(&key);
-                        self.finish(&event, "delivered", Some("received; execution failed"))?;
-                        Ok(Some(ResultBody::Authenticated))
+                    Operation::LaunchAck { .. } | Operation::LaunchFailed { .. } if role == Role::Terminal => {
+                        self.receipt(conn, op)
                     }
                     Operation::WorkflowStatus {
                         project,
@@ -1101,6 +1334,7 @@ impl DesktopAccess {
                         self.admit(conn, Some(&peer))?;
                         // A workflow lookup carries no environment, so it uses the default one.
                         let project = self.registered_project(&project, None)?;
+                        self.served(&project, None)?;
                         let binding = self.binding(s, &project, None, &binding, false)?;
                         self.enqueue(route, peer, s.revision, Action::Workflow { binding, revision }, now)?;
                         Ok(None)
@@ -1145,7 +1379,7 @@ impl DesktopAccess {
                         if now >= t.expires || t.revision != s.revision {
                             return Err(Code::Expired);
                         }
-                        if !logins(svc, &t.origin).iter().any(|(entry, _)| *entry == t.entry) {
+                        if !logins(svc, &t.origin).iter().any(|login| login.id == t.entry) {
                             return Err(Code::BindingChanged);
                         }
                         let read = |field: &str| {
@@ -1184,6 +1418,9 @@ impl DesktopAccess {
                             }),
                         )?;
                         Ok(Some(ResultBody::Authenticated))
+                    }
+                    Operation::ListProjects {} if role == Role::Terminal => {
+                        bounded(&route.id, ResultBody::projects(self.listed_projects(s))).map(Some)
                     }
                     _ => Err(Code::WrongCapability),
                 }
@@ -1231,8 +1468,13 @@ impl DesktopAccess {
             let _ = self.finish(&event, outcome, None);
         }
     }
-    pub(crate) fn tick(&mut self, s: &Session, now: Instant) -> bool {
-        let mut changed = false;
+    /// Serve what arrived and expire what is due. `s` is `None` while the vault is
+    /// locked: then only held grants are served.
+    pub(crate) fn tick(&mut self, s: Option<&Session>, now: Instant) -> bool {
+        let mut changed = self.keep_grants(s, now);
+        if self.server.is_none() {
+            return changed;
+        }
         if self.enrollment.as_ref().is_some_and(|en| now >= en.expires) {
             self.enrollment = None;
             changed = true;
@@ -1308,6 +1550,9 @@ impl DesktopAccess {
                 changed = true;
             }
         }
+        let Some(s) = s else {
+            return changed;
+        };
         for i in (0..self.work.len()).rev() {
             let result = match self.work[i].rx.try_recv() {
                 Ok(r) => r,
@@ -1320,6 +1565,8 @@ impl DesktopAccess {
                 if self.paused || w.epoch != self.epoch() || !w.route.connected() {
                     return Err(Code::Cancelled);
                 }
+                // The project was paused while its lookup ran.
+                self.served(&w.binding.project, w.binding.environment.as_deref())?;
                 let b = self.binding(
                     s,
                     &w.binding.project,
@@ -1403,6 +1650,15 @@ struct ProjectAsk {
     key: ProjectKey,
 }
 
+/// A client as a card names it: the label the desktop gave it, then the label the client chose
+/// for itself in curly quotes, as in `Terminal “second”`. The text is escaped where it is drawn.
+fn named_by_client(label: &str, client: Option<&str>) -> String {
+    match client.filter(|client| !client.is_empty()) {
+        Some(client) => format!("{label} \u{201c}{client}\u{201d}"),
+        None => label.to_owned(),
+    }
+}
+
 /// A paired terminal named a folder the desktop does not know. Nothing was read from it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ProjectRequest {
@@ -1482,6 +1738,8 @@ pub(crate) struct ClientRow {
     pub label: String,
     /// UTC, RFC 3339. `None` for a pair stored before the time was recorded.
     pub created: Option<String>,
+    /// The label the client chose for itself at pairing, when it sent one.
+    pub client_label: Option<String>,
 }
 
 /// Accept a client-supplied folder for display without touching the disk: absolute, with no
@@ -1637,7 +1895,7 @@ impl DesktopAccess {
             .store
             .as_ref()
             .and_then(|store| store.state.pairs.iter().find(|pair| pair.id == ask.pair))
-            .map(|pair| pair.label.clone())
+            .map(|pair| named_by_client(&pair.label, pair.client.as_deref()))
             .unwrap_or_default();
         vec![ProjectRequest {
             id: id.0,
@@ -1765,6 +2023,10 @@ impl DesktopAccess {
         if self.focus.as_ref() == Some(key) {
             self.focus = None;
         }
+        self.paused_projects.remove(key);
+        self.end_grants(GrantEndReason::ProjectRemoved, |grant| {
+            grant.terms.scope.project == key.path && grant.terms.scope.environment == key.environment
+        });
         // A waiting approval may name one of the removed bindings.
         self.invalidate();
         Ok(())
@@ -1955,6 +2217,7 @@ impl DesktopAccess {
                 role: pair.role,
                 label: pair.label.clone(),
                 created: pair.created.clone(),
+                client_label: pair.client.clone(),
             })
             .collect()
     }
@@ -1962,6 +2225,836 @@ impl DesktopAccess {
     /// History of the open vault, newest first, with a typed operation and outcome to filter on.
     pub(crate) fn history_rows(&self) -> Vec<HistoryRow> {
         self.store.as_ref().map(Store::history_rows).unwrap_or_default()
+    }
+}
+/// How often every grant is compared with the disk and the vault when no request arrives.
+const GRANT_RECHECK: Duration = Duration::from_secs(2);
+/// After the last holder ends while locked, how long the endpoint stays open so the answer
+/// and acknowledgement of the final release can pass. It serves nothing else in that time.
+const CLOSE_SETTLE: Duration = Duration::from_secs(1);
+/// The longest the endpoint waits for that acknowledgement.
+const CLOSE_GRACE: Duration = Duration::from_secs(5);
+
+/// One active grant as the grants list shows it. It names keys and never holds a value.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct GrantRow {
+    /// For [`DesktopAccess::stop_grant`]. Counted per desktop process and never sent to a client.
+    pub id: u64,
+    pub project: ProjectKey,
+    pub program: String,
+    pub arguments: Vec<String>,
+    /// Label of the pair the grant belongs to.
+    pub client: String,
+    /// End as wall-clock Unix seconds, for display as a clock time.
+    pub expires_at: u64,
+    /// Time left on the clock that decides the end.
+    pub remaining: Duration,
+    pub used: u32,
+    pub use_limit: u32,
+    /// Marked to keep working after the vault locks.
+    pub held: bool,
+    /// Template keys that receive a vault field.
+    pub keys: Vec<String>,
+}
+
+/// What ran under one held grant while nobody was watching: the vault was locked or
+/// local access was idle. Shown once at the next unlock.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct HeldRun {
+    pub project: ProjectKey,
+    pub program: String,
+    pub arguments: Vec<String>,
+    pub count: u32,
+    /// UTC, RFC 3339.
+    pub first: String,
+    pub last: String,
+    /// Why the grant ended, when it has.
+    pub ended: Option<GrantEndReason>,
+}
+
+/// Whether a grant of this lifetime, not marked to keep working, would end at the idle
+/// lock first. The approval card warns when this holds.
+#[allow(dead_code, reason = "the approval card calls this")]
+pub(crate) fn ends_at_idle_lock(lifetime_secs: u32, idle_minutes: u64) -> bool {
+    u64::from(lifetime_secs) > idle_minutes.saturating_mul(60)
+}
+
+/// Approvals for a limited time. Only the desktop's own actions create, mark or stop one.
+/// @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-18] [DES-GRANT]
+#[allow(
+    dead_code,
+    reason = "the approval card, grants list, lock screen and unlock report call these"
+)]
+impl DesktopAccess {
+    /// Approve the visible run request and keep the approval for `lifetime_secs`. With
+    /// `keep_after_lock` the grant copies the values of its own bindings into a holder
+    /// and outlasts the vault lock. A refusal leaves the request waiting, so **Allow once**
+    /// and **Deny** still answer it.
+    ///
+    /// # Errors
+    /// The request is gone or is not a run, the lifetime is outside the allowed values,
+    /// eight grants are active, the card has been visible for less than the guard time,
+    /// or the release failed. A failed release consumes the request like **Allow once**.
+    pub(crate) fn approve_for(
+        &mut self,
+        id: ApprovalId,
+        lifetime_secs: u32,
+        keep_after_lock: bool,
+        s: &Session,
+        now: Instant,
+    ) -> Result<(), String> {
+        let run = self.queue.live(now).any(|(ticket, decision)| {
+            ticket == id && matches!(decision, Decision::Release(plan) if matches!(plan.action, Action::Launch { .. }))
+        });
+        if !run || !self.waiting.iter().any(|w| w.id == id) {
+            return Err("Only a waiting run request can be allowed for a time.".into());
+        }
+        // Grants that ran out no longer count toward the cap.
+        self.keep_grants(Some(s), now);
+        match self.grants.admits(lifetime_secs) {
+            Ok(_) => {}
+            Err(grants::Refused::Lifetime) => return Err("Choose a time from 5 minutes to 12 hours.".into()),
+            Err(grants::Refused::Full) => {
+                return Err("Eight timed approvals are active. Allow once, or stop one first.".into());
+            }
+        }
+        // The same guard as Allow once, measured from the moment the broker showed the card.
+        if self
+            .queue
+            .shown_for(id, now)
+            .is_none_or(|shown| shown < ui::ALLOW_GUARD)
+        {
+            return Err("This request appeared a moment ago. Read it, then answer.".into());
+        }
+        self.answer(id, true, Some((lifetime_secs, keep_after_lock)), s, now)
+    }
+
+    /// Whether eight grants are active, so a new request offers **Allow once** only.
+    pub(crate) fn grant_cap_reached(&self) -> bool {
+        self.grants.full()
+    }
+
+    /// Active grants in the order they were approved.
+    pub(crate) fn grants(&mut self) -> Vec<GrantRow> {
+        let clock = (self.grant_clock)();
+        self.grants
+            .iter()
+            .map(|grant| GrantRow {
+                id: grant.ordinal,
+                project: ProjectKey {
+                    path: grant.terms.scope.project.clone(),
+                    environment: grant.terms.scope.environment.clone(),
+                },
+                program: grant.terms.program.display().to_string(),
+                arguments: grant.terms.argv.clone(),
+                client: self.pair_label(&grant.terms.pair),
+                expires_at: grant.terms.expires_at,
+                remaining: grant.ends.saturating_sub(clock),
+                used: grant.used,
+                use_limit: grant.limit,
+                held: grant.held(),
+                keys: grant.terms.keys.clone(),
+            })
+            .collect()
+    }
+
+    /// Grants that keep working while the vault is locked. The lock screen shows this count.
+    pub(crate) fn held_grants(&self) -> usize {
+        self.grants.held()
+    }
+
+    /// The vault is locked and the endpoint is open for held grants only.
+    pub(crate) fn serving_locked(&self) -> bool {
+        self.locked && self.server.is_some()
+    }
+
+    /// Stop one grant. Needs no vault and no password: it only reduces access.
+    ///
+    /// # Errors
+    /// The grant has already ended.
+    pub(crate) fn stop_grant(&mut self, id: u64) -> Result<(), String> {
+        if self.grants.get(id).is_none() {
+            return Err("This timed approval has already ended.".into());
+        }
+        self.end_grant(id, GrantEndReason::Stopped);
+        self.close_unheld();
+        Ok(())
+    }
+
+    /// Stop every grant and report how many ended. Works while the vault is locked.
+    pub(crate) fn stop_all_grants(&mut self) -> usize {
+        let ended = self.end_grants(GrantEndReason::Stopped, |_| true);
+        self.close_unheld();
+        ended
+    }
+
+    /// What held grants released with nobody watching since the last report. Read once,
+    /// at unlock. It names commands, counts and times, never a value.
+    pub(crate) fn take_unlock_report(&mut self) -> Vec<HeldRun> {
+        let mut report = std::mem::take(&mut self.report);
+        self.report_scope = None;
+        for ordinal in self.grants.matching(|grant| grant.unattended.count > 0) {
+            if let Some(grant) = self.grants.get_mut(ordinal) {
+                let seen = std::mem::take(&mut grant.unattended);
+                report.extend(held_run(grant, seen, None));
+            }
+        }
+        report
+    }
+
+    /// Pause one project and environment: its requests are answered `suspended` and its
+    /// grants end, held or not. Kept in memory until **Resume**, turn-off or lock.
+    pub(crate) fn pause_project(&mut self, key: &ProjectKey) {
+        self.end_grants(GrantEndReason::Paused, |grant| {
+            grant.terms.scope.project == key.path && grant.terms.scope.environment == key.environment
+        });
+        self.paused_projects.insert(key.clone());
+        // A waiting approval for this project is answered `suspended` now, so it cannot be
+        // answered after the pause. Requests of every other project keep waiting and their
+        // connections stay open: pausing one project interrupts no other.
+        let asked =
+            |project: &Path, environment: &Option<String>| project == key.path && *environment == key.environment;
+        let ended: Vec<ApprovalId> = self
+            .queue
+            .live(Instant::now())
+            .filter_map(|(id, decision)| match decision {
+                Decision::Release(plan) => match &plan.action {
+                    Action::Launch { scope, .. } if asked(&scope.project, &scope.environment) => Some(id),
+                    Action::Workflow { binding, .. } if asked(&binding.project, &binding.environment) => Some(id),
+                    _ => None,
+                },
+                Decision::Project(_) => None,
+            })
+            .collect();
+        for id in ended {
+            if let Some(i) = self.waiting.iter().position(|w| w.id == id) {
+                let w = self.waiting.remove(i);
+                self.queue.disconnect(w.route.connection);
+                w.route.send(self.epoch(), Err(Code::Suspended));
+                let _ = self.finish(&w.event, "cancelled", None);
+            }
+        }
+    }
+
+    pub(crate) fn resume_project(&mut self, key: &ProjectKey) {
+        self.paused_projects.remove(key);
+    }
+
+    pub(crate) fn project_paused(&self, key: &ProjectKey) -> bool {
+        self.paused_projects.contains(key)
+    }
+
+    /// The person's **Pause** for every project: every request is answered `suspended`
+    /// and every grant ends, held or not. [`Self::resume`] lifts it.
+    pub(crate) fn pause_all(&mut self) {
+        self.end_grants(GrantEndReason::Paused, |_| true);
+        self.suspend();
+    }
+
+    /// The vault session ended. A switch to another vault ends everything. A lock ends
+    /// every grant that is not marked to keep working, and keeps the endpoint open only
+    /// while a holder exists. Nothing here can delay the lock: the session is already gone.
+    ///
+    /// # Errors
+    /// Local access is off, but the store could not record that.
+    pub(crate) fn vault_left(&mut self, switched: bool) -> Result<(), String> {
+        if self.server.is_none() {
+            return Ok(());
+        }
+        if switched {
+            return self.shutdown(GrantEndReason::VaultSwitched);
+        }
+        self.end_grants(GrantEndReason::Locked, |grant| !grant.held());
+        if self.grants.is_empty() {
+            return self.shutdown(GrantEndReason::Locked);
+        }
+        self.invalidate();
+        self.declined.clear();
+        self.focus = None;
+        self.paused = false;
+        self.frozen = false;
+        self.locked = true;
+        self.unheld = None;
+        self.grants_checked = None;
+        Ok(())
+    }
+
+    /// A vault was unlocked. Held grants stay only for the vault they were approved in.
+    pub(crate) fn vault_opened(&mut self, s: &Session) {
+        if !self.locked {
+            return;
+        }
+        if !self.same_vault(s) {
+            let _ = self.shutdown(GrantEndReason::VaultSwitched);
+            return;
+        }
+        // The vault is readable again. Compare every held value with it now, before
+        // anything else is served, so a field that changed elsewhere ends its grant here.
+        self.grants_checked = None;
+        self.keep_grants(Some(s), Instant::now());
+    }
+
+    /// Whether `s` is the vault local access was turned on for. Ask before [`Self::vault_opened`]:
+    /// a different vault ends the held approvals there.
+    pub(crate) fn is_scoped_to(&self, s: &Session) -> bool {
+        let scope = self.report_scope.as_ref().or(self.vault_scope.as_ref());
+        vault(s).is_ok_and(|(_, path, root)| scope.is_some_and(|v| v.0 == path && v.1 == root))
+    }
+
+    /// The window came to the front: the visible card's guard starts again, so no allow
+    /// action answers until [`ui::ALLOW_GUARD`] has passed. **Deny** is not held back.
+    pub(crate) fn window_activated(&mut self, now: Instant) {
+        self.queue.restart_shown(now);
+    }
+
+    /// Whether `s` is the vault local access was turned on for.
+    fn same_vault(&self, s: &Session) -> bool {
+        vault(s).is_ok_and(|(_, path, root)| self.vault_scope.as_ref().is_some_and(|v| v.0 == path && v.1 == root))
+    }
+
+    /// The desktop is quitting. Every grant ends and every holder is wiped.
+    pub(crate) fn quit(&mut self) {
+        let _ = self.shutdown(GrantEndReason::Quit);
+    }
+
+    /// The person is logging out of the computer.
+    #[allow(dead_code, reason = "called when the platform reports a logout")]
+    pub(crate) fn logout(&mut self) {
+        let _ = self.shutdown(GrantEndReason::Logout);
+    }
+
+    fn pair_label(&self, pair: &str) -> String {
+        self.store
+            .as_ref()
+            .and_then(|store| store.state.pairs.iter().find(|p| p.id == pair))
+            .map(|p| p.label.clone())
+            .unwrap_or_default()
+    }
+
+    /// A paused project answers `suspended` before its template or bindings are read.
+    fn served(&self, project: &Path, environment: Option<&str>) -> Result<(), Code> {
+        if self
+            .paused_projects
+            .iter()
+            .any(|key| key.path == project && key.environment.as_deref() == environment)
+        {
+            Err(Code::Suspended)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// End one grant now. Dropping it wipes its holder. The end is recorded when the
+    /// store still accepts writes.
+    fn end_grant(&mut self, ordinal: u64, reason: GrantEndReason) {
+        let Some(mut grant) = self.grants.remove(ordinal) else {
+            return;
+        };
+        let seen = std::mem::take(&mut grant.unattended);
+        let before = self.report.len();
+        self.report.extend(held_run(&grant, seen, Some(reason)));
+        if self.report.len() > before && self.vault_scope.is_some() {
+            // Remember the vault these runs were for. Local access may be turned off before
+            // the next unlock, as when the last held approval ends while the vault is locked.
+            self.report_scope.clone_from(&self.vault_scope);
+        }
+        let (name, pair) = (grant.name(), grant.terms.pair.clone());
+        drop(grant);
+        if let Some(store) = self.store.as_mut().filter(|store| store.writable()) {
+            let _ = store.grant(&pair, GrantRecord::GrantEnded { grant: name, reason });
+        }
+    }
+
+    fn end_grants(&mut self, reason: GrantEndReason, ends: impl Fn(&grants::Grant) -> bool) -> usize {
+        let ending = self.grants.matching(ends);
+        for ordinal in &ending {
+            self.end_grant(*ordinal, reason);
+        }
+        ending.len()
+    }
+
+    /// With the vault locked and no holder left, close the endpoint unless the answer to
+    /// a final release is still on its way.
+    fn close_unheld(&mut self) {
+        if self.locked && self.grants.held() == 0 && self.receipts.values().all(|d| d.acked) {
+            let _ = self.shutdown(GrantEndReason::Locked);
+        }
+    }
+
+    /// End every grant that ran out or whose plan changed, and close the endpoint when
+    /// the last holder has ended while the vault is locked.
+    fn keep_grants(&mut self, s: Option<&Session>, now: Instant) -> bool {
+        let mut changed = false;
+        if !self.grants.is_empty() {
+            let clock = (self.grant_clock)();
+            // Compare with the vault whenever it is open, also after an unlock that has
+            // not turned local access back on: a held value must not outlive a change.
+            let vault = s.filter(|s| !self.paused && (!self.locked || self.same_vault(s)));
+            let revision = vault.map_or(0, |s| s.revision);
+            let due = self
+                .grants_checked
+                .is_none_or(|(checked, at)| checked != revision || now.saturating_duration_since(at) >= GRANT_RECHECK);
+            for ordinal in self.grants.matching(|_| true) {
+                let fault = if due {
+                    self.grant_fault(vault, ordinal, clock)
+                } else {
+                    self.grants.spent(ordinal, clock)
+                };
+                if let Some(reason) = fault {
+                    self.end_grant(ordinal, reason);
+                    changed = true;
+                }
+            }
+            if due {
+                self.grants_checked = Some((revision, now));
+            }
+        }
+        if self.locked && self.server.is_some() {
+            if self.grants.held() > 0 {
+                self.unheld = None;
+            } else {
+                let waited = now.saturating_duration_since(*self.unheld.get_or_insert(now));
+                if waited >= CLOSE_GRACE || (waited >= CLOSE_SETTLE && self.receipts.values().all(|d| d.acked)) {
+                    let _ = self.shutdown(GrantEndReason::Locked);
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    fn stored_run_binding(&self, like: &Binding) -> Option<&str> {
+        self.store
+            .as_ref()?
+            .state
+            .bindings
+            .iter()
+            .find(|b| b.same_identity(like))
+            .map(|b| b.id.as_str())
+    }
+
+    /// Why a grant must end now, or `None` when its whole plan still holds: time, count,
+    /// program identity, project folder, template digest and bindings. `s` is the open
+    /// vault, or `None` when only the holder may be used.
+    fn grant_fault(&self, s: Option<&Session>, ordinal: u64, elapsed: Duration) -> Option<GrantEndReason> {
+        if let Some(reason) = self.grants.spent(ordinal, elapsed) {
+            return Some(reason);
+        }
+        let grant = self.grants.get(ordinal)?;
+        let terms = &grant.terms;
+        if terms.program.canonicalize().ok().as_ref() != Some(&terms.program)
+            || launch::Identity::executable(&terms.program).ok().as_ref() != Some(&terms.identity)
+        {
+            return Some(GrantEndReason::ProgramChanged);
+        }
+        if terms.scope.recheck().is_err() {
+            return Some(GrantEndReason::TemplateChanged);
+        }
+        let Some(s) = s else {
+            // No vault to compare with: the stored bindings and the holder are checked.
+            let kept = terms.bindings.iter().all(|b| {
+                self.stored_run_binding(b) == Some(b.id.as_str())
+                    && terms.holder.as_ref().is_none_or(|holder| holder.value(&b.id).is_some())
+            });
+            if !kept {
+                return Some(GrantEndReason::BindingChanged);
+            }
+            // Without a holder a grant waits out a suspension, and never outlasts a lock.
+            return (terms.holder.is_none() && self.locked).then_some(GrantEndReason::Locked);
+        };
+        // Fail closed: a vault that cannot be read is a comparison that cannot be made.
+        let Ok((svc, _, _)) = vault(s) else {
+            return Some(GrantEndReason::BindingChanged);
+        };
+        for b in &terms.bindings {
+            let current = self.binding(
+                s,
+                &terms.scope.project,
+                terms.scope.environment.as_deref(),
+                &b.alias,
+                true,
+            );
+            if !current.is_ok_and(|current| current.id == b.id) {
+                return Some(GrantEndReason::BindingChanged);
+            }
+            // The bound field must hold what it held at approval. A changed, missing or
+            // unreadable field ends the grant, so a held value is never served stale and
+            // a new value is never released without a prompt. Any failure counts as changed.
+            let same = field_id(b)
+                .ok()
+                .and_then(|entry| svc.read_access_field(entry, &b.field, clock()).ok())
+                .zip(terms.marks.get(&b.id))
+                .is_some_and(|(current, approved)| grants::mark(&terms.salt, &current) == *approved);
+            if !same {
+                return Some(GrantEndReason::BindingChanged);
+            }
+        }
+        None
+    }
+
+    /// Record a new grant and count the approved release as its first use. Both records
+    /// are written before the grant can release anything.
+    fn open_grant(&mut self, terms: grants::Terms) -> Result<(Release, u64), Code> {
+        let now = (self.grant_clock)();
+        let (pair, expires_at, lifetime_secs, after_lock) = (
+            terms.pair.clone(),
+            terms.expires_at,
+            terms.lifetime_secs,
+            terms.holder.is_some(),
+        );
+        let project = terms.scope.project.display().to_string();
+        let environment = terms.scope.environment.clone();
+        let ordinal = self.grants.create(terms, now).map_err(|_| Code::Unavailable)?;
+        let Some((grant, use_limit)) = self.grants.get(ordinal).map(|grant| (grant.name(), grant.limit)) else {
+            return Err(Code::Unavailable);
+        };
+        let created = GrantRecord::GrantCreated(GrantCreated {
+            grant: grant.clone(),
+            pair: pair.clone(),
+            project,
+            environment,
+            lifetime_secs,
+            use_limit,
+            after_lock,
+        });
+        let recorded = self
+            .grants
+            .take_use(ordinal, now)
+            .map_err(|_| Code::Unavailable)
+            .and_then(|used| {
+                let store = self.storage()?;
+                store.grant(&pair, created).map_err(|_| Code::Unavailable)?;
+                store
+                    .grant(&pair, GrantRecord::GrantUsed { grant, used })
+                    .map_err(|_| Code::Unavailable)?;
+                Ok(used)
+            });
+        match recorded {
+            Ok(used) => Ok((
+                Release::Granted {
+                    expires_at,
+                    used,
+                    use_limit,
+                },
+                ordinal,
+            )),
+            Err(code) => {
+                self.end_grant(ordinal, GrantEndReason::HistoryWriteFailed);
+                Err(code)
+            }
+        }
+    }
+
+    /// Release under a grant that covers this exact plan, with no prompt. `Ok(None)`: no
+    /// grant covers the request, or the one that did has just ended.
+    ///
+    /// The steps are those of an approved release: the pair's pending slot is respected,
+    /// the intent is journalled, the plan is rechecked, the use is recorded under the
+    /// grant's name, and only then is a value read. `s` is the open vault. With `None` the
+    /// values come from the grant's holder.
+    fn grant_release(
+        &mut self,
+        s: Option<&Session>,
+        route: &Arc<Route>,
+        pair: &str,
+        (project, environment): (&Path, Option<&str>),
+        program: &Path,
+        argv: &[String],
+    ) -> Result<Option<ResultBody>, Code> {
+        let Some(ordinal) = self.grants.covering(pair, project, environment, program, argv) else {
+            return Ok(None);
+        };
+        // Without the vault only a holder can serve. Any other grant waits.
+        if s.is_none() && !self.grants.get(ordinal).is_some_and(grants::Grant::held) {
+            return Ok(None);
+        }
+        // One release at a time per connection. A client that takes releases and never
+        // acknowledges them would otherwise pile up unresolved records, which are never
+        // rotated out, until the journal accepts no write from anyone.
+        if self
+            .receipts
+            .iter()
+            .any(|((connection, _), delivery)| *connection == route.connection && !delivery.acked)
+        {
+            return Err(Code::Busy);
+        }
+        let clock = (self.grant_clock)();
+        // Before anything is written: a grant that ran out or whose plan changed ends
+        // here, and the request is treated as one no grant covers.
+        if let Some(reason) = self.grant_fault(s, ordinal, clock) {
+            self.end_grant(ordinal, reason);
+            return Ok(None);
+        }
+        let Some(grant) = self.grants.get(ordinal) else {
+            return Ok(None);
+        };
+        let scope: Vec<String> = grant.terms.bindings.iter().map(|b| b.id.clone()).collect();
+        let name = grant.name();
+        let intent = self.storage().and_then(|store| {
+            store
+                .granted_intent(pair, scope, environment.map(str::to_owned))
+                .map_err(|_| Code::Unavailable)
+        });
+        let event = match intent {
+            Ok(event) => event,
+            Err(code) => {
+                self.end_grant(ordinal, GrantEndReason::HistoryWriteFailed);
+                return Err(code);
+            }
+        };
+        // The recheck of an approved release, after the intent is durable.
+        if let Some(reason) = self.grant_fault(s, ordinal, clock) {
+            let _ = self.finish(&event, "failed", None);
+            self.end_grant(ordinal, reason);
+            return Err(Code::PlanChanged);
+        }
+        let used = match self.grants.take_use(ordinal, clock) {
+            Ok(used) => used,
+            Err(reason) => {
+                let _ = self.finish(&event, "failed", None);
+                self.end_grant(ordinal, reason);
+                return Err(Code::PlanChanged);
+            }
+        };
+        let recorded = self.storage().and_then(|store| {
+            store
+                .grant(pair, GrantRecord::GrantUsed { grant: name, used })
+                .map_err(|_| Code::Unavailable)
+        });
+        if let Err(code) = recorded {
+            // No record, no release. The store accepts nothing more, so the grant ends too.
+            self.end_grant(ordinal, GrantEndReason::HistoryWriteFailed);
+            return Err(code);
+        }
+        let body = self.grant_body(s, ordinal, used, &route.id);
+        let body = match body {
+            Ok(body) => body,
+            Err(code) => {
+                let _ = self.finish(&event, "failed", None);
+                self.end_grant(ordinal, GrantEndReason::BindingChanged);
+                return Err(code);
+            }
+        };
+        let mut last = false;
+        if let Some(grant) = self.grants.get_mut(ordinal) {
+            if s.is_none() {
+                let at = jiff::Timestamp::now().to_string();
+                grant.unattended.count += 1;
+                grant.unattended.first.get_or_insert_with(|| at.clone());
+                grant.unattended.last = Some(at);
+            }
+            last = grant.used >= grant.limit;
+        }
+        if last {
+            // The count is spent. End now, so the holder does not outlive its last use.
+            self.end_grant(ordinal, GrantEndReason::UseCount);
+        }
+        // Acknowledged releases of this connection are settled. Only the new one is kept.
+        self.receipts
+            .retain(|(connection, _), delivery| *connection != route.connection || !delivery.acked);
+        self.receipts
+            .insert((route.connection, route.id.clone()), Delivery { event, acked: false });
+        Ok(Some(body))
+    }
+
+    /// Build the answer of one use. Literals come from the template that was just
+    /// rechecked. Bound values come from the open vault, or from the holder without one.
+    fn grant_body(&self, s: Option<&Session>, ordinal: u64, used: u32, request: &str) -> Result<ResultBody, Code> {
+        let grant = self.grants.get(ordinal).ok_or(Code::PlanChanged)?;
+        let terms = &grant.terms;
+        let parsed = terms.scope.recheck()?;
+        let mut env = BTreeMap::new();
+        for (key, val) in parsed.entries() {
+            let value = match val {
+                Value::Literal(v) => Secret::new(v.to_string()),
+                Value::Alias(alias) => {
+                    let b = terms
+                        .bindings
+                        .iter()
+                        .find(|b| &b.alias == alias)
+                        .ok_or(Code::MissingBinding)?;
+                    match (s, &terms.holder) {
+                        (Some(s), _) => Secret::new(
+                            vault(s)?
+                                .0
+                                .read_access_field(field_id(b)?, &b.field, clock())
+                                .map_err(|_| Code::BindingChanged)?
+                                .as_str()
+                                .into(),
+                        ),
+                        (None, Some(holder)) => {
+                            Secret::new(holder.value(&b.id).ok_or(Code::BindingChanged)?.as_str().into())
+                        }
+                        (None, None) => return Err(Code::Locked),
+                    }
+                }
+            };
+            env.insert(key.clone(), value);
+        }
+        bounded(
+            request,
+            ResultBody::Released {
+                env,
+                release: Release::Granted {
+                    expires_at: terms.expires_at,
+                    used,
+                    use_limit: grant.limit,
+                },
+            },
+        )
+    }
+
+    /// Requests while the vault is locked or local access is idle. A run that a held
+    /// grant covers is released from its holder, and its receipt is accepted. Every other
+    /// request receives `refusal`, whatever it names, so nothing is learned from the answer.
+    fn held_only(
+        &mut self,
+        route: &Arc<Route>,
+        op: Operation,
+        refusal: Code,
+        _now: Instant,
+    ) -> Result<Option<ResultBody>, Code> {
+        let conn = route.connection;
+        let Some((pair, Role::Terminal)) = self.peers.get(&conn).cloned() else {
+            return Err(refusal);
+        };
+        match op {
+            Operation::Launch {
+                project,
+                environment,
+                executable,
+                argv,
+            } => {
+                self.admit(conn, Some(&pair))?;
+                let (Ok(project), Ok(program)) = (
+                    launch::project(Path::new(&project)),
+                    PathBuf::from(executable).canonicalize(),
+                ) else {
+                    return Err(refusal);
+                };
+                self.grant_release(None, route, &pair, (&project, environment.as_deref()), &program, &argv)?
+                    .map(Some)
+                    .ok_or(refusal)
+            }
+            Operation::LaunchAck { .. } | Operation::LaunchFailed { .. } => self.receipt(conn, op),
+            _ => Err(refusal),
+        }
+    }
+
+    /// Record the client's receipt of a release, or its report that the program did not start.
+    fn receipt(&mut self, conn: u64, op: Operation) -> Result<Option<ResultBody>, Code> {
+        match op {
+            Operation::LaunchAck { request } => {
+                let d = self
+                    .receipts
+                    .get_mut(&(conn, request))
+                    .filter(|d| !d.acked)
+                    .ok_or(Code::Replay)?;
+                d.acked = true;
+                let event = d.event.clone();
+                self.finish(&event, "delivered", Some("received"))?;
+                Ok(Some(ResultBody::Authenticated))
+            }
+            Operation::LaunchFailed { request } => {
+                let key = (conn, request);
+                let d = self.receipts.get(&key).filter(|d| d.acked).ok_or(Code::Replay)?;
+                let event = d.event.clone();
+                self.receipts.remove(&key);
+                self.finish(&event, "delivered", Some("received; execution failed"))?;
+                Ok(Some(ResultBody::Authenticated))
+            }
+            _ => Err(Code::WrongCapability),
+        }
+    }
+
+    /// Answer `list_projects`: every project and environment of the open vault with its
+    /// template declarations. Names and states only. No value, title, entry or field.
+    fn listed_projects(&self, s: &Session) -> Vec<protocol::ListedEnvironment> {
+        self.project_keys()
+            .into_iter()
+            .filter_map(|key| {
+                let project = key.path.to_str()?.to_owned();
+                let environment = key.environment.as_deref();
+                let readable = launch::project(&key.path).ok().as_ref() == Some(&key.path);
+                let aliases = readable
+                    .then(|| launch::read_template(&key.path, environment).ok())
+                    .flatten()
+                    .and_then(|(parsed, _)| {
+                        let rows: Vec<_> = parsed
+                            .entries()
+                            .iter()
+                            .filter_map(|(name, value)| match value {
+                                Value::Alias(alias) => Some(protocol::ListedAlias {
+                                    name: alias.clone(),
+                                    key: name.clone(),
+                                    state: if self.binding(s, &key.path, environment, alias, true).is_ok() {
+                                        BindingState::Ready
+                                    } else {
+                                        BindingState::Missing
+                                    },
+                                }),
+                                Value::Literal(_) => None,
+                            })
+                            .collect();
+                        let fits = rows.len() <= protocol::MAX_LISTED_ALIASES
+                            && rows.iter().all(|row| {
+                                row.name.len() <= protocol::MAX_LISTED_NAME
+                                    && row.key.len() <= protocol::MAX_LISTED_NAME
+                            });
+                        fits.then_some(rows)
+                    });
+                let state = if self.served(&key.path, environment).is_err() {
+                    protocol::ProjectState::Paused
+                } else if aliases.is_none() {
+                    protocol::ProjectState::Unreadable
+                } else {
+                    protocol::ProjectState::Active
+                };
+                Some(protocol::ListedEnvironment {
+                    project,
+                    environment: key.environment,
+                    state,
+                    aliases: aliases.unwrap_or_default(),
+                })
+            })
+            .collect()
+    }
+}
+
+fn held_run(grant: &grants::Grant, seen: grants::Unattended, ended: Option<GrantEndReason>) -> Option<HeldRun> {
+    let (first, last) = (seen.first?, seen.last?);
+    Some(HeldRun {
+        project: ProjectKey {
+            path: grant.terms.scope.project.clone(),
+            environment: grant.terms.scope.environment.clone(),
+        },
+        program: grant.terms.program.display().to_string(),
+        arguments: grant.terms.argv.clone(),
+        count: seen.count,
+        first,
+        last,
+        ended,
+    })
+}
+
+/// Test access to grants. Debug builds only: local access itself is not offered in others.
+#[cfg(debug_assertions)]
+impl DesktopAccess {
+    /// Replace the grant clock with one the test moves, in milliseconds.
+    pub(crate) fn set_grant_clock(&mut self, millis: Arc<std::sync::atomic::AtomicU64>) {
+        self.grant_clock = Box::new(move || Duration::from_millis(millis.load(std::sync::atomic::Ordering::Acquire)));
+    }
+
+    /// SHA-256 of every value in every holder: all the field values this broker keeps.
+    /// A test compares digests, so no value leaves the process.
+    pub(crate) fn held_value_digests(&self) -> Vec<[u8; 32]> {
+        use sha2::Digest as _;
+        self.grants
+            .iter()
+            .filter_map(|grant| grant.terms.holder.as_ref())
+            .flat_map(grants::Holder::values)
+            .map(|value| sha2::Sha256::digest(value.as_str().as_bytes()).into())
+            .collect()
     }
 }
 fn bounded(id: &str, body: ResultBody) -> Result<ResultBody, Code> {
@@ -1977,6 +3070,8 @@ fn bounded(id: &str, body: ResultBody) -> Result<ResultBody, Code> {
 
 #[cfg(test)]
 mod tests {
+    mod grant_tests;
+
     use std::os::unix::net::UnixStream;
 
     use gpui::{AppContext as _, Entity, TestAppContext};
@@ -2119,7 +3214,7 @@ mod tests {
             let access = &mut self.access;
             let result = self
                 .session
-                .read_with(cx, |s, _| access.request(s, &route, op, Instant::now()));
+                .read_with(cx, |s, _| access.request(Some(s), &route, op, Instant::now()));
             Sent {
                 result,
                 _peer: peer,
@@ -2257,7 +3352,7 @@ mod tests {
 
         fn tick(&mut self, now: Instant, cx: &mut TestAppContext) -> bool {
             let access = &mut self.access;
-            self.session.read_with(cx, |s, _| access.tick(s, now))
+            self.session.read_with(cx, |s, _| access.tick(Some(s), now))
         }
 
         /// What the desktop's watch does on each look: announce every new waiting request once.
@@ -2703,7 +3798,7 @@ mod tests {
         desk.session
             .read_with(cx, |s, _| access.decide(prompt.id, true, s, now))
             .expect("approve staging");
-        let Answer::Success(ResultBody::Released { env: first }) = staging.reply() else {
+        let Answer::Success(ResultBody::Released { env: first, .. }) = staging.reply() else {
             panic!("staging release");
         };
         // Approving staging released nothing for prod. Its own prompt is still waiting.
@@ -2715,7 +3810,7 @@ mod tests {
         desk.session
             .read_with(cx, |s, _| access.decide(prompt.id, true, s, now))
             .expect("approve prod");
-        let Answer::Success(ResultBody::Released { env: second }) = prod.reply() else {
+        let Answer::Success(ResultBody::Released { env: second, .. }) = prod.reply() else {
             panic!("prod release");
         };
         // Each run received the field bound for its own environment.
@@ -2845,7 +3940,7 @@ mod tests {
             };
             let access = &mut desk.access;
             desk.session
-                .read_with(cx, |s, _| access.request(s, &Arc::new(route), op, at))
+                .read_with(cx, |s, _| access.request(Some(s), &Arc::new(route), op, at))
                 .map(|body| matches!(body, Some(ResultBody::Shown)))
         };
         assert_eq!(show(&mut desk, 1, &absent, start, cx), Ok(true));
@@ -2889,7 +3984,7 @@ mod tests {
         desk.access.decline_project(pending, after).expect("decline");
         let access = &mut desk.access;
         desk.session
-            .read_with(cx, |s, _| access.tick(s, after + DECLINED_QUIET));
+            .read_with(cx, |s, _| access.tick(Some(s), after + DECLINED_QUIET));
         assert!(desk.access.declined.is_empty());
         // The tick also forgets this test's connection, which has no worker behind it.
         desk.access.peers.insert(1, (first.clone(), Role::Terminal));
@@ -2921,12 +4016,12 @@ mod tests {
         desk.client(41, Role::Terminal, "Synthetic terminal");
         assert!(desk.access.peers.contains_key(&41));
         let access = &mut desk.access;
-        assert!(desk.session.read_with(cx, |s, _| access.tick(s, Instant::now())));
+        assert!(desk.session.read_with(cx, |s, _| access.tick(Some(s), Instant::now())));
         assert!(desk.access.peers.is_empty());
         // The pair itself is untouched: only the connection is forgotten.
         assert_eq!(desk.access.clients().len(), 1);
         let access = &mut desk.access;
-        assert!(!desk.session.read_with(cx, |s, _| access.tick(s, Instant::now())));
+        assert!(!desk.session.read_with(cx, |s, _| access.tick(Some(s), Instant::now())));
     }
 
     #[gpui::test]
@@ -3007,7 +4102,7 @@ mod tests {
         let late = now + policy::TIMEOUT + Duration::from_secs(1);
         assert!(desk.access.project_requests(late).is_empty());
         let access = &mut desk.access;
-        assert!(desk.session.read_with(cx, |s, _| access.tick(s, late)));
+        assert!(desk.session.read_with(cx, |s, _| access.tick(Some(s), late)));
         assert!(!desk.access.has_pending());
         // The polling caller learns the request expired. Other folders can still be requested.
         let owner = desk.access.clients()[1].id.clone();

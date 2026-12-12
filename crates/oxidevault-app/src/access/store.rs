@@ -7,7 +7,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::{FileExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
-use oxidevault_access::history::{AdminKind, AdminRecord, BindingTarget, PairTarget};
+use oxidevault_access::history::{AdminKind, AdminRecord, BindingTarget, GrantKind, GrantRecord, PairTarget};
 use oxidevault_access::protocol::Role;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -28,6 +28,10 @@ pub(super) struct Pair {
     /// UTC creation time. Absent for a pair stored before the time was recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created: Option<String>,
+    /// The label the client chose for itself at pairing. Absent for a pair stored before
+    /// labels existed and for a client that sent none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -98,6 +102,46 @@ struct Event {
     /// Present for an administrative action, which has no request behind it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     admin: Option<AdminRecord>,
+    /// Present for a record about an approval for a limited time: created, used or ended.
+    /// It names the grant and never holds what the grant covers beyond the contract's members.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    grant: Option<GrantRecord>,
+    /// A release made under a grant, with no prompt. Such records have their own history
+    /// budget, so a busy grant cannot push pairings, approvals and changes out of history.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    granted: bool,
+}
+
+/// Completed history records kept, apart from the uses of grants.
+const KEPT_RECORDS: usize = 500;
+/// Completed records of grant uses kept: each use writes its release and its count.
+const KEPT_GRANT_USES: usize = 200;
+
+impl Event {
+    fn completed(&self) -> bool {
+        self.outcome != "intent"
+    }
+
+    /// The release or the count of one use of a grant.
+    fn grant_use(&self) -> bool {
+        self.granted || matches!(self.grant, Some(GrantRecord::GrantUsed { .. }))
+    }
+}
+
+/// Drop the oldest completed records over each budget. An unresolved intent always stays.
+fn trim(events: &mut Vec<Event>) {
+    for (uses, kept) in [(true, KEPT_GRANT_USES), (false, KEPT_RECORDS)] {
+        let class = |e: &Event| e.completed() && e.grant_use() == uses;
+        let mut over = events.iter().filter(|e| class(e)).count().saturating_sub(kept);
+        events.retain(|e| {
+            if over > 0 && class(e) {
+                over -= 1;
+                false
+            } else {
+                true
+            }
+        });
+    }
 }
 
 /// Caller name stored for an action taken in the desktop itself.
@@ -117,6 +161,8 @@ fn admin_event(vault: &str, record: AdminRecord) -> Event {
         receipt: None,
         environment: None,
         admin: Some(record),
+        grant: None,
+        granted: false,
     }
 }
 
@@ -152,12 +198,15 @@ pub(super) struct Store {
     /// writer could restore a revoked pair or drop a binding.
     lock: File,
     #[cfg(test)]
-    interrupt: Option<WriteStage>,
+    pub(super) interrupt: Option<WriteStage>,
+    /// Writes that still succeed before `interrupt` takes effect.
+    #[cfg(test)]
+    pub(super) interrupt_after: usize,
 }
 
 #[cfg(test)]
 #[derive(Clone, Copy, PartialEq)]
-enum WriteStage {
+pub(super) enum WriteStage {
     Compacted,
     Appended,
     Synced,
@@ -268,6 +317,8 @@ impl Store {
             lock,
             #[cfg(test)]
             interrupt: None,
+            #[cfg(test)]
+            interrupt_after: 0,
         };
         if store.state.events.iter().any(|e| e.outcome == "intent") {
             store.update(|s| {
@@ -287,11 +338,7 @@ impl Store {
         }
         let mut next = self.state.clone();
         update(&mut next);
-        while next.events.iter().filter(|e| e.outcome != "intent").count() > 500 {
-            if let Some(index) = next.events.iter().position(|e| e.outcome != "intent") {
-                next.events.remove(index);
-            }
-        }
+        trim(&mut next.events);
         let mut frame = serde_json::to_vec(&next).map_err(|_| io::ErrorKind::InvalidData)?;
         if frame.len() > MAX_LINE {
             return Err(io::ErrorKind::InvalidData.into());
@@ -357,13 +404,33 @@ impl Store {
     #[cfg(test)]
     fn fail_at(&mut self, stage: WriteStage) -> io::Result<()> {
         if self.interrupt == Some(stage) {
+            if self.interrupt_after > 0 {
+                self.interrupt_after -= 1;
+                return Ok(());
+            }
             self.interrupt = None;
             return Err(io::Error::other("simulated journal failure"));
         }
         Ok(())
     }
 
+    #[cfg(test)]
     pub(super) fn add_pair(&mut self, role: Role, label: &str, token: &str) -> io::Result<String> {
+        self.add_labelled_pair(role, label, None, token)
+    }
+
+    /// Store a pair. `client` is the label the client sent with `pair_begin`, already
+    /// checked with the shared label rule. It is absent when the client sent none.
+    pub(super) fn add_labelled_pair(
+        &mut self,
+        role: Role,
+        label: &str,
+        client: Option<&str>,
+        token: &str,
+    ) -> io::Result<String> {
+        if client.is_some_and(|client| !oxidevault_access::template::valid_client_label(client)) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         if self.state.pairs.len() >= 32 {
             return Err(io::ErrorKind::InvalidData.into());
         }
@@ -374,6 +441,7 @@ impl Store {
             digest: Sha256::digest(token.as_bytes()).into(),
             label: label.into(),
             created: Some(jiff::Timestamp::now().to_string()),
+            client: client.map(str::to_owned),
         };
         // The record names the pair by identifier and role. The label stays in the pair.
         let record = admin_event(&self.vault, AdminRecord::Pair(PairTarget { pair: id.clone(), role }));
@@ -507,6 +575,27 @@ impl Store {
         binding_ids: Vec<String>,
         environment: Option<String>,
     ) -> io::Result<String> {
+        self.begin(peer, operation, binding_ids, environment, false)
+    }
+
+    /// The intent of a release made under a grant. See [`Event::granted`].
+    pub(super) fn granted_intent(
+        &mut self,
+        peer: &str,
+        binding_ids: Vec<String>,
+        environment: Option<String>,
+    ) -> io::Result<String> {
+        self.begin(peer, "launch", binding_ids, environment, true)
+    }
+
+    fn begin(
+        &mut self,
+        peer: &str,
+        operation: &str,
+        binding_ids: Vec<String>,
+        environment: Option<String>,
+        granted: bool,
+    ) -> io::Result<String> {
         let id = super::random_id();
         let event = Event {
             vault: self.vault.clone(),
@@ -519,9 +608,35 @@ impl Store {
             receipt: None,
             environment,
             admin: None,
+            grant: None,
+            granted,
         };
         self.update(|s| s.events.push(event))?;
         Ok(id)
+    }
+
+    /// Record that a grant was created, used or ended. `caller` is the pair the grant
+    /// belongs to. The record is complete when written.
+    pub(super) fn grant(&mut self, caller: &str, record: GrantRecord) -> io::Result<()> {
+        let environment = match &record {
+            GrantRecord::GrantCreated(created) => created.environment.clone(),
+            _ => None,
+        };
+        let event = Event {
+            vault: self.vault.clone(),
+            id: super::random_id(),
+            peer: caller.into(),
+            operation: record.kind().as_str().into(),
+            binding_ids: vec![],
+            utc: jiff::Timestamp::now().to_string(),
+            outcome: DONE.into(),
+            receipt: None,
+            environment,
+            admin: None,
+            grant: Some(record),
+            granted: false,
+        };
+        self.update(|s| s.events.push(event))
     }
 
     pub(super) fn finish(&mut self, id: &str, outcome: &str, receipt: Option<&str>) -> io::Result<()> {
@@ -552,6 +667,52 @@ impl Store {
     }
 
     fn row(&self, e: &Event) -> HistoryRow {
+        if let Some(record) = &e.grant {
+            let scope = match record {
+                GrantRecord::GrantCreated(created) => format!(
+                    "{} · {} · {} s · {} uses{}",
+                    created.grant,
+                    created.project,
+                    created.lifetime_secs,
+                    created.use_limit,
+                    if created.after_lock {
+                        " · keeps working after lock"
+                    } else {
+                        ""
+                    }
+                ),
+                GrantRecord::GrantUsed { grant, used } => format!("{grant} · use {used}"),
+                GrantRecord::GrantEnded { grant, reason } => format!("{grant} · {}", reason.as_str()),
+            };
+            return HistoryRow {
+                time: e.utc.clone(),
+                operation: HistoryOperation::Grant(record.kind()),
+                caller: self.pair_name(&e.peer, None),
+                project: match record {
+                    GrantRecord::GrantCreated(created) => Some(PathBuf::from(&created.project)),
+                    _ => None,
+                },
+                client: Some(e.peer.clone()),
+                scope,
+                environment: e.environment.clone(),
+                outcome: HistoryOutcome::read(&e.outcome),
+                receipt: None,
+            };
+        }
+        // What the project and client filters match: the folder a row is about and the pair
+        // that asked or was changed. Neither is drawn.
+        let (project, client) = match &e.admin {
+            Some(AdminRecord::Pair(t) | AdminRecord::Revoke(t)) => (None, Some(t.pair.clone())),
+            Some(AdminRecord::Bind(t) | AdminRecord::Unbind(t)) => (Some(PathBuf::from(&t.project)), None),
+            Some(AdminRecord::Enable {} | AdminRecord::Disable {}) => (None, None),
+            None => (
+                e.binding_ids
+                    .iter()
+                    .find_map(|id| self.state.bindings.iter().find(|b| &b.id == id))
+                    .map(|b| b.project.clone()),
+                (e.operation != "pair").then(|| e.peer.clone()),
+            ),
+        };
         let (operation, caller, scope, environment) = match &e.admin {
             Some(record) => {
                 let (scope, environment) = match record {
@@ -607,6 +768,8 @@ impl Store {
             time: e.utc.clone(),
             operation,
             caller,
+            project,
+            client,
             scope,
             environment,
             outcome: HistoryOutcome::read(&e.outcome),
@@ -616,13 +779,30 @@ impl Store {
 
     /// Newest first, for the vault in use.
     pub(super) fn history_rows(&self) -> Vec<HistoryRow> {
-        self.state
+        // A grant's later records name only the grant, so its project comes from the record
+        // that created it. Identifiers restart with the desktop: the latest one before wins.
+        let mut granted: std::collections::BTreeMap<&str, &str> = std::collections::BTreeMap::new();
+        let mut rows: Vec<_> = self
+            .state
             .events
             .iter()
-            .rev()
             .filter(|e| e.vault == self.vault)
-            .map(|e| self.row(e))
-            .collect()
+            .map(|e| {
+                let mut row = self.row(e);
+                match &e.grant {
+                    Some(GrantRecord::GrantCreated(created)) => {
+                        granted.insert(&created.grant, &created.project);
+                    }
+                    Some(GrantRecord::GrantUsed { grant, .. } | GrantRecord::GrantEnded { grant, .. }) => {
+                        row.project = granted.get(grant.as_str()).map(PathBuf::from);
+                    }
+                    None => {}
+                }
+                row
+            })
+            .collect();
+        rows.reverse();
+        rows
     }
 
     pub(super) fn history(&self) -> Vec<String> {
@@ -630,7 +810,10 @@ impl Store {
             .into_iter()
             .map(|row| {
                 let mut line = format!("{} · {} · {}", row.time, row.caller, row.operation.label());
-                if row.operation.kind().is_some() || row.environment.is_some() {
+                if row.operation.kind().is_some()
+                    || row.environment.is_some()
+                    || matches!(row.operation, HistoryOperation::Grant(_))
+                {
                     line.push_str(&format!(" · {}", row.scope));
                 }
                 if let Some(environment) = &row.environment {
@@ -657,6 +840,8 @@ pub(crate) enum HistoryOperation {
     /// A client asked to pair. The stored pair has its own `Admin(Pair)` row.
     PairRequest,
     Admin(AdminKind),
+    /// A grant was created, used or ended.
+    Grant(GrantKind),
     /// An operation name this build does not know.
     Other,
 }
@@ -684,6 +869,7 @@ impl HistoryOperation {
             Self::Fill => "fill",
             Self::PairRequest => "pair request",
             Self::Admin(kind) => kind.as_str(),
+            Self::Grant(kind) => kind.as_str(),
             Self::Other => "other",
         }
     }
@@ -751,6 +937,11 @@ pub(crate) struct HistoryRow {
     pub operation: HistoryOperation,
     /// Pair label resolved when read, or `Desktop` for an administrative action.
     pub caller: String,
+    /// The project folder the row is about, for the project filter. `None` when the row
+    /// names no project or its bindings are gone.
+    pub project: Option<PathBuf>,
+    /// Identifier of the pair that asked or that the action targeted, for the client filter.
+    pub client: Option<String>,
     /// Aliases and project, or the client an administrative action targeted.
     pub scope: String,
     /// Named environment of a run, bind or unbind. `None` is the default or not applicable.
@@ -898,6 +1089,8 @@ mod tests {
                         receipt: None,
                         environment: None,
                         admin: None,
+                        grant: None,
+                        granted: false,
                     });
                 }
             })
@@ -946,6 +1139,103 @@ mod tests {
             .filter(|e| !e["admin"].is_null())
             .map(|e| e["admin"]["kind"].as_str().unwrap().to_owned())
             .collect()
+    }
+
+    #[test]
+    fn the_uses_of_a_grant_never_push_other_records_out_of_history() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open(root.path()).unwrap();
+        let pair = store
+            .add_pair(Role::Terminal, "Terminal", "synthetic-pair-token")
+            .unwrap();
+        for _ in 0..40 {
+            store.admin(AdminRecord::Enable {}).unwrap();
+        }
+        let before = store.history_rows().len();
+        // Far more uses than either budget: each writes its release and its count.
+        for used in 1..=(KEPT_RECORDS as u32 + 50) {
+            let event = store.granted_intent(&pair, vec![], None).unwrap();
+            store
+                .grant(
+                    &pair,
+                    GrantRecord::GrantUsed {
+                        grant: "grant-1".into(),
+                        used,
+                    },
+                )
+                .unwrap();
+            store.finish(&event, "delivered", Some("received")).unwrap();
+        }
+        let rows = store.history_rows();
+        let uses = rows
+            .iter()
+            .filter(|r| {
+                matches!(
+                    r.operation,
+                    HistoryOperation::Run | HistoryOperation::Grant(GrantKind::GrantUsed)
+                )
+            })
+            .count();
+        assert_eq!(uses, KEPT_GRANT_USES);
+        // The pairing and every earlier record are all still there.
+        assert_eq!(rows.len() - uses, before);
+        assert!(
+            rows.iter()
+                .any(|r| r.operation == HistoryOperation::Admin(AdminKind::Pair))
+        );
+        // The newest use is kept and the oldest is gone.
+        assert_eq!(rows[0].scope, format!("grant-1 · use {}", KEPT_RECORDS + 50));
+        drop(store);
+        assert_eq!(Store::open(root.path()).unwrap().history_rows().len(), rows.len());
+    }
+
+    #[test]
+    fn a_journal_written_before_client_labels_and_grants_loads_and_keeps_loading() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("policy.log");
+        fs::write(&path, OLD_JOURNAL).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(!OLD_JOURNAL.contains("\"client\"") && !OLD_JOURNAL.contains("\"grant\""));
+        let mut store = Store::open(root.path()).unwrap();
+        assert_eq!(store.state.pairs.len(), 1);
+        assert!(store.state.pairs[0].client.is_none());
+        // A labelled pair and a grant record are added beside the old content.
+        assert!(
+            store
+                .add_labelled_pair(Role::Terminal, "New", Some("../x"), "bad")
+                .is_err()
+        );
+        let labelled = store
+            .add_labelled_pair(Role::Terminal, "New", Some("editor-2"), "synthetic-new-token")
+            .unwrap();
+        let pair = store.state.pairs[0].id.clone();
+        store
+            .grant(
+                &pair,
+                GrantRecord::GrantEnded {
+                    grant: "grant-1".into(),
+                    reason: oxidevault_access::history::GrantEndReason::Stopped,
+                },
+            )
+            .unwrap();
+        drop(store);
+        let text = fs::read_to_string(&path).unwrap();
+        let last = text.lines().last().unwrap();
+        // The old pair gains no member, so its stored form is unchanged.
+        assert_eq!(last.matches("\"client\"").count(), 1);
+        let mut reopened = Store::open(root.path()).unwrap();
+        assert!(reopened.state.pairs[0].client.is_none());
+        assert!(
+            reopened
+                .authenticate(Role::Terminal, "synthetic-old-pair-token")
+                .is_some()
+        );
+        let new = reopened.state.pairs.iter().find(|p| p.id == labelled).unwrap();
+        assert_eq!(new.client.as_deref(), Some("editor-2"));
+        reopened.vault = String::new();
+        let rows = reopened.history_rows();
+        assert_eq!(rows[0].operation, HistoryOperation::Grant(GrantKind::GrantEnded));
+        assert_eq!(rows[0].scope, "grant-1 · stopped");
     }
 
     #[test]

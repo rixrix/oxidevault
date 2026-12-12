@@ -112,9 +112,13 @@ fn role_ticket_and_revocation_survive_a_new_listener(cx: &mut TestAppContext) {
     access_ui::click("access-enable", cx);
     access_ui::click("access-pair-browser", cx);
     let first = Peer::open(&ipc);
-    let Outcome::Success(ResultBody::PairCode { code }) =
-        first.exchange(Operation::PairBegin { role: Role::Browser }, cx)
-    else {
+    let Outcome::Success(ResultBody::PairCode { code }) = first.exchange(
+        Operation::PairBegin {
+            role: Role::Browser,
+            label: None,
+        },
+        cx,
+    ) else {
         panic!("expected comparison code")
     };
     // A separate connection cannot confirm even when it knows the comparison code.
@@ -270,9 +274,13 @@ fn environments_and_project_requests_are_scoped_over_the_real_socket(cx: &mut Te
         first.exchange(show(&absent, None), cx),
         Outcome::Failure(Code::Unpaired)
     ));
-    let Outcome::Success(ResultBody::PairCode { code }) =
-        first.exchange(Operation::PairBegin { role: Role::Terminal }, cx)
-    else {
+    let Outcome::Success(ResultBody::PairCode { code }) = first.exchange(
+        Operation::PairBegin {
+            role: Role::Terminal,
+            label: None,
+        },
+        cx,
+    ) else {
         panic!("expected comparison code")
     };
     first.send(Operation::PairConfirm { code });

@@ -40,11 +40,11 @@ pub(crate) fn draw(cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
-/// Click a control. **Allow once** and **Add** on a project request ignore input for half a
-/// second after their card appears, so this waits that out first. Use [`click_at_once`] to
-/// click inside that time.
+/// Click a control. **Allow once**, **Allow for…** and **Add** on a project request ignore
+/// input for half a second after their card appears, so this waits that out first. Use
+/// [`click_at_once`] to click inside that time.
 pub(crate) fn click(id: &'static str, cx: &mut VisualTestContext) {
-    if id == "access-allow" || id.starts_with("project-request-add-") {
+    if id == "access-allow" || id == "access-allow-for" || id.starts_with("project-request-add-") {
         // The first draw puts the card on screen, which starts its guard.
         draw(cx);
         cx.background_executor.advance_clock(Duration::from_millis(700));
@@ -59,6 +59,20 @@ pub(crate) fn click_at_once(id: &'static str, cx: &mut VisualTestContext) {
     let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
     cx.simulate_click(bounds.center(), gpui::Modifiers::none());
     draw(cx);
+}
+
+/// Wait until a control is no longer drawn, as when the desktop withdraws a card.
+#[allow(dead_code, reason = "not every test binary waits for a card to go")]
+pub(crate) fn wait_gone(id: &'static str, cx: &mut VisualTestContext) {
+    for _ in 0..150 {
+        cx.background_executor.advance_clock(Duration::from_millis(100));
+        draw(cx);
+        if cx.debug_bounds(id).is_none() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    panic!("timed out waiting for {id} to go");
 }
 
 pub(crate) fn wait_for(id: &'static str, cx: &mut VisualTestContext) {
