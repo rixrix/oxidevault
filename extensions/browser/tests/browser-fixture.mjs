@@ -85,11 +85,17 @@ export async function startFixtureSite(
       res.end(html);
     });
     await new Promise((resolve, reject) =>
-      server.once("error", reject).listen(0, "127.0.0.1", resolve),
+      // OXIDEVAULT_SITE_PORT pins the first fixture site, so a prepared vault entry stays valid.
+      server.once("error", reject).listen(sitePort(), "127.0.0.1", resolve),
     );
     servers.push(server);
   }
   return { server: servers[0], servers, spki, requests };
+}
+
+let sitesStarted = 0;
+function sitePort() {
+  return sitesStarted++ === 0 ? Number(process.env.OXIDEVAULT_SITE_PORT) || 0 : 0;
 }
 
 export async function withBrowser({ nativeHost, accessRoot, site }, test) {
@@ -112,7 +118,8 @@ export async function withBrowser({ nativeHost, accessRoot, site }, test) {
   let context, server, servers, requests;
 
   async function until(check) {
-    const deadline = Date.now() + 8000;
+    // OXIDEVAULT_WAIT_MS lengthens the wait when a person answers the desktop by hand.
+    const deadline = Date.now() + (Number(process.env.OXIDEVAULT_WAIT_MS) || 8000);
     while (Date.now() < deadline) {
       if (await check()) return;
       await delay(30);
@@ -147,7 +154,9 @@ export async function withBrowser({ nativeHost, accessRoot, site }, test) {
     const isolatedHome = path.join(temporary, "home");
     await fs.mkdir(isolatedHome);
     context = await chromium.launchPersistentContext(profile, {
-      headless: true,
+      // Set CHROMIUM_HEADED to watch the run; CHROMIUM_SLOW_MS adds a pause per action.
+      headless: !process.env.CHROMIUM_HEADED,
+      slowMo: Number(process.env.CHROMIUM_SLOW_MS) || 0,
       chromiumSandbox: true,
       channel: "chromium",
       executablePath: process.env.CHROMIUM_EXECUTABLE,

@@ -82,7 +82,7 @@ export function loadBackground(target) {
     local: local.data,
     session: session.data,
     injections,
-    tab: { id: 7, url: "https://login.example.test/start" },
+    tab: { id: 7, windowId: 3, url: "https://login.example.test/start" },
     inject: () => [],
     connectFails: false,
     port: () => ports.at(-1),
@@ -112,7 +112,11 @@ export function loadBackground(target) {
       onMessage: { addListener: (fn) => (listener = fn) },
     },
     storage: { local: local.api, session: session.api },
-    tabs: { query: async () => [control.tab] },
+    tabs: {
+      query: async () => [control.tab],
+      onUpdated: { addListener: (fn) => (control.tabUpdated = fn) },
+      onRemoved: { addListener: (fn) => (control.tabRemoved = fn) },
+    },
     scripting: {
       async executeScript(details) {
         injections.push(details);
@@ -148,7 +152,7 @@ export function loadBackground(target) {
     await control.settle();
     const port = control.port();
     const request = port.sent.at(-1);
-    port.message({ v: 2, id: request.id, ...body });
+    port.message({ v: 3, id: request.id, ...body });
     await control.settle();
     return request;
   };

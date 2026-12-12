@@ -94,7 +94,11 @@ enum Expected {
 
 fn expected(operation: &Operation) -> Option<Expected> {
     match operation {
-        Operation::PairBegin { role: Role::Browser } => Some(Expected::Code),
+        // A browser names no client label: the desktop names the pair.
+        Operation::PairBegin {
+            role: Role::Browser,
+            label: None,
+        } => Some(Expected::Code),
         Operation::PairConfirm { .. } => Some(Expected::Bearer),
         Operation::Authenticate {
             role: Role::Browser, ..

@@ -24,7 +24,7 @@ npm run build
 
 ## Load and pair
 
-Register the native host first: in OxideVault, open **Vault → Local access…**, then the **Browser** tab, and choose **Register** for the browser.
+Register the native host first: in OxideVault, open **File → Local Access…** in the menu bar (or **Vault → Local access…** in the window), then the **Browser** tab, and choose **Register** for the browser.
 
 - **Chrome, Chromium or Edge.** Open the Extensions page, enable **Developer mode**, choose **Load unpacked** and select `.output/chrome-mv3`.
 - **Firefox.** Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on…** and select `.output/firefox-mv3/manifest.json`. A temporary add-on lasts until Firefox quits.
@@ -32,6 +32,10 @@ Register the native host first: in OxideVault, open **Vault → Local access…*
 Select **Pair browser** in the desktop and **Pair with desktop** in the toolbar popup. Compare the codes in both windows before confirming. A missing host produces a connection status in the popup. Forgetting the pairing clears the profile's credential. Revoke the client on the desktop to invalidate it there.
 
 On a top-level HTTPS login page, select **Fill this login**, then choose the entry in OxideVault. Changing the page, form action or input elements cancels the pending fill. The page and its scripts can read a filled credential. An interrupted acknowledgement leaves the outcome uncertain. OxideVault never submits the form.
+
+The popup shows one named state at a time, each with a heading, an explanation, one primary action and a hint: **Not paired**, **Compare the code**, **Paired**, **Ready to fill**, **Waiting for approval**, **Filling the login**, **Filled**, and a state for each failure, such as **No login form on this page**, **This page is not HTTPS**, **Denied**, **Expired**, **Desktop locked** and **Local access is paused**. Closing the popup does not cancel a request: it stays open in the desktop until answered or expired, and **Cancel** in the popup ends it. The header carries the OxideVault logo. `node scripts/make-icons.mjs` regenerates the 16, 32, 48 and 128 pixel toolbar icons from the desktop's icon source on macOS. The PNGs are committed and the build only copies them.
+
+For a disposable test browser, run `node fixtures/local-access/browser-demo.mjs` from the repository root with `OXIDEVAULT_ACCESS_DIR` set. It starts the synthetic login page and opens a Chromium-family browser from `/Applications`, or the one named in `OXIDEVAULT_BROWSER`, on it with `.output/chrome-mv3` loaded in a fresh profile. If the browser ignores the load request, it prints the **Load unpacked** steps. `--dry-run` prints the command without opening a browser.
 
 The [local access walkthrough](../../fixtures/local-access/README.md) covers both browsers step by step with a synthetic login page.
 

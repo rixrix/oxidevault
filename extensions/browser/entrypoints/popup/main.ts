@@ -1,94 +1,158 @@
 import { browser } from "wxt/browser";
+import type { Action } from "../../lib/messages.ts";
 import { CREDENTIAL_AREA } from "../../lib/platform";
-import { POPUP_OPS, type PopupOp, type PopupState } from "../../lib/protocol";
+import { type PopupOp, type PopupState } from "../../lib/protocol";
+import { describe, type PageInfo, type View } from "../../lib/state.ts";
 
-const statuses: Record<string, string> = {
-  idle: "Choose Fill this login to request one fill from your desktop vault.",
-  unpaired: "In OxideVault, open Local access and choose Pair browser.",
-  compare:
-    "Compare this code with the one in OxideVault. Confirm only if they match.",
-  pair_waiting: "Waiting for the desktop pairing window.",
-  paired:
-    CREDENTIAL_AREA === "session"
-      ? "This browser is paired with OxideVault until it restarts."
-      : "This browser profile is paired with OxideVault.",
-  checking: "Checking the current page.",
-  desktop_approval:
-    "Choose a matching login and approve the fill in OxideVault.",
-  finishing: "Completing the approved fill.",
-  filled: "Login filled.",
-  cancelled_before_write: "The page changed. Start a new fill.",
-  document_changed: "The original login form changed. Start a new fill.",
-  unknown:
-    "The page may have received the login. Check it before trying again.",
-  delivery_unknown:
-    "Delivery could not be confirmed. Check the page before trying again.",
-  no_form:
-    "This page needs one visible login form with a username and password.",
-  not_https: "Open an HTTPS login page and click OxideVault in its toolbar.",
-  native_unavailable:
-    "The browser helper is unavailable. Register or repair the browser connection in OxideVault.",
-  unavailable: "Open OxideVault and enable Local access for this vault.",
-  locked: "Unlock the vault in OxideVault, then try again.",
-  disabled: "Enable Local access in OxideVault.",
-  suspended: "Resume Local access in OxideVault.",
-  expired: "The request expired. Start again.",
-  denied: "The desktop declined the request.",
-  busy: "Another request is in progress.",
-  cancelled: "Request cancelled.",
-  forgotten:
-    "Pairing removed from this profile. Revoke the browser in OxideVault to disable its desktop enrollment.",
-  storage_unavailable:
-    "The browser could not access protected extension storage.",
-  missing_binding: "The desktop found no eligible login for this site.",
-  already_paired: "This browser profile is already paired.",
-  unsupported_version:
-    "This extension and OxideVault are different versions. Update both, then try again.",
-  unsupported_browser:
-    "This browser cannot limit a fill to one page. Update the browser, then try again.",
-};
-const fallback =
-  "OxideVault could not complete the request. Open the desktop to check Local access.";
+// All text goes in with textContent. Nothing here builds markup from a string.
+
 const element = (id: string): HTMLElement => {
   const found = document.getElementById(id);
   if (!found) throw new Error("missing element");
   return found;
 };
-const isPopupOp = (value: string): value is PopupOp =>
-  (POPUP_OPS as readonly string[]).includes(value);
 
-async function render(op: PopupOp): Promise<void> {
-  const state: PopupState = await browser.runtime.sendMessage({ op });
-  const phase = state.phase;
-  const busy = [
-    "compare",
-    "checking",
-    "desktop_approval",
-    "finishing",
-    "pair_waiting",
-  ].includes(phase);
-  element("status").textContent =
-    statuses[phase === "idle" && !state.paired ? "unpaired" : phase] ||
-    fallback;
-  element("code").textContent =
-    phase === "compare" ? (state.code ?? "") : "";
-  for (const [id, show] of Object.entries({
-    pair: !busy && !state.paired,
-    fill: !busy && state.paired,
-    confirm: phase === "compare",
-    cancel: ["compare", "checking", "desktop_approval"].includes(phase),
-    forget: !busy && state.paired,
-  }))
-    element(id).hidden = !show;
+function node<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const made = document.createElement(tag);
+  if (className) made.className = className;
+  if (text !== undefined) made.textContent = text;
+  return made;
 }
-function disconnected(): void {
-  element("status").textContent =
-    "The extension background is unavailable. Reopen the toolbar action.";
+
+async function pageInfo(): Promise<PageInfo | null> {
+  try {
+    const [tab] = await browser.tabs.query({
+      active: true,
+      lastFocusedWindow: true,
+    });
+    if (!tab?.url || !URL.canParse(tab.url)) return null;
+    const address = new URL(tab.url);
+    return { secure: address.protocol === "https:", host: address.host };
+  } catch {
+    return null;
+  }
 }
-for (const button of document.querySelectorAll("button")) {
-  const op = button.id;
-  if (isPopupOp(op))
-    button.addEventListener("click", () => render(op).catch(disconnected));
+
+let report: PopupState | null = null;
+let page: PageInfo | null = null;
+let view: View | null = null;
+let signature = "";
+let busy = false;
+
+function button(action: Action): HTMLButtonElement {
+  const made = node("button", undefined, action.label);
+  made.type = "button";
+  made.dataset["variant"] = action.variant;
+  made.dataset["op"] = action.op;
+  made.addEventListener("click", () => void act(action));
+  return made;
 }
-void render("state").catch(disconnected);
-setInterval(() => render("state").catch(disconnected), 400);
+
+function build(next: View): void {
+  const badge = element("badge");
+  badge.textContent = next.badge;
+  badge.dataset["tone"] = next.tone;
+  const content = element("content");
+  const footer = element("footer");
+  content.replaceChildren();
+  footer.replaceChildren();
+  // A blocking condition is an alert; anything else is a plain line.
+  const body = node("div");
+  body.setAttribute("role", next.alert ? "alert" : "status");
+  body.append(
+    node("h1", undefined, next.heading),
+    node("p", next.alert ? "alert" : "explanation", next.explanation),
+  );
+  content.append(body);
+  if (next.code !== null) {
+    const code = node("output", "code", next.code);
+    code.setAttribute("aria-label", "Pairing code");
+    content.append(code);
+  }
+  if (next.rows.length > 0) {
+    const list = node("dl", "rows");
+    for (const [label, value] of next.rows)
+      list.append(node("dt", undefined, label), node("dd", undefined, value));
+    content.append(list);
+  }
+  if (next.countdown) {
+    const row = node("div", "progress-row");
+    const meter = node("progress");
+    meter.max = next.countdown.total;
+    meter.setAttribute("aria-label", "Approval time left");
+    const label = node("span", "countdown");
+    label.id = "countdown";
+    row.append(meter, label);
+    content.append(row);
+  }
+  const buttons = node("div", "buttons");
+  if (next.secondary) buttons.append(button(next.secondary));
+  const primary = button(next.primary);
+  primary.id = "primary";
+  buttons.prepend(primary);
+  footer.append(buttons, node("p", "hint", "Next: " + next.hint));
+}
+
+function tick(next: View): void {
+  const countdown = next.countdown;
+  if (!countdown) return;
+  const meter = document.querySelector("progress");
+  if (meter) {
+    meter.value = countdown.remaining;
+    meter.setAttribute("aria-valuetext", countdown.label);
+  }
+  element("countdown").textContent = countdown.label;
+}
+
+function draw(): void {
+  const next = describe({
+    report,
+    page,
+    now: Date.now(),
+    session: CREDENTIAL_AREA === "session",
+  });
+  // Rebuild only when the state changes, so a poll never steals the keyboard focus.
+  const changed = JSON.stringify({ ...next, countdown: null });
+  if (changed !== signature) {
+    signature = changed;
+    build(next);
+    element("primary").focus();
+  }
+  view = next;
+  tick(next);
+}
+
+async function send(op: PopupOp): Promise<void> {
+  try {
+    const answer: PopupState = await browser.runtime.sendMessage({ op });
+    report = answer;
+  } catch {
+    report = null;
+  }
+  draw();
+}
+
+async function act(action: Action): Promise<void> {
+  if (action.op === "close") {
+    window.close();
+    return;
+  }
+  if (busy) return;
+  busy = true;
+  try {
+    await send(action.op);
+  } finally {
+    busy = false;
+  }
+}
+
+// Closing the popup does not cancel. The browser closes it whenever it loses focus, and the
+// person must switch to the desktop to approve. The background owns the request.
+
+page = await pageInfo();
+await send("state");
+setInterval(() => void send("state"), 400);

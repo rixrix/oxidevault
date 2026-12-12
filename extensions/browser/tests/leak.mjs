@@ -220,14 +220,23 @@ function runCli(cli, accessRoot, scratch, args) {
 /** Verify actual CLI replies before treating either process stream as captured. */
 export function verifyCli(ready, missing, alias) {
   const facts = { desktop: "reachable", access: "enabled", vault: "unlocked", pair: "paired" };
+  // The project path and the next step are checked by type; every other member is exact.
+  const rest = (text) => {
+    const { project, next_step: nextStep, ...document } = JSON.parse(text);
+    if (typeof project !== "string" || project === "") throw new Error("project");
+    if (nextStep !== null && typeof nextStep !== "string") throw new Error("next step");
+    return document;
+  };
   try {
     return ready.status === 0 && ready.stderr === "" &&
-      isDeepStrictEqual(JSON.parse(ready.stdout), {
-        ...facts, environment: null, aliases: [{ name: "probe", state: "ready" }], ready: true,
+      isDeepStrictEqual(rest(ready.stdout), {
+        ...facts, environment: null, aliases: [{ name: "probe", key: "PROBE", state: "ready" }],
+        ready: true, error: null,
       }) &&
       missing.status === 3 && missing.stderr.includes("Not bound: " + alias + ".") &&
-      isDeepStrictEqual(JSON.parse(missing.stdout), {
-        ...facts, environment: "unbound", aliases: [{ name: alias, state: "missing" }], ready: false,
+      isDeepStrictEqual(rest(missing.stdout), {
+        ...facts, environment: "unbound", aliases: [{ name: alias, key: "PROBE", state: "missing" }],
+        ready: false, error: "missing_binding",
       });
   } catch {
     return false;

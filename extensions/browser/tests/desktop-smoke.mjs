@@ -31,8 +31,17 @@ await withBrowser(
     // activeTab. Clicking controls in a separate extension-owned popup document lets the test
     // continue while GPUI owns focus; it does not grant additional access to the webpage.
     await triggerAction();
-    const click = (id) =>
-      ui.locator("#" + id).evaluate((button) => button.click());
+    // Pair and confirm go through the popup's own buttons. The popup reads the active tab once,
+    // when it opens, and here it is a tab of its own, so it never offers Fill. The fill request
+    // is sent as the popup would send it, as the leak drivers do; the popup's Fill button is
+    // exercised on a real page in browser-smoke.mjs.
+    const click = async (id) => {
+      if (id === "fill") {
+        void command("fill").catch(() => {});
+        return;
+      }
+      await ui.locator('button[data-op="' + id + '"]').evaluate((button) => button.click());
+    };
     await click("pair");
     await waitState("compare");
     process.stdout.write("code " + (await command("state")).code + "\n");
@@ -155,10 +164,10 @@ await withBrowser(
         new Promise((resolve, reject) => {
           const id = crypto.randomUUID();
           waiting = (reply) =>
-            reply?.v === 2 && reply.id === id && reply.ok === true
+            reply?.v === 3 && reply.id === id && reply.ok === true
               ? resolve(reply.result)
               : reject(new Error("refused"));
-          port.postMessage({ ...fields, v: 2, id, op });
+          port.postMessage({ ...fields, v: 3, id, op });
         });
       const { pairBearer } = await chrome.storage.local.get("pairBearer");
       const [tab] = await chrome.tabs.query({

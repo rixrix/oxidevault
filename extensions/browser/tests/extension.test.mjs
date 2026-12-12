@@ -82,7 +82,25 @@ function fakeDocument({ shadowed = false } = {}) {
     }
   }
   const state = new WeakMap();
-  class HTMLFormElement {
+  // Controls that carry a formaction: inside the form, or anywhere in the document with
+  // a form attribute that names this form. Each is { formaction, form }.
+  const claimed = [];
+  class Element {
+    attrs = {};
+    getAttribute(name) {
+      return this.attrs[name] ?? null;
+    }
+    querySelectorAll() {
+      return this.inside ?? [];
+    }
+  }
+  const control = (attrs) => Object.assign(new Element(), { attrs });
+  class Node {
+    get baseURI() {
+      return ORIGIN + "/";
+    }
+  }
+  class HTMLFormElement extends Element {
     get action() {
       return state.get(this).action;
     }
@@ -109,9 +127,12 @@ function fakeDocument({ shadowed = false } = {}) {
   const forms = [form];
   // The list of forms is a getter on the prototype, as in a browser, so a page element
   // named "forms" can shadow it on the document itself.
-  class Document {
+  class Document extends Node {
     get forms() {
       return forms;
+    }
+    querySelectorAll() {
+      return claimed;
     }
   }
   const document = new Document();
@@ -133,6 +154,8 @@ function fakeDocument({ shadowed = false } = {}) {
     HTMLInputElement,
     HTMLFormElement,
     Document,
+    Element,
+    Node,
     location: { protocol: "https:", origin: ORIGIN },
     document,
     getComputedStyle: () => ({ visibility: "visible" }),
@@ -147,7 +170,7 @@ function fakeDocument({ shadowed = false } = {}) {
   const context = vm.createContext(globals);
   context.window = context;
   context.top = context;
-  return { context, inner, username, password, HTMLInputElement, forms, addForm };
+  return { context, inner, form, username, password, HTMLInputElement, forms, addForm, claimed, control };
 }
 
 for (const target of targets) {
@@ -171,10 +194,13 @@ for (const target of targets) {
     ]) {
       assert.equal(manifest[property], undefined);
     }
-    assert.deepEqual(manifest.action, {
+    // The icon sizes are asserted by the icon test below.
+    const { default_icon: icons, ...action } = manifest.action;
+    assert.deepEqual(action, {
       default_title: "OxideVault",
       default_popup: "popup.html",
     });
+    assert.deepEqual(icons, manifest.icons);
   });
 
   test(target + ": extension pages may load packaged code only", () => {
@@ -188,11 +214,12 @@ for (const target of targets) {
     assert.deepEqual(directives["default-src"], ["'none'"]);
     assert.deepEqual(directives["script-src"], ["'self'"]);
     assert.deepEqual(directives["object-src"], ["'none'"]);
+    assert.deepEqual(directives["img-src"], ["'self'"]);
     assert.doesNotMatch(policy, /unsafe|https?:|wss?:|\*|blob:|data:/);
     const directory = outputDirectory(target);
     const popup = fs.readFileSync(path.join(directory, "popup.html"), "utf8");
     for (const [, reference] of popup.matchAll(/(?:src|href)="([^"]*)"/g)) {
-      assert.match(reference, /^\/(chunks|assets)\//);
+      assert.match(reference, /^\/(chunks|assets|icons)\//);
       assert.ok(fs.existsSync(path.join(directory, reference)));
     }
     assert.doesNotMatch(popup, /<script(?![^>]*\bsrc=)/);
@@ -209,7 +236,7 @@ for (const target of targets) {
     assert.equal(background.port().name, "dev.oxidevault.browser");
     assert.deepEqual(
       { ...begin, id: null },
-      { v: 2, id: null, op: "pair_begin", role: "browser" },
+      { v: 3, id: null, op: "pair_begin", role: "browser" },
     );
     assert.deepEqual(
       { ...(await background.send("state")) },
@@ -250,13 +277,13 @@ for (const target of targets) {
 
   test(target + ": only the matching v2 response completes its outstanding operation", async () => {
     for (const [reply, phase] of [
-      [(id) => ({ v: 2, id: id + "-stale", ok: true, result: { code: "123456" } }), "invalid_response"],
+      [(id) => ({ v: 3, id: id + "-stale", ok: true, result: { code: "123456" } }), "invalid_response"],
       [(id) => ({ v: 1, id, ok: true, result: { code: "123456" } }), "invalid_response"],
-      [(id) => ({ v: 2, id, ok: true, result: ["123456"] }), "invalid_response"],
-      [(id) => ({ v: 2, id, ok: true, result: { code: "12345x" } }), "invalid_response"],
-      [(id) => ({ v: 2, id, ok: false, code: "synthetic backend details" }), "native_error"],
-      [(id) => ({ v: 2, id, ok: false, code: "unsupported_version" }), "unsupported_version"],
-      [(id) => ({ v: 2, id, ok: false, code: "locked" }), "locked"],
+      [(id) => ({ v: 3, id, ok: true, result: ["123456"] }), "invalid_response"],
+      [(id) => ({ v: 3, id, ok: true, result: { code: "12345x" } }), "invalid_response"],
+      [(id) => ({ v: 3, id, ok: false, code: "synthetic backend details" }), "native_error"],
+      [(id) => ({ v: 3, id, ok: false, code: "unsupported_version" }), "unsupported_version"],
+      [(id) => ({ v: 3, id, ok: false, code: "locked" }), "locked"],
     ]) {
       const background = loadBackground(target);
       await background.send("pair");
@@ -321,7 +348,7 @@ for (const target of targets) {
     assert.deepEqual(
       { ...prepare, id: null, nonce: null },
       {
-        v: 2,
+        v: 3,
         id: null,
         op: "prepare_fill",
         tab_id: 7,
@@ -340,7 +367,7 @@ for (const target of targets) {
     assert.deepEqual(
       { ...ack, id: null },
       {
-        v: 2,
+        v: 3,
         id: null,
         op: "fill_ack",
         ticket: "synthetic-ticket",
@@ -415,6 +442,41 @@ for (const target of targets) {
     );
   });
 
+  test(target + ": a tab event ends a fill that waits for the desktop, and the popup closing does not", async () => {
+    const prepared = { action: ORIGIN + "/session" };
+    const events = [
+      ["the tab navigates", (b) => b.tabUpdated(7, { status: "loading" })],
+      ["the tab address changes", (b) => b.tabUpdated(7, { url: "https://other.example.test/" })],
+      ["the tab is removed", (b) => b.tabRemoved(7)],
+    ];
+    const ignored = [
+      ["another tab navigates", (b) => b.tabUpdated(8, { status: "loading" })],
+      ["a title change", (b) => b.tabUpdated(7, { title: "x" })],
+    ];
+    for (const [name, event, ends] of [
+      ...events.map((e) => [...e, true]),
+      ...ignored.map((e) => [...e, false]),
+    ]) {
+      const background = loadBackground(target);
+      background[target === "firefox" ? "session" : "local"].pairBearer = BEARER;
+      background.inject = () => [{ frameId: 0, documentId: "document-1", result: prepared }];
+      await background.send("fill");
+      await background.answer({ ok: true, result: {} });
+      assert.equal((await background.send("state")).phase, "desktop_approval", name);
+      event(background);
+      await background.settle();
+      const now = await background.send("state");
+      assert.equal(now.phase, ends ? "document_changed" : "desktop_approval", name);
+      assert.equal(background.port().disconnected, ends, name);
+      // Leave nothing running: the popup's own cancel ends the wait.
+      await background.send("cancel");
+    }
+    // An event outside the approval wait changes nothing.
+    const idle = loadBackground(target);
+    idle.tabRemoved(7);
+    assert.equal((await idle.send("state")).phase, "idle");
+  });
+
   test(target + ": the bundled page function is self-contained and reads shadowed form properties through the prototype", async () => {
     const source = await pageFunctionSource(target);
     // Firefox rejects method syntax, and both browsers run only this text in the page.
@@ -456,6 +518,40 @@ for (const target of targets) {
     page.inner.action = "https://different.invalid/collect";
     const visit = vm.runInContext("(" + source + ")", page.context);
     assert.equal(visit("prepare", "n3", ORIGIN, null), "cancelled_before_write");
+  });
+
+  test(target + ": a formaction the form's own control list misses still refuses the form", async () => {
+    const source = await pageFunctionSource(target);
+    const own = ORIGIN + "/session";
+    const cases = [
+      ["an image button inside the form", (page, to) => (page.form.inside = [page.control({ formaction: to })])],
+      [
+        "a control outside the form that names it",
+        (page, to) => {
+          page.form.attrs.id = "login";
+          page.claimed.push(page.control({ formaction: to, form: "login" }));
+        },
+      ],
+    ];
+    for (const [name, place] of cases) {
+      for (const to of ["https://different.invalid/collect", ORIGIN + "/other", "https://[", own + "@x"]) {
+        const page = fakeDocument();
+        place(page, to);
+        const visit = vm.runInContext("(" + source + ")", page.context);
+        assert.equal(visit("prepare", "n1", ORIGIN, null), "cancelled_before_write", name + " " + to);
+      }
+      // The form's own action is not a different destination.
+      const page = fakeDocument();
+      place(page, own);
+      const visit = vm.runInContext("(" + source + ")", page.context);
+      assert.deepEqual({ ...visit("prepare", "n2", ORIGIN, null) }, { action: own }, name);
+    }
+    // A control that names another form does not count against this one.
+    const page = fakeDocument();
+    page.form.attrs.id = "login";
+    page.claimed.push(page.control({ formaction: "https://different.invalid/", form: "other" }));
+    const visit = vm.runInContext("(" + source + ")", page.context);
+    assert.ok(visit("prepare", "n3", ORIGIN, null).action);
   });
 
   test(target + ": the page function lists forms through the prototype and skips a form whose action cannot be parsed", async () => {
@@ -592,11 +688,14 @@ test("a leak verdict needs a connected collector and a detected control", () => 
 test("the CLI diagnostics collector requires a live paired project and both output streams", () => {
   const facts = { desktop: "reachable", access: "enabled", vault: "unlocked", pair: "paired" };
   const ready = { status: 0, stderr: "", stdout: JSON.stringify({
-    ...facts, environment: null, ready: true, aliases: [{ name: "probe", state: "ready" }],
+    ...facts, project: "/synthetic/project", environment: null, ready: true, error: null, next_step: null,
+    aliases: [{ name: "probe", key: "PROBE", state: "ready" }],
   }) };
   const alias = "control_fresh";
   const missing = { status: 3, stderr: "Not bound: " + alias + ".", stdout: JSON.stringify({
-    ...facts, environment: "unbound", ready: false, aliases: [{ name: alias, state: "missing" }],
+    ...facts, project: "/synthetic/project", environment: "unbound", ready: false,
+    error: "missing_binding", next_step: "Bind " + alias + " in OxideVault.",
+    aliases: [{ name: alias, key: "PROBE", state: "missing" }],
   }) };
   assert.ok(leak.verifyCli(ready, missing, alias));
   assert.equal(leak.verifyCli({ ...ready, status: 1 }, missing, alias), false);
@@ -653,4 +752,226 @@ test("the Firefox wrapper requires Cargo to report the exact completed matrix", 
     });
     assert.equal(result.status, expected, result.stderr);
   }
+});
+
+// ---- Task 7.6: popup icons, states, failure map, countdown, cancel and text safety ----
+
+const SIZES = [16, 32, 48, 128];
+// The popup's pure state function and text table run from source: they import no browser API.
+const { describe, isMapped, clock, APPROVAL_SECONDS } = await import("../lib/state.ts");
+const { ENTRIES } = await import("../lib/messages.ts");
+const { NATIVE_ERRORS } = await import("../lib/protocol.ts");
+const SECURE = { secure: true, host: "127.0.0.1:8443" };
+const view = (phase, { paired = true, page = SECURE, elapsed = 0, code } = {}) =>
+  describe({ report: { paired, phase, ...(code ? { code } : {}), since: 0 }, page, now: elapsed * 1000, session: false });
+
+for (const target of targets) {
+  test(target + ": the manifest lists every icon size and each file is a PNG of that size", () => {
+    const manifest = readManifest(target);
+    const directory = outputDirectory(target);
+    assert.deepEqual(Object.keys(manifest.icons).map(Number), SIZES);
+    assert.deepEqual(manifest.action.default_icon, manifest.icons);
+    for (const size of SIZES) {
+      const file = path.join(directory, manifest.icons[size]);
+      const bytes = fs.readFileSync(file);
+      assert.deepEqual([...bytes.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+      assert.equal(bytes.readUInt32BE(16), size);
+      assert.equal(bytes.readUInt32BE(20), size);
+      // Metadata chunks can carry a URL, and the build check refuses any.
+      assert.equal(bytes.includes("http"), false, file);
+      const chunks = [];
+      for (let at = 8; at < bytes.length; at += 12 + bytes.readUInt32BE(at))
+        chunks.push(bytes.toString("latin1", at + 4, at + 8));
+      assert.deepEqual(chunks.filter((t) => !["IHDR", "PLTE", "tRNS", "IDAT", "IEND"].includes(t)), []);
+    }
+    // The popup header uses a packaged icon.
+    assert.match(
+      fs.readFileSync(path.join(directory, "popup.html"), "utf8"),
+      /<img class="logo" src="\/icons\/32\.png"/,
+    );
+  });
+
+  test(target + ": the popup is one script and one stylesheet, built without innerHTML", () => {
+    const directory = outputDirectory(target);
+    const html = fs.readFileSync(path.join(directory, "popup.html"), "utf8");
+    assert.equal([...html.matchAll(/<script /g)].length, 1);
+    assert.equal([...html.matchAll(/<link rel="stylesheet"/g)].length, 1);
+    for (const file of fs.readdirSync(path.join(directory, "chunks")))
+      assert.doesNotMatch(
+        fs.readFileSync(path.join(directory, "chunks", file), "utf8"),
+        /innerHTML|outerHTML|insertAdjacentHTML|document\.write/,
+      );
+  });
+
+  test(target + ": cancelling a waiting approval closes the helper connection", async () => {
+    const background = loadBackground(target);
+    background[target === "firefox" ? "session" : "local"].pairBearer = BEARER;
+    background.inject = (details) => [
+      { frameId: 0, documentId: "d", result: details.args[0] === "prepare" ? { action: ORIGIN + "/session" } : "ready" },
+    ];
+    await background.send("fill");
+    await background.answer({ ok: true, result: {} });
+    await background.settle();
+    const waiting = await background.send("state");
+    assert.equal(waiting.phase, "desktop_approval");
+    // The report carries when the wait began, and nothing that could name a login.
+    assert.deepEqual(Object.keys(JSON.parse(JSON.stringify(waiting))).sort(), ["paired", "phase", "since"]);
+    assert.ok(Number.isInteger(waiting.since) && Math.abs(Date.now() - waiting.since) < 5000);
+    const reopened = describe({ report: { ...waiting, since: Date.now() - 20_000 }, page: SECURE, now: Date.now(), session: false });
+    assert.ok(reopened.countdown.remaining <= 40.5 && reopened.countdown.remaining > 39);
+    const port = background.port();
+    assert.equal(port.disconnected, false);
+    const ended = await background.send("cancel");
+    assert.equal(ended.phase, "cancelled");
+    assert.equal("since" in ended, false);
+    assert.equal(port.disconnected, true);
+    assert.equal(port.sent.some((m) => m.op === "redeem_fill"), false);
+  });
+}
+
+test("every state of the design has the stated heading, explanation, primary action and hint", () => {
+  const expected = [
+    ["not_paired", { paired: false }, "Not paired", "This browser is not paired with OxideVault yet.", "Pair with desktop", "First choose Pair browser in OxideVault › Local access."],
+    ["unavailable", {}, "Not connected", "OxideVault is not running, its vault is locked, or local access is off.", "Try again", "Open OxideVault, unlock the vault and turn on Local access, then try again."],
+    ["compare", { code: "482917" }, "Compare the code", "Is it the same in OxideVault?", "Codes match", "Confirm only if both codes are identical."],
+    ["ready", {}, "Ready to fill", "Ask OxideVault for the login this page needs.", "Fill this login", "You choose the login and approve in OxideVault."],
+    ["desktop_approval", {}, "Waiting for approval", "Choose the login in OxideVault.", "Cancel", "Keep this page visible. You can close this window; the request stays open."],
+    ["filled", {}, "Filled", "User name and password were filled. Nothing was sent.", "Close", "Check the page, then submit the form yourself."],
+    ["no_form", {}, "No login form on this page", "This page needs one visible login form with a user name and a password.", "Try again", "Open the login page, then choose Fill this login."],
+    ["not_https", {}, "This page is not HTTPS", "OxideVault fills logins on HTTPS pages only.", "Close", "Open the HTTPS login page, then open this popup again."],
+    ["denied", {}, "Denied", "OxideVault declined the request. Nothing was shared with this browser.", "Try again", "Ask again if you want to try once more."],
+    ["expired", {}, "Expired", "The request was not approved in time.", "Try again", "Approve in OxideVault within 60 seconds."],
+    ["document_changed", {}, "The page changed, so nothing was filled", "The login form changed while you were approving.", "Try again", "Check that you are on the right page, then choose Fill this login again."],
+    ["locked", {}, "Desktop locked", "The vault in OxideVault is locked.", "Try again", "Unlock the vault in OxideVault, then try again."],
+  ];
+  for (const [phase, options, heading, explanation, primary, hint] of expected) {
+    const shown = phase === "not_paired" ? view("idle", options) : view(phase, options);
+    assert.equal(shown.id, phase);
+    assert.equal(shown.heading, heading, phase);
+    assert.equal(shown.explanation, explanation, phase);
+    assert.equal(shown.primary.label, primary, phase);
+    assert.equal(shown.hint, hint, phase);
+  }
+  // The code is shown only while comparing, as one block.
+  assert.equal(view("compare", { code: "482917" }).code, "482917");
+  assert.equal(view("idle").code, null);
+  // The retry action depends on pairing: an unpaired browser is sent to pair, never to fill.
+  assert.equal(view("expired", { paired: false }).primary.op, "pair");
+  assert.equal(view("expired").primary.op, "fill");
+  // A secure page that the background has not yet reported on shows Ready; a plain one does not.
+  assert.equal(view("idle").id, "ready");
+  assert.equal(view("idle", { page: { secure: false, host: "plain.example.test" } }).id, "not_https");
+  assert.equal(view("idle", { page: null }).id, "ready");
+  // A background that does not answer is a named state with a next step.
+  const silent = describe({ report: null, page: null, now: 0, session: false });
+  assert.equal(silent.id, "background_unavailable");
+  assert.equal(silent.primary.op, "state");
+  // The session-storage note applies to the paired state only.
+  assert.match(describe({ report: { paired: true, phase: "paired" }, page: null, now: 0, session: true }).explanation, /until it restarts/);
+});
+
+/** Every code or phase word the background and the native layer can produce. */
+function failureCodes() {
+  const codes = new Set(NATIVE_ERRORS);
+  const sources = ["entrypoints/background.ts", "lib/native.ts"].map((file) =>
+    fs.readFileSync(new URL("../" + file, import.meta.url), "utf8"),
+  );
+  for (const source of sources)
+    for (const pattern of [
+      /new Error\("([a-z_]+)"\)/g,
+      /\bend\((?:ctx, )?"([a-z_]+)"/g,
+      /\blast = "([a-z_]+)"/g,
+      /\bphase: "([a-z_]+)"/g,
+      /\bbegin\("([a-z_]+)"\)/g,
+      /\bphase = "([a-z_]+)"/g,
+      /"([a-z_]+)",?\s*\]\.includes\(code\)/g,
+    ])
+      for (const [, code] of source.matchAll(pattern)) codes.add(code);
+  for (const outcome of ["filled", "cancelled_before_write", "unknown"]) codes.add(outcome);
+  codes.add("native_error");
+  // `idle` is the start phase: it picks Not paired or Ready from the pairing, not a failure.
+  codes.delete("idle");
+  for (const code of [
+    "unsupported_version", "unpaired", "wrong_capability", "busy", "locked", "disabled",
+    "suspended", "missing_binding", "denied", "cancelled", "expired", "unavailable",
+    "delivery_unknown", "no_form", "not_https", "native_unavailable", "document_changed",
+    "storage_unavailable", "unsupported_browser", "injection_failed", "invalid_response",
+  ])
+    assert.ok(codes.has(code), "the scan must find " + code);
+  return [...codes].sort();
+}
+
+test("every code the fill path can return maps to a named state with a next step", () => {
+  const codes = failureCodes();
+  assert.ok(codes.length >= 25, "found " + codes.length + " codes");
+  const unmapped = codes.filter((code) => !isMapped(code));
+  assert.deepEqual(unmapped, [], "unmapped codes: " + unmapped.join(", "));
+  for (const code of [...codes, "wrong_origin", "timeout"]) {
+    for (const paired of [true, false]) {
+      const shown = view(code, { paired });
+      assert.equal(shown.id, code);
+      assert.ok(shown.heading.length > 0 && shown.explanation.length > 0 && shown.hint.length > 0 && shown.primary.label.length > 0, code);
+      // No state shows a raw code alone.
+      for (const text of [shown.heading, shown.explanation, shown.hint])
+        assert.doesNotMatch(text, /\b[a-z]+_[a-z_]+\b/, code + ": " + text);
+      assert.notEqual(shown.heading, code);
+      assert.notEqual(shown.explanation, shown.heading);
+    }
+  }
+  // A word nobody mapped is still a named state with a next step, not a raw code.
+  const stray = view("some_new_code");
+  assert.equal(stray.id, "unrecognised");
+  assert.doesNotMatch(stray.heading + stray.explanation + stray.hint, /some_new_code/);
+  for (const id of Object.keys(ENTRIES)) assert.ok(view(id).primary.label.length > 0, id);
+});
+
+test("the popup shows the remaining time of the 60 second approval window", () => {
+  assert.equal(APPROVAL_SECONDS, 60);
+  assert.equal(view("desktop_approval").countdown.label, "1:00 left");
+  assert.equal(view("desktop_approval", { elapsed: 18 }).countdown.label, "0:42 left");
+  assert.equal(view("desktop_approval", { elapsed: 18.2 }).countdown.remaining.toFixed(1), "41.8");
+  assert.equal(view("desktop_approval", { elapsed: 75 }).countdown.label, "0:00 left");
+  assert.equal(view("desktop_approval", { elapsed: -5 }).countdown.remaining, 60);
+  assert.equal(clock(59.2), "1:00");
+  for (const phase of ["checking", "compare", "filled", "locked"])
+    assert.equal(view(phase).countdown, null, phase);
+});
+
+test("no state can carry a user name, a password or an entry title", () => {
+  const markers = ["synthetic-user", "synthetic-password", "synthetic-ticket", "Synthetic Entry Title"];
+  for (const id of Object.keys(ENTRIES)) {
+    const shown = view(id, { code: "123456" });
+    const text = JSON.stringify(shown);
+    for (const marker of markers) assert.equal(text.includes(marker), false, id);
+    // The only variable text is the page host and the pairing code.
+    assert.ok(shown.rows.every(([label]) => label === "Page"), id);
+  }
+  // The input type has no member that could carry a login.
+  const input = fs
+    .readFileSync(new URL("../lib/state.ts", import.meta.url), "utf8")
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("//"))
+    .join("\n");
+  assert.doesNotMatch(input, /\b(username|password)\b/);
+});
+
+test("the popup source sets text with textContent and never builds markup", () => {
+  for (const file of ["entrypoints/popup/main.ts", "lib/state.ts", "lib/messages.ts"])
+    assert.doesNotMatch(
+      fs.readFileSync(new URL("../" + file, import.meta.url), "utf8"),
+      /innerHTML|outerHTML|insertAdjacentHTML|document\.write/,
+      file,
+    );
+});
+
+test("the popup adds no dependency and the stylesheet is the only one", () => {
+  const manifest = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.deepEqual(Object.keys(manifest.dependencies ?? {}), []);
+  assert.deepEqual(Object.keys(manifest.devDependencies).sort(), ["typescript", "vite", "wxt"]);
+  const lock = JSON.parse(fs.readFileSync(new URL("../package-lock.json", import.meta.url), "utf8"));
+  assert.ok(Object.keys(lock.packages).length <= 175, "the lockfile must not grow");
+  assert.deepEqual(
+    fs.readdirSync(new URL("../entrypoints/popup/", import.meta.url)).sort(),
+    ["index.html", "main.ts", "style.css"],
+  );
 });

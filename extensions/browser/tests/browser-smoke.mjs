@@ -2,13 +2,17 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { withBrowser } from "./browser-fixture.mjs";
-import { pageFunctionSource } from "./built.mjs";
+import { CHROMIUM_ID, pageFunctionSource } from "./built.mjs";
+import { ENTRIES } from "../lib/messages.ts";
+import { describe } from "../lib/state.ts";
 
 await withBrowser(
   {},
   async ({
     context,
+    ui,
     worker,
     page,
     url,
@@ -171,6 +175,146 @@ await withBrowser(
       );
       firefoxPage = "the Firefox build's page function passed the shadowed form case in this document";
     }
+    // ---- Task 7.6: the popup in a real browser ----
+    const popupUrl = "chrome-extension://" + CHROMIUM_ID + "/popup.html";
+    const MARKERS = ["synthetic-user", "synthetic-password", "synthetic-ticket"];
+
+    // Closing the popup does not cancel. The background keeps the request, and a reopened
+    // popup shows the waiting state with less time left.
+    await page.goto(url);
+    await triggerAction();
+    const permit = path.join(temporary, "fixture-permit"),
+      prepared = path.join(temporary, "fixture-prepared");
+    await fs.rm(permit, { force: true });
+    await fs.rm(prepared, { force: true });
+    await command("fill");
+    await until(() => fs.access(prepared).then(() => true, () => false));
+    const remainingOf = (popup) =>
+      popup.evaluate(() => {
+        const [m, s] = document.getElementById("countdown").textContent.split(" ")[0].split(":");
+        return Number(m) * 60 + Number(s);
+      });
+    const shown = await context.newPage();
+    await shown.goto(popupUrl);
+    await shown.waitForFunction(() => document.querySelector("h1")?.textContent === "Waiting for approval");
+    assert.match(await shown.locator("#countdown").textContent(), /^(0:[0-5]\d|1:00) left$/);
+    assert.equal(await shown.locator("progress").getAttribute("aria-label"), "Approval time left");
+    const first = await remainingOf(shown);
+    const pending = await shown.evaluate(() => document.body.innerText);
+    for (const marker of MARKERS) assert.equal(pending.includes(marker), false);
+    assert.equal(await shown.evaluate(() => document.activeElement?.id), "primary");
+    assert.equal(
+      await shown.evaluate(() => document.querySelector(".logo").naturalWidth > 0),
+      true,
+      "the logo loads",
+    );
+    await shown.close({ runBeforeUnload: true });
+    await delay(2200);
+    assert.equal((await command("state")).phase, "desktop_approval", "closing the popup leaves the request pending");
+    const reopened = await context.newPage();
+    await reopened.goto(popupUrl);
+    await reopened.waitForFunction(() => document.querySelector("h1")?.textContent === "Waiting for approval");
+    const second = await remainingOf(reopened);
+    assert.ok(second < first && second <= 60 && second > 0, "remaining " + first + " then " + second);
+    await reopened.close();
+    // The explicit Cancel control still ends it.
+    const cancelPopup = await context.newPage();
+    await cancelPopup.goto(popupUrl);
+    await cancelPopup.waitForFunction(() => document.querySelector("h1")?.textContent === "Waiting for approval");
+    await cancelPopup.getByRole("button", { name: "Cancel" }).click();
+    await waitState("cancelled");
+    await cancelPopup.close();
+    assert.equal(await fs.access(permit).then(() => true, () => false), false);
+    assert.equal(
+      await page.evaluate(
+        () => [...document.querySelectorAll("input")].every((el) => el.value === ""),
+      ),
+      true,
+      "the form stays empty",
+    );
+
+    // Every state, drawn from a scripted background report. Each state has named controls,
+    // is reachable by keyboard, moves focus to its primary action and holds no login text.
+    const stub = await context.newPage();
+    await stub.addInitScript(() => {
+      window.__sent = [];
+      window.__report = { paired: true, phase: "idle" };
+      const real = chrome.runtime.sendMessage.bind(chrome.runtime);
+      chrome.runtime.sendMessage = (message) => {
+        window.__sent.push(message.op);
+        return message.op === "state" ? Promise.resolve(window.__report) : real(message);
+      };
+      chrome.tabs.query = async () => [{ url: "https://login.example.test/start" }];
+    });
+    await stub.goto(popupUrl);
+    const states = [
+      ["idle", { paired: false }],
+      ["idle", {}],
+      ...Object.keys(ENTRIES)
+        .filter((id) => !["not_paired", "ready", "background_unavailable"].includes(id))
+        .map((id) => [id, {}]),
+      ["compare", { code: "123456" }],
+    ];
+    for (const [phase, extra] of states) {
+      const report = { paired: true, phase, ...extra };
+      const expected = describe({
+        report,
+        page: { secure: true, host: "login.example.test" },
+        elapsed: 0,
+        session: false,
+      });
+      await stub.evaluate((r) => (window.__report = r), report);
+      await stub.waitForFunction(
+        (heading) => document.querySelector("h1")?.textContent === heading,
+        expected.heading,
+      );
+      const label = phase + "/" + expected.id;
+      const audit = await stub.evaluate(() => {
+        const visible = (el) => !el.hidden && el.getClientRects().length > 0;
+        const controls = [...document.querySelectorAll("button, a[href], input, select, textarea, [tabindex], progress, output")].filter(visible);
+        const named = controls.map((el) => {
+          const name = (el.getAttribute("aria-label") || el.textContent || "").trim();
+          return [el.tagName.toLowerCase(), name];
+        });
+        return { named, text: document.body.innerText, active: document.activeElement?.id, heading: document.querySelector("h1").textContent };
+      });
+      assert.ok(audit.named.every(([, name]) => name.length > 0), label + " has an unnamed control");
+      assert.equal(audit.active, "primary", label + ": focus moves to the primary action");
+      for (const marker of MARKERS) assert.equal(audit.text.includes(marker), false, label);
+      assert.doesNotMatch(audit.text, /\b[a-z]+_[a-z_]+\b/, label + " shows a raw code");
+      // Every button is reachable by Tab, in order, and nothing else takes focus.
+      const buttons = await stub.locator("button").count();
+      assert.ok(buttons >= 1 && buttons <= 2, label + ": " + buttons + " buttons");
+      const reached = new Set();
+      for (let n = 0; n < buttons + 1; n++) {
+        await stub.keyboard.press("Tab");
+        reached.add(await stub.evaluate(() => document.activeElement?.textContent));
+      }
+      const labels = await stub.locator("button").allTextContents();
+      for (const text of labels) assert.ok(reached.has(text), label + ": " + text + " is not reachable by Tab");
+      await stub.evaluate(() => document.getElementById("primary")?.focus());
+    }
+    // Enter on the primary action sends its operation.
+    await stub.evaluate(() => (window.__report = { paired: true, phase: "idle" }));
+    await stub.waitForFunction(() => document.querySelector("h1")?.textContent === "Ready to fill");
+    await stub.evaluate(() => {
+      window.__sent.length = 0;
+      chrome.runtime.sendMessage = (m) => {
+        window.__sent.push(m.op);
+        return Promise.resolve(window.__report);
+      };
+    });
+    await stub.locator("#primary").focus();
+    await stub.keyboard.press("Enter");
+    assert.ok((await stub.evaluate(() => window.__sent)).includes("fill"));
+    // Colour scheme: the same document follows the browser's light and dark setting.
+    for (const scheme of ["light", "dark"]) {
+      await stub.emulateMedia({ colorScheme: scheme });
+      const background = await stub.evaluate(() => getComputedStyle(document.body).backgroundColor);
+      assert.equal(background, scheme === "dark" ? "rgb(23, 20, 17)" : "rgb(251, 249, 246)");
+    }
+    await stub.close();
+
     await fs.unlink(registration);
     await command("fill");
     await waitState("native_unavailable");

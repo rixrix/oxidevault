@@ -19,6 +19,10 @@ interface Operation {
   phase: string;
   host: Host;
   code?: string;
+  approvalSince?: number;
+  /** The tab and window a fill was prepared in, watched while the desktop decides. */
+  tabId?: number;
+  windowId?: number;
   timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -87,6 +91,9 @@ async function state(): Promise<PopupState> {
     paired: Boolean(await bearer()),
     phase: operation?.phase || last,
     code: operation?.code,
+    ...(operation?.phase === "desktop_approval" && operation.approvalSince !== undefined
+      ? { since: operation.approvalSince }
+      : {}),
   };
 }
 
@@ -152,6 +159,8 @@ async function fill(): Promise<void> {
     const address = secureAddress(tab?.url);
     if (tabId === undefined || !address) throw new Error("not_https");
     const origin = address.origin;
+    ctx.tabId = tabId;
+    ctx.windowId = tab?.windowId;
     const nonce = crypto.randomUUID();
     const probe = await inject(
       { tabId, frameIds: [0] },
@@ -196,6 +205,7 @@ async function fill(): Promise<void> {
       bearer: credential,
     });
     ctx.phase = "desktop_approval";
+    ctx.approvalSince = Date.now();
     const { ticket } = await ctx.host.request("prepare_fill", {
       tab_id: tabId,
       document_id: documentId,
@@ -281,7 +291,28 @@ async function handle(op: PopupOp): Promise<PopupState> {
   return state();
 }
 
+/** End a fill that waits for the desktop when the tab it read can no longer be the target. */
+function leaveApproval(changed: (ctx: Operation) => boolean): void {
+  const ctx = operation;
+  if (ctx?.phase === "desktop_approval" && changed(ctx))
+    end(ctx, "document_changed");
+}
+
 export default defineBackground(() => {
+  // Neither needs a permission beyond the manifest's: a navigation shows as a loading
+  // status and removal carries no tab details. Switching to another tab ends nothing: the
+  // write is still refused unless the document that was read is the one in the tab. Closing
+  // the popup is not a tab event, so it ends nothing either.
+  browser.tabs.onUpdated.addListener((tabId, change) =>
+    leaveApproval(
+      (ctx) =>
+        ctx.tabId === tabId &&
+        (change.status === "loading" || change.url !== undefined),
+    ),
+  );
+  browser.tabs.onRemoved.addListener((tabId) =>
+    leaveApproval((ctx) => ctx.tabId === tabId),
+  );
   browser.runtime.onMessage.addListener(
     (
       message: unknown,

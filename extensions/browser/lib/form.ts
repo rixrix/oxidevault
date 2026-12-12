@@ -49,6 +49,43 @@ export function visitLoginForm(
     );
   }
 
+  // `form.elements` leaves out an image button, and a control outside the form can claim
+  // it through its `form` attribute. Neither may submit anywhere but the form's own
+  // action. Every read goes through a prototype, so the page cannot substitute a value.
+  function overridden(form: HTMLFormElement, action: URL): boolean {
+    const attribute = (node: Element, name: string): string | null =>
+      Element.prototype.getAttribute.call(node, name);
+    const base = Object.getOwnPropertyDescriptor(Node.prototype, "baseURI")!.get!.call(
+      document,
+    ) as string;
+    const own = (node: Element): boolean => {
+      try {
+        const target = new URL(attribute(node, "formaction") ?? "", base);
+        return (
+          target.origin === action.origin &&
+          target.pathname === action.pathname &&
+          !target.username &&
+          !target.password
+        );
+      } catch {
+        return false;
+      }
+    };
+    const inside = Array.from(
+      Element.prototype.querySelectorAll.call(form, "[formaction]"),
+    );
+    const id = attribute(form, "id");
+    const outside = id
+      ? Array.from(
+          Document.prototype.querySelectorAll.call(
+            document,
+            "[formaction][form]",
+          ),
+        ).filter((node) => attribute(node, "form") === id)
+      : [];
+    return ![...inside, ...outside].every(own);
+  }
+
   function candidate(form: HTMLFormElement): Candidate | null {
     // A control named "action" or "elements" shadows the form property of that name.
     // Read through the prototype so the page cannot substitute either value.
@@ -70,6 +107,7 @@ export function visitLoginForm(
     const controls = Array.from(own("elements") as HTMLFormControlsCollection);
     // Alternate submit destinations, including same-origin overrides, are ambiguous in v1.
     if (controls.some((node) => node.hasAttribute("formaction"))) return null;
+    if (overridden(form, action)) return null;
     const inputs = controls.filter(
       (node): node is HTMLInputElement =>
         node instanceof HTMLInputElement && writable(node),

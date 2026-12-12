@@ -1,7 +1,7 @@
-// Typed envelopes for the browser role of the local access protocol, version 2. The native
+// Typed envelopes for the browser role of the local access protocol, version 3. The native
 // host accepts these operations only and relays them to the desktop unchanged.
 
-export const VERSION = 2;
+export const VERSION = 3;
 
 export type FillOutcome = "filled" | "cancelled_before_write" | "unknown";
 
@@ -101,4 +101,6 @@ export interface PopupState {
   paired: boolean;
   phase: string;
   code?: string;
+  /** Unix milliseconds when the wait for desktop approval began. Only in that phase. */
+  since?: number;
 }

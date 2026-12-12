@@ -118,6 +118,21 @@ await withFirefox(
     await triggerAction();
     await command("fill");
     await waitState("native_unavailable");
+    // The popup page names the failure, carries the logo and has the primary action named.
+    // Not run here: no Firefox is installed on the build machine.
+    await until(
+      async () =>
+        (await evaluate(ui, "Promise.resolve(JSON.stringify(document.querySelector('h1')?.textContent))")) ===
+        "Browser helper missing",
+      "the popup heading",
+    );
+    assert.deepEqual(
+      await evaluate(
+        ui,
+        "Promise.resolve(JSON.stringify([document.querySelector('.logo').naturalWidth > 0, document.getElementById('primary')?.textContent, document.activeElement?.id]))",
+      ),
+      [true, "Try again", "primary"],
+    );
     console.log(
       "Firefox " +
         version +

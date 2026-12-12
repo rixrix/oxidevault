@@ -12,7 +12,15 @@ const CHROMIUM_KEY =
 const GECKO_ID = "browser@oxidevault.dev";
 // Extension pages load packaged scripts and styles only.
 const PAGE_POLICY =
-  "default-src 'none'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+// Generated from the desktop's icon source by scripts/make-icons.mjs and committed.
+const ICONS = {
+  16: "icons/16.png",
+  32: "icons/32.png",
+  48: "icons/48.png",
+  128: "icons/128.png",
+};
 
 export default defineConfig({
   // The check script builds twice into separate directories and compares them.
@@ -24,7 +32,8 @@ export default defineConfig({
     name: "OxideVault",
     description: "Fill a login from your desktop vault after approval.",
     permissions: ["activeTab", "scripting", "nativeMessaging", "storage"],
-    action: { default_title: "OxideVault" },
+    icons: ICONS,
+    action: { default_title: "OxideVault", default_icon: ICONS },
     content_security_policy: { extension_pages: PAGE_POLICY },
     ...(browser === "firefox"
       ? {
