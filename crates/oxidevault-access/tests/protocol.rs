@@ -1,10 +1,10 @@
-//! Round-trip and rejected-frame evidence for version 2 of the local protocol.
+//! Round-trip and rejected-frame evidence for version 3 of the local protocol.
 
 use std::collections::BTreeMap;
 use std::io::{self, Cursor, ErrorKind, Read};
 
 use oxidevault_access::protocol::{
-    Bearer, BindingState, Code, MAX_FRAME, Operation, Outcome, Reply, Request, ResultBody, Role, read_reply,
+    Bearer, BindingState, Code, MAX_FRAME, Operation, Outcome, Release, Reply, Request, ResultBody, Role, read_reply,
     read_request, write_reply, write_request,
 };
 
@@ -18,7 +18,15 @@ fn framed(payload: &[u8]) -> Vec<u8> {
 fn handshake_and_metadata_round_trip() -> io::Result<()> {
     let synthetic = "5b".repeat(32);
     let operations = [
-        Operation::PairBegin { role: Role::Browser },
+        Operation::PairBegin {
+            role: Role::Browser,
+            label: None,
+        },
+        Operation::PairBegin {
+            role: Role::Terminal,
+            label: Some("editor-2".into()),
+        },
+        Operation::ListProjects {},
         Operation::PairConfirm { code: "123456".into() },
         Operation::Authenticate {
             role: Role::Terminal,
@@ -76,7 +84,7 @@ fn handshake_and_metadata_round_trip() -> io::Result<()> {
     }
     let mut wire = Vec::new();
     write_reply(&mut wire, &Reply::failure("r", Code::Unpaired)?)?;
-    assert_eq!(&wire[4..], br#"{"v":2,"id":"r","ok":false,"code":"unpaired"}"#);
+    assert_eq!(&wire[4..], br#"{"v":3,"id":"r","ok":false,"code":"unpaired"}"#);
     assert!(matches!(
         read_reply(&mut &wire[..])?.into_outcome(),
         Outcome::Failure(Code::Unpaired)
@@ -88,30 +96,30 @@ fn handshake_and_metadata_round_trip() -> io::Result<()> {
 fn rejects_ambiguous_unknown_or_secret_bearing_inputs() {
     for payload in [
         r#"{"v":1,"id":"r","op":"pair_begin","role":"browser"}"#,
-        r#"{"v":3,"id":"r","op":"pair_begin","role":"browser"}"#,
-        r#"{"v":2,"id":"r","op":"pair_begin","role":"browser","scope":"EXAMPLE_MARKER"}"#,
-        r#"{"v":2,"id":"r","op":"pair_begin","role":"browser","role":"terminal"}"#,
-        r#"{"v":2,"v":2,"id":"r","op":"pair_begin","role":"terminal"}"#,
-        r#"{"v":2,"id":"r","op":"pair_begin","op":"authenticate","role":"browser"}"#,
-        r#"{"v":2,"id":"r","op":"launch","bearer":"EXAMPLE_MARKER"}"#,
-        r#"{"v":2,"id":"r","op":"check_bindings","project":"relative"}"#,
-        r#"{"v":2,"id":"r","op":"check_bindings","project":"/home/example","aliases":["extra"]}"#,
-        r#"{"v":2,"id":"r","op":"authenticate","role":"terminal","bearer":"EXAMPLE_MARKER"}"#,
-        r#"{"v":2,"id":"r","op":"pair_confirm","code":null}"#,
-        r#"{"v":2,"id":"r","op":"pair_begin","role":"unknown"}"#,
+        r#"{"v":4,"id":"r","op":"pair_begin","role":"browser"}"#,
+        r#"{"v":3,"id":"r","op":"pair_begin","role":"browser","scope":"EXAMPLE_MARKER"}"#,
+        r#"{"v":3,"id":"r","op":"pair_begin","role":"browser","role":"terminal"}"#,
+        r#"{"v":3,"v":3,"id":"r","op":"pair_begin","role":"terminal"}"#,
+        r#"{"v":3,"id":"r","op":"pair_begin","op":"authenticate","role":"browser"}"#,
+        r#"{"v":3,"id":"r","op":"launch","bearer":"EXAMPLE_MARKER"}"#,
+        r#"{"v":3,"id":"r","op":"check_bindings","project":"relative"}"#,
+        r#"{"v":3,"id":"r","op":"check_bindings","project":"/home/example","aliases":["extra"]}"#,
+        r#"{"v":3,"id":"r","op":"authenticate","role":"terminal","bearer":"EXAMPLE_MARKER"}"#,
+        r#"{"v":3,"id":"r","op":"pair_confirm","code":null}"#,
+        r#"{"v":3,"id":"r","op":"pair_begin","role":"unknown"}"#,
     ] {
         let message = read_request(&mut &framed(payload.as_bytes())[..]).expect_err("invalid request");
         assert_eq!(message.kind(), ErrorKind::InvalidData);
         assert_eq!(message.to_string(), "invalid local protocol message");
     }
     for payload in [
-        r#"{"v":2,"id":"r","ok":false,"code":"unpaired","result":{}}"#,
-        r#"{"v":2,"id":"r","ok":true,"result":{"bearer":null}}"#,
-        r#"{"v":2,"id":"r","ok":true,"result":{"EXAMPLE_MARKER":"EXAMPLE_MARKER"}}"#,
-        r#"{"v":2,"id":"r","ok":false,"code":"EXAMPLE_MARKER"}"#,
-        r#"{"v":2,"id":"r","ok":false}"#,
-        r#"{"v":2,"id":"r","ok":true,"result":{"bindings":{"bad alias":"ready"}}}"#,
-        r#"{"v":2,"id":"r","ok":true,"result":{"code":"123456","bindings":{}}}"#,
+        r#"{"v":3,"id":"r","ok":false,"code":"unpaired","result":{}}"#,
+        r#"{"v":3,"id":"r","ok":true,"result":{"bearer":null}}"#,
+        r#"{"v":3,"id":"r","ok":true,"result":{"EXAMPLE_MARKER":"EXAMPLE_MARKER"}}"#,
+        r#"{"v":3,"id":"r","ok":false,"code":"EXAMPLE_MARKER"}"#,
+        r#"{"v":3,"id":"r","ok":false}"#,
+        r#"{"v":3,"id":"r","ok":true,"result":{"bindings":{"bad alias":"ready"}}}"#,
+        r#"{"v":3,"id":"r","ok":true,"result":{"code":"123456","bindings":{}}}"#,
     ] {
         let message = read_reply(&mut &framed(payload.as_bytes())[..]).expect_err("invalid reply");
         assert_eq!(message.to_string(), "invalid local protocol message");
@@ -127,7 +135,7 @@ fn fragmented_back_to_back_frames_and_size_limits() -> io::Result<()> {
             self.0.read(&mut out[..len])
         }
     }
-    let data = br#"{"id":"r1","v":2,"op":"pair_begin","role":"terminal"}"#;
+    let data = br#"{"id":"r1","v":3,"op":"pair_begin","role":"terminal"}"#;
     let mut bytes = framed(data);
     bytes.extend_from_slice(&framed(data));
     let mut fragmented = Fragmented(Cursor::new(bytes));
@@ -266,6 +274,15 @@ fn launch_browser_and_provider_bodies_have_distinct_shapes() -> io::Result<()> {
     for body in [
         ResultBody::Released {
             env: BTreeMap::from([("KEY".into(), Secret::new(secret.into()))]),
+            release: Release::Approved,
+        },
+        ResultBody::Released {
+            env: BTreeMap::from([("KEY".into(), Secret::new(secret.into()))]),
+            release: Release::Granted {
+                expires_at: 1_800_000_000,
+                used: 8,
+                use_limit: 100,
+            },
         },
         ResultBody::Ticket { ticket: "t1".into() },
         ResultBody::Shown,
@@ -299,10 +316,10 @@ fn launch_browser_and_provider_bodies_have_distinct_shapes() -> io::Result<()> {
         Outcome::Failure(Code::AuthenticationFailed)
     ));
     for invalid in [
-        r#"{"v":2,"id":"r","ok":true,"result":{"env":{"KEY":"one","KEY":"two"}}}"#,
-        r#"{"v":2,"id":"r","ok":true,"result":{"username":"SYNTHETIC_TEST_FIELD","env":{}}}"#,
-        r#"{"v":2,"id":"r","ok":true,"result":{"bindings":{"A":"ready","A":"missing"}}}"#,
-        r#"{"v":2,"id":"r","ok":true,"result":{"status":"completed","unknown":true}}"#,
+        r#"{"v":3,"id":"r","ok":true,"result":{"env":{"KEY":"one","KEY":"two"},"release":"approved"}}"#,
+        r#"{"v":3,"id":"r","ok":true,"result":{"username":"SYNTHETIC_TEST_FIELD","env":{}}}"#,
+        r#"{"v":3,"id":"r","ok":true,"result":{"bindings":{"A":"ready","A":"missing"}}}"#,
+        r#"{"v":3,"id":"r","ok":true,"result":{"status":"completed","unknown":true}}"#,
     ] {
         assert_eq!(
             read_reply(&mut &framed(invalid.as_bytes())[..])

@@ -1,9 +1,15 @@
-//! Bounded v2 local-broker messages. OS peer checks precede this layer. Pairing,
+//! Bounded v3 local-broker messages. OS peer checks precede this layer. Pairing,
 //! connection state, replay checks and user approval belong to the desktop broker.
 //!
-//! Version 2 adds `show_project`, its `shown` result and an optional `environment` on
-//! `check_bindings`, `launch` and `show_project`. A request in any other version is
-//! answered with `unsupported_version` in the requester's own envelope version.
+//! Version 2 added `show_project`, its `shown` result and an optional `environment` on
+//! `check_bindings`, `launch` and `show_project`. Version 3 adds an optional client
+//! `label` on `pair_begin`, the `list_projects` request with its bounded `projects`
+//! result, and a `release` basis on every `launch` answer. A request in any other
+//! version is answered with `unsupported_version` in the requester's own envelope version.
+//!
+//! A grant exists only inside the desktop. No request creates, extends, lists, marks or
+//! names one, and a `launch` answer reports a grant's end time and use number without
+//! any identifier a client could present later.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -14,12 +20,24 @@ use serde::ser::SerializeMap as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use zeroize::Zeroizing;
 
-use crate::template::{valid_environment, valid_identifier};
+use crate::template::{valid_client_label, valid_environment, valid_identifier};
 
 /// Maximum encoded JSON payload, excluding its 4-byte little-endian length.
 pub const MAX_FRAME: usize = 64 * 1024;
 /// Version carried by every request and reply envelope.
-pub const VERSION: u8 = 2;
+pub const VERSION: u8 = 3;
+
+/// Most uses one grant allows: 100 for each 15 minutes of a 12-hour lifetime.
+pub const MAX_GRANT_USES: u32 = 4_800;
+/// Most rows, one for each project folder and environment, in a `list_projects` answer.
+pub const MAX_LISTED_ENVIRONMENTS: usize = 64;
+/// Most declarations in one row of a `list_projects` answer: the template's own limit.
+pub const MAX_LISTED_ALIASES: usize = 128;
+/// Longest alias name or key in a `list_projects` answer, in bytes.
+pub const MAX_LISTED_NAME: usize = 128;
+/// Most encoded bytes of rows [`ResultBody::projects`] keeps, so that the whole reply
+/// stays inside [`MAX_FRAME`].
+pub const MAX_LIST_BYTES: usize = 48 * 1024;
 
 /// Pairing capability requested by a client.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -125,6 +143,11 @@ pub enum FillOutcome {
 pub enum Operation {
     PairBegin {
         role: Role,
+        /// The name this client chose for itself, checked by
+        /// [`valid_client_label`]. Absent when the
+        /// client has none; the desktop then names the pair.
+        #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
     },
     PairConfirm {
         code: String,
@@ -146,6 +169,10 @@ pub enum Operation {
         #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
         environment: Option<String>,
     },
+    /// List every project folder and environment bound in the open vault. Carries no
+    /// field, so it cannot select another vault. Releases nothing and needs no approval.
+    // Braces, because a unit variant would ignore unknown fields on read.
+    ListProjects {},
     Launch {
         project: String,
         #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
@@ -190,6 +217,7 @@ impl fmt::Debug for Operation {
             Self::Authenticate { .. } => "Authenticate",
             Self::CheckBindings { .. } => "CheckBindings",
             Self::ShowProject { .. } => "ShowProject",
+            Self::ListProjects {} => "ListProjects",
             Self::Launch { .. } => "Launch",
             Self::LaunchAck { .. } => "LaunchAck",
             Self::LaunchFailed { .. } => "LaunchFailed",
@@ -202,9 +230,27 @@ impl fmt::Debug for Operation {
 }
 
 impl Operation {
+    /// The pair role a broker must have authenticated before it serves this request.
+    /// `None` for the requests that establish a pair or a session.
+    #[must_use]
+    pub fn required_role(&self) -> Option<Role> {
+        match self {
+            Self::PairBegin { .. } | Self::PairConfirm { .. } | Self::Authenticate { .. } => None,
+            Self::CheckBindings { .. }
+            | Self::ShowProject { .. }
+            | Self::ListProjects {}
+            | Self::Launch { .. }
+            | Self::LaunchAck { .. }
+            | Self::LaunchFailed { .. }
+            | Self::WorkflowStatus { .. } => Some(Role::Terminal),
+            Self::PrepareFill { .. } | Self::RedeemFill { .. } | Self::FillAck { .. } => Some(Role::Browser),
+        }
+    }
+
     fn valid(&self) -> bool {
         match self {
-            Self::PairBegin { .. } | Self::Authenticate { .. } => true,
+            Self::Authenticate { .. } | Self::ListProjects {} => true,
+            Self::PairBegin { label, .. } => label.as_deref().is_none_or(valid_client_label),
             Self::PairConfirm { code } => valid_code(code),
             Self::CheckBindings { project, environment } | Self::ShowProject { project, environment } => {
                 valid_path(project) && valid_scope(environment.as_deref())
@@ -365,6 +411,94 @@ pub enum Code {
     DocumentChanged,
 }
 
+/// State of one project folder and environment in a `list_projects` answer.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectState {
+    /// Requests for it are served.
+    Active,
+    /// The person paused the project. Its requests are answered `suspended`.
+    Paused,
+    /// The desktop could not read the template, so the row lists no declaration.
+    Unreadable,
+}
+
+/// One declaration of a template: the environment key, the alias it names and whether
+/// that alias is bound. There is no member for a field value, an entry or a field name.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListedAlias {
+    pub name: String,
+    pub key: String,
+    pub state: BindingState,
+}
+
+/// One project folder and environment of the open vault.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListedEnvironment {
+    /// Canonical project folder.
+    pub project: String,
+    /// Absent for the default environment.
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
+    pub state: ProjectState,
+    /// In ascending key order, each key once.
+    pub aliases: Vec<ListedAlias>,
+}
+
+impl ListedEnvironment {
+    fn valid(&self) -> bool {
+        let name = |text: &str| text.len() <= MAX_LISTED_NAME && valid_identifier(text);
+        valid_path(&self.project)
+            && valid_scope(self.environment.as_deref())
+            && self.aliases.len() <= MAX_LISTED_ALIASES
+            && self.aliases.iter().all(|alias| name(&alias.name) && name(&alias.key))
+            && self.aliases.windows(2).all(|pair| pair[0].key < pair[1].key)
+    }
+
+    fn order(&self) -> (&str, Option<&str>) {
+        (&self.project, self.environment.as_deref())
+    }
+}
+
+/// Why a `launch` released its values.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Release {
+    /// The person approved this one request.
+    Approved,
+    /// An earlier timed approval of the same plan covered the request. These facts are
+    /// for display. None of them identifies the grant, and no request accepts them back.
+    Granted {
+        /// When the grant ends, in seconds since the Unix epoch.
+        expires_at: u64,
+        /// Which use of the grant this release is, counted from 1.
+        used: u32,
+        /// How many uses the grant allows.
+        use_limit: u32,
+    },
+}
+
+impl Release {
+    fn valid(self) -> bool {
+        match self {
+            Self::Approved => true,
+            Self::Granted {
+                expires_at,
+                used,
+                use_limit,
+            } => expires_at > 0 && (1..=use_limit).contains(&used) && use_limit <= MAX_GRANT_USES,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Basis {
+    Approved,
+    Granted,
+}
+
 /// A successful response to a paired operation. Arbitrary secret values redact in Debug.
 pub enum ResultBody {
     PairCode {
@@ -379,6 +513,13 @@ pub enum ResultBody {
     },
     Released {
         env: BTreeMap<String, Secret>,
+        release: Release,
+    },
+    /// The answer to `list_projects`, in ascending project then environment order.
+    Projects {
+        projects: Vec<ListedEnvironment>,
+        /// The desktop holds more rows than the answer carries.
+        truncated: bool,
     },
     Ticket {
         ticket: String,
@@ -404,6 +545,7 @@ impl fmt::Debug for ResultBody {
             Self::Authenticated => "Authenticated",
             Self::Bindings { .. } => "Bindings",
             Self::Released { .. } => "Released",
+            Self::Projects { .. } => "Projects",
             Self::Ticket { .. } => "Ticket",
             Self::Login { .. } => "Login",
             Self::Workflow { .. } => "Workflow",
@@ -413,15 +555,47 @@ impl fmt::Debug for ResultBody {
 }
 
 impl ResultBody {
+    /// Build a `list_projects` answer that fits the protocol's bounds. Sorts the rows and
+    /// each row's declarations, keeps the leading rows that fit in
+    /// [`MAX_LISTED_ENVIRONMENTS`] and [`MAX_LIST_BYTES`], and sets `truncated` when any
+    /// row was left out. [`Reply::success`] still refuses a row that is itself invalid.
+    #[must_use]
+    pub fn projects(mut rows: Vec<ListedEnvironment>) -> Self {
+        rows.sort_by(|a, b| a.order().cmp(&b.order()));
+        let mut bytes = 0;
+        let mut kept = 0;
+        for row in &mut rows {
+            row.aliases.sort_by(|a, b| a.key.cmp(&b.key));
+            // One byte for the separator. A row that cannot be encoded ends the list.
+            bytes += serde_json::to_vec(row).map_or(MAX_LIST_BYTES + 1, |text| text.len() + 1);
+            if kept == MAX_LISTED_ENVIRONMENTS || bytes > MAX_LIST_BYTES {
+                break;
+            }
+            kept += 1;
+        }
+        let truncated = kept < rows.len();
+        rows.truncate(kept);
+        Self::Projects {
+            projects: rows,
+            truncated,
+        }
+    }
+
     fn valid(&self) -> bool {
         match self {
             Self::PairCode { code } => valid_code(code),
             Self::Bindings { bindings } => bindings.len() <= 128 && bindings.keys().all(|k| valid_identifier(k)),
-            Self::Released { env } => {
-                env.len() <= 128
+            Self::Released { env, release } => {
+                release.valid()
+                    && env.len() <= 128
                     && env
                         .iter()
                         .all(|(k, v)| valid_identifier(k) && !v.expose().contains('\0'))
+            }
+            Self::Projects { projects, .. } => {
+                projects.len() <= MAX_LISTED_ENVIRONMENTS
+                    && projects.iter().all(ListedEnvironment::valid)
+                    && projects.windows(2).all(|pair| pair[0].order() < pair[1].order())
             }
             Self::Ticket { ticket } => valid_ticket(ticket),
             Self::Workflow {
@@ -448,7 +622,26 @@ impl Serialize for ResultBody {
             Self::Paired { bearer } => m.serialize_entry("bearer", bearer)?,
             Self::Authenticated => {}
             Self::Bindings { bindings } => m.serialize_entry("bindings", bindings)?,
-            Self::Released { env } => m.serialize_entry("env", env)?,
+            Self::Released { env, release } => {
+                m.serialize_entry("env", env)?;
+                match *release {
+                    Release::Approved => m.serialize_entry("release", &Basis::Approved)?,
+                    Release::Granted {
+                        expires_at,
+                        used,
+                        use_limit,
+                    } => {
+                        m.serialize_entry("release", &Basis::Granted)?;
+                        m.serialize_entry("expires_at", &expires_at)?;
+                        m.serialize_entry("use", &used)?;
+                        m.serialize_entry("use_limit", &use_limit)?;
+                    }
+                }
+            }
+            Self::Projects { projects, truncated } => {
+                m.serialize_entry("projects", projects)?;
+                m.serialize_entry("truncated", truncated)?;
+            }
             Self::Ticket { ticket } => m.serialize_entry("ticket", ticket)?,
             Self::Login { username, password } => {
                 m.serialize_entry("username", username)?;
@@ -571,6 +764,18 @@ struct InResult {
     failed_job: Option<String>,
     #[serde(default, deserialize_with = "present")]
     shown: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    release: Option<Basis>,
+    #[serde(default, deserialize_with = "present")]
+    expires_at: Option<u64>,
+    #[serde(default, deserialize_with = "present", rename = "use")]
+    used: Option<u32>,
+    #[serde(default, deserialize_with = "present")]
+    use_limit: Option<u32>,
+    #[serde(default, deserialize_with = "present")]
+    projects: Option<Vec<ListedEnvironment>>,
+    #[serde(default, deserialize_with = "present")]
+    truncated: Option<bool>,
 }
 
 impl InResult {
@@ -587,24 +792,45 @@ impl InResult {
             conclusion,
             failed_job,
             shown,
+            release,
+            expires_at,
+            used,
+            use_limit,
+            projects,
+            truncated,
         } = self;
-        // `shown` is a marker, so only `true` alone is a result.
-        if let Some(shown) = shown {
-            let alone = code.is_none()
-                && bearer.is_none()
-                && bindings.is_none()
-                && env.is_none()
-                && ticket.is_none()
-                && username.is_none()
-                && password.is_none()
-                && status.is_none()
-                && conclusion.is_none()
-                && failed_job.is_none();
-            return if shown && alone {
-                Ok(ResultBody::Shown)
-            } else {
-                Err(invalid())
-            };
+        // The grant facts belong to `granted` alone, and a basis belongs to `env` alone.
+        let release = match (release, expires_at, used, use_limit) {
+            (None, None, None, None) => None,
+            (Some(Basis::Approved), None, None, None) => Some(Release::Approved),
+            (Some(Basis::Granted), Some(expires_at), Some(used), Some(use_limit)) => Some(Release::Granted {
+                expires_at,
+                used,
+                use_limit,
+            }),
+            _ => return Err(invalid()),
+        };
+        if release.is_some() != env.is_some() {
+            return Err(invalid());
+        }
+        let alone = code.is_none()
+            && bearer.is_none()
+            && bindings.is_none()
+            && env.is_none()
+            && ticket.is_none()
+            && username.is_none()
+            && password.is_none()
+            && status.is_none()
+            && conclusion.is_none()
+            && failed_job.is_none();
+        match (shown, projects, truncated) {
+            (None, None, None) => {}
+            // `shown` is a marker, so only `true` alone is a result.
+            (Some(true), None, None) if alone => return Ok(ResultBody::Shown),
+            (None, Some(projects), Some(truncated)) if alone => {
+                return Ok(ResultBody::Projects { projects, truncated });
+            }
+            _ => return Err(invalid()),
         }
         match (
             code, bearer, bindings, env, ticket, username, password, status, conclusion, failed_job,
@@ -615,9 +841,10 @@ impl InResult {
             (None, None, Some(bindings), None, None, None, None, None, None, None) => {
                 Ok(ResultBody::Bindings { bindings: bindings.0 })
             }
-            (None, None, None, Some(env), None, None, None, None, None, None) => {
-                Ok(ResultBody::Released { env: env.0 })
-            }
+            (None, None, None, Some(env), None, None, None, None, None, None) => Ok(ResultBody::Released {
+                env: env.0,
+                release: release.ok_or_else(invalid)?,
+            }),
             (None, None, None, None, Some(ticket), None, None, None, None, None) => Ok(ResultBody::Ticket { ticket }),
             (None, None, None, None, None, Some(username), Some(password), None, None, None) => {
                 Ok(ResultBody::Login { username, password })

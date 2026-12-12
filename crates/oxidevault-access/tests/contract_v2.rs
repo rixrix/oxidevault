@@ -1,5 +1,6 @@
-//! Frozen version 2 messages, environment names and administrative history shapes.
-//! The fixture files are the contract: a change to one is a protocol or store change.
+//! Frozen messages of the current protocol version, environment names and administrative
+//! history shapes. The fixture files are the contract: a change to one is a protocol or
+//! store change. `contract_v3.rs` covers what version 3 added.
 
 use std::collections::BTreeSet;
 use std::io::{self, ErrorKind};
@@ -12,7 +13,7 @@ use oxidevault_access::protocol::{
 use oxidevault_access::template::{FILE_NAME, file_name, valid_environment};
 use serde_json::{Value, json};
 
-const MESSAGES: &str = include_str!("fixtures/protocol-v2.json");
+const MESSAGES: &str = include_str!("fixtures/protocol-v3.json");
 const NAMES: &str = include_str!("fixtures/environment-names.json");
 
 fn framed(message: &Value) -> Vec<u8> {
@@ -157,7 +158,7 @@ fn environment_is_omitted_when_absent_and_never_null() -> io::Result<()> {
     write_request(&mut wire, &Request::new("r1", absent)?)?;
     assert_eq!(
         body(&wire),
-        json!({"v": 2, "id": "r1", "op": "show_project", "project": project})
+        json!({"v": 3, "id": "r1", "op": "show_project", "project": project})
     );
     let decoded = read_request(&mut &wire[..])?;
     assert!(matches!(
@@ -173,14 +174,14 @@ fn environment_is_omitted_when_absent_and_never_null() -> io::Result<()> {
     write_request(&mut wire, &Request::new("r2", named)?)?;
     assert_eq!(
         body(&wire),
-        json!({"v": 2, "id": "r2", "op": "show_project", "project": project, "environment": "staging"})
+        json!({"v": 3, "id": "r2", "op": "show_project", "project": project, "environment": "staging"})
     );
     let decoded = read_request(&mut &wire[..])?;
     assert!(matches!(decoded.operation(), Operation::ShowProject { environment: Some(name), .. } if name == "staging"));
 
     let mut wire = Vec::new();
     write_reply(&mut wire, &Reply::success("r1", ResultBody::Shown)?)?;
-    assert_eq!(&wire[4..], br#"{"v":2,"id":"r1","ok":true,"result":{"shown":true}}"#);
+    assert_eq!(&wire[4..], br#"{"v":3,"id":"r1","ok":true,"result":{"shown":true}}"#);
     assert!(matches!(
         read_reply(&mut &wire[..])?.into_outcome(),
         Outcome::Success(ResultBody::Shown)
@@ -230,7 +231,7 @@ fn another_version_is_named_and_refused_without_decoding_the_body() -> io::Resul
     }
     assert!(write_unsupported_version(&mut Vec::new(), "bad id", 1).is_err());
     assert!(matches!(
-        read_incoming(&mut &framed(&json!({"v": 2, "id": "r", "op": "pair_begin", "role": "terminal"}))[..])?,
+        read_incoming(&mut &framed(&json!({"v": 3, "id": "r", "op": "pair_begin", "role": "terminal"}))[..])?,
         Incoming::Request(_)
     ));
     Ok(())

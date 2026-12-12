@@ -1,4 +1,4 @@
-//! The scripted broker in `support/` answers the version 2 requests, so client tests
+//! The scripted broker in `support/` answers the version 3 requests, so client tests
 //! in other crates can rely on it.
 
 #![cfg(unix)]
@@ -9,7 +9,8 @@ use std::os::unix::net::UnixStream;
 use std::thread;
 
 use oxidevault_access::protocol::{
-    Bearer, BindingState, Code, Operation, Outcome, Request, ResultBody, Role, read_reply, write_request,
+    Bearer, BindingState, Code, ListedAlias, ListedEnvironment, MAX_LISTED_ENVIRONMENTS, Operation, Outcome,
+    ProjectState, Release, Request, ResultBody, Role, read_reply, write_request,
 };
 
 #[path = "support/scripted_broker.rs"]
@@ -49,7 +50,40 @@ fn script() -> Script {
             ),
         ]),
         show: Ok(()),
+        release: Release::Approved,
+        projects: Ok(vec![row("/synthetic/second", None), row(PROJECT, Some("staging"))]),
     }
+}
+
+fn row(project: &str, environment: Option<&str>) -> ListedEnvironment {
+    ListedEnvironment {
+        project: project.into(),
+        environment: environment.map(str::to_owned),
+        state: ProjectState::Active,
+        aliases: vec![
+            ListedAlias {
+                name: "api".into(),
+                key: "SAMPLE".into(),
+                state: BindingState::Ready,
+            },
+            ListedAlias {
+                name: "api".into(),
+                key: "OTHER".into(),
+                state: BindingState::Ready,
+            },
+        ],
+    }
+}
+
+fn authenticate(client: &mut Client, role: Role) -> io::Result<()> {
+    assert!(matches!(
+        client.ask(Operation::Authenticate {
+            role,
+            bearer: Bearer::new("5b".repeat(32))?
+        })?,
+        Outcome::Success(ResultBody::Authenticated)
+    ));
+    Ok(())
 }
 
 struct Client {
@@ -129,7 +163,10 @@ fn answers_project_and_environment_requests() -> io::Result<()> {
             Outcome::Failure(Code::MissingBinding)
         ));
         for (name, marker) in [(None, DEFAULT_MARKER), (environment("staging"), STAGING_MARKER)] {
-            let Outcome::Success(ResultBody::Released { env }) = client.ask(Operation::Launch {
+            let Outcome::Success(ResultBody::Released {
+                env,
+                release: Release::Approved,
+            }) = client.ask(Operation::Launch {
                 project: PROJECT.into(),
                 environment: name,
                 executable: "/synthetic/bin/tool".into(),
@@ -195,17 +232,120 @@ fn reports_busy_and_refuses_an_older_client() -> io::Result<()> {
         Ok(())
     })?;
     let seen = session(script(), |client| {
-        let payload = br#"{"v":1,"id":"old-1","op":"check_bindings","project":"/synthetic/project"}"#;
+        let payload = br#"{"v":2,"id":"old-1","op":"check_bindings","project":"/synthetic/project"}"#;
         client.stream.write_all(&(payload.len() as u32).to_le_bytes())?;
         client.stream.write_all(payload)?;
         let mut reply = Vec::new();
         io::Read::read_to_end(&mut client.stream, &mut reply)?;
         assert_eq!(
             &reply[4..],
-            br#"{"v":1,"id":"old-1","ok":false,"code":"unsupported_version"}"#
+            br#"{"v":2,"id":"old-1","ok":false,"code":"unsupported_version"}"#
         );
         Ok(())
     })?;
-    assert_eq!(seen, ["unsupported version 1"]);
+    assert_eq!(seen, ["unsupported version 2"]);
+    Ok(())
+}
+
+#[test]
+fn reports_a_grant_without_naming_it() -> io::Result<()> {
+    let granted = Release::Granted {
+        expires_at: 1_800_000_000,
+        used: 8,
+        use_limit: 100,
+    };
+    let covered = Script {
+        release: granted,
+        ..script()
+    };
+    session(covered, |client| {
+        authenticate(client, Role::Terminal)?;
+        let Outcome::Success(ResultBody::Released { env, release }) = client.ask(Operation::Launch {
+            project: PROJECT.into(),
+            environment: None,
+            executable: "/synthetic/bin/tool".into(),
+            argv: vec![],
+        })?
+        else {
+            panic!("expected a release");
+        };
+        assert_eq!(release, granted);
+        assert_eq!(env["SAMPLE"].expose(), DEFAULT_MARKER);
+        Ok(())
+    })?;
+    Ok(())
+}
+
+#[test]
+fn lists_projects_for_a_terminal_pair_only() -> io::Result<()> {
+    let seen = session(script(), |client| {
+        assert!(matches!(
+            client.ask(Operation::ListProjects {})?,
+            Outcome::Failure(Code::Unpaired)
+        ));
+        authenticate(client, Role::Terminal)?;
+        let Outcome::Success(ResultBody::Projects { projects, truncated }) = client.ask(Operation::ListProjects {})?
+        else {
+            panic!("expected projects");
+        };
+        assert!(!truncated);
+        // Sorted by folder then environment, and by key inside a row.
+        let order: Vec<_> = projects
+            .iter()
+            .map(|row| (row.project.as_str(), row.environment.as_deref()))
+            .collect();
+        assert_eq!(order, [(PROJECT, Some("staging")), ("/synthetic/second", None)]);
+        let keys: Vec<_> = projects[0].aliases.iter().map(|alias| alias.key.as_str()).collect();
+        assert_eq!(keys, ["OTHER", "SAMPLE"]);
+        Ok(())
+    })?;
+    assert_eq!(seen, ["ListProjects", "Authenticate", "ListProjects"]);
+
+    session(script(), |client| {
+        authenticate(client, Role::Browser)?;
+        for operation in [
+            Operation::ListProjects {},
+            Operation::CheckBindings {
+                project: PROJECT.into(),
+                environment: None,
+            },
+        ] {
+            assert!(matches!(
+                client.ask(operation)?,
+                Outcome::Failure(Code::WrongCapability)
+            ));
+        }
+        Ok(())
+    })?;
+
+    let many = Script {
+        projects: Ok((0..=MAX_LISTED_ENVIRONMENTS)
+            .map(|n| row(&format!("/synthetic/p{n:03}"), None))
+            .collect()),
+        ..script()
+    };
+    session(many, |client| {
+        authenticate(client, Role::Terminal)?;
+        let Outcome::Success(ResultBody::Projects { projects, truncated }) = client.ask(Operation::ListProjects {})?
+        else {
+            panic!("expected projects");
+        };
+        assert_eq!(projects.len(), MAX_LISTED_ENVIRONMENTS);
+        assert!(truncated);
+        Ok(())
+    })?;
+
+    let refused = Script {
+        projects: Err(Code::Locked),
+        ..script()
+    };
+    session(refused, |client| {
+        authenticate(client, Role::Terminal)?;
+        assert!(matches!(
+            client.ask(Operation::ListProjects {})?,
+            Outcome::Failure(Code::Locked)
+        ));
+        Ok(())
+    })?;
     Ok(())
 }

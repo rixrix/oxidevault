@@ -37,6 +37,21 @@ pub fn valid_environment(name: &str) -> bool {
         && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
 }
 
+/// Longest accepted client label, in bytes.
+pub const MAX_CLIENT_LABEL: usize = MAX_ENVIRONMENT;
+
+/// Whether `label` names a paired client: the grammar of [`valid_environment`], so 1 to
+/// 32 lowercase ASCII letters, digits, `-` and `_`, starting with a letter or digit.
+///
+/// A terminal session chooses its label, and the label names that session's credential
+/// file and is shown on the approval card. The grammar has no separator, dot, control
+/// character, format mark or non-ASCII text, so a valid label cannot select another file
+/// and cannot read differently from its bytes. This is the only check for a label: the
+/// client applies it before pairing, and the protocol applies it to every `pair_begin`.
+pub fn valid_client_label(label: &str) -> bool {
+    valid_environment(label)
+}
+
 /// Template file name for an environment: `.env.oxidevault` when absent, otherwise
 /// `.env.oxidevault.<name>`. Returns `None` for an invalid name, so a caller cannot
 /// build a path from one.

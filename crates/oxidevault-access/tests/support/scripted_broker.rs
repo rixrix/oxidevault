@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use std::io::{self, ErrorKind, Read, Write};
 
 use oxidevault_access::protocol::{
-    BindingState, Code, Incoming, Operation, Reply, ResultBody, Secret, read_incoming, write_reply,
-    write_unsupported_version,
+    BindingState, Code, Incoming, ListedEnvironment, Operation, Release, Reply, ResultBody, Role, Secret,
+    read_incoming, write_reply, write_unsupported_version,
 };
 
 /// What the broker knows about one environment of the project. `None` is the default one.
@@ -25,6 +25,11 @@ pub(crate) struct Script {
     pub(crate) environments: BTreeMap<Option<String>, Environment>,
     /// The answer to `show_project`: `Ok` is `shown`.
     pub(crate) show: Result<(), Code>,
+    /// Why a `launch` releases: `Release::Approved`, or the facts of a grant that covers
+    /// every launch of this script.
+    pub(crate) release: Release,
+    /// The answer to `list_projects`. `Ok` rows are sorted and cut to the protocol's bounds.
+    pub(crate) projects: Result<Vec<ListedEnvironment>, Code>,
 }
 
 impl Script {
@@ -36,19 +41,23 @@ impl Script {
             .ok_or(Code::MissingBinding)
     }
 
-    fn answer(&self, authenticated: &mut bool, operation: &Operation) -> Result<ResultBody, Code> {
-        if let Operation::Authenticate { bearer, .. } = operation {
-            *authenticated = bearer.expose() == self.bearer;
-            return if *authenticated {
+    fn answer(&self, authenticated: &mut Option<Role>, operation: &Operation) -> Result<ResultBody, Code> {
+        if let Operation::Authenticate { role, bearer } = operation {
+            *authenticated = (bearer.expose() == self.bearer).then_some(*role);
+            return if authenticated.is_some() {
                 Ok(ResultBody::Authenticated)
             } else {
                 Err(Code::Unpaired)
             };
         }
-        if !*authenticated {
+        let Some(role) = *authenticated else {
             return Err(Code::Unpaired);
+        };
+        if operation.required_role() != Some(role) {
+            return Err(Code::WrongCapability);
         }
         match operation {
+            Operation::ListProjects {} => self.projects.clone().map(ResultBody::projects),
             Operation::CheckBindings { project, environment } => Ok(ResultBody::Bindings {
                 bindings: self.environment(project, environment.as_ref())?.bindings.clone(),
             }),
@@ -60,6 +69,7 @@ impl Script {
                 let values = self.environment(project, environment.as_ref())?.release.clone()?;
                 Ok(ResultBody::Released {
                     env: values.into_iter().map(|(k, v)| (k, Secret::new(v))).collect(),
+                    release: self.release,
                 })
             }
             Operation::LaunchAck { .. } | Operation::LaunchFailed { .. } => Ok(ResultBody::Authenticated),
@@ -75,7 +85,7 @@ impl Script {
 /// Returns an error for a malformed frame or a failed write.
 pub(crate) fn serve(stream: &mut (impl Read + Write), script: &Script) -> io::Result<Vec<String>> {
     let mut seen = Vec::new();
-    let mut authenticated = false;
+    let mut authenticated = None;
     loop {
         let request = match read_incoming(stream) {
             Ok(Incoming::Request(request)) => request,
@@ -103,7 +113,21 @@ pub(crate) fn serve(stream: &mut (impl Read + Write), script: &Script) -> io::Re
             } => format!("{operation:?} {name}"),
             _ => format!("{operation:?}"),
         });
-        let reply = match script.answer(&mut authenticated, operation) {
+        let answer = script.answer(&mut authenticated, operation);
+        // A person answers a request in the desktop, which takes a moment. A grant covers the
+        // request at once, and a refusal needs no person.
+        if matches!(operation, Operation::Launch { .. })
+            && matches!(
+                answer,
+                Ok(ResultBody::Released {
+                    release: Release::Approved,
+                    ..
+                })
+            )
+        {
+            std::thread::sleep(std::time::Duration::from_millis(900));
+        }
+        let reply = match answer {
             Ok(body) => Reply::success(request.id(), body)?,
             Err(code) => Reply::failure(request.id(), code)?,
         };

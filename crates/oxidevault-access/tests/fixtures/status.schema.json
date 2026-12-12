@@ -1,0 +1,157 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "oxidevault-cli status --json",
+  "description": "One document in every state. No member holds a field value.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "desktop",
+    "access",
+    "vault",
+    "pair",
+    "project",
+    "environment",
+    "aliases",
+    "ready",
+    "error",
+    "next_step"
+  ],
+  "properties": {
+    "desktop": {
+      "enum": [
+        "reachable",
+        "unreachable"
+      ]
+    },
+    "access": {
+      "enum": [
+        "enabled",
+        "disabled",
+        "suspended",
+        "unknown"
+      ]
+    },
+    "vault": {
+      "enum": [
+        "unlocked",
+        "locked",
+        "unknown"
+      ]
+    },
+    "pair": {
+      "enum": [
+        "paired",
+        "unpaired",
+        "unknown"
+      ]
+    },
+    "project": {
+      "type": "string",
+      "minLength": 1
+    },
+    "environment": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 32
+    },
+    "aliases": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "$ref": "#/$defs/alias"
+      }
+    },
+    "environments": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/environment"
+      }
+    },
+    "ready": {
+      "type": "boolean"
+    },
+    "error": {
+      "enum": [
+        null,
+        "no_template",
+        "invalid_template",
+        "desktop_unavailable",
+        "unsupported_version",
+        "unpaired",
+        "disabled",
+        "suspended",
+        "locked",
+        "busy",
+        "missing_binding",
+        "transport_error"
+      ]
+    },
+    "next_step": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    }
+  },
+  "$defs": {
+    "alias": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "key",
+        "state"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "enum": [
+            "ready",
+            "missing",
+            "unchecked"
+          ]
+        }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "environment",
+        "aliases",
+        "ready"
+      ],
+      "properties": {
+        "environment": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "aliases": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "$ref": "#/$defs/alias"
+          }
+        },
+        "ready": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}
