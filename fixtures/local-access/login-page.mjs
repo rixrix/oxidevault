@@ -5,6 +5,7 @@
 //
 // Usage: node fixtures/local-access/login-page.mjs [port]
 import { execFileSync } from "node:child_process";
+import { createHash, X509Certificate } from "node:crypto";
 import fs from "node:fs";
 import https from "node:https";
 import { tmpdir } from "node:os";
@@ -72,7 +73,14 @@ const server = https.createServer(
   },
 );
 
+// The hash of this run's public key. `browser-demo.mjs` gives it to the test browser so the
+// page opens without a certificate warning. It identifies no secret.
+const spki = createHash("sha256")
+  .update(new X509Certificate(fs.readFileSync(cert)).publicKey.export({ type: "spki", format: "der" }))
+  .digest("base64");
+
 server.listen(port, "127.0.0.1", () => {
   console.log(`Synthetic login page: https://127.0.0.1:${port}/login`);
+  console.log(`Certificate key hash: ${spki}`);
   console.log("Press Ctrl-C to stop.");
 });

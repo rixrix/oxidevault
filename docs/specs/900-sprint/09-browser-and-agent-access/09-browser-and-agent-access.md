@@ -810,7 +810,8 @@ Colours, radius, spacing and type are CSS variables that mirror the desktop them
 │ OxideVault.        0:42 left │   │ filled. Nothing was sent.    │
 │                              │   │                              │
 │ [ Cancel ]                   │   │ [ Close ]                    │
-│ Keep this page visible.      │   │                              │
+│ Keep this page visible. You  │   │                              │
+│ can switch to OxideVault.    │   │                              │
 └──────────────────────────────┘   └──────────────────────────────┘
 ```
 
@@ -1440,7 +1441,7 @@ Each agent-mode criterion is closed by a test in the listed files. A screen crit
 - [ ] The popup is built from the components in [DES-POPUP] with one stylesheet and no added dependency. The lockfile's package count does not rise. Tokens follow the desktop theme and the browser's light or dark setting.
 - [ ] The popup renders one state at a time from a single state function. A unit test covers every state in [DES-POPUP] and asserts its heading, explanation, primary action and hint.
 - [ ] Every failure the fill path can return maps to a named state with a next step. No state shows a raw code alone.
-- [ ] The popup shows the remaining approval time and cancels the request when closed.
+- [ ] The popup shows the remaining approval time. Closing the popup does not cancel the request, because the browser closes a popup whenever it loses focus and the person must switch to the desktop to approve. The background keeps the request, and a reopened popup shows the waiting state. **Cancel**, navigation, a hidden or replaced document and the timeout end it, as in [DES-BROWSER].
 - [ ] The popup contains no user name, password or entry title before an approved answer. The leak matrix from 6.6 passes unchanged on both builds.
 - [ ] The popup is usable by keyboard alone, and each control has an accessible name.
 
