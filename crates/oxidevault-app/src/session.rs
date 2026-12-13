@@ -65,9 +65,69 @@ pub(crate) enum Recovery {
     },
 }
 
+/// One place where local access uses an entry: the alias of a project that is bound to one of
+/// its fields. It names fields and folders and never holds a value.
+/// @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-17] [DES-MULTI]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EntryUse {
+    pub entry: EntryId,
+    pub folder: PathBuf,
+    pub environment: Option<String>,
+    pub alias: String,
+    pub field: String,
+}
+
+/// The warning shown before a bound entry is deleted or moved. It names how many bindings the
+/// entry has and where the first few are.
+pub fn bound_entry_warning(title: &str, uses: &[&EntryUse], moving: bool) -> String {
+    let count = uses.len();
+    let bindings = binding_count(count);
+    let places = uses
+        .iter()
+        .take(3)
+        .map(|used| {
+            let folder = used.folder.file_name().map_or_else(
+                || used.folder.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            );
+            format!("{} in {}", used.alias, folder.escape_debug())
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let more = if count > 3 {
+        format!(" and {} more", count - 3)
+    } else {
+        String::new()
+    };
+    let title = title.escape_debug();
+    if moving {
+        format!(
+            "\u{201c}{title}\u{201d} has {bindings} in local access ({places}{more}). Moving it keeps them, \
+             because they follow the entry, not its group."
+        )
+    } else {
+        format!(
+            "\u{201c}{title}\u{201d} has {bindings} in local access ({places}{more}). Deleting it stops \
+             those keys from receiving a value until you bind them to another entry."
+        )
+    }
+}
+
+/// `1 binding`, `3 bindings`.
+pub fn binding_count(count: usize) -> String {
+    if count == 1 {
+        "1 binding".to_owned()
+    } else {
+        format!("{count} bindings")
+    }
+}
+
 pub struct Session {
     /// `None` only while a save runs on the background executor, or after locking.
     service: Option<VaultService>,
+    /// Detect even a very short background handoff between two foreground polls.
+    #[cfg(target_os = "macos")]
+    pub(crate) access_generation: u64,
     pub name: SharedString,
     pub read_only_reason: Option<SharedString>,
     pub scope: SearchScope,
@@ -107,6 +167,10 @@ pub struct Session {
     /// Lock as soon as the running save succeeds ("Save and lock").
     after_save: Option<SessionEvent>,
     pub(crate) recovery: Option<Recovery>,
+    /// Where local access uses entries, set by the desktop whenever its bindings change.
+    pub entry_uses: Vec<EntryUse>,
+    /// A project the entry detail asked the local access screen to show: folder and environment.
+    pub project_link: Option<(PathBuf, Option<String>)>,
     /// Bumped on every copy, so an older clear timer doesn't wipe a newer copy.
     clipboard_generation: u64,
     last_copied: Option<SecretString>,
@@ -123,6 +187,8 @@ impl Session {
             name: service.name().into(),
             read_only_reason: read_only_reason(&service),
             service: Some(service),
+            #[cfg(target_os = "macos")]
+            access_generation: 0,
             scope: SearchScope::All,
             query: String::new(),
             results: Vec::new(),
@@ -146,6 +212,8 @@ impl Session {
             pending_key_file: None,
             after_save: None,
             recovery: None,
+            entry_uses: Vec::new(),
+            project_link: None,
             clipboard_generation: 0,
             last_copied: None,
         };
@@ -154,6 +222,19 @@ impl Session {
     }
 
     // ---- state ----
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn access_service(&self) -> Option<&VaultService> {
+        self.service.as_ref()
+    }
+
+    fn take_service(&mut self) -> Option<VaultService> {
+        #[cfg(target_os = "macos")]
+        {
+            self.access_generation = self.access_generation.wrapping_add(1);
+        }
+        self.service.take()
+    }
 
     pub fn is_writable(&self) -> bool {
         self.read_only_reason.is_none()
@@ -327,7 +408,7 @@ impl Session {
             self.set_status("Nothing to save.", cx);
             return;
         }
-        let Some(mut service) = self.service.take() else { return };
+        let Some(mut service) = self.take_service() else { return };
         self.saving = true;
         self.after_save = next;
         self.set_status("Saving…", cx);
@@ -384,7 +465,7 @@ impl Session {
         if self.recovery.is_none() || self.is_busy() {
             return;
         }
-        let Some(service) = self.service.take() else { return };
+        let Some(service) = self.take_service() else { return };
         self.saving = true;
         self.set_status("Saving encrypted copy…", cx);
         let task = cx.background_spawn(async move {
@@ -439,7 +520,7 @@ impl Session {
         if !self.can_upgrade() {
             return;
         }
-        let Some(mut service) = self.service.take() else { return };
+        let Some(mut service) = self.take_service() else { return };
         self.upgrading = true;
         self.set_status("Upgrading to KDBX 4…", cx);
         let task = cx.background_spawn(async move {
@@ -635,7 +716,7 @@ impl Session {
         if self.is_busy() {
             return;
         }
-        if let Some(service) = self.service.take() {
+        if let Some(service) = self.take_service() {
             service.lock();
         }
         self.results.clear();
@@ -688,6 +769,35 @@ impl Session {
     /// Delete an entry: to the recycle bin (with Undo), or after confirmation if the delete
     /// would be permanent.
     pub fn delete_entry(&mut self, id: EntryId, cx: &mut Context<Self>) {
+        // An entry that local access uses says so first. Confirming continues the flow below.
+        if self.is_bound(id) {
+            self.set_prompt(Some(Prompt::ConfirmBoundEntry { id, moving: false }), cx);
+        } else {
+            self.delete_entry_checked(id, cx);
+        }
+    }
+
+    /// Whether any alias of any project is bound to a field of this entry.
+    pub fn is_bound(&self, id: EntryId) -> bool {
+        self.entry_uses.iter().any(|used| used.entry == id)
+    }
+
+    /// Every place local access uses this entry.
+    pub fn uses_of(&self, id: EntryId) -> Vec<&EntryUse> {
+        self.entry_uses.iter().filter(|used| used.entry == id).collect()
+    }
+
+    /// Ask where to move an entry. An entry that local access uses says so first.
+    pub fn move_entry_prompt(&mut self, id: EntryId, cx: &mut Context<Self>) {
+        if self.is_bound(id) {
+            self.set_prompt(Some(Prompt::ConfirmBoundEntry { id, moving: true }), cx);
+        } else {
+            self.set_prompt(Some(Prompt::MoveEntry { id }), cx);
+        }
+    }
+
+    /// The delete flow after any warning about bindings.
+    pub fn delete_entry_checked(&mut self, id: EntryId, cx: &mut Context<Self>) {
         // Ask first whenever the delete would be permanent: the entry is already in the bin,
         // or this vault has no recycle bin.
         let bin_enabled = self.service.as_ref().is_some_and(VaultService::recycle_bin_enabled);

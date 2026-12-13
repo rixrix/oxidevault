@@ -20,7 +20,6 @@ use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use oxidevault_core::SearchScope;
 
-use crate::dialogs::Prompt;
 use crate::icons::Ph;
 use crate::session::{EditorRequest, Session};
 use crate::theme::{hint, icon_sm, icon_tile};
@@ -52,9 +51,7 @@ fn entry_menu(
         s.request_editor(EditorRequest::Edit, cx);
     }))
     .item(item("Duplicate", super::session::Session::request_duplicate))
-    .item(item("Move to group…", |s, id, cx| {
-        s.set_prompt(Some(Prompt::MoveEntry { id }), cx);
-    }))
+    .item(item("Move to group…", super::session::Session::move_entry_prompt))
     .separator()
     .item(item("Delete", super::session::Session::delete_entry).danger())
 }

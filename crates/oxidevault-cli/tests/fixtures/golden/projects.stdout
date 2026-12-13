@@ -1,0 +1,7 @@
+
+  Project                   Environment   Aliases   State
+  /synthetic/billing-jobs   default       2 of 2    ready
+  /synthetic/shop-api       default       1 of 2    1 not bound
+  /synthetic/shop-api       staging       1 of 1    ready
+  /synthetic/tools          default       1 of 1    paused
+  /synthetic/unreadable     default       -         unreadable

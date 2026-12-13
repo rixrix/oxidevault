@@ -28,3 +28,9 @@ pub mod shell;
 pub mod sidebar;
 pub mod theme;
 pub mod unlock;
+
+#[cfg(target_os = "macos")]
+pub(crate) mod access;
+
+#[cfg(all(test, target_os = "macos"))]
+extern crate self as oxidevault_app;

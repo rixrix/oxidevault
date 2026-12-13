@@ -5,7 +5,7 @@
 <h1 align="center">OxideVault</h1>
 
 <p align="center">
-  A local vault for passwords and secrets, built on KDBX.
+  A local KDBX vault for people, terminals, coding agents and browsers.
 </p>
 
 <p align="center">
@@ -19,14 +19,18 @@
 
 <p align="center">
   <a href="#getting-started">Get started</a> ·
+  <a href="#use-it-from-a-terminal-a-coding-agent-or-a-browser">Local access</a> ·
   <a href="#vault-compatibility">Compatibility</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#development-stack">Build requirements</a> ·
+  <a href="docs/security/threat-model.md">Threat model</a> ·
   <a href="SECURITY.md">Report a vulnerability</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
 OxideVault is an open-source credential manager written in [Rust](https://rust-lang.org/). Its [vault core](crates/oxidevault-core/) manages encrypted KDBX files independently of the user interface. The [GPUI](https://gpui.rs/) desktop app gives you access to passwords, one-time codes, notes and attachments. OxideVault works offline, requires no account or AI service and collects no analytics or telemetry.
+
+The same vault can serve the tools you work with. A terminal command, a coding agent or a browser asks the desktop app for a credential, and you approve each request on the desktop. The tool never receives the vault file or the master password. This part is a [preview on Apple silicon](#use-it-from-a-terminal-a-coding-agent-or-a-browser).
 
 [KeePass](https://keepass.info/) introduced the [KDBX vault format](https://keepass.info/help/kb/kdbx.html). You can open an existing vault in OxideVault and keep using the same file with KeePass, KeePassXC and other compatible apps. See [vault compatibility](#vault-compatibility) for format limits.
 
@@ -39,21 +43,26 @@ We use [AgenticFlowX](https://agenticflowx.github.io/) for spec-driven developme
 
 ## Getting started
 
-[Download the latest release](https://github.com/rixrix/oxidevault/releases/latest) and compare your download with its published SHA-256 checksum. On macOS, open the universal DMG or unzip the archive for your processor, depending on the release. Then move OxideVault to Applications.
+1. [Download the latest release](https://github.com/rixrix/oxidevault/releases/latest) and compare your download with its published SHA-256 checksum. On macOS, open the universal DMG or unzip the archive for your processor, depending on the release. Then move OxideVault to Applications.
+2. Open the app and create a vault, or open an existing one. See [Open an existing KeePass vault](#open-an-existing-keepass-vault).
+3. To explore first, download the [Studio sample vault](https://github.com/rixrix/oxidevault/raw/main/fixtures/kdbx/studio.kdbx) and unlock it with `@dminpw`. The password is public. Use Studio only for sample data.
 
-To explore the app, download the [Studio sample vault](https://github.com/rixrix/oxidevault/raw/main/fixtures/kdbx/studio.kdbx) and unlock it with `@dminpw`. The password is public. Use Studio only for sample data.
+Your operating system may block the first launch. See [First launch](#first-launch). Windows and Linux downloads are below.
 
-### Windows and Linux downloads
+### Open an existing KeePass vault
 
-Recent Windows and Linux releases are experimental. When a release includes both options, choose the installer for a desktop shortcut or the portable archive to extract and run.
+You can open a `.kdbx` file directly. No export or import is needed.
 
-| Platform | Installer | Portable |
-| --- | --- | --- |
-| Windows x64 | Run `*-windows-x64-setup.exe` for a per-user installation with a Start menu shortcut. | Extract the `*-windows-x64-portable.zip` and run `oxidevault.exe`. |
-| Linux x86-64 | Run `sudo apt install ./<filename>.deb` with the `*-linux-amd64.deb` file on a compatible Debian-based desktop. | Extract the `*-linux-x86_64-portable.tar.gz` and run `./oxidevault-linux/oxidevault`. |
-| Linux ARM64 | Follow the same instructions with the `*-linux-arm64.deb` file. | Extract the `*-linux-aarch64-portable.tar.gz` and run `./oxidevault-linux/oxidevault`. |
+1. Keep a separate backup of your vault and retain any key file it requires.
+2. Open a working copy in OxideVault with your usual credentials. Check the [format notes](#vault-compatibility) before saving.
+3. To test compatibility, add a temporary entry to the copy, save it and close the vault. Reopen the copy in your usual KeePass app and check the entry and any fields or attachments you rely on.
 
-Releases through v0.2.3 use an uppercase `OxideVault-v` filename prefix and `x86_64` for Windows. Releases through v0.2.2 omit `-portable`.
+<details>
+<summary>See the unlock screen</summary>
+
+![OxideVault unlock screen with a vault picker, master password field, and optional key file.](docs/assets/login-view.png)
+
+</details>
 
 ### First launch
 
@@ -115,35 +124,103 @@ cd "$HOME/Downloads" &&
 
 </details>
 
+### Windows and Linux downloads
+
+<details>
+<summary>Windows and Linux installers and portable archives</summary>
+
+Recent Windows and Linux releases are experimental. When a release includes both options, choose the installer for a desktop shortcut or the portable archive to extract and run.
+
+| Platform | Installer | Portable |
+| --- | --- | --- |
+| Windows x64 | Run `*-windows-x64-setup.exe` for a per-user installation with a Start menu shortcut. | Extract the `*-windows-x64-portable.zip` and run `oxidevault.exe`. |
+| Linux x86-64 | Run `sudo apt install ./<filename>.deb` with the `*-linux-amd64.deb` file on a compatible Debian-based desktop. | Extract the `*-linux-x86_64-portable.tar.gz` and run `./oxidevault-linux/oxidevault`. |
+| Linux ARM64 | Follow the same instructions with the `*-linux-arm64.deb` file. | Extract the `*-linux-aarch64-portable.tar.gz` and run `./oxidevault-linux/oxidevault`. |
+
+Releases through v0.2.3 use an uppercase `OxideVault-v` filename prefix and `x86_64` for Windows. Releases through v0.2.2 omit `-portable`.
+
+</details>
+
 ### Linux ARM64 and Raspberry Pi
+
+<details>
+<summary>Requirements and hardware status</summary>
 
 Run OxideVault from a graphical desktop session. The app needs Wayland or X11 and a working Vulkan driver.
 
 Raspberry Pi 4 and 5 with 64-bit Raspberry Pi OS Desktop (Trixie) are the initial hardware targets. The ARM64 build is configured in CI. Launching on physical Raspberry Pi hardware still needs verification. [Raspberry Pi OS downloads](https://www.raspberrypi.com/software/operating-systems/) · [Mesa Vulkan driver for Raspberry Pi](https://docs.mesa3d.org/drivers/v3d.html)
 
-### Open an existing KeePass vault
-
-You can open a `.kdbx` file directly. No export or import is needed.
-
-1. Keep a separate backup of your vault and retain any key file it requires.
-2. Open a working copy in OxideVault with your usual credentials. Check the [format notes](#vault-compatibility) before saving.
-3. To test compatibility, add a temporary entry to the copy, save it and close the vault. Reopen the copy in your usual KeePass app and check the entry and any fields or attachments you rely on.
-
-<details>
-<summary>See the unlock screen</summary>
-
-![OxideVault unlock screen with a vault picker, master password field, and optional key file.](docs/assets/login-view.png)
-
 </details>
 
 ## Features
 
-- **Vaults** — Create and switch vaults, change credentials and tune key derivation. Unlock with a password, a key file or both.
-- **Entries** — Search by text, group or tag. Manage custom fields, attachments, history and deleted entries.
-- **Credentials** — Generate passwords and passphrases, and display time-based one-time passwords (TOTP).
-- **Vault health** — Find weak or reused passwords and expired entries. Review affected entries and exclude individual entries from checks.
-- **Migration** — Preview imports from Bitwarden JSON, 1Password 1PUX, LastPass CSV, KeePassXC CSV or generic CSV. Export entries to plaintext CSV.
-- **Session controls** — Choose **Vault → Security timers** to set the idle lock (default 5 minutes) and clipboard clearing (default 30 seconds). Unsaved changes keep the vault unlocked.
+| Feature | What you can do |
+| --- | --- |
+| **Vaults** | Create and switch vaults, change credentials and tune key derivation. Unlock with a password, a key file or both. |
+| **Entries** | Search by text, group or tag. Manage custom fields, attachments, history and deleted entries. |
+| **Credentials** | Generate passwords and passphrases, and display time-based one-time passwords (TOTP). |
+| **Vault health** | Find weak or reused passwords and expired entries. Review affected entries and exclude individual entries from checks. |
+| **Migration** | Preview imports from Bitwarden JSON, 1Password 1PUX, LastPass CSV, KeePassXC CSV or generic CSV. Export entries to plaintext CSV. |
+| **Session controls** | Choose **Vault → Security timers** to set the idle lock (default 5 minutes) and clipboard clearing (default 30 seconds). Unsaved changes keep the vault unlocked. |
+| **Local access (preview)** | Let a terminal command, a coding agent or a browser use a credential after you approve the request on the desktop. See the next section. |
+
+## Use it from a terminal, a coding agent or a browser
+
+Local access lets other programs on your Mac use a credential from the unlocked vault without holding the vault or its master password. Each program pairs with the desktop app once, and every request shows a card on the desktop that you allow or deny.
+
+![A coding agent or terminal asks through the CLI and a browser asks through the extension. You allow or deny each request in the OxideVault desktop app. The vault stays with the app. An approved command gets its values for one run and an approved login is filled once.](docs/assets/local-access.svg)
+
+The vault file and the master password stay with the desktop app. A tool only ever receives what one approved request releases.
+
+![A run request in OxideVault: the program, its arguments, the project folder, the environment and which vault field each key receives, with Deny, Allow for… and Allow once.](docs/assets/local-access-request.png)
+
+- **Values go to one command.** `oxidevault-cli run -- <command>` starts the command with the values it needs in its environment. They are not written to disk and are not returned to the tool that asked.
+- **Approval names what runs.** The card shows the program, its arguments, the project folder, the environment and which vault field each key receives. A change to any of them asks again.
+- **Timed approval for long runs.** **Allow for…** approves that exact command for 15 minutes to 12 hours, so a coding agent can repeat it without a prompt each time. You can let it keep working after the vault locks. It then holds only the values of its own keys, and **Stop all** on the lock screen ends it without a password.
+- **One vault, many projects.** Each project folder declares the keys it needs in a `.env.oxidevault` file, with one file per environment. You bind each key to a vault field once, and a binding never applies outside its folder and environment.
+- **Browser fill.** The extension for Chromium and Firefox asks the desktop to fill a login. You choose the login and approve it on the desktop.
+- **A record of every request.** Pairings, approvals, denials and each use of a timed approval are listed under **Activity**.
+
+### How a request works
+
+1. **Pair.** Run `oxidevault-cli setup` in a project folder, or choose **Pair with desktop** in the extension. Compare the code on both sides and allow the pair on the desktop.
+2. **Bind.** In **File → Local Access…**, open the project and bind each key in its template to an entry field.
+3. **Request.** Run the command through `oxidevault-cli run`, or choose **Fill this login** in the extension.
+4. **Approve.** Allow once, allow for a time, or deny. The terminal and the popup say what happened and what to do next.
+
+`oxidevault-cli status` shows whether the terminal is paired and which keys are ready, and `oxidevault-cli projects` lists the projects bound in the vault. Neither prints a value.
+
+To try it in a project folder:
+
+```bash
+# Pair this terminal with the desktop app and list the keys to bind.
+oxidevault-cli setup
+
+# Check that the terminal is paired and which keys are ready.
+oxidevault-cli status
+
+# Run a command with the approved values in its environment.
+oxidevault-cli run -- <your command>
+```
+
+The template file is `.env.oxidevault`. A line holds either a literal value or a `{{alias}}` that you bind to a vault field on the desktop. The synthetic project uses this shape:
+
+```text
+APP_MODE=local
+DEMO_USER={{demo_user}}
+```
+
+Follow the [terminal walkthrough](fixtures/local-access/README.md) with the included synthetic project, or the [browser setup](extensions/browser/README.md) with a disposable browser profile.
+
+### Status of local access
+
+| Area | Status |
+| --- | --- |
+| macOS on Apple silicon, development build | Preview. Automated pairing and fill checks passed on Chromium 151 and Firefox 153.0.4 and 162.0. |
+| Timed approval, several projects and the rebuilt screens | On the sprint branch. An attended run covered the desktop, the terminal and both browsers. The Dock badge, the notification and stable-browser toolbar clicks still need an attended check. |
+| Production builds | The local broker stays disabled during qualification. |
+| macOS on Intel, Windows and Linux | Not available. |
+| Safari | Not available. |
 
 ## Vault compatibility
 
@@ -178,15 +255,17 @@ Backups are enabled by default. Saving `work.kdbx` keeps the previous encrypted 
 
 ## Architecture
 
-![The desktop app uses the Rust core to read and write a local KDBX vault and keep an optional encrypted backup. A browser extension and CLI are planned. A mobile app and agent integration are under consideration.](docs/assets/architecture.svg)
+![The desktop app uses the Rust core to read and write a local KDBX vault and keep an optional encrypted backup. A browser extension and a CLI for terminals and coding agents are in preview and reach the vault only through the desktop app. A mobile app is under consideration.](docs/assets/architecture.svg)
 
 The [desktop app](crates/oxidevault-app/) calls [`VaultService`](crates/oxidevault-core/src/service.rs) in the same process. The [Rust core](crates/oxidevault-core/) holds the unlocked vault in memory. The app manages windows, clipboard access and idle locking.
 
-We plan to add a browser extension for autofill and a command-line interface for use in terminals and scripts. The existing [command-line test driver](crates/oxidevault-core/examples/ov.rs) is for interoperability tests with KeePassXC.
+The [browser extension](extensions/browser/) and the [command-line interface](crates/oxidevault-cli/) are in preview. Neither opens the vault. Each asks the desktop app over a local socket that only your user account can reach, and the app releases a value only after you approve the request. The extension talks to the app through a small [native messaging host](crates/oxidevault-native-host/). See [local access](#use-it-from-a-terminal-a-coding-agent-or-a-browser) for what a request can and cannot do. The separate [command-line test driver](crates/oxidevault-core/examples/ov.rs) is for interoperability tests with KeePassXC.
 
-We are also exploring a mobile app for vault access on the go and a way for coding agents to request limited access to credentials. How users would grant and revoke that access is still an open question.
+We are also exploring a mobile app for vault access on the go.
 
-Follow planning in [GitHub Issues](https://github.com/rixrix/oxidevault/issues) and [Projects](https://github.com/rixrix/oxidevault/projects).
+### Roadmap
+
+Delivery phases live in the [product blueprint](docs/specs/00-blueprint/blueprint.md). Current work is in [GitHub Issues](https://github.com/rixrix/oxidevault/issues) and [Projects](https://github.com/rixrix/oxidevault/projects).
 
 ### Saving an existing vault
 
@@ -217,20 +296,24 @@ The [save routine](crates/oxidevault-core/src/save.rs) reads the temporary file 
 - **Storage.** Vaults stay in the location you choose. Other software can copy files from a synced folder.
 - **Key changes.** Changing the master password leaves existing backups encrypted with their previous credentials.
 - **Exposure.** An unlocked vault holds decrypted data in memory. Clipboard managers can retain copied values. CSV exports contain plaintext.
+- **Local access.** A program running as your own user account is outside the protection. A command you approve can print or send what it receives. A timed approval covers one exact command, not the files that command reads, so review what the command runs before you allow it for a time.
 
 Read the [threat model](docs/security/threat-model.md) for platform limits and the [security policy](SECURITY.md) for supported releases and private reporting.
 
 ## Development stack
 
-Use stable Rust and Cargo to build from source. See [Cargo.lock](Cargo.lock) for the exact dependency versions. If you download a release, you can skip the development tools.
+Use stable Rust and Cargo to build from source. The workspace declares a minimum Rust version of 1.89. See [Cargo.lock](Cargo.lock) for the exact dependency versions. If you download a release, you can skip the development tools.
 
 | Purpose | Tools and libraries |
 | --- | --- |
 | Application | [Rust](https://rust-lang.org/), [GPUI](https://gpui.rs/) and [GPUI Component](https://crates.io/crates/gpui-component) |
+| Workspace crates | [`oxidevault-core`](crates/oxidevault-core/) owns vault operations. [`oxidevault-app`](crates/oxidevault-app/) is the GPUI desktop app. [`oxidevault-access`](crates/oxidevault-access/) holds the headless project template and local access contracts. [`oxidevault-cli`](crates/oxidevault-cli/) is the terminal client for local project configuration. [`oxidevault-native-host`](crates/oxidevault-native-host/) is the native messaging bridge for the browser extension. |
+| Browser extension | TypeScript built with [WXT](https://wxt.dev/) 0.21.5, TypeScript 7.0.2 and Vite 8.4.2, pinned in its [`package.json`](extensions/browser/package.json). It needs Node 22.12 or later. |
 | Vault files | [keepass](https://github.com/sseemayer/keepass-rs) for KDBX parsing and encryption. See the [workspace manifest](Cargo.toml) for dependencies. |
 | Native build | Xcode Command Line Tools on macOS, MSVC build tools and Windows SDK on Windows, or the [Linux build packages](.github/workflows/platform-builds.yml). Linux desktops need X11 or Wayland and Vulkan. |
 | Contributor checks | rustfmt, Clippy, [rust-script](https://rust-script.org/), [ShellCheck](https://www.shellcheck.net/) and [rumdl](https://github.com/rvben/rumdl). |
 | KeePassXC tests | Bash, Python and `keepassxc-cli` |
+| Extension tests | Node, plus Playwright and OpenSSL for the Chromium smoke test. Firefox 153 or later for the Firefox tests. |
 
 ### Build from source
 
@@ -246,6 +329,8 @@ cargo run --locked -p oxidevault-app -- "$demo_dir/studio.kdbx"
 
 Run `cargo run --locked -p oxidevault-app` without a file argument to open the vault picker.
 
+To build the browser extension, install Node 22.12 or later and follow the [extension build steps](extensions/browser/README.md#build).
+
 ## Testing
 
 ```sh
@@ -253,6 +338,16 @@ scripts/check.rs --quick    # Format and lint checks
 scripts/check.rs            # Also build API docs and run workspace tests
 scripts/check.rs --interop  # Also test round trips with KeePassXC
 ```
+
+`scripts/check.rs` also installs the browser extension from its lockfile, builds both targets twice, compares the builds byte for byte and runs the extension unit tests. It needs Node 22.12 or later. `scripts/check.rs --extension-only` runs only that part, and `--quick` skips it.
+
+These tests need more than the default run. Their setup is in the [extension guide](extensions/browser/README.md#verification).
+
+- **Extension unit tests.** Run `node --test tests/extension.test.mjs` from `extensions/browser` after a build.
+- **Chromium smoke test.** Run `node tests/browser-smoke.mjs` from `extensions/browser`. It needs Playwright, its Chromium browser and OpenSSL. Set `PLAYWRIGHT_MODULE` if Playwright is outside the project's Node resolution path.
+- **Firefox smoke test.** Run `node tests/firefox-smoke.mjs` from `extensions/browser`. It needs Firefox 153 or later and exits with status 77 and `NOT RUN` when it finds none. Set `FIREFOX_EXECUTABLE` to choose the binary.
+- **Desktop and browser end-to-end tests.** `browser_e2e` is ignored by default. Build the native host and the terminal command, then run `cargo test --locked -p oxidevault-app --test browser_e2e -- --ignored`. It needs Playwright with the same module path setting, OpenSSL, the built extension and Firefox 153 or later for the Firefox test. It applies to macOS on Apple silicon.
+- **Attended run.** `fixtures/local-access/attended.sh` wraps the [local access walkthrough](fixtures/local-access/README.md). You answer every desktop card yourself. It does not replace the automated suites.
 
 The [quality workflow](https://github.com/rixrix/oxidevault/actions/workflows/platform-builds.yml) runs Rust checks, headless UI tests and native installer checks. KeePassXC round trips run in the local pre-push hook and on manual CI runs. The [vault core coverage report](docs/agents/testing.md#vault-core-line-coverage) gives the measured percentage, revision and scope. For individual CI results, open a [coverage run](https://github.com/rixrix/oxidevault/actions/workflows/coverage.yml) and read the job summary.
 

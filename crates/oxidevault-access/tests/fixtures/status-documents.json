@@ -1,0 +1,906 @@
+{
+  "documents": [
+    {
+      "state": "ready",
+      "document": {
+        "desktop": "reachable",
+        "access": "enabled",
+        "vault": "unlocked",
+        "pair": "paired",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [
+          {
+            "name": "db_user",
+            "key": "DB_USER",
+            "state": "ready"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "ready"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "ready"
+          }
+        ],
+        "ready": true,
+        "error": null,
+        "next_step": null
+      }
+    },
+    {
+      "state": "ready",
+      "document": {
+        "desktop": "reachable",
+        "access": "enabled",
+        "vault": "unlocked",
+        "pair": "paired",
+        "project": "/synthetic/project",
+        "environment": "staging",
+        "aliases": [
+          {
+            "name": "db_user",
+            "key": "DB_USER",
+            "state": "ready"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "ready"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "ready"
+          }
+        ],
+        "ready": true,
+        "error": null,
+        "next_step": "Run a command with: oxidevault-cli run --env staging -- <command>"
+      }
+    },
+    {
+      "state": "no_template",
+      "document": {
+        "desktop": "unreachable",
+        "access": "unknown",
+        "vault": "unknown",
+        "pair": "unknown",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [],
+        "ready": false,
+        "error": "no_template",
+        "next_step": "Create .env.oxidevault in this folder with one KEY={{alias}} line for each value."
+      }
+    },
+    {
+      "state": "invalid_template",
+      "document": {
+        "desktop": "unreachable",
+        "access": "unknown",
+        "vault": "unknown",
+        "pair": "unknown",
+        "project": "/synthetic/project",
+        "environment": "staging",
+        "aliases": [],
+        "ready": false,
+        "error": "invalid_template",
+        "next_step": "Correct the line the message names in .env.oxidevault.staging."
+      }
+    },
+    {
+      "state": "desktop_unavailable",
+      "document": {
+        "desktop": "unreachable",
+        "access": "unknown",
+        "vault": "unknown",
+        "pair": "unknown",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [
+          {
+            "name": "db_user",
+            "key": "DB_USER",
+            "state": "unchecked"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "unchecked"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "unchecked"
+          }
+        ],
+        "ready": false,
+        "error": "desktop_unavailable",
+        "next_step": "Open OxideVault and turn on local access for the vault."
+      }
+    },
+    {
+      "state": "unsupported_version",
+      "document": {
+        "desktop": "reachable",
+        "access": "unknown",
+        "vault": "unknown",
+        "pair": "unknown",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [
+          {
+            "name": "db_user",
+            "key": "DB_USER",
+            "state": "unchecked"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "unchecked"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "unchecked"
+          }
+        ],
+        "ready": false,
+        "error": "unsupported_version",
+        "next_step": "Update OxideVault and oxidevault-cli to the same release."
+      }
+    },
+    {
+      "state": "unpaired",
+      "document": {
+        "desktop": "reachable",
+        "access": "unknown",
+        "vault": "unknown",
+        "pair": "unpaired",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [
+          {
+            "name": "db_user",
+            "key": "DB_USER",
+            "state": "unchecked"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "unchecked"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "unchecked"
+          }
+        ],
+        "ready": false,
+        "error": "unpaired",
+        "next_step": "Run oxidevault-cli pair, then confirm the code in OxideVault."
+      }
+    },
+    {
+      "state": "disabled",
+      "document": {
+        "desktop": "reachable",
+        "access": "disabled",
+        "vault": "unknown",
+        "pair": "paired",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [
+          {
+            "name": "db_user",
+            "key": "DB_USER",
+            "state": "unchecked"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "unchecked"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "unchecked"
+          }
+        ],
+        "ready": false,
+        "error": "disabled",
+        "next_step": "Turn on local access for the vault in OxideVault."
+      }
+    },
+    {
+      "state": "suspended",
+      "document": {
+        "desktop": "reachable",
+        "access": "suspended",
+        "vault": "unknown",
+        "pair": "paired",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [
+          {
+            "name": "db_user",
+            "key": "DB_USER",
+            "state": "unchecked"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "unchecked"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "unchecked"
+          }
+        ],
+        "ready": false,
+        "error": "suspended",
+        "next_step": "Resume local access in OxideVault."
+      }
+    },
+    {
+      "state": "locked",
+      "document": {
+        "desktop": "reachable",
+        "access": "enabled",
+        "vault": "locked",
+        "pair": "paired",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [
+          {
+            "name": "db_user",
+            "key": "DB_USER",
+            "state": "unchecked"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "unchecked"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "unchecked"
+          }
+        ],
+        "ready": false,
+        "error": "locked",
+        "next_step": "Unlock the vault in OxideVault."
+      }
+    },
+    {
+      "state": "busy",
+      "document": {
+        "desktop": "reachable",
+        "access": "enabled",
+        "vault": "unknown",
+        "pair": "paired",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [
+          {
+            "name": "db_user",
+            "key": "DB_USER",
+            "state": "unchecked"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "unchecked"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "unchecked"
+          }
+        ],
+        "ready": false,
+        "error": "busy",
+        "next_step": "Answer the earlier request in OxideVault, then run this again."
+      }
+    },
+    {
+      "state": "missing_binding",
+      "document": {
+        "desktop": "reachable",
+        "access": "enabled",
+        "vault": "unlocked",
+        "pair": "paired",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [
+          {
+            "name": "db_user",
+            "key": "DB_USER",
+            "state": "ready"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "ready"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "missing"
+          }
+        ],
+        "ready": false,
+        "error": "missing_binding",
+        "next_step": "Bind mail_token in OxideVault under Local access, Projects."
+      }
+    },
+    {
+      "state": "transport_error",
+      "document": {
+        "desktop": "reachable",
+        "access": "unknown",
+        "vault": "unknown",
+        "pair": "unknown",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [
+          {
+            "name": "db_user",
+            "key": "DB_USER",
+            "state": "unchecked"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "unchecked"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "unchecked"
+          }
+        ],
+        "ready": false,
+        "error": "transport_error",
+        "next_step": null
+      }
+    },
+    {
+      "state": "ready",
+      "document": {
+        "desktop": "reachable",
+        "access": "enabled",
+        "vault": "unlocked",
+        "pair": "paired",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [],
+        "environments": [
+          {
+            "environment": null,
+            "aliases": [
+              {
+                "name": "db_user",
+                "key": "DB_USER",
+                "state": "ready"
+              },
+              {
+                "name": "db_password",
+                "key": "DB_PASSWORD",
+                "state": "ready"
+              },
+              {
+                "name": "mail_token",
+                "key": "MAIL_TOKEN",
+                "state": "ready"
+              }
+            ],
+            "ready": true
+          },
+          {
+            "environment": "staging",
+            "aliases": [
+              {
+                "name": "db_user",
+                "key": "DB_USER",
+                "state": "ready"
+              },
+              {
+                "name": "db_password",
+                "key": "DB_PASSWORD",
+                "state": "ready"
+              },
+              {
+                "name": "mail_token",
+                "key": "MAIL_TOKEN",
+                "state": "ready"
+              }
+            ],
+            "ready": true
+          }
+        ],
+        "ready": true,
+        "error": null,
+        "next_step": null
+      }
+    },
+    {
+      "state": "missing_binding",
+      "document": {
+        "desktop": "reachable",
+        "access": "enabled",
+        "vault": "unlocked",
+        "pair": "paired",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [],
+        "environments": [
+          {
+            "environment": null,
+            "aliases": [
+              {
+                "name": "db_user",
+                "key": "DB_USER",
+                "state": "ready"
+              },
+              {
+                "name": "db_password",
+                "key": "DB_PASSWORD",
+                "state": "ready"
+              },
+              {
+                "name": "mail_token",
+                "key": "MAIL_TOKEN",
+                "state": "missing"
+              }
+            ],
+            "ready": false
+          },
+          {
+            "environment": "staging",
+            "aliases": [
+              {
+                "name": "db_user",
+                "key": "DB_USER",
+                "state": "ready"
+              },
+              {
+                "name": "db_password",
+                "key": "DB_PASSWORD",
+                "state": "ready"
+              },
+              {
+                "name": "mail_token",
+                "key": "MAIL_TOKEN",
+                "state": "ready"
+              }
+            ],
+            "ready": true
+          }
+        ],
+        "ready": false,
+        "error": "missing_binding",
+        "next_step": "Bind mail_token in OxideVault under Local access, Projects."
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "why": "a member is missing: project",
+      "document": {
+        "desktop": "reachable",
+        "access": "enabled",
+        "vault": "unlocked",
+        "pair": "paired",
+        "environment": null,
+        "aliases": [
+          {
+            "name": "db_user",
+            "key": "DB_USER",
+            "state": "ready"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "ready"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "ready"
+          }
+        ],
+        "ready": true,
+        "error": null,
+        "next_step": null
+      }
+    },
+    {
+      "why": "a member is missing: error",
+      "document": {
+        "desktop": "reachable",
+        "access": "enabled",
+        "vault": "unlocked",
+        "pair": "paired",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [
+          {
+            "name": "db_user",
+            "key": "DB_USER",
+            "state": "ready"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "ready"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "ready"
+          }
+        ],
+        "ready": true,
+        "next_step": null
+      }
+    },
+    {
+      "why": "a member is missing: next_step",
+      "document": {
+        "desktop": "reachable",
+        "access": "enabled",
+        "vault": "unlocked",
+        "pair": "paired",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [
+          {
+            "name": "db_user",
+            "key": "DB_USER",
+            "state": "ready"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "ready"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "ready"
+          }
+        ],
+        "ready": true,
+        "error": null
+      }
+    },
+    {
+      "why": "an unknown member",
+      "document": {
+        "desktop": "reachable",
+        "access": "enabled",
+        "vault": "unlocked",
+        "pair": "paired",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [
+          {
+            "name": "db_user",
+            "key": "DB_USER",
+            "state": "ready"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "ready"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "ready"
+          }
+        ],
+        "ready": true,
+        "error": null,
+        "next_step": null,
+        "value": "EXAMPLE_MARKER"
+      }
+    },
+    {
+      "why": "an unknown alias member",
+      "document": {
+        "desktop": "reachable",
+        "access": "enabled",
+        "vault": "unlocked",
+        "pair": "paired",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [
+          {
+            "name": "db_user",
+            "key": "DB_USER",
+            "state": "ready",
+            "value": "EXAMPLE_MARKER"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "ready"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "ready"
+          }
+        ],
+        "ready": true,
+        "error": null,
+        "next_step": null
+      }
+    },
+    {
+      "why": "an alias without its key",
+      "document": {
+        "desktop": "reachable",
+        "access": "enabled",
+        "vault": "unlocked",
+        "pair": "paired",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [
+          {
+            "name": "db_user",
+            "state": "ready"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "ready"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "ready"
+          }
+        ],
+        "ready": true,
+        "error": null,
+        "next_step": null
+      }
+    },
+    {
+      "why": "an unknown alias state",
+      "document": {
+        "desktop": "reachable",
+        "access": "enabled",
+        "vault": "unlocked",
+        "pair": "paired",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [
+          {
+            "name": "db_user",
+            "key": "DB_USER",
+            "state": "bound"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "ready"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "ready"
+          }
+        ],
+        "ready": true,
+        "error": null,
+        "next_step": null
+      }
+    },
+    {
+      "why": "an unknown error",
+      "document": {
+        "desktop": "reachable",
+        "access": "enabled",
+        "vault": "unlocked",
+        "pair": "paired",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [
+          {
+            "name": "db_user",
+            "key": "DB_USER",
+            "state": "ready"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "ready"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "ready"
+          }
+        ],
+        "ready": true,
+        "error": "paused",
+        "next_step": null
+      }
+    },
+    {
+      "why": "an unknown desktop state",
+      "document": {
+        "desktop": "starting",
+        "access": "enabled",
+        "vault": "unlocked",
+        "pair": "paired",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [
+          {
+            "name": "db_user",
+            "key": "DB_USER",
+            "state": "ready"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "ready"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "ready"
+          }
+        ],
+        "ready": true,
+        "error": null,
+        "next_step": null
+      }
+    },
+    {
+      "why": "ready is not a boolean",
+      "document": {
+        "desktop": "reachable",
+        "access": "enabled",
+        "vault": "unlocked",
+        "pair": "paired",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [
+          {
+            "name": "db_user",
+            "key": "DB_USER",
+            "state": "ready"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "ready"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "ready"
+          }
+        ],
+        "ready": "true",
+        "error": null,
+        "next_step": null
+      }
+    },
+    {
+      "why": "project is null",
+      "document": {
+        "desktop": "reachable",
+        "access": "enabled",
+        "vault": "unlocked",
+        "pair": "paired",
+        "project": null,
+        "environment": null,
+        "aliases": [
+          {
+            "name": "db_user",
+            "key": "DB_USER",
+            "state": "ready"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "ready"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "ready"
+          }
+        ],
+        "ready": true,
+        "error": null,
+        "next_step": null
+      }
+    },
+    {
+      "why": "next_step is not text",
+      "document": {
+        "desktop": "reachable",
+        "access": "enabled",
+        "vault": "unlocked",
+        "pair": "paired",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [
+          {
+            "name": "db_user",
+            "key": "DB_USER",
+            "state": "ready"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "ready"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "ready"
+          }
+        ],
+        "ready": true,
+        "error": null,
+        "next_step": [
+          "a"
+        ]
+      }
+    },
+    {
+      "why": "an environment row with an unknown member",
+      "document": {
+        "desktop": "reachable",
+        "access": "enabled",
+        "vault": "unlocked",
+        "pair": "paired",
+        "project": "/synthetic/project",
+        "environment": null,
+        "aliases": [
+          {
+            "name": "db_user",
+            "key": "DB_USER",
+            "state": "ready"
+          },
+          {
+            "name": "db_password",
+            "key": "DB_PASSWORD",
+            "state": "ready"
+          },
+          {
+            "name": "mail_token",
+            "key": "MAIL_TOKEN",
+            "state": "ready"
+          }
+        ],
+        "ready": true,
+        "error": null,
+        "next_step": null,
+        "environments": [
+          {
+            "environment": null,
+            "aliases": [],
+            "ready": true,
+            "title": "EXAMPLE_MARKER"
+          }
+        ]
+      }
+    }
+  ]
+}

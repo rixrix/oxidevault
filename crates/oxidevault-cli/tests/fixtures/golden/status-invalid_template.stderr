@@ -1,0 +1,3 @@
+oxidevault-cli: line 2, key KEY: duplicate key
+Next: correct that line in .env.oxidevault. Each line is KEY=value or
+      KEY={{alias}}.

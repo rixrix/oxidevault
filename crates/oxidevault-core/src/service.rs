@@ -18,7 +18,8 @@ use crate::guard::Preservation;
 use crate::health::HealthScan;
 use crate::import::ImportPlan;
 use crate::model::{
-    Credentials, EntryDetail, EntryEdit, EntryId, EntrySummary, GroupId, GroupNode, HistoryItem, SearchScope, TotpCode,
+    AccessCandidate, AccessFieldError, AccessFieldValue, Credentials, EntryDetail, EntryEdit, EntryId, EntrySummary,
+    GroupId, GroupNode, HistoryItem, SearchScope, Timestamp, TotpCode,
 };
 use crate::settings::{self, VaultSettings, VaultWarning};
 use crate::vault::Vault;
@@ -431,6 +432,42 @@ impl VaultService {
     /// Weaknesses in this vault's format and key derivation.
     pub fn warnings(&self) -> Vec<VaultWarning> {
         settings::vault_warnings(self.vault.is_kdbx3(), &settings::read(&self.vault).kdf)
+    }
+
+    /// List active, unexpired entries' IDs, titles and URLs at the supplied UTC time.
+    ///
+    /// @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [NFR-3] [DES-ARCH]
+    pub fn access_candidates(&self, at: Timestamp) -> Vec<AccessCandidate> {
+        entries::access_candidates(&self.vault, at)
+    }
+
+    /// List selectable current field names without reading their values.
+    ///
+    /// # Errors
+    /// Returns the reason if the entry is missing, recycled or expired.
+    pub fn access_field_names(&self, id: EntryId, at: Timestamp) -> Result<Vec<String>, AccessFieldError> {
+        entries::access_field_names(&self.vault, id, at)
+    }
+
+    /// Check whether one current field may be selected, without reading its value.
+    ///
+    /// # Errors
+    /// Returns the entry or field's reason for being unavailable.
+    pub fn check_access_field(&self, id: EntryId, name: &str, at: Timestamp) -> Result<(), AccessFieldError> {
+        entries::check_access_field(&self.vault, id, name, at)
+    }
+
+    /// Recheck eligibility and copy only the selected current field into a zeroizing value.
+    ///
+    /// # Errors
+    /// Returns the entry or field's reason for being unavailable at the supplied UTC time.
+    pub fn read_access_field(
+        &self,
+        id: EntryId,
+        name: &str,
+        at: Timestamp,
+    ) -> Result<AccessFieldValue, AccessFieldError> {
+        entries::read_access_field(&self.vault, id, name, at)
     }
 
     /// True if the file was KDBX 4.0 when unlocked, so saving writes KDBX 4.1.

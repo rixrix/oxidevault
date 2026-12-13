@@ -1,0 +1,13 @@
+
+  Desktop        not reachable
+  Local access   unknown
+  Vault          unknown
+  This terminal  unknown
+
+  Project        /synthetic/project
+
+  Environment    Alias          Key            State
+  default        synthetic      TEST_VALUE     not checked
+  staging        stage_token    TEST_VALUE     not checked
+
+  Aliases        2 declared, not checked

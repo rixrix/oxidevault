@@ -26,6 +26,7 @@ use crate::actions::{CopyPassword, CopyTotp, CopyUsername, EditEntry};
 use crate::dialogs::Prompt;
 use crate::entry_editor::{EditorEvent, EntryEditor, is_managed_attribute};
 use crate::icons::{Ph, icon};
+use crate::session::binding_count;
 use crate::session::{EditorRequest, Session};
 use crate::theme::{divided, hint, icon_button, icon_sm, icon_tile, section_title};
 
@@ -212,6 +213,13 @@ impl EntryDetailView {
 
     /// Ask the core for the current code. Failures (command not available, bad secret) just
     /// leave the "TOTP configured" fallback; they never reach the status line.
+    /// **Open project** on a use of this entry: ask the desktop to show that project on the local
+    /// access screen.
+    fn open_use(&mut self, project: (std::path::PathBuf, Option<String>), window: &mut Window, cx: &mut Context<Self>) {
+        self.session.update(cx, |s, _| s.project_link = Some(project));
+        window.dispatch_action(Box::new(crate::actions::LocalAccess), cx);
+    }
+
     fn refresh_totp(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.detail.as_ref().filter(|d| d.has_totp && d.totp.is_some()) else {
             if self.totp.take().is_some() {
@@ -629,6 +637,8 @@ impl EntryDetailView {
         }
 
         let entry_id = d.summary.id;
+        let uses: Vec<crate::session::EntryUse> =
+            self.session.read(cx).uses_of(entry_id).into_iter().cloned().collect();
         let in_bin = self.session.read(cx).scope == oxidevault_core::SearchScope::RecycleBin;
         let history_len = d.history_len;
         let footer = {
@@ -763,6 +773,65 @@ impl EntryDetailView {
                         .flex_shrink_0()
                         .gap_2()
                         .child(section_title("Attachments", Some(Ph::Paperclip), cx))
+                        .child(divided(items, cx)),
+                )
+            })
+            .when(!uses.is_empty(), |el| {
+                // Where local access uses this entry. Names of aliases, folders and fields only.
+                let items: Vec<gpui::AnyElement> = uses
+                    .iter()
+                    .enumerate()
+                    .map(|(i, used)| {
+                        let folder = used.folder.file_name().map_or_else(
+                            || used.folder.display().to_string(),
+                            |n| n.to_string_lossy().into_owned(),
+                        );
+                        let environment = used.environment.clone().unwrap_or_else(|| "default".to_owned());
+                        let text = format!(
+                            "{} in {} · {} · field {}",
+                            used.alias,
+                            folder.escape_debug(),
+                            environment,
+                            used.field.escape_debug()
+                        );
+                        let target = (used.folder.clone(), used.environment.clone());
+                        h_flex()
+                            .px_4()
+                            .py_2()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .debug_selector(move || format!("entry-use-{i}"))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_sm()
+                                    .child(text),
+                            )
+                            .child(
+                                div().debug_selector(move || format!("entry-use-open-{i}")).child(
+                                    Button::new(ElementId::NamedInteger("entry-use-open".into(), i as u64))
+                                        .small()
+                                        .label("Open project")
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.open_use(target.clone(), window, cx);
+                                        })),
+                                ),
+                            )
+                            .into_any_element()
+                    })
+                    .collect();
+                el.child(
+                    v_flex()
+                        .id("entry-uses")
+                        .debug_selector(|| "entry-uses".into())
+                        .flex_shrink_0()
+                        .gap_2()
+                        .child(section_title(
+                            format!("Used by local access ({})", binding_count(uses.len())),
+                            Some(Ph::Key),
+                            cx,
+                        ))
                         .child(divided(items, cx)),
                 )
             })

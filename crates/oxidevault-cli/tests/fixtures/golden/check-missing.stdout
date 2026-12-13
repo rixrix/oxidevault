@@ -1,0 +1,8 @@
+
+  Template       valid
+  Environment    default  (.env.oxidevault)
+
+  Alias          Key            State
+  synthetic      TEST_VALUE     not bound
+
+  0 of 1 ready.

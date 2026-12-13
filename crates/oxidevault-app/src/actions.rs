@@ -28,6 +28,7 @@ actions!(
         ImportVault,
         ExportCsv,
         VaultSettings,
+        LocalAccess,
         SecurityTimers,
         VaultHealth,
         Quit
@@ -106,6 +107,8 @@ pub fn init(cx: &mut App) {
                 MenuItem::action("Change Master Key…", ChangeMasterKey),
                 MenuItem::action("Vault Settings…", VaultSettings),
                 MenuItem::action("Security Timers…", SecurityTimers),
+                #[cfg(target_os = "macos")]
+                MenuItem::action("Local Access…", LocalAccess),
                 MenuItem::action("Vault Health…", VaultHealth),
                 MenuItem::action("Upgrade to KDBX 4", UpgradeFormat),
                 MenuItem::separator(),

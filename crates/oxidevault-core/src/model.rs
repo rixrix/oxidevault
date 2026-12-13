@@ -49,6 +49,52 @@ pub struct GroupNode {
     pub children: Vec<GroupNode>,
 }
 
+/// The entry metadata needed to choose a binding or match a login in the desktop.
+pub struct AccessCandidate {
+    pub id: EntryId,
+    pub title: String,
+    pub url: SecretString,
+}
+
+impl fmt::Debug for AccessCandidate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AccessCandidate")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A single current field value, wiped on drop and redacted in diagnostics.
+pub struct AccessFieldValue(pub(crate) SecretString);
+
+impl AccessFieldValue {
+    /// Borrow the field for delivery to its intended recipient.
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl fmt::Debug for AccessFieldValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("AccessFieldValue([redacted])")
+    }
+}
+
+/// Why a field or entry is unavailable in the current vault.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum AccessFieldError {
+    #[error("The entry is missing.")]
+    EntryMissing,
+    #[error("The entry is in the recycle bin.")]
+    Recycled,
+    #[error("The entry has expired.")]
+    Expired,
+    #[error("This field cannot be selected.")]
+    IneligibleField,
+    #[error("The field is missing.")]
+    FieldMissing,
+}
+
 /// One row in the entry list. Contains no secrets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntrySummary {

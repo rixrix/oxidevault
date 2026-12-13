@@ -1,0 +1,65 @@
+{
+  "reserved": [
+    "PATH",
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "NODE_OPTIONS",
+    "BASH_ENV",
+    "ENV",
+    "PYTHONPATH",
+    "PYTHONSTARTUP",
+    "GIT_SSH_COMMAND"
+  ],
+  "reserved_prefix": [
+    "DYLD_",
+    "DYLD_INSERT_LIBRARIES",
+    "DYLD_LIBRARY_PATH",
+    "DYLD_FRAMEWORK_PATH",
+    "DYLD_SYNTHETIC_FUTURE_KEY"
+  ],
+  "case_variants": [
+    "Path",
+    "path",
+    "pATH",
+    "Ld_Preload",
+    "ld_library_path",
+    "Node_Options",
+    "bash_env",
+    "env",
+    "Env",
+    "PythonPath",
+    "pythonstartup",
+    "Git_Ssh_Command",
+    "dyld_insert_libraries",
+    "Dyld_Library_Path",
+    "dyld_"
+  ],
+  "windows_only": [
+    "SystemRoot",
+    "SYSTEMROOT",
+    "systemroot",
+    "PATHEXT",
+    "PathExt",
+    "ComSpec",
+    "COMSPEC"
+  ],
+  "allowed": [
+    "MY_PATH",
+    "PATH_INFO",
+    "PATHS",
+    "_PATH",
+    "ENVIRONMENT",
+    "ENV_NAME",
+    "APP_ENV",
+    "XDYLD_A",
+    "DYLD",
+    "DYLDX_A",
+    "LD_PRELOAD_2",
+    "NODE_OPTION",
+    "BASH_ENVIRONMENT",
+    "PYTHONPATHS",
+    "GIT_SSH",
+    "HOME",
+    "TERM"
+  ]
+}

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="554" viewBox="0 0 1000 554" role="img" aria-labelledby="title desc">
   <title id="title">OxideVault architecture</title>
-  <desc id="desc">The desktop app uses the Rust vault core. A browser extension and CLI are planned. A mobile app and agent integration are under consideration. The core reads and writes an encrypted KDBX file and can keep the previous encrypted copy as a backup.</desc>
+  <desc id="desc">The desktop app uses the Rust vault core. A browser extension and a CLI for terminals and coding agents are in preview. They ask the desktop app, and each request is approved there. A mobile app is under consideration. The core reads and writes an encrypted KDBX file and can keep the previous encrypted copy as a backup.</desc>
   <defs>
     <linearGradient id="background" x2="0" y2="1">
       <stop stop-color="#1c232b"/>
@@ -27,7 +27,7 @@
     <text x="60" y="45" style="fill:#8ee3cc">AVAILABLE</text>
     <path d="M181 39H204" stroke="#67d6bb"/>
     <circle cx="226" cy="39" r="4.5" fill="none" stroke="#b7c4d2" stroke-width="2"/>
-    <text x="240" y="45" style="fill:#c4ced8">PLANNED</text>
+    <text x="240" y="45" style="fill:#c4ced8">PREVIEW</text>
     <path d="M345 39H568" stroke="#899bad" stroke-dasharray="6 5"/>
     <path d="m590 33 6 6-6 6-6-6Z" fill="none" stroke="#c4aff0" stroke-width="2"/>
     <text x="606" y="45" style="fill:#d4c4f6">EXPLORING</text>
@@ -35,19 +35,19 @@
   </g>
   <g fill="none" stroke-width="2">
     <path d="M122 177V240" stroke="#67d6bb"/>
-    <path d="M322 177V240 M504 177V240" stroke="#9daec0" stroke-dasharray="6 6"/>
-    <path d="M662 177V240 M858 177V240" stroke="#b49adf" stroke-linecap="round" stroke-dasharray="1 6"/>
+    <!-- The extension and the CLI reach the vault only through the desktop app. -->
+    <path d="M322 177V208 M562 177V208 M562 208H122" stroke="#9daec0" stroke-dasharray="6 6"/>
+    <path d="M830 177V240" stroke="#b49adf" stroke-linecap="round" stroke-dasharray="1 6"/>
     <path d="M298 364V424 M702 364V424" stroke="#df9568"/>
   </g>
 
   <rect x="40" y="69" width="164" height="108" rx="12" fill="#173430" stroke="#67d6bb" stroke-width="2"/>
   <g fill="#222b35" stroke="#899bad" stroke-width="1.5" stroke-dasharray="6 5">
     <rect x="220" y="69" width="204" height="108" rx="12"/>
-    <rect x="440" y="69" width="128" height="108" rx="12"/>
+    <rect x="440" y="69" width="244" height="108" rx="12"/>
   </g>
   <g fill="#2b273b" stroke="#b49adf" stroke-width="2" stroke-linecap="round" stroke-dasharray="1 6">
-    <rect x="584" y="69" width="156" height="108" rx="12"/>
-    <rect x="756" y="69" width="204" height="108" rx="12"/>
+    <rect x="700" y="69" width="260" height="108" rx="12"/>
   </g>
   <g class="icon">
     <g stroke="#80e0c6">
@@ -57,24 +57,23 @@
     <g stroke="#c4d1df">
       <rect x="303" y="90" width="38" height="32" rx="4"/>
       <path d="M303 100h38m-31-5h1m5 0h1m1 16 3 3 6-7"/>
-      <rect x="485" y="90" width="38" height="32" rx="4"/>
-      <path d="m493 100 6 6-6 6m11 0h9"/>
+      <g transform="translate(58 0)">
+        <rect x="485" y="90" width="38" height="32" rx="4"/>
+        <path d="m493 100 6 6-6 6m11 0h9"/>
+      </g>
     </g>
-    <g stroke="#d4c4f6">
+    <g stroke="#d4c4f6" transform="translate(168 0)">
       <rect x="651" y="87" width="22" height="38" rx="4"/>
       <path d="M660 92h4m-6 28h8"/>
-      <rect x="842" y="96" width="32" height="25" rx="7"/>
-      <path d="M858 90v6m-20 9v7m40-7v7m-27-6v4m14-4v4m-10 5h6"/>
-      <circle cx="858" cy="88" r="2"/>
     </g>
   </g>
   <g style="font-size:19px;font-weight:600" text-anchor="middle">
     <text x="122" y="154">Desktop app</text>
     <text x="322" y="154">Browser extension</text>
-    <text x="504" y="154">CLI</text>
-    <text x="662" y="154">Mobile app</text>
-    <text x="858" y="154">Agent integration</text>
+    <text x="562" y="154">CLI · coding agents</text>
+    <text x="830" y="154">Mobile app</text>
   </g>
+  <text x="140" y="229" style="font-size:15px;fill:#c4ced8">Ask the desktop app · you approve each request</text>
 
   <!-- The desktop app runs the core in the same process. -->
   <rect x="84" y="240" width="832" height="124" rx="14" fill="url(#copper)" stroke="#e58a5c" stroke-width="2"/>

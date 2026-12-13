@@ -24,7 +24,23 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - uses: ./.github/actions/check-tools
+      - name: Verify extension baseline platform
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          uname -smr
+          node --version
+          npm --version
+          test "$(node -p 'process.platform + "-" + process.arch')" = darwin-x64
       - run: rust-script scripts/check.rs
+      - name: Preserve checked extension bundles for cross-platform comparison
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension-macos-intel-${{ github.sha }}
+          path: target/extension-check/first/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
       - name: Check KeePassXC interoperability
         if: github.event_name == 'workflow_dispatch'
         run: |
@@ -35,6 +51,37 @@ jobs:
         run: |
           scripts/make-fixtures.rs --large
           cargo test --locked -p oxidevault-core -- --ignored
+
+  extension-rebuild:
+    if: github.event_name == 'workflow_dispatch'
+    name: Compare macOS x64 and Linux ARM64 extension bundles
+    needs: quality
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build both extension targets from the lockfile
+        working-directory: extensions/browser
+        run: |
+          uname -smr
+          node --version
+          npm --version
+          test "$(node -p 'process.platform + "-" + process.arch')" = linux-arm64
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run prepare-types
+          npm run build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension-macos-intel-${{ github.sha }}
+          path: ${{ runner.temp }}/extension-macos
+      - name: Verify both manifest trees and every output byte
+        run: |
+          for target in chrome-mv3 firefox-mv3; do
+            test -s "extensions/browser/.output/$target/manifest.json"
+            test -s "$RUNNER_TEMP/extension-macos/$target/manifest.json"
+          done
+          diff --brief --recursive --no-dereference "$RUNNER_TEMP/extension-macos" extensions/browser/.output
 
   build:
     if: vars.OXIDEVAULT_RELEASE_MODE != 'local' || github.event_name == 'workflow_dispatch'

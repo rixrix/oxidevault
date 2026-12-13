@@ -7,3 +7,7 @@
 .*.ov-save-*
 # Real exports from other password managers contain secrets. Never commit them.
 /real-exports/
+# The browser extension is built from its lockfile. Dependencies and built output stay local.
+/extensions/browser/node_modules/
+/extensions/browser/.wxt/
+/extensions/browser/.output/

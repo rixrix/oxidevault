@@ -1,0 +1,125 @@
+{
+  "valid": [
+    "editor",
+    "editor-2",
+    "session_3",
+    "1",
+    "a",
+    "9lives",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ],
+  "invalid": [
+    {
+      "label": "",
+      "kind": "empty"
+    },
+    {
+      "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "kind": "too long"
+    },
+    {
+      "label": "Editor",
+      "kind": "uppercase"
+    },
+    {
+      "label": "ediTor",
+      "kind": "uppercase"
+    },
+    {
+      "label": "-editor",
+      "kind": "leading hyphen"
+    },
+    {
+      "label": "_editor",
+      "kind": "leading underscore"
+    },
+    {
+      "label": "edi+tor",
+      "kind": "illegal character"
+    },
+    {
+      "label": "editor:2",
+      "kind": "illegal character"
+    },
+    {
+      "label": "editor\"",
+      "kind": "illegal character"
+    },
+    {
+      "label": "editor.token",
+      "kind": "dot"
+    },
+    {
+      "label": ".editor",
+      "kind": "dot"
+    },
+    {
+      "label": "my editor",
+      "kind": "whitespace"
+    },
+    {
+      "label": " editor",
+      "kind": "whitespace"
+    },
+    {
+      "label": "editor\n",
+      "kind": "whitespace"
+    },
+    {
+      "label": "edi\ttor",
+      "kind": "whitespace"
+    },
+    {
+      "label": "\u00e9diteur",
+      "kind": "non-ASCII"
+    },
+    {
+      "label": "\uff45ditor",
+      "kind": "non-ASCII"
+    },
+    {
+      "label": "editor\u202e",
+      "kind": "format mark"
+    },
+    {
+      "label": "edi\u200etor",
+      "kind": "format mark"
+    },
+    {
+      "label": "\ufeffeditor",
+      "kind": "format mark"
+    },
+    {
+      "label": "editor\u001b[2J",
+      "kind": "control character"
+    },
+    {
+      "label": "editor\u0007",
+      "kind": "control character"
+    },
+    {
+      "label": "..",
+      "kind": "escapes the folder"
+    },
+    {
+      "label": "../editor",
+      "kind": "escapes the folder"
+    },
+    {
+      "label": "a/b",
+      "kind": "escapes the folder"
+    },
+    {
+      "label": "a\\b",
+      "kind": "escapes the folder"
+    },
+    {
+      "label": "/tmp",
+      "kind": "escapes the folder"
+    },
+    {
+      "label": "editor\u0000",
+      "kind": "escapes the folder"
+    }
+  ]
+}

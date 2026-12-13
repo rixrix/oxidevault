@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="554" viewBox="0 0 1000 554" role="img" aria-labelledby="title desc">
+  <title id="title">How local access works</title>
+  <desc id="desc">A coding agent or terminal asks through the CLI, and a browser asks through the extension. Both ask the OxideVault desktop app, where you allow or deny each request. The local KDBX vault stays with the desktop app. An approved command receives its values for one run, and an approved login is filled into the page once.</desc>
+  <defs>
+    <linearGradient id="background" x2="0" y2="1">
+      <stop stop-color="#1c232b"/>
+      <stop offset="1" stop-color="#10161d"/>
+    </linearGradient>
+    <linearGradient id="copper" x2="1" y2="0.4">
+      <stop stop-color="#43291f"/>
+      <stop offset="1" stop-color="#251f20"/>
+    </linearGradient>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; fill: #f5f7fa; }
+      .label { font-size: 15px; font-weight: 700; letter-spacing: 2px; }
+      .name { font-size: 21px; font-weight: 600; }
+      .detail { font-size: 18px; fill: #c4ced8; }
+      .icon { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+  </defs>
+
+  <rect width="1000" height="554" rx="20" fill="url(#background)"/>
+
+  <!-- Labels and line patterns distinguish the three steps even in greyscale. -->
+  <g class="label">
+    <circle cx="46" cy="39" r="4.5" fill="none" stroke="#b7c4d2" stroke-width="2"/>
+    <text x="60" y="45" style="fill:#c4ced8">A TOOL ASKS</text>
+    <path d="M196 39H330" stroke="#899bad" stroke-dasharray="6 5"/>
+    <path d="m352 33 6 6-6 6-6-6Z" fill="#e58a5c"/>
+    <text x="368" y="45" style="fill:#ffc49e">YOU DECIDE</text>
+    <path d="M494 39H628" stroke="#e58a5c"/>
+    <circle cx="650" cy="39" r="5" fill="#67d6bb"/>
+    <text x="664" y="45" style="fill:#8ee3cc">ONE USE IS RELEASED</text>
+    <path d="M884 39H960" stroke="#67d6bb"/>
+  </g>
+
+  <g fill="none" stroke-width="2">
+    <path d="M270 177V240 M730 177V240" stroke="#9daec0" stroke-dasharray="6 6"/>
+    <path d="M500 364V424" stroke="#df9568"/>
+    <path d="M185 364V424 M815 364V424" stroke="#67d6bb"/>
+  </g>
+  <g fill="#9daec0">
+    <path d="m270 240-6-10h12Z M730 240l-6-10h12Z"/>
+  </g>
+  <g fill="#67d6bb">
+    <path d="m185 424-6-10h12Z M815 424l-6-10h12Z"/>
+  </g>
+
+  <g fill="#222b35" stroke="#899bad" stroke-width="1.5" stroke-dasharray="6 5">
+    <rect x="40" y="69" width="460" height="108" rx="12"/>
+    <rect x="520" y="69" width="440" height="108" rx="12"/>
+  </g>
+  <g class="icon" stroke="#c4d1df">
+    <rect x="72" y="104" width="44" height="38" rx="5"/>
+    <path d="m82 116 7 7-7 7m13 0h11"/>
+    <rect x="552" y="104" width="44" height="38" rx="5"/>
+    <path d="M552 116h44m-36-6h1m6 0h1m2 19 4 4 7-8"/>
+  </g>
+  <g class="name">
+    <text x="140" y="116">Coding agent or terminal</text>
+    <text x="620" y="116">Your browser</text>
+  </g>
+  <g class="detail">
+    <text x="140" y="144">Runs a command through the CLI</text>
+    <text x="620" y="144">The extension asks to fill a login</text>
+  </g>
+
+  <!-- Every request stops here until a person answers it. -->
+  <rect x="84" y="240" width="832" height="124" rx="14" fill="url(#copper)" stroke="#e58a5c" stroke-width="2"/>
+  <g transform="translate(143 265) scale(.66)">
+    <defs>
+      <linearGradient id="silver" x1="0" y1="0" x2=".8" y2="1">
+        <stop offset="0" stop-color="#A5B5B8" />
+        <stop offset="1" stop-color="#627377" />
+      </linearGradient>
+      <linearGradient id="bright-copper" x1="0" y1="0" x2=".8" y2="1">
+        <stop offset="0" stop-color="#F6BB97" />
+        <stop offset="0.48" stop-color="#E58A5C" />
+        <stop offset="1" stop-color="#BE5D36" />
+      </linearGradient>
+      <clipPath id="angular-facets">
+        <path d="M50 12 85.2 26.2 82.5 56.3 73.5 75.7 50 97.5 26.5 75.7 17.5 56.3 14.8 26.2Z" fill="#FFF" />
+      </clipPath>
+    </defs>
+    <path d="M50 5 92 22 89 58 79 80 50 107 21 80 11 58 8 22Z" fill="url(#silver)" />
+    <path d="M50 12 85.2 26.2 82.5 56.3 73.5 75.7 50 97.5 26.5 75.7 17.5 56.3 14.8 26.2Z" fill="#263035" />
+    <g clip-path="url(#angular-facets)">
+      <path d="M50 10H89V67L50 102Z" fill="#232D31" />
+      <path d="M10 25 50 10V102L12 66Z" fill="#37464C" />
+    </g>
+    <g transform="translate(1.5 .5) rotate(-17 50 55)">
+      <path d="M26.5 72.1C31.6 68.6 36 64.1 39.3 58.8C34.8 53.2 34.2 45.6 37.7 39.1C44.7 26.4 58.8 21.8 72.1 25.8C63.2 27.4 57.4 31.7 54.4 37.6L56.4 40.1L53.1 42.3C52.8 45.6 54.1 48.4 56.2 50.5C62.5 50 67.5 46 69.3 40.2C74.5 44.6 76.4 51.1 73.6 57.3C70.4 64.5 62.1 69.4 52.6 69.5C47.4 71.5 42.6 76.2 39.5 81.8C34.6 79.4 30.3 76.1 26.5 72.1Z" fill="url(#bright-copper)" />
+    </g>
+  </g>
+  <text x="235" y="299" style="font-size:30px;font-weight:700">OxideVault desktop</text>
+  <text x="235" y="328" style="font-size:19px;fill:#ffc49e">You allow or deny each request</text>
+  <path d="M534 262v80" stroke="#84573f"/>
+  <g style="font-size:19px">
+    <text x="575" y="282">Shows the exact command or site</text>
+    <text x="575" y="309">Allow once, or for a set time</text>
+    <text x="575" y="336">Stop all from the lock screen</text>
+  </g>
+  <g fill="#e7a278">
+    <circle cx="560" cy="275" r="3"/>
+    <circle cx="560" cy="302" r="3"/>
+    <circle cx="560" cy="329" r="3"/>
+  </g>
+
+  <g fill="#173430" stroke="#67d6bb" stroke-width="2">
+    <rect x="40" y="424" width="290" height="90" rx="12"/>
+    <rect x="670" y="424" width="290" height="90" rx="12"/>
+  </g>
+  <rect x="355" y="424" width="290" height="90" rx="12" fill="#1c252e" stroke="#596879"/>
+  <g class="icon">
+    <g stroke="#80e0c6">
+      <path d="m66 458 9 9-9 9m15 2h13"/>
+      <rect x="694" y="456" width="34" height="26" rx="4"/>
+      <path d="M700 465h14m-14 8h8"/>
+    </g>
+    <g stroke="#efab83">
+      <rect x="380" y="463" width="30" height="24" rx="4"/>
+      <path d="M386 463v-5a9 9 0 0 1 18 0v5m-9 10v5"/>
+    </g>
+  </g>
+  <g class="name">
+    <text x="110" y="463">Your command</text>
+    <text x="428" y="463">Local KDBX vault</text>
+    <text x="744" y="463">Login form</text>
+  </g>
+  <g class="detail">
+    <text x="110" y="489">Values for one run</text>
+    <text x="428" y="489">Stays with the app</text>
+    <text x="744" y="489">Filled once</text>
+  </g>
+  <circle cx="500" cy="424" r="4" fill="#f3ac80"/>
+</svg>

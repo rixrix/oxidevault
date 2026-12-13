@@ -1,0 +1,14 @@
+
+  This terminal  paired
+
+  Project        /synthetic/project
+  Environment    default  (.env.oxidevault)
+
+  Alias          Key            State
+  db_password    DB_PASSWORD    ready
+  db_user        DB_USER        ready
+  mail_token     MAIL_TOKEN     ready
+
+  3 of 3 ready.
+
+  Try            oxidevault-cli run -- /bin/pwd

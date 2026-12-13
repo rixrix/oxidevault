@@ -1,0 +1,5 @@
+oxidevault-cli: OxideVault is not accepting requests
+Next: open OxideVault, unlock the vault and check that local access is on.
+Hint: inside a coding tool's sandbox, allow this socket path in the tool's
+      settings:
+      /synthetic/profile/ipc/broker.sock

@@ -1,0 +1,108 @@
+{
+  "valid": [
+    "staging",
+    "prod-eu_1",
+    "1",
+    "a",
+    "9lives",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ],
+  "invalid": [
+    {
+      "name": "",
+      "kind": "empty"
+    },
+    {
+      "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "kind": "too long"
+    },
+    {
+      "name": "Staging",
+      "kind": "uppercase"
+    },
+    {
+      "name": "stagING",
+      "kind": "uppercase"
+    },
+    {
+      "name": "-staging",
+      "kind": "leading hyphen"
+    },
+    {
+      "name": "_staging",
+      "kind": "leading underscore"
+    },
+    {
+      "name": "stag+ing",
+      "kind": "illegal character"
+    },
+    {
+      "name": "stag:ing",
+      "kind": "illegal character"
+    },
+    {
+      "name": "staging.local",
+      "kind": "dot"
+    },
+    {
+      "name": ".staging",
+      "kind": "dot"
+    },
+    {
+      "name": "stag ing",
+      "kind": "whitespace"
+    },
+    {
+      "name": " staging",
+      "kind": "whitespace"
+    },
+    {
+      "name": "staging\n",
+      "kind": "whitespace"
+    },
+    {
+      "name": "stag\ting",
+      "kind": "whitespace"
+    },
+    {
+      "name": "st\u00e4ging",
+      "kind": "non-ASCII"
+    },
+    {
+      "name": "\uff53taging",
+      "kind": "non-ASCII"
+    },
+    {
+      "name": "..",
+      "kind": "escapes the folder"
+    },
+    {
+      "name": ".",
+      "kind": "escapes the folder"
+    },
+    {
+      "name": "../x",
+      "kind": "escapes the folder"
+    },
+    {
+      "name": "a/b",
+      "kind": "escapes the folder"
+    },
+    {
+      "name": "a\\b",
+      "kind": "escapes the folder"
+    },
+    {
+      "name": "/etc",
+      "kind": "escapes the folder"
+    },
+    {
+      "name": "staging\u0000",
+      "kind": "escapes the folder"
+    },
+    {
+      "name": "a\u0000/../b",
+      "kind": "escapes the folder"
+    }
+  ]
+}

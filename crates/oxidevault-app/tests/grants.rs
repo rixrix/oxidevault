@@ -1,0 +1,443 @@
+//! Approvals for a limited time against the real desktop: the lock, the idle lock, the
+//! endpoint and the files, with the real local transport and a disposable vault.
+//! Values are compared by digest and never printed.
+//!
+//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-18] [DES-GRANT]
+#![cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+
+use std::fs;
+use std::io::{self, Read as _, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use gpui::{Entity, TestAppContext, VisualTestContext};
+use oxidevault_access::protocol::{self, Bearer, Code, Operation, Outcome, Release, Request, ResultBody, Role};
+use oxidevault_access::transport;
+use oxidevault_app::app::OxideVault;
+use oxidevault_app::session::Session;
+use oxidevault_app::{actions, prefs};
+use oxidevault_core::{Command as VaultCommand, Credentials, EntryEdit, Outcome as VaultOutcome, VaultService};
+use sha2::{Digest as _, Sha256};
+
+#[path = "support/access_flow.rs"]
+mod access_flow;
+#[path = "support/access_ui.rs"]
+mod access_ui;
+
+/// The preferences override is one per process, so the tests here take turns.
+static PREFS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+const ENTRY: &str = "Synthetic service";
+/// User name and password of the entry. Only the password is bound.
+const VALUES: [&str; 2] = ["synthetic-service-user-41", "synthetic-service-value-07"];
+const KEPT: &str = "synthetic-kept-argument";
+const PLAIN: &str = "synthetic-plain-argument";
+
+struct Peer {
+    requests: mpsc::Sender<Operation>,
+    replies: mpsc::Receiver<io::Result<Outcome>>,
+}
+
+impl Peer {
+    fn open(ipc: &Path) -> Self {
+        let mut stream = transport::connect(ipc).expect("connect real local transport");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(12)))
+            .expect("bound worker I/O");
+        let (tx, rx) = mpsc::channel();
+        let (reply, frames) = mpsc::channel();
+        thread::spawn(move || {
+            for (seq, operation) in rx.into_iter().enumerate() {
+                let exchange = (|| {
+                    let req = Request::new(&format!("r{seq}"), operation)?;
+                    protocol::write_request(&mut stream, &req)?;
+                    Ok(protocol::read_reply(&mut stream)?.into_outcome())
+                })();
+                let ended = exchange.is_err();
+                if reply.send(exchange).is_err() || ended {
+                    break;
+                }
+            }
+        });
+        Self {
+            requests: tx,
+            replies: frames,
+        }
+    }
+
+    fn send(&self, op: Operation) {
+        self.requests.send(op).expect("worker receives operation");
+    }
+
+    fn next(&self, cx: &mut VisualTestContext) -> Outcome {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            match self.replies.try_recv() {
+                Ok(result) => return result.expect("desktop reply"),
+                Err(mpsc::TryRecvError::Disconnected) => panic!("worker exited before replying"),
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+            assert!(Instant::now() < end, "desktop request deadline");
+            pump(cx);
+        }
+    }
+
+    fn exchange(&self, op: Operation, cx: &mut VisualTestContext) -> Outcome {
+        self.send(op);
+        self.next(cx)
+    }
+}
+
+fn pump(cx: &mut VisualTestContext) {
+    cx.background_executor.advance_clock(Duration::from_millis(100));
+    access_ui::draw(cx);
+    thread::sleep(Duration::from_millis(5));
+}
+
+fn digest(text: &str) -> [u8; 32] {
+    Sha256::digest(text.as_bytes()).into()
+}
+
+struct Rig<'a> {
+    temp: tempfile::TempDir,
+    _guard: std::sync::MutexGuard<'static, ()>,
+    profile: PathBuf,
+    project: PathBuf,
+    bearer: Bearer,
+    app: Entity<OxideVault>,
+    session: Entity<Session>,
+    cx: &'a mut VisualTestContext,
+}
+
+impl<'a> Rig<'a> {
+    /// An unlocked synthetic vault with local access on, one paired terminal and one
+    /// project whose only alias is bound to the entry's password.
+    fn new(cx: &'a mut TestAppContext) -> Self {
+        let guard = PREFS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let temp = tempfile::Builder::new()
+            .prefix("ov-grant-")
+            .tempdir_in("/private/tmp")
+            .expect("short private temporary directory");
+        let root = temp.path().canonicalize().expect("canonical temporary directory");
+        let (profile, vault, project) = (root.join("profile"), root.join("vault.kdbx"), root.join("project"));
+        let mut service = VaultService::create(
+            &vault,
+            Credentials::password("ov-fixture-password".to_owned().into()),
+            "Grant sample",
+        )
+        .expect("create synthetic vault");
+        let VaultOutcome::Tree(tree) = service.execute(VaultCommand::Tree).expect("root group") else {
+            panic!("missing root group");
+        };
+        service
+            .execute(VaultCommand::CreateEntry {
+                group: tree.id,
+                edit: EntryEdit {
+                    title: ENTRY.into(),
+                    username: VALUES[0].into(),
+                    password: VALUES[1].to_owned().into(),
+                    ..Default::default()
+                },
+            })
+            .expect("add synthetic entry");
+        service.execute(VaultCommand::Save).expect("save synthetic vault");
+        drop(service);
+        prefs::set_file_override(root.join("prefs.conf"));
+        let (app, cx) = access_ui::open(vault, profile.clone(), cx);
+        let session = app.read_with(cx, |app, _| app.session()).expect("session");
+        cx.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(2000.)));
+        cx.dispatch_action(actions::LocalAccess);
+        access_ui::click("access-enable", cx);
+        access_ui::click("access-pair-terminal", cx);
+        let first = Peer::open(&profile.join("ipc"));
+        let Outcome::Success(ResultBody::PairCode { code }) = first.exchange(
+            Operation::PairBegin {
+                role: Role::Terminal,
+                label: None,
+            },
+            cx,
+        ) else {
+            panic!("expected comparison code")
+        };
+        first.send(Operation::PairConfirm { code });
+        access_ui::wait_for("access-allow", cx);
+        access_ui::click("access-allow", cx);
+        let Outcome::Success(ResultBody::Paired { bearer }) = first.next(cx) else {
+            panic!("expected enrolled peer")
+        };
+        fs::create_dir(&project).expect("project folder");
+        fs::write(project.join(".env.oxidevault"), "API_TOKEN={{api_token}}\n").expect("synthetic template");
+        access_flow::add_project(&project, None, cx);
+        access_flow::bind("api_token", ENTRY, "Password", cx);
+        Self {
+            temp,
+            _guard: guard,
+            profile,
+            project,
+            bearer,
+            app,
+            session,
+            cx,
+        }
+    }
+
+    /// A new authenticated connection of the paired terminal.
+    fn peer(&mut self) -> Peer {
+        let peer = Peer::open(&self.profile.join("ipc"));
+        let login = peer.exchange(
+            Operation::Authenticate {
+                role: Role::Terminal,
+                bearer: Bearer::new(self.bearer.expose().to_owned()).expect("bearer"),
+            },
+            self.cx,
+        );
+        assert!(matches!(login, Outcome::Success(ResultBody::Authenticated)));
+        peer
+    }
+
+    fn run(&self, argument: &str) -> Operation {
+        Operation::Launch {
+            project: self.project.to_str().expect("test path").into(),
+            environment: None,
+            executable: "/bin/echo".into(),
+            argv: vec![argument.into()],
+        }
+    }
+
+    /// Ask, then answer the card with the desktop's own timed approval.
+    fn grant(&mut self, argument: &str, keep: bool) {
+        let peer = self.peer();
+        peer.send(self.run(argument));
+        access_ui::wait_for("access-allow", self.cx);
+        self.cx.background_executor.advance_clock(Duration::from_millis(700));
+        self.app
+            .update(self.cx, |app, cx| app.access_approve_for(900, keep, cx))
+            .expect("allow for a time");
+        let Outcome::Success(ResultBody::Released { release, .. }) = peer.next(self.cx) else {
+            panic!("the approved request was not released");
+        };
+        assert!(matches!(
+            release,
+            Release::Granted {
+                used: 1,
+                use_limit: 100,
+                ..
+            }
+        ));
+    }
+
+    /// The use number and the digest of the released value, or the refusal.
+    fn ask(&mut self, argument: &str) -> Result<(u32, [u8; 32]), Code> {
+        let peer = self.peer();
+        match peer.exchange(self.run(argument), self.cx) {
+            Outcome::Success(ResultBody::Released {
+                env,
+                release: Release::Granted { used, .. },
+            }) => {
+                let value = digest(env["API_TOKEN"].expose());
+                let ack = peer.exchange(Operation::LaunchAck { request: "r1".into() }, self.cx);
+                assert!(matches!(ack, Outcome::Success(ResultBody::Authenticated)));
+                Ok((used, value))
+            }
+            Outcome::Failure(code) => Err(code),
+            Outcome::Success(_) => panic!("unexpected answer"),
+        }
+    }
+
+    fn journal(&self) -> String {
+        fs::read_to_string(self.profile.join("policy.log")).expect("journal")
+    }
+
+    /// No file below the access directory holds a field value or an approved argument.
+    fn assert_files_hold_no_grant_state(&self) {
+        let mut pending = vec![self.profile.clone()];
+        while let Some(dir) = pending.pop() {
+            for entry in fs::read_dir(&dir).expect("list").map(|e| e.expect("entry")) {
+                let kind = entry.file_type().expect("type");
+                if kind.is_dir() {
+                    pending.push(entry.path());
+                } else if kind.is_file() {
+                    let bytes = fs::read(entry.path()).expect("read");
+                    for marker in VALUES
+                        .iter()
+                        .chain(&[KEPT, PLAIN, "\"argv\"", "\"expires_at\"", "\"holder\""])
+                    {
+                        assert!(
+                            !bytes.windows(marker.len()).any(|w| w == marker.as_bytes()),
+                            "grant state reached a file"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn a_lock_removes_the_vault_session_and_leaves_only_the_marked_grant_serving(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx);
+    rig.grant(KEPT, true);
+    rig.grant(PLAIN, false);
+    assert_eq!(rig.ask(KEPT), Ok((2, digest(VALUES[1]))));
+    assert_eq!(rig.ask(PLAIN).map(|(used, _)| used), Ok(2));
+    // Only the marked grant's own bound value is held apart from the vault.
+    let (held, unlocked) = rig.app.read_with(rig.cx, |app, _| app.access_secret_inventory());
+    assert!(unlocked);
+    assert_eq!(held, [digest(VALUES[1])]);
+
+    // A grant does not defer the lock: the session is gone at once.
+    rig.session.update(rig.cx, Session::lock);
+    rig.cx.run_until_parked();
+    let (held, unlocked) = rig.app.read_with(rig.cx, |app, _| app.access_secret_inventory());
+    assert!(
+        !unlocked
+            && rig
+                .app
+                .read_with(rig.cx, |app, _| app.session().is_none() && app.unlock_view().is_some())
+    );
+    rig.session.read_with(rig.cx, |session, _| {
+        assert!(
+            session.detail.is_none(),
+            "no decrypted entry is left in the old session"
+        );
+    });
+    // After the lock the only field value the desktop keeps is that one. The user name,
+    // which no grant covers, is not among them.
+    assert_eq!(held, [digest(VALUES[1])]);
+    assert!(!held.contains(&digest(VALUES[0])));
+    assert_eq!(
+        rig.app.update(rig.cx, |app, _| app.access_grants()),
+        [(1, 2, 100, true)]
+    );
+    assert!(
+        rig.journal()
+            .lines()
+            .last()
+            .expect("state")
+            .contains("\"reason\":\"locked\"")
+    );
+    assert!(rig.app.read_with(rig.cx, |app, _| app.access_serving_locked()));
+
+    // The exact plan is served from the holder. Everything else is answered `locked`.
+    assert_eq!(rig.ask(KEPT), Ok((3, digest(VALUES[1]))));
+    assert_eq!(rig.ask(PLAIN), Err(Code::Locked));
+    assert_eq!(rig.ask("synthetic-other-argument"), Err(Code::Locked));
+    let peer = rig.peer();
+    let check = Operation::CheckBindings {
+        project: rig.project.to_str().expect("test path").into(),
+        environment: None,
+    };
+    assert!(matches!(peer.exchange(check, rig.cx), Outcome::Failure(Code::Locked)));
+    assert!(matches!(
+        peer.exchange(Operation::ListProjects {}, rig.cx),
+        Outcome::Failure(Code::Locked)
+    ));
+    let stranger = Peer::open(&rig.profile.join("ipc"));
+    let begin = Operation::PairBegin {
+        role: Role::Terminal,
+        label: None,
+    };
+    assert!(matches!(
+        stranger.exchange(begin, rig.cx),
+        Outcome::Failure(Code::Locked)
+    ));
+    rig.assert_files_hold_no_grant_state();
+
+    // Stop needs no password. The holder is wiped and the endpoint closes with it.
+    assert_eq!(rig.app.update(rig.cx, |app, _| app.access_stop_grants()), 1);
+    let (held, _) = rig.app.read_with(rig.cx, |app, _| app.access_secret_inventory());
+    assert!(held.is_empty());
+    assert!(!rig.app.read_with(rig.cx, |app, _| app.access_serving_locked()));
+    assert!(
+        transport::connect(&rig.profile.join("ipc")).is_err(),
+        "the endpoint is closed"
+    );
+    assert!(
+        rig.journal()
+            .lines()
+            .last()
+            .expect("state")
+            .contains("\"reason\":\"stopped\"")
+    );
+    rig.assert_files_hold_no_grant_state();
+    // What ran while locked is reported once: the command and the count.
+    let report = rig.app.update(rig.cx, |app, _| app.access_unlock_report());
+    assert_eq!(report, [("/bin/echo".to_owned(), vec![KEPT.to_owned()], 1)]);
+    assert!(rig.app.update(rig.cx, |app, _| app.access_unlock_report()).is_empty());
+    drop(rig.temp);
+}
+
+#[gpui::test]
+fn the_idle_lock_runs_on_its_timer_with_grants_present_and_ends_the_unmarked_one(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx);
+    rig.grant(KEPT, true);
+    rig.grant(PLAIN, false);
+    // No input reaches the desktop. Requests from the client are not activity.
+    let mut waited = Duration::ZERO;
+    while rig.app.read_with(rig.cx, |app, _| app.session().is_some()) {
+        assert!(waited < Duration::from_secs(3 * 3600), "the idle lock never ran");
+        rig.cx.background_executor.advance_clock(Duration::from_secs(10));
+        rig.cx.run_until_parked();
+        waited += Duration::from_secs(10);
+    }
+    let state = rig.journal().lines().last().expect("state").to_owned();
+    assert!(
+        state.contains("\"reason\":\"idle_suspended\""),
+        "the unmarked grant ended"
+    );
+    let (held, unlocked) = rig.app.read_with(rig.cx, |app, _| app.access_secret_inventory());
+    assert!(!unlocked);
+    assert_eq!(held, [digest(VALUES[1])]);
+    assert_eq!(rig.ask(KEPT), Ok((2, digest(VALUES[1]))));
+    assert_eq!(rig.ask(PLAIN), Err(Code::Locked));
+    // The marked grant ends at its own limit, and the endpoint closes after it.
+    assert_eq!(rig.app.update(rig.cx, |app, _| app.access_stop_grants()), 1);
+    assert!(transport::connect(&rig.profile.join("ipc")).is_err());
+    drop(rig.temp);
+}
+
+#[gpui::test]
+fn no_frame_from_a_client_creates_extends_lists_or_marks_a_grant(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx);
+    rig.grant(KEPT, false);
+    let before = rig.app.update(rig.cx, |app, _| app.access_grants());
+    let project = rig.project.to_str().expect("test path").to_owned();
+    let frames = [
+        format!(
+            r#"{{"v":3,"id":"g1","op":"launch","project":"{project}","executable":"/bin/echo","argv":["{PLAIN}"],"lifetime":900}}"#
+        ),
+        format!(
+            r#"{{"v":3,"id":"g2","op":"launch","project":"{project}","executable":"/bin/echo","argv":["{KEPT}"],"after_lock":true}}"#
+        ),
+        r#"{"v":3,"id":"g3","op":"grant_create","lifetime_secs":900}"#.to_owned(),
+        r#"{"v":3,"id":"g4","op":"list_grants"}"#.to_owned(),
+        r#"{"v":3,"id":"g5","op":"grant_extend","grant":"grant-1"}"#.to_owned(),
+    ];
+    for frame in frames {
+        let mut stream = transport::connect(&rig.profile.join("ipc")).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .expect("timeout");
+        let length = u32::try_from(frame.len()).expect("short frame").to_le_bytes();
+        stream.write_all(&length).expect("prefix");
+        stream.write_all(frame.as_bytes()).expect("frame");
+        // The frame is refused where it is read: the connection ends with no answer.
+        let end = Instant::now() + Duration::from_secs(10);
+        let mut reply = [0_u8; 1];
+        loop {
+            match stream.read(&mut reply) {
+                Ok(0) => break,
+                Ok(_) => panic!("a grant frame was answered"),
+                Err(_) => assert!(Instant::now() < end, "the connection stayed open"),
+            }
+            pump(rig.cx);
+        }
+    }
+    assert_eq!(rig.app.update(rig.cx, |app, _| app.access_grants()), before);
+    assert_eq!(rig.app.read_with(rig.cx, |app, _| app.access_pending_approvals()), 0);
+    // The grant is unchanged: its plan is still covered, as use 2.
+    assert_eq!(rig.ask(KEPT).map(|(used, _)| used), Ok(2));
+    drop(rig.temp);
+}
