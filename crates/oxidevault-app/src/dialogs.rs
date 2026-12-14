@@ -1,5 +1,5 @@
 //! Dialogs: the few modal prompts the design allows (confirm permanent delete / empty bin /
-//! delete group, unsaved changes on Lock, when switching entries or when duplicating), the change-master-key form, the import,
+//! delete group, unsaved changes on Lock or Quit, when switching entries or when duplicating), the change-master-key form, the import,
 //! CSV export and vault settings dialogs, plus small input and picker dialogs for group
 //! names, "move to group" and the entry history viewer.
 //!
@@ -63,6 +63,8 @@ pub enum Prompt {
     /// Lock was requested with unsaved changes.
     UnsavedOnLock,
     UnsavedOnVaultSwitch(PathBuf),
+    /// Quitting, or closing the window, was requested with unsaved changes.
+    UnsavedOnQuit,
     /// Another entry was picked while the editor holds changes.
     UnsavedOnSwitch {
         to: EntryId,
@@ -106,6 +108,7 @@ pub enum SwitchChoice {
 pub enum DialogEvent {
     Lock(LockChoice),
     VaultSwitch(LockChoice, PathBuf),
+    Quit(LockChoice),
     Switch {
         choice: SwitchChoice,
         to: EntryId,
@@ -533,6 +536,7 @@ impl Dialogs {
             | Prompt::VaultHealth
             | Prompt::UnsavedOnVaultSwitch(_)
             | Prompt::UnsavedOnLock
+            | Prompt::UnsavedOnQuit
             | Prompt::UnsavedOnSwitch { .. }
             | Prompt::UnsavedOnDuplicate { .. } => {}
         }
@@ -571,11 +575,12 @@ impl Dialogs {
         cx.emit(DialogEvent::Duplicate { choice, id });
     }
 
-    /// Resolve the current lock or vault-switch confirmation.
+    /// Resolve the current lock, vault-switch or quit confirmation.
     pub fn lock_choice(&mut self, choice: LockChoice, cx: &mut Context<Self>) {
         let event = match &self.shown {
             Some(Prompt::UnsavedOnVaultSwitch(path)) => DialogEvent::VaultSwitch(choice, path.clone()),
             Some(Prompt::UnsavedOnLock) => DialogEvent::Lock(choice),
+            Some(Prompt::UnsavedOnQuit) => DialogEvent::Quit(choice),
             _ => return,
         };
         self.close(cx);
@@ -606,7 +611,7 @@ fn title_of(prompt: &Prompt) -> &'static str {
         Prompt::ConfirmDeleteGroup(_) => "Delete group?",
         Prompt::ConfirmEmptyBin => "Empty the recycle bin?",
         Prompt::History(_) => "Earlier versions",
-        Prompt::UnsavedOnLock | Prompt::UnsavedOnVaultSwitch(_) => "Unsaved changes",
+        Prompt::UnsavedOnLock | Prompt::UnsavedOnVaultSwitch(_) | Prompt::UnsavedOnQuit => "Unsaved changes",
         Prompt::UnsavedOnSwitch { .. } | Prompt::UnsavedOnDuplicate { .. } => "Unsaved changes in the editor",
         Prompt::ChangeKey => "Change master key",
         Prompt::Import => "Import",
@@ -798,14 +803,17 @@ impl Render for Dialogs {
                             .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx))),
                     );
             }
-            Prompt::UnsavedOnLock | Prompt::UnsavedOnVaultSwitch(_) => {
-                body = body.child(div().text_sm().text_color(muted).child(
-                    if matches!(prompt, Prompt::UnsavedOnVaultSwitch(_)) {
-                        "Save changes before switching vaults?"
-                    } else {
-                        "Save changes before locking?"
-                    },
-                ));
+            Prompt::UnsavedOnLock | Prompt::UnsavedOnVaultSwitch(_) | Prompt::UnsavedOnQuit => {
+                let (question, discard, save) = match prompt {
+                    Prompt::UnsavedOnVaultSwitch(_) => (
+                        "Save changes before switching vaults?",
+                        "Discard and switch",
+                        "Save and switch",
+                    ),
+                    Prompt::UnsavedOnQuit => ("Save changes before quitting?", "Discard and quit", "Save and quit"),
+                    _ => ("Save changes before locking?", "Discard and lock", "Save and lock"),
+                };
+                body = body.child(div().text_sm().text_color(muted).child(question));
                 buttons = buttons
                     .child(
                         Button::new("cancel")
@@ -817,22 +825,14 @@ impl Render for Dialogs {
                         Button::new("discard")
                             .danger()
                             .icon(icon(Ph::Trash))
-                            .label(if matches!(prompt, Prompt::UnsavedOnVaultSwitch(_)) {
-                                "Discard and switch"
-                            } else {
-                                "Discard and lock"
-                            })
+                            .label(discard)
                             .on_click(cx.listener(|this, _, _, cx| this.lock_choice(LockChoice::DiscardAndLock, cx))),
                     )
                     .child(
                         Button::new("save-lock")
                             .primary()
                             .icon(icon(Ph::FloppyDisk))
-                            .label(if matches!(prompt, Prompt::UnsavedOnVaultSwitch(_)) {
-                                "Save and switch"
-                            } else {
-                                "Save and lock"
-                            })
+                            .label(save)
                             .on_click(cx.listener(|this, _, _, cx| this.lock_choice(LockChoice::SaveAndLock, cx))),
                     );
             }
@@ -1228,7 +1228,7 @@ fn dialog_icon(prompt: &Prompt) -> Ph {
         | Prompt::ConfirmBoundEntry { moving: false, .. } => Ph::Trash,
         Prompt::ConfirmEmptyBin => Ph::Recycle,
         Prompt::History(_) => Ph::ClockCounterClockwise,
-        Prompt::UnsavedOnLock | Prompt::UnsavedOnVaultSwitch(_) => Ph::Lock,
+        Prompt::UnsavedOnLock | Prompt::UnsavedOnVaultSwitch(_) | Prompt::UnsavedOnQuit => Ph::Lock,
         Prompt::ChangeKey => Ph::Key,
         Prompt::UnsavedOnDuplicate { .. } => Ph::Copy,
         Prompt::Import => Ph::DownloadSimple,

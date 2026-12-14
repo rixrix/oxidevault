@@ -19,7 +19,7 @@ use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use crate::access::registration::{self, Browser};
 #[cfg(target_os = "macos")]
 use crate::access::{DesktopAccess, PromptSummary, notify, ui as local_ui};
-use crate::actions::About;
+use crate::actions::{About, guard_quit};
 use crate::icons::{Ph, icon};
 use crate::idle::{Activity, IDLE_CHECK_EVERY};
 use crate::session::{Session, SessionEvent, Undo};
@@ -135,9 +135,27 @@ impl OxideVault {
             }
         })
         .detach();
+        let app = cx.weak_entity();
+        guard_quit(window, cx, move |cx| app.update(cx, Self::may_quit).unwrap_or(true));
         this.watch_screen(window, cx);
         this.start_idle_watch(window, cx);
         this
+    }
+
+    /// False while the open vault has changes to ask about or a save to finish.
+    fn may_quit(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(shell) = self.shell() else { return true };
+        if shell.update(cx, Shell::may_quit) {
+            return true;
+        }
+        // The shell shows the question, so nothing may cover it.
+        self.about_open = false;
+        #[cfg(target_os = "macos")]
+        if self.access_panel.is_some() {
+            self.close_access_for_vault_action(cx);
+        }
+        cx.notify();
+        false
     }
 
     /// The unlock screen, when locked. Used by tests.
@@ -202,7 +220,7 @@ impl OxideVault {
                 cx.subscribe_in(session, window, |this, _, event: &SessionEvent, window, cx| {
                     // Dropping the session and shell drops every decrypted copy the UI held.
                     let path = match event {
-                        SessionEvent::Locked => None,
+                        SessionEvent::Locked | SessionEvent::Quit => None,
                         SessionEvent::SwitchTo(path) => Some(path.clone()),
                     };
                     #[cfg(target_os = "macos")]
@@ -222,6 +240,9 @@ impl OxideVault {
                     this.notice.get_or_insert("Locked.".into());
                     this.watch_screen(window, cx);
                     cx.notify();
+                    if matches!(event, SessionEvent::Quit) {
+                        cx.quit();
+                    }
                 }),
                 cx.observe(session, |this, _, cx| {
                     #[cfg(target_os = "macos")]

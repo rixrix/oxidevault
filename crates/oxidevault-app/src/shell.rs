@@ -65,6 +65,7 @@ impl Shell {
                     this.answer_leave(*choice, SessionEvent::SwitchTo(path.clone()), cx);
                 }
                 DialogEvent::Lock(choice) => this.answer_lock_prompt(*choice, cx),
+                DialogEvent::Quit(choice) => this.answer_leave(*choice, SessionEvent::Quit, cx),
                 DialogEvent::Switch { choice, to } => this.answer_switch_prompt(*choice, *to, cx),
                 DialogEvent::Duplicate { choice, id } => this.answer_duplicate_prompt(*choice, *id, cx),
             }),
@@ -178,6 +179,24 @@ impl Shell {
         self.session.update(cx, super::session::Session::lock);
     }
 
+    /// True if the app can quit now. Otherwise ask about the unsaved changes, or let the running
+    /// save finish first. The session then emits [`SessionEvent::Quit`], unless the answer was
+    /// Cancel or the save failed.
+    pub(crate) fn may_quit(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.has_unsaved(cx) {
+            self.session
+                .update(cx, |s, cx| s.set_prompt(Some(Prompt::UnsavedOnQuit), cx));
+            return false;
+        }
+        // A running save holds the vault, so its changes don't count as unsaved until it fails.
+        if self.session.read(cx).is_saving() {
+            self.session
+                .update(cx, |s, cx| s.save_then_leave(SessionEvent::Quit, cx));
+            return false;
+        }
+        true
+    }
+
     pub(crate) fn choose_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.read(cx).is_busy() || self.session.read(cx).prompt.is_some() {
             return;
@@ -229,6 +248,10 @@ impl Shell {
     fn answer_leave(&mut self, choice: LockChoice, next: SessionEvent, cx: &mut Context<Self>) {
         match choice {
             LockChoice::Cancel => {}
+            // Discarding a draft must not cut off a running save of earlier changes.
+            LockChoice::DiscardAndLock if self.session.read(cx).is_saving() => {
+                self.session.update(cx, |s, cx| s.save_then_leave(next, cx));
+            }
             LockChoice::DiscardAndLock => self.session.update(cx, |s, cx| s.leave(next, cx)),
             LockChoice::SaveAndLock => {
                 if let Err(message) = self.detail.update(cx, super::entry_detail::EntryDetailView::commit) {

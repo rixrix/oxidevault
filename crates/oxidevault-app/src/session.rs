@@ -52,6 +52,8 @@ pub enum SessionEvent {
     /// The vault was locked; the session holds no data any more.
     Locked,
     SwitchTo(PathBuf),
+    /// Locked as above, and the app quits next.
+    Quit,
 }
 
 /// Recovery belongs to this unlocked session. Only the copied revision can be left without
