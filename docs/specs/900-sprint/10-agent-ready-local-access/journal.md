@@ -1052,3 +1052,30 @@ A script on the page must not be able to start a fill. Task 3.1 should add a tes
 
 **Related Files**: crates/oxidevault-app/src/shell.rs, crates/oxidevault-app/src/entry_editor.rs, crates/oxidevault-app/src/theme.rs, crates/oxidevault-app/src/icons.rs, crates/oxidevault-app/tests/desktop_ui.rs
 **Participants**: @rixrix
+
+### ARL-D027 - Agent-led acceptance run for Phase 1, Chromium
+
+`status:done` `2026-12-14T10:28:22.000Z` `[phase-1, acceptance, evidence]`
+
+**Context**: `attended.sh chromium` was the last attended mode of task 1.6 without a run, and the popup fix of ARL-D020 was covered on Chromium by unit tests only. Entries ARL-D024 to ARL-D026 belong to the Phase 2 branch.
+
+**Summary**: All eleven scenarios passed in one run, on macOS 26.6.1 on Apple silicon with Chrome for Testing 156.0.8078.4 and the bundle of the Phase 1 code. The script reported no failed check. An agent operated the desktop, and the maintainer typed the passwords and unlocked the vault.
+
+**Progress**:
+
+- [x] Pairing: the six digits were the same in the browser and on the desktop, both times. Deny gave `denied`, and Allow once gave `paired`.
+- [x] The popup offered the next fill after a pairing, a denial and a fill, without waiting for the browser to stop the background.
+- [x] Fill: Deny left the form empty. Allow once filled both fields.
+- [x] Reload, navigation and closing the page while the card waited each gave `document_changed`, and no card stayed on the desktop.
+- [x] An unanswered card expired. A paused desktop gave `suspended`, a locked vault gave `unavailable`, and a revoked browser gave `unpaired`. Local access stayed off after the unlock until it was enabled again.
+- [x] Leak scan of the throwaway folder and the logs, 214 files: the typed passwords were not found, with a control that had to be found. The scan does not see inside compressed or encrypted browser storage.
+
+**Notes**:
+
+- **[ARL-D027.N1]** **[2026-12-14T10:28:22.000Z]** The Chromium driver now brings the login page to the front before each toolbar action. The walkthrough asks a person to open the extension tab for the digits, and the toolbar action has to belong to the login page. The extension itself did not change.
+- **[ARL-D027.N2]** **[2026-12-14T10:28:22.000Z]** Screen finding: after the last browser is revoked, the setup guide returns to **Pair the browser** while **Try it** still says **Done**. It joins the Local access fixes of group 2.10.
+- **[ARL-D027.N3]** **[2026-12-14T10:28:22.000Z]** `scripts/check.rs` exited 0 with that driver change: 714 Rust tests and 45 extension tests passed, none failed. Only this journal changed afterwards.
+- **[ARL-D027.N4]** **[2026-12-14T10:28:22.000Z]** Every mode of task 1.6 has now completed. That criterion and the attended one of task 1.3 are left for the maintainer to mark. `[gate]`
+
+**Related Files**: extensions/browser/tests/desktop-steps.mjs, fixtures/local-access/attended.sh, 10-agent-ready-local-access.md
+**Participants**: @rixrix

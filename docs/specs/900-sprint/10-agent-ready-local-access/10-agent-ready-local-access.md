@@ -3,9 +3,9 @@ afx: true
 type: SPRINT
 status: Approved
 owner: "@rixrix"
-version: "2.11"
+version: "2.12"
 created_at: "2026-12-12T13:19:37.000Z"
-updated_at: "2026-12-14T09:23:19.000Z"
+updated_at: "2026-12-14T10:35:50.000Z"
 tags: ["10-agent-ready-local-access", "sprint"]
 approval:
   spec: Approved # Draft | Approved
@@ -993,6 +993,7 @@ After G1, Phases 2, 3 and 4 touch separate files and run as three lanes. Within 
 - [x] Confirm in reach: after a duration is chosen its confirm button is beside the choices and inside the window at the smallest window size. **Deny** keeps the default focus and the card's expiry is unchanged.
 - [ ] Controls stay put: a test shows a card, then a notice, a second card and the setup guide, and the first card's buttons keep their bounds. Results that were inline notices use the notification component.
 - [x] Setup guide: once setup has been completed it opens only from **Show setup guide**, including after the last client is revoked.
+- [ ] Setup guide after a revoke: when an earlier step has to be done again, no later step is shown as **Done**. A test revokes the last client after a delivered fill. Ref: journal `ARL-D027.N2`.
 - [x] Move by keyboard: **Move to group...** is in the action table, the Entry menu and the palette. The bound-entry dialog still precedes the move.
 - [ ] Stated consequence: the bound-entry dialog says that a timed approval covering the entry will end. After a move, an edit or a delete made in the app, the approval leaves the screen at once and a notification names the project and the reason and shows no value. A negative test: an approval whose entry did not change stays.
 - [ ] Turn-on offer: with local access off and at least one paired client, the vault view offers to turn it on. A test asserts that no request is served before the offer is chosen and that the app never turns local access on by itself.
