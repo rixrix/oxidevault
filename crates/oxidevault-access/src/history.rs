@@ -239,11 +239,16 @@ pub enum GrantEndReason {
     HistoryWriteFailed,
     /// The person logged out of the operating system session.
     Logout,
+    /// An entry the grant covers was moved, recycled, deleted or edited, or its revision
+    /// could not be computed.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-DATA]
+    EntryChanged,
 }
 
 impl GrantEndReason {
     /// Every reason.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Lifetime,
         Self::UseCount,
         Self::Stopped,
@@ -260,6 +265,7 @@ impl GrantEndReason {
         Self::ProgramChanged,
         Self::HistoryWriteFailed,
         Self::Logout,
+        Self::EntryChanged,
     ];
 
     /// Stable stored name.
@@ -281,6 +287,7 @@ impl GrantEndReason {
             Self::ProgramChanged => "program_changed",
             Self::HistoryWriteFailed => "history_write_failed",
             Self::Logout => "logout",
+            Self::EntryChanged => "entry_changed",
         }
     }
 

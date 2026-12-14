@@ -1,6 +1,8 @@
 //! What version 3 added to the contract: the release basis of a `launch` answer,
 //! `list_projects` and its bounds, client labels, and history records for grants.
 //! A grant is held by the desktop alone, so most of this file asserts an absence.
+//! Version 4 kept all of it. The request vocabulary below is the current one, and
+//! `contract_v4.rs` covers what version 4 added.
 
 use std::collections::BTreeSet;
 use std::io::{self, ErrorKind};
@@ -10,7 +12,7 @@ use oxidevault_access::history::{
     MIN_GRANT_LIFETIME, grant_use_limit, valid_grant_lifetime,
 };
 use oxidevault_access::protocol::{
-    Bearer, BindingState, FillOutcome, Incoming, ListedAlias, ListedEnvironment, MAX_FRAME, MAX_GRANT_USES,
+    Bearer, BindingState, FillFields, FillOutcome, Incoming, ListedAlias, ListedEnvironment, MAX_FRAME, MAX_GRANT_USES,
     MAX_LIST_BYTES, MAX_LISTED_ALIASES, MAX_LISTED_ENVIRONMENTS, MAX_LISTED_NAME, Operation, Outcome, ProjectState,
     Receipt, Release, Reply, Request, ResultBody, Role, Secret, VERSION, read_incoming, read_reply, read_request,
     write_reply, write_request, write_unsupported_version,
@@ -18,7 +20,7 @@ use oxidevault_access::protocol::{
 use oxidevault_access::template::{MAX_CLIENT_LABEL, MAX_ENVIRONMENT, valid_client_label, valid_environment};
 use serde_json::{Value, json};
 
-const MESSAGES: &str = include_str!("fixtures/protocol-v3.json");
+const MESSAGES: &str = include_str!("fixtures/protocol-v4.json");
 const OLDER: &str = include_str!("fixtures/protocol-v2.json");
 const LABELS: &str = include_str!("fixtures/client-labels.json");
 const NAMES: &str = include_str!("fixtures/environment-names.json");
@@ -56,8 +58,8 @@ fn encoded(reply: &Reply) -> io::Result<Value> {
 
 #[test]
 fn the_version_rose_and_an_older_client_is_told_so() -> io::Result<()> {
-    assert_eq!(VERSION, 3);
-    // Every request the previous version froze is now answered as another version.
+    const { assert!(VERSION > 2) };
+    // Every request version 2 froze is answered as another version.
     for message in section(OLDER, "requests") {
         assert_eq!(message["v"], 2);
         let id = message["id"].as_str().expect("id");
@@ -74,7 +76,7 @@ fn the_version_rose_and_an_older_client_is_told_so() -> io::Result<()> {
             json!({"v": 2, "id": id, "ok": false, "code": "unsupported_version"})
         );
     }
-    // A reply in the previous version is not read as a current one.
+    // A version 2 reply is not read as a current one.
     for message in section(OLDER, "replies") {
         assert!(read_reply(&mut &framed(&message)[..]).is_err());
     }
@@ -181,6 +183,7 @@ fn every_request() -> io::Result<Vec<Operation>> {
         Operation::Authenticate {
             role: Role::Terminal,
             bearer: Bearer::new("5b".repeat(32))?,
+            build: "0.2.6".into(),
         },
         Operation::CheckBindings {
             project: PROJECT.into(),
@@ -210,12 +213,34 @@ fn every_request() -> io::Result<Vec<Operation>> {
             origin: "https://example.test".into(),
             action: "https://example.test/login".into(),
             nonce: "a1".into(),
+            fields: FillFields::Both,
         },
         Operation::RedeemFill { ticket: "t1".into() },
         Operation::FillAck {
             ticket: "t1".into(),
             receipt: Receipt::Received,
             outcome: FillOutcome::Filled,
+        },
+        Operation::Describe {
+            project: PROJECT.into(),
+            environment: Some("staging".into()),
+        },
+        Operation::DoctorProbe {
+            project: Some(PROJECT.into()),
+            environment: Some("staging".into()),
+        },
+        Operation::ClientOverview {},
+        Operation::ScanExact {
+            project: PROJECT.into(),
+            environment: Some("staging".into()),
+            paths: vec![".env".into()],
+        },
+        Operation::WorktreeOffer {
+            folder: "/synthetic/project-feature".into(),
+        },
+        Operation::GitCredential {
+            host: "git.example.test".into(),
+            path: Some("team/repo.git".into()),
         },
     ];
     let kinds: BTreeSet<&str> = all
@@ -234,6 +259,12 @@ fn every_request() -> io::Result<Vec<Operation>> {
             Operation::PrepareFill { .. } => "prepare_fill",
             Operation::RedeemFill { .. } => "redeem_fill",
             Operation::FillAck { .. } => "fill_ack",
+            Operation::Describe { .. } => "describe",
+            Operation::DoctorProbe { .. } => "doctor_probe",
+            Operation::ClientOverview {} => "client_overview",
+            Operation::ScanExact { .. } => "scan_exact",
+            Operation::WorktreeOffer { .. } => "worktree_offer",
+            Operation::GitCredential { .. } => "git_credential",
         })
         .collect();
     assert_eq!(kinds.len(), all.len(), "one sample for each request");
@@ -257,7 +288,11 @@ fn no_request_creates_extends_lists_or_marks_a_grant() -> io::Result<()> {
         [
             "authenticate",
             "check_bindings",
+            "client_overview",
+            "describe",
+            "doctor_probe",
             "fill_ack",
+            "git_credential",
             "launch",
             "launch_ack",
             "launch_failed",
@@ -266,8 +301,10 @@ fn no_request_creates_extends_lists_or_marks_a_grant() -> io::Result<()> {
             "pair_confirm",
             "prepare_fill",
             "redeem_fill",
+            "scan_exact",
             "show_project",
             "workflow_status",
+            "worktree_offer",
         ]
     );
     assert_eq!(
@@ -277,16 +314,22 @@ fn no_request_creates_extends_lists_or_marks_a_grant() -> io::Result<()> {
             "argv",
             "bearer",
             "binding",
+            "build",
             "code",
             "document_id",
             "environment",
             "executable",
+            "fields",
+            "folder",
+            "host",
             "id",
             "label",
             "nonce",
             "op",
             "origin",
             "outcome",
+            "path",
+            "paths",
             "project",
             "receipt",
             "ref",
@@ -387,21 +430,24 @@ fn listed(rows: Vec<ListedEnvironment>) -> io::Result<Reply> {
 fn list_projects_takes_nothing_and_needs_a_terminal_pair() -> io::Result<()> {
     let mut wire = Vec::new();
     write_request(&mut wire, &Request::new("r1", Operation::ListProjects {})?)?;
-    assert_eq!(body(&wire), json!({"v": 3, "id": "r1", "op": "list_projects"}));
+    assert_eq!(body(&wire), json!({"v": 4, "id": "r1", "op": "list_projects"}));
     assert!(matches!(
         read_request(&mut &wire[..])?.operation(),
         Operation::ListProjects {}
     ));
     // It cannot select a vault, a folder, a page or a value.
     for member in ["vault", "project", "environment", "limit", "offset", "values", "entry"] {
-        let mut message = json!({"v": 3, "id": "r1", "op": "list_projects"});
+        let mut message = json!({"v": 4, "id": "r1", "op": "list_projects"});
         message[member] = json!("EXAMPLE_MARKER");
         assert!(refused(&message), "list_projects accepted {member}");
     }
     for operation in every_request()? {
         let role = operation.required_role();
         let expected = match &operation {
-            Operation::PairBegin { .. } | Operation::PairConfirm { .. } | Operation::Authenticate { .. } => None,
+            Operation::PairBegin { .. }
+            | Operation::PairConfirm { .. }
+            | Operation::Authenticate { .. }
+            | Operation::DoctorProbe { .. } => None,
             Operation::PrepareFill { .. } | Operation::RedeemFill { .. } | Operation::FillAck { .. } => {
                 Some(Role::Browser)
             }
@@ -541,7 +587,7 @@ fn a_project_list_has_no_place_for_a_field_value() -> io::Result<()> {
         "value", "secret", "title", "entry", "field", "username", "password", "env", "bearer", "url",
     ] {
         for depth in 0..3 {
-            let mut message = json!({"v": 3, "id": "r1", "ok": true, "result": wire["result"].clone()});
+            let mut message = json!({"v": 4, "id": "r1", "ok": true, "result": wire["result"].clone()});
             let target = match depth {
                 0 => &mut message["result"],
                 1 => &mut message["result"]["projects"][0],
@@ -581,7 +627,7 @@ fn a_client_label_follows_the_environment_name_rule() -> io::Result<()> {
         write_request(&mut wire, &begin(label)?)?;
         assert_eq!(
             body(&wire),
-            json!({"v": 3, "id": "r1", "op": "pair_begin", "role": "terminal", "label": label})
+            json!({"v": 4, "id": "r1", "op": "pair_begin", "role": "terminal", "label": label})
         );
         assert!(matches!(
             read_request(&mut &wire[..])?.operation(),
@@ -594,7 +640,7 @@ fn a_client_label_follows_the_environment_name_rule() -> io::Result<()> {
         let kind = case["kind"].as_str().expect("kind");
         assert!(!valid_client_label(label), "{label:?} ({kind}) should be refused");
         assert!(begin(label).is_err(), "{label:?} ({kind}) was sent");
-        let wire = json!({"v": 3, "id": "r1", "op": "pair_begin", "role": "terminal", "label": label});
+        let wire = json!({"v": 4, "id": "r1", "op": "pair_begin", "role": "terminal", "label": label});
         assert!(refused(&wire), "{label:?} ({kind}) was read");
         kinds.insert(kind);
     }
@@ -634,21 +680,21 @@ fn a_client_label_follows_the_environment_name_rule() -> io::Result<()> {
     write_request(&mut wire, &Request::new("r1", unlabelled)?)?;
     assert_eq!(
         body(&wire),
-        json!({"v": 3, "id": "r1", "op": "pair_begin", "role": "terminal"})
+        json!({"v": 4, "id": "r1", "op": "pair_begin", "role": "terminal"})
     );
     assert!(matches!(
         read_request(&mut &wire[..])?.operation(),
         Operation::PairBegin { label: None, .. }
     ));
     assert!(refused(
-        &json!({"v": 3, "id": "r1", "op": "pair_begin", "role": "terminal", "label": null})
+        &json!({"v": 4, "id": "r1", "op": "pair_begin", "role": "terminal", "label": null})
     ));
     // Only `pair_begin` carries one.
     assert!(refused(
-        &json!({"v": 3, "id": "r1", "op": "pair_confirm", "code": "123456", "label": "editor"})
+        &json!({"v": 4, "id": "r1", "op": "pair_confirm", "code": "123456", "label": "editor"})
     ));
     assert!(refused(
-        &json!({"v": 3, "id": "r1", "op": "list_projects", "label": "editor"})
+        &json!({"v": 4, "id": "r1", "op": "list_projects", "label": "editor"})
     ));
     Ok(())
 }
@@ -760,6 +806,8 @@ fn a_grant_ends_for_one_of_the_listed_reasons() {
         "program_changed",
         "history_write_failed",
         "logout",
+        // Added in version 4.
+        "entry_changed",
     ];
     assert_eq!(GrantEndReason::ALL.map(GrantEndReason::as_str), names);
     assert_eq!(

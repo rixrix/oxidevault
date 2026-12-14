@@ -87,9 +87,31 @@ fn read_supported(input: &mut impl Read) -> io::Result<Request> {
 enum Expected {
     Code,
     Bearer,
+    /// The empty acknowledgement of `fill_ack`.
     Empty,
+    /// The version 4 answer to `authenticate`. The bare acknowledgement of version 3 is not one.
+    Session,
     Ticket,
     Login,
+}
+
+/// Whether the desktop's outcome is a kind that the request allows. A failure always is.
+/// The build a `Session` carries is passed on to the browser as it is, and nothing else.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-API]
+#[cfg(any(target_os = "macos", test))]
+fn admits(kind: Expected, outcome: &protocol::Outcome) -> bool {
+    use protocol::{Outcome, ResultBody};
+    matches!(
+        (kind, outcome),
+        (_, Outcome::Failure(_))
+            | (Expected::Code, Outcome::Success(ResultBody::PairCode { .. }))
+            | (Expected::Bearer, Outcome::Success(ResultBody::Paired { .. }))
+            | (Expected::Empty, Outcome::Success(ResultBody::Authenticated))
+            | (Expected::Session, Outcome::Success(ResultBody::Session { .. }))
+            | (Expected::Ticket, Outcome::Success(ResultBody::Ticket { .. }))
+            | (Expected::Login, Outcome::Success(ResultBody::Login { .. }))
+    )
 }
 
 fn expected(operation: &Operation) -> Option<Expected> {
@@ -102,8 +124,8 @@ fn expected(operation: &Operation) -> Option<Expected> {
         Operation::PairConfirm { .. } => Some(Expected::Bearer),
         Operation::Authenticate {
             role: Role::Browser, ..
-        }
-        | Operation::FillAck { .. } => Some(Expected::Empty),
+        } => Some(Expected::Session),
+        Operation::FillAck { .. } => Some(Expected::Empty),
         Operation::PrepareFill { .. } => Some(Expected::Ticket),
         Operation::RedeemFill { .. } => Some(Expected::Login),
         _ => None,
@@ -118,7 +140,6 @@ mod desktop {
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
 
-    use oxidevault_access::protocol::{Outcome, ResultBody};
     use oxidevault_access::transport;
 
     use super::{Code, Expected, Reply, Request, expected, invalid, io, protocol, read_supported, write_native};
@@ -177,15 +198,7 @@ mod desktop {
             let reply = protocol::read_reply(&mut socket)?;
             let mut slot = pending.lock().map_err(|_| invalid())?;
             let (id, kind) = slot.take().ok_or_else(invalid)?;
-            let allowed = matches!(
-                (kind, reply.outcome()),
-                (_, Outcome::Failure(_))
-                    | (Expected::Code, Outcome::Success(ResultBody::PairCode { .. }))
-                    | (Expected::Bearer, Outcome::Success(ResultBody::Paired { .. }))
-                    | (Expected::Empty, Outcome::Success(ResultBody::Authenticated))
-                    | (Expected::Ticket, Outcome::Success(ResultBody::Ticket { .. }))
-                    | (Expected::Login, Outcome::Success(ResultBody::Login { .. }))
-            );
+            let allowed = super::admits(kind, reply.outcome());
             if reply.id() != id || !allowed {
                 return Err(invalid());
             }
@@ -233,6 +246,23 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use protocol::{Outcome, ResultBody};
+
+    #[test]
+    fn a_session_admits_authenticate_and_nothing_else_does() {
+        let session = Outcome::Success(ResultBody::Session {
+            build: "0.2.6+synthetic".into(),
+        });
+        let bare = Outcome::Success(ResultBody::Authenticated);
+        let shown = Outcome::Success(ResultBody::Shown);
+        assert!(admits(Expected::Session, &session));
+        assert!(!admits(Expected::Session, &bare));
+        assert!(!admits(Expected::Session, &shown));
+        // A session answers no other request, and a failure answers any.
+        assert!(!admits(Expected::Empty, &session));
+        assert!(admits(Expected::Empty, &bare));
+        assert!(admits(Expected::Session, &Outcome::Failure(Code::Unpaired)));
+    }
 
     fn allowed(arguments: &[&str]) -> bool {
         caller_allowed(&arguments.iter().map(OsString::from).collect::<Vec<_>>())
