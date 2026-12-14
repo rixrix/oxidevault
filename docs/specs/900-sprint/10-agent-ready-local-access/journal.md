@@ -1112,3 +1112,14 @@ A script on the page must not be able to start a fill. Task 3.1 should add a tes
 
 **Related Files**: docs/security/threat-model.md, 10-agent-ready-local-access.md
 **Participants**: @rixrix
+
+### ARL-D030 - The maintainer accepted the sleep check of task 2.11
+
+`status:done` `2026-12-14T11:20:33.000Z` `[phase-2, acceptance, decision]`
+
+**Context**: Only the maintainer marks an attended criterion. ARL-D029 recorded the result.
+
+**Summary**: The maintainer accepted the sleep check, with the limit in ARL-D029.N2. Every criterion of task 2.11 is now met.
+
+**Related Files**: 10-agent-ready-local-access.md
+**Participants**: @rixrix

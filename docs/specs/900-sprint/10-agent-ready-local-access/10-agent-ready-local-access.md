@@ -5,7 +5,7 @@ status: Approved
 owner: "@rixrix"
 version: "2.12"
 created_at: "2026-12-12T13:19:37.000Z"
-updated_at: "2026-12-14T10:43:33.000Z"
+updated_at: "2026-12-14T11:20:33.000Z"
 tags: ["10-agent-ready-local-access", "sprint"]
 approval:
   spec: Approved # Draft | Approved
@@ -1009,7 +1009,7 @@ After G1, Phases 2, 3 and 4 touch separate files and run as three lanes. Within 
 - [x] A new decision record replaces `ADR-0001` with the decision of Open Question 19.
 - [x] The core check accepts the right password and key file and refuses a wrong, missing or extra one. It writes nothing, and no error names which part was wrong.
 - [x] The cover appears at the idle time for an open draft and for an unsaved change. A clean vault still locks.
-- [ ] The idle timer counts sleep. A machine that slept past the idle time shows the lock or the cover before any vault content after the wake. A test advances the sleep-counting clock alone, and an attended sleep confirms it.
+- [x] The idle timer counts sleep. A machine that slept past the idle time shows the lock or the cover before any vault content after the wake. A test advances the sleep-counting clock alone, and an attended sleep confirms it.
 - [x] While covered, nothing from the vault is drawn, read out, copied or searchable, and no menu action, shortcut or local access request reaches the vault.
 - [x] The right credentials return to the same draft with the same selection. A wrong answer keeps the cover and adds the delay.
 - [x] Quit, window close and system sleep while covered follow the rules for unsaved changes and show no vault content.
