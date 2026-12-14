@@ -73,7 +73,7 @@ pub(crate) fn summary(entry: &EntryRef<'_>) -> EntrySummary {
     }
 }
 
-fn access_entry(vault: &Vault, id: EntryId, at: Timestamp) -> Result<EntryRef<'_>, AccessFieldError> {
+pub(crate) fn access_entry(vault: &Vault, id: EntryId, at: Timestamp) -> Result<EntryRef<'_>, AccessFieldError> {
     let entry = vault.db.entry(id).ok_or(AccessFieldError::EntryMissing)?;
     if groups::in_recycle_bin(vault, entry.parent().id()) {
         return Err(AccessFieldError::Recycled);

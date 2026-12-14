@@ -18,12 +18,12 @@ use crate::guard::Preservation;
 use crate::health::HealthScan;
 use crate::import::ImportPlan;
 use crate::model::{
-    AccessCandidate, AccessFieldError, AccessFieldValue, Credentials, EntryDetail, EntryEdit, EntryId, EntrySummary,
-    GroupId, GroupNode, HistoryItem, SearchScope, Timestamp, TotpCode,
+    AccessCandidate, AccessFieldError, AccessFieldValue, AccessRevision, AccessRevisionError, Credentials, EntryDetail,
+    EntryEdit, EntryId, EntrySummary, GroupId, GroupNode, HistoryItem, SearchScope, Timestamp, TotpCode,
 };
 use crate::settings::{self, VaultSettings, VaultWarning};
 use crate::vault::Vault;
-use crate::{SecretString, attachments, entries, groups, history, search, totp, transfer};
+use crate::{SecretString, attachments, entries, groups, history, revision, search, totp, transfer};
 
 pub enum Command {
     // ---- read ----
@@ -468,6 +468,31 @@ impl VaultService {
         at: Timestamp,
     ) -> Result<AccessFieldValue, AccessFieldError> {
         entries::read_access_field(&self.vault, id, name, at)
+    }
+
+    /// Compute a salted digest of the entry's current content, to compare with one taken when
+    /// a timed approval was given. Any move of the entry or of a containing group, recycle,
+    /// restore, or edit of a field, tag, attachment, time or other setting gives a different
+    /// revision. History versions are not covered. Reads only; the vault is not changed.
+    ///
+    /// The revision derives from vault content alone, so an unchanged entry gives an equal
+    /// revision after a save, a lock and a reopen. Revisions are comparable only under the
+    /// same salt; pass a fresh random salt for each approval and keep both in memory.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-SEC]
+    ///
+    /// # Errors
+    /// Returns [`AccessRevisionError::SaltTooShort`] for a salt shorter than
+    /// [`AccessRevision::MIN_SALT_LEN`], and [`AccessRevisionError::Entry`] with the same reason
+    /// [`VaultService::check_access_field`] gives if the entry is missing, recycled or expired
+    /// at the supplied UTC time. Either error ends the approval.
+    pub fn access_entry_revision(
+        &self,
+        id: EntryId,
+        salt: &[u8],
+        at: Timestamp,
+    ) -> Result<AccessRevision, AccessRevisionError> {
+        revision::access_entry_revision(&self.vault, id, salt, at)
     }
 
     /// True if the file was KDBX 4.0 when unlocked, so saving writes KDBX 4.1.
