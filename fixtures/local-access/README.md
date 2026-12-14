@@ -1,6 +1,6 @@
 # Local access walkthrough
 
-This walkthrough connects two projects and a browser to the synthetic vault, then tries single approvals, timed approvals, a timed approval that outlasts the vault lock, and a pause. It applies to the Apple silicon development build. Use synthetic data only. Every command prints at most a literal such as `local`, never a bound value.
+This walkthrough connects two projects and a browser to the synthetic vault, then tries single approvals, timed approvals, a timed approval that outlasts the vault lock, a pause, and the five checks of the debt gate: an entry move, **Not now**, a user switch, sleep and quit. It applies to the Apple silicon development build with local access protocol version 4. Use synthetic data only. Every command prints at most a literal such as `local`, never a bound value.
 
 Each step names its window:
 
@@ -16,17 +16,17 @@ The project has two template files, `.env.oxidevault` and `.env.oxidevault.stagi
 
 ## Part 1: Prepare
 
-1. **Terminal A.** At the repository root, build the test bundle. Skip this if a review bundle exists for this revision. It needs Node 22.12 or later, npm and the contributor Rust toolchain.
+1. **Terminal A.** At the repository root, build the test bundle. Skip this if a bundle for this revision exists. It needs Node 22.12 or later, npm and the contributor Rust toolchain.
 
    ```sh
-   scripts/mac-bundle.rs dev target/sprint-09-review
+   scripts/mac-bundle.rs dev target/attended
    ```
 
 2. **Terminal A.** Set up the working folder and start the desktop on a copy of the vault.
 
    ```sh
    export OV="$PWD"
-   export APP="$OV/target/sprint-09-review/OxideVault.app"
+   export APP="$OV/target/attended/OxideVault.app"
    export W=/private/tmp/ov-walkthrough
    export OXIDEVAULT_ACCESS_DIR="$W/profile"
    mkdir -p "$W/home" "$W/second"
@@ -38,7 +38,7 @@ The project has two template files, `.env.oxidevault` and `.env.oxidevault.stagi
 
    ```sh
    export OV="$PWD"
-   export APP="$OV/target/sprint-09-review/OxideVault.app"
+   export APP="$OV/target/attended/OxideVault.app"
    export OXIDEVAULT_ACCESS_DIR=/private/tmp/ov-walkthrough/profile
    export PATH="$APP/Contents/MacOS:$PATH"
    cd fixtures/local-access
@@ -79,7 +79,7 @@ The project has two template files, `.env.oxidevault` and `.env.oxidevault.stagi
 
    ```sh
    export OV="$PWD"
-   export APP="$OV/target/sprint-09-review/OxideVault.app"
+   export APP="$OV/target/attended/OxideVault.app"
    export OXIDEVAULT_ACCESS_DIR=/private/tmp/ov-walkthrough/profile
    export PATH="$APP/Contents/MacOS:$PATH"
    export OXIDEVAULT_CLIENT=second
@@ -158,7 +158,7 @@ The project has two template files, `.env.oxidevault` and `.env.oxidevault.stagi
 
 4. **Desktop.** Unlock. **What ran while the vault was locked** lists the command, its count and the first and last times. Choose **Dismiss**. If the header reads **Off for this vault**, choose **Enable local access**: the grant carries on.
 
-5. **Desktop.** Lock again. This time choose **Stop all** on the lock screen, with no password. **Terminal B.** The command now answers `locked`.
+5. **Desktop.** Lock again. This time choose **Stop all** on the lock screen, with no password. **Terminal B.** The command now prints `OxideVault is not accepting requests` and `echo $?` prints `3`.
 
 6. **Desktop.** Unlock. The report shows the run and that the grant was stopped.
 
@@ -166,7 +166,7 @@ The project has two template files, `.env.oxidevault` and `.env.oxidevault.stagi
 
 1. **Desktop.** Open the first project and choose **Pause project**. It shows **Paused** and its timed approvals end.
 2. **Terminal B.** `run` ends with `suspended`. **Terminal C.** The second project still works: run `oxidevault-cli run -- /usr/bin/printenv APP_MODE`, then choose **Allow once**.
-3. **Desktop.** Choose **Resume project**. Open **Activity** and filter by **Grant created**, **Grant used** or **Grant ended** to see each timed approval.
+3. **Desktop.** Choose **Resume project**. Open **Activity** and filter by `grant_created`, `grant_used` or `grant_ended` to see each timed approval.
 
 ## Part 8: Fill a login in the browser
 
@@ -174,7 +174,7 @@ You need a Chromium-family browser in Applications and OpenSSL. The helper never
 
 1. **Desktop.** Create an entry with **New entry** (Command-N): any title, a made-up user name and password, and the URL `https://127.0.0.1:8443/login`. Save the entry and the vault.
 
-2. **Desktop.** On the **Browser** tab choose **Register** on the browser's row.
+2. **Desktop.** On the **Browsers** tab choose **Register** on the browser's row.
 
 3. **Terminal B.** One command starts the login page and a test browser with a fresh profile under the working folder and the extension loaded. It opens the login page without a certificate warning. For the bundle's extension add `--extension "$APP/Contents/Resources/browser"`.
 
@@ -192,37 +192,189 @@ You need a Chromium-family browser in Applications and OpenSSL. The helper never
 
 For Firefox 153 or later, register the Firefox row, start Firefox with `env HOME=/private/tmp/ov-walkthrough/home CFFIXED_USER_HOME=/private/tmp/ov-walkthrough/home` and its own `--no-remote --profile`, load `$APP/Contents/Resources/browser-firefox/manifest.json` from `about:debugging#/runtime/this-firefox`, and repeat steps 4 to 6. The temporary add-on and its pairing last until Firefox quits.
 
+## Part 9: Checks added by the debt gate
+
+Each check below needs the approval from a `run` of `oxidevault-cli run -- /usr/bin/printenv APP_MODE` in Terminal B. Answer each card within 60 seconds. If a result differs, record the step, what you saw and the build, macOS and browser versions. Leave out pairing codes, values and tokens.
+
+### A timed approval ended by moving its entry
+
+1. **Terminal B.** Run the command. **Desktop.** Choose **Allow for…**, **15 minutes**, leave **Keep working after the vault locks** empty, and choose **Allow for 15 minutes**. Terminal B prints `Covered by a grant until`, `(use 1 of 100)` and `local`.
+
+2. **Terminal B.** Run it again. It prints `(use 2 of 100)` with no card.
+
+3. **Desktop.** In the entry list right-click **Example Login** and choose **Move to group…**. On **Move an entry that local access uses?** choose **Choose where to move it**, pick **Email** and confirm. The status line reads **Moved.** Do not save.
+
+4. **Terminal B.** Run the command again. **Desktop.** A card appears. Terminal B does not print `Covered by a grant`. Choose **Deny**: the command prints nothing and `echo $?` prints `4`.
+
+5. **Desktop.** In **Activity**, filter by `grant_ended`. The newest row for this approval names `entry_changed`, and **Active grants** lists no approval.
+
+Recycling or deleting the entry, or changing any of its fields, tags or attachments, ends an approval the same way. Renaming a group does not.
+
+### Not now, then the same request
+
+1. **Terminal B.** Make a folder that is not added yet, with a template that holds only an alias, and run `setup` in it. The script's `prepare` makes such a folder as `second`.
+
+   ```sh
+   mkdir -p /private/tmp/ov-walkthrough/third
+   printf 'APP_MODE=third\nDEMO_USER={{demo_user}}\n' > /private/tmp/ov-walkthrough/third/.env.oxidevault
+   cd /private/tmp/ov-walkthrough/third
+   oxidevault-cli setup
+   ```
+
+2. **Desktop.** **Add this project?** appears. Choose **Not now**.
+
+3. **Terminal.** `setup` ends within a few seconds. It prints `declined on the desktop; this folder can ask again in` and a wait of 1 to 30 seconds, then the next step. `echo $?` prints `4`. It does not print `expired`.
+
+4. **Terminal.** At once, run `oxidevault-cli run -- /usr/bin/printenv APP_MODE` in the same folder. It prints the same message with a shorter wait, no card appears on the desktop, and `echo $?` prints `4`.
+
+5. **Terminal.** After the wait, run `setup` again. The card appears again. Choose **Not now** again, or **Add** to keep the folder. Then return to the first project with `cd "$OV/fixtures/local-access"`.
+
+### Quit ends timed approvals
+
+1. **Terminal B.** Run the command. **Desktop.** Choose **Allow for…**, **15 minutes**, leave the box empty, and choose **Allow for 15 minutes**. Run it again: `Covered by a grant`, `(use 2 of 100)`.
+
+2. **Desktop.** Quit with Command-Q. Quitting does not ask about unsaved changes, so an unsaved entry move is lost. The vault is a copy.
+
+3. **Terminal B.** Run the command. It prints `OxideVault is not accepting requests`, and `echo $?` prints `3`.
+
+4. **Terminal A.** Start the desktop again with the last command of Part 1, step 2. **Desktop.** Unlock and choose **Enable local access**. The terminal is still paired.
+
+5. **Terminal B.** Run the command. A card appears and the output has no `Covered by a grant`. Choose **Deny**. In **Activity**, filtered by `grant_ended`, the approval from before the quit says `quit`.
+
+### A fast user switch away and back (needs a person)
+
+This needs a second macOS account with Fast User Switching on. Local access turns off within the two-second recheck, which compares the owner of the console device with the app's user. It was observed with a switch to the login window (**Login Window…** in the user menu). A locked screen is not a switch.
+
+1. **Terminal B.** Run the command and allow it for 15 minutes with the box empty. It prints `Covered by a grant until`.
+
+2. **Person.** Switch to the second account with Fast User Switching. Stay there at least 10 seconds. In a terminal of that account run `stat -f %Su /dev/console` and note the answer. Switch back and log in. Do not touch the desktop window yet.
+
+3. **Terminal B.** Run `oxidevault-cli status` and then the command. Both print `OxideVault is not accepting requests` and `echo $?` prints `3`. No card appears.
+
+4. **Desktop.** The window shows `Local access was turned off because another user took over this computer. Turn it on to use it again.` Unlock the vault if it is locked. Local access has not reopened by itself. Choose **Turn on** (**Enable local access** in the header).
+
+5. **Terminal B.** Run the command. A card appears and the output has no `Covered by a grant`. Choose **Deny**. In **Activity**, filtered by `grant_ended`, the approval says `logout`.
+
+If the result differs, record: the macOS version; the `stat` answer from the second account; how long you stayed away; whether the notice showed; whether the command was still covered or local access was still on after you came back; and whether local access reopened without **Turn on**. A switch that is not detected stays a stated limit in the threat model.
+
+### Sleep past the end of a timed approval (needs a person)
+
+This needs a Mac that can sleep for seven minutes. It checks that the grant clock counts the time the machine sleeps. Locking the screen is not enough: choose **Sleep** in the Apple menu.
+
+1. **Terminal B.** Run the command. **Desktop.** Choose **Allow for…**, **Custom…**, enter `5`, choose **minutes**, tick **Keep working after the vault locks** and choose **Allow for 5 minutes**. Terminal B prints `Covered by a grant until` and a clock time. Note the time. Run it again: `(use 2 of 100)`.
+
+2. **Person.** Put the Mac to sleep from the Apple menu. Leave it asleep for at least seven minutes, so the approval ends while it sleeps. Wake it and log in. Do not touch the desktop window yet.
+
+3. **Terminal B.** Run the command. The output has no `Covered by a grant`. It prints `locked` or `OxideVault is not accepting requests` and `echo $?` prints `3`, or a card appears.
+
+4. **Desktop.** Unlock if asked and choose **Enable local access** if the header reads **Off for this vault**. In **Activity**, filtered by `grant_ended`, the approval says `lifetime`, not `locked`.
+
+If the command was still covered after the end time, the clock did not count the sleep. Record the macOS version, the end time, the wake time, the length of the sleep and the reason in **Activity**.
+
 ## Attended run in one script
 
-`fixtures/local-access/attended.sh` wraps the steps above for a repeatable run on the Apple silicon development build. Run it from any folder.
+`fixtures/local-access/attended.sh` wraps the steps above for a repeatable run on the Apple silicon development build. Run it from any folder. It prints each command, its exit status and what you should see, and it checks the exit status and the key words of the output for you. A failed check prints `CHECK FAILED` and the run goes on, so record every such line. Local access protocol version 4 is the one it expects.
+
+Use the subcommands in this order: `prepare`, `check`, the modes, `clean`. Before the first `prepare`, `check` reports the bundle as missing and exits 1. The script makes its own folder, `/private/tmp/oxidevault-attended.` and six characters, and prints it. The parts above use `/private/tmp/ov-walkthrough` instead. Use one or the other for a run, not both. The script also runs the entry move before the pause and the lock, where the parts above put it last.
 
 | Subcommand | What it does |
 | --- | --- |
-| `prepare` | Builds the development bundle under `target/attended`, makes a throwaway folder under the temp folder with a copy of the sample vault, and prints the command that starts the bundled app on that copy. |
-| `cli <folder>` | Runs the 18-step terminal walkthrough. It prints each command, its output and its exit status, and pauses at five gates until you press Return. |
-| `chromium <folder>` | Starts the Chromium step driver in a visible browser against the bundled native host and the folder's access directory. |
-| `firefox <folder>` | Starts the Firefox step driver the same way. |
-| `clean <folder>` | Removes the folder. It refuses a path outside the temp folder or without the marker file that `prepare` writes. |
+| `help` | Prints the usage. |
+| `check` | Reports what each mode needs: the bundle, Node, OpenSSL, Playwright, the browsers and the port. It builds and writes nothing. |
+| `prepare [--reuse]` | Builds the development bundle under `target/attended` (or reuses it), makes a throwaway folder under `/private/tmp` with a copy of the sample vault and a second project template, and prints the command that starts the bundled app on that copy. |
+| `cli <folder>` | Runs the terminal walkthrough, pausing at each gate until you press Return. |
+| `chromium <folder>` | Opens a visible Chromium-family browser with the extension from the bundle, sends the scenario steps to it and waits at each gate. |
+| `firefox <folder>` | The same for Firefox 153 or later. |
+| `clean <folder>` | Removes the folder. It refuses a path outside the temp folders or without the marker file that `prepare` writes. |
 
-The script prints no vault value, token or pairing code. `OXIDEVAULT_SITE_PORT` sets the login page port for the browser drivers (default 52819).
+The throwaway folder is under `/private/tmp` because the desktop's socket path, `<folder>/profile/ipc/broker.sock`, must fit in 103 bytes. A folder under the per-user temporary folder is too long for it, so the desktop could not open its endpoint. The script refuses a folder whose path is too long.
+
+The script prints no vault value, token or pairing code. A pairing code in a browser state line is replaced with `hidden`. `OXIDEVAULT_SITE_PORT` sets the login page port for the browser modes (default 52819).
+
+### Gates of the terminal walkthrough
+
+The gates are in this order. Each names what you do on the desktop and what you should see. A step that needs a card tells you the choice before the command runs.
+
+| Gate | You do | You should see |
+| --- | --- | --- |
+| 1 | Unlock the vault and choose **Enable local access**. | Header on. `status` then says this terminal is not paired, exit 3. |
+| 2 | Choose **Pair terminal**. | The pairing window opens for two minutes. `setup` follows at once. |
+| `setup` | Compare the code, type it in the terminal, **Allow once**, **Add**, then bind the three aliases on the **Projects** tab. | `setup` prints each alias as `ready` and ends with exit 0. |
+| 3 | Move **Example Login** to **Email**. | **Moved.** The next run asks again. See part 9. |
+| 4 | Check **Activity**, filtered by `grant_ended`. | `entry_changed` for the approval. |
+| 5 | Choose **Pause**. | `run` ends with `suspended`, exit 3. |
+| 6 | Choose **Resume**, then answer the next card with **Allow for…**, **4 hours** and **Keep working after the vault locks**. | `Covered by a grant until`. |
+| 7 | Lock with Command-L. If it asks about unsaved changes, choose **Save and lock**. | The approved command still runs. A different command ends with `locked`, exit 3. |
+| 8 | Choose **Stop all** on the lock screen. | The command ends with exit 3. |
+| 9 | Unlock and choose **Enable local access** if the header reads **Off for this vault**. | Local access on. |
+| **Not now** | Choose **Not now** on **Add this project?**, twice. | `declined on the desktop; this folder can ask again in N s`, exit 4, also for `run`. |
+| Quit | Allow the command for 15 minutes, quit with Command-Q, start the app again with the printed command, unlock, **Enable local access**. | Exit 3 and `OxideVault is not accepting requests` after the quit. A card after the restart. |
+| User switch | Optional, needs a person. Switch to another account and back. | Local access off, a notice, exit 3, and a card after **Turn on**. See part 9. |
+| Sleep | Optional, needs a person. Sleep for seven minutes with a 5 minute approval. | No `Covered by a grant` after the wake. See part 9. |
+| Last | Revoke this terminal on the **Clients** tab. | `status` says `unpaired`, exit 3. |
+
+The two optional steps ask `Run this step now? [y/N]`. The end of the run lists any you skipped, so a skipped step is not counted as passed.
+
+### Scenarios of the browser modes
+
+The browser modes load the extension from the bundle, not from the working tree, and send the steps themselves. You answer the gates. The second tab of the test browser is the extension page. Bring it to the front to read the pairing code. The driver returns to the login page by itself for each fill.
+
+Keep part of the desktop window visible during the run: macOS does not redraw a window that is fully covered. The vault locks after five minutes without input in it. In the throwaway home no browser has a folder yet, so the browser's row is under **Not installed** on the **Browsers** tab. **Register** works there. The scenario order is: pair then **Deny**, pair then **Allow once**, fill then **Deny**, fill then **Allow once**, reload, navigate and close while waiting, expiry, paused, locked, revoked. The script reads the extension's phase after each step and checks it.
+
+Before the first step the script pauses until you have done this on the desktop: unlock, **Enable local access**, **New entry** with the user name `synthetic-user`, the password `synthetic-password` and the URL `https://127.0.0.1:<port>/login`, saved, and **Register** on the browser's row of the **Browsers** tab. The values are synthetic and public on purpose: the `fields` check compares the filled fields with them. You type them yourself, because the script never types a password.
+
+| Scenario | You do | You should see |
+| --- | --- | --- |
+| Pair, Deny | **Pair browser**; compare the six digits in the browser's extension tab with the desktop and confirm; **Deny**. | Phase `compare`, then `denied`. |
+| Pair, Allow once | The same, then **Allow once**. | Phase `paired`. |
+| Fill, Deny | **Deny** the fill card. | Phase `desktop_approval`, then `denied`. The fields are empty. |
+| Fill, Allow once | Choose the entry, then **Allow once**. | Phase `filled`. Both fields hold the synthetic login. |
+| Reload, navigate, close | If a card is still showing, **Deny**. | Phase `document_changed` (or a cancelled phase). |
+| Expiry | Leave the card unanswered for about a minute. | Phase `expired` (or `timeout`). |
+| Paused | **Pause**, then **Resume**. | Phase `suspended`. |
+| Locked | Lock with Command-L, then unlock and **Enable local access**. | Phase `locked`. |
+| Revoked | Revoke the browser on the **Clients** tab. | Phase `unpaired`. |
+
+The Chromium mode needs a Chromium-family browser that accepts a debugging load of an unpacked extension, and Playwright outside the repository. Set them once:
+
+```sh
+export PW=/private/tmp/ov-playwright
+npm install --prefix "$PW" --ignore-scripts playwright
+export PLAYWRIGHT_MODULE="$PW/node_modules/playwright"
+export CHROMIUM_EXECUTABLE=/Applications/Chromium.app/Contents/MacOS/Chromium
+```
+
+The Firefox mode finds Firefox in `/Applications`, or uses `FIREFOX_EXECUTABLE`, and ends with `NOT RUN` and status 77 if it is older than 153. Both modes need OpenSSL. `attended.sh check` shows what is missing. Each browser step waits for the desktop for up to three minutes, so a person has time to answer.
 
 What you still do by hand:
 
 - Start the app with the printed command, unlock it and choose **Enable local access**.
-- Compare each pairing code on the desktop with the terminal or the popup, and type the terminal code yourself.
-- Answer every card on the desktop: allow, deny, allow for a time, pause, lock, stop all and revoke, as each gate says.
-- For the browser drivers, choose **New entry** and give it the URL `https://127.0.0.1:<port>/login` with a made-up user name and password. The script never types a password.
+- Compare each pairing code on the desktop with the terminal or the extension tab, and type the terminal code yourself.
+- Answer every card on the desktop and every gate, as each says.
+- For the browser modes, create the entry with the synthetic values above.
 - Check the Dock badge and the system notification when a card arrives.
+- For the user switch and sleep steps, be at the machine.
 
-The browser drivers read one step per line from the terminal: `action`, `click <op>`, `fire <op>`, `state`, `fields`, `reload`, `goto <path>`, `close`, `open`, `shot <file>`, `popshot <file>` and `quit`. Follow this scenario order: pair deny, pair allow, fill deny, fill allow, reload or navigate or close while waiting, expiry, paused, locked, revoked.
+What it cannot cover: the Dock badge and notification, the look of the desktop, Safari, other Chromium-family browsers than the one you name, and any platform other than macOS on Apple silicon. It does not replace the automated suites.
 
-What it cannot cover: the Dock badge and notification, the look of the desktop, Safari, other Chromium-family browsers than the one the driver finds, and any platform other than macOS on Apple silicon. It does not replace the automated suites.
+### Exit statuses
+
+| Status | Meaning |
+| --- | --- |
+| 0 | Done. |
+| 2 | Usage error, or an invalid template or request. |
+| 3 | The desktop could not serve the request: not paired, locked, local access off or suspended, busy, a missing binding, or not accepting requests. |
+| 4 | The request was refused: `denied`, `declined` with the wait, `expired`, `cancelled`, or a changed plan or binding. |
+| 5 | A protocol or transport error, including a version mismatch, or a provider failure. |
+| 7 | A client over its rate or cooling down. The CLI understands it, and the desktop does not send it yet. |
+
+A version mismatch prints `this CLI speaks version 4 and the desktop speaks version N` when the desktop is at version 4 or later. Against a version 3 desktop it prints `this CLI speaks version 4 and the desktop is older`.
 
 ## Clean up
 
-1. **Desktop.** Revoke the clients on the **Clients** tab, choose **Remove** for each browser registration on the **Browser** tab, choose **Turn off** and quit.
+1. **Desktop.** Revoke the clients on the **Clients** tab, choose **Remove** for each browser registration on the **Browsers** tab, choose **Turn off** and quit.
 
-2. **Terminal B.** Press Control-C to stop the helper. Quit the test browser.
+2. **Terminal B.** Press Control-C to stop the helper. Quit the test browser. Run `fixtures/local-access/attended.sh clean <folder>` for a folder made by `prepare`.
 
 3. **Terminal A.**
 
