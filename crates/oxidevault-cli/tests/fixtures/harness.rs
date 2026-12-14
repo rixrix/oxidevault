@@ -187,7 +187,7 @@ impl Setup {
                     Err(err) => return Err(err),
                 };
                 let answer = match request.operation() {
-                    Operation::Authenticate { .. } => Ok(ResultBody::Authenticated),
+                    Operation::Authenticate { .. } => Ok(session()),
                     // `None` closes the connection without an answer.
                     operation => match reply(operation) {
                         Some(answer) => answer,
@@ -201,6 +201,13 @@ impl Setup {
                 write_reply(stream, &frame)?;
             }
         })
+    }
+}
+
+/// The version 4 answer to `authenticate`.
+pub(crate) fn session() -> ResultBody {
+    ResultBody::Session {
+        build: "0.2.6+synthetic".into(),
     }
 }
 
@@ -320,4 +327,42 @@ impl Setup {
         text.replace(self.project.to_str().expect("UTF-8 path"), "/synthetic/project")
             .replace(self.root.to_str().expect("UTF-8 path"), "/synthetic/profile")
     }
+}
+
+impl Setup {
+    /// Run the client against a broker that accepts the credential and answers every later
+    /// request with the frame `frame` builds from the request ID. The shared script cannot
+    /// build a refusal that states a wait, and a test needs frames the encoder never writes,
+    /// such as a wait outside the bounds. Each frame is written as the transport frames it:
+    /// four bytes of little-endian length, then the JSON.
+    pub(crate) fn refused(&self, cmd: &mut Command, frame: impl Fn(&str) -> serde_json::Value) -> io::Result<Done> {
+        self.drive(cmd, b"", |stream| {
+            loop {
+                let request = match read_request(stream) {
+                    Ok(request) => request,
+                    Err(err) if matches!(err.kind(), ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset) => {
+                        return Ok(());
+                    }
+                    Err(err) => return Err(err),
+                };
+                if matches!(request.operation(), Operation::Authenticate { .. }) {
+                    write_reply(stream, &Reply::success(request.id(), session())?)?;
+                    continue;
+                }
+                let body = serde_json::to_vec(&frame(request.id())).map_err(io::Error::other)?;
+                let length = u32::try_from(body.len()).map_err(io::Error::other)?;
+                stream.write_all(&length.to_le_bytes())?;
+                stream.write_all(&body)?;
+            }
+        })
+    }
+}
+
+/// A refusal frame as the encoder writes it, at this protocol version.
+pub(crate) fn refusal(id: &str, code: &str, extra: &serde_json::Value) -> serde_json::Value {
+    let mut frame = serde_json::json!({"v": oxidevault_access::protocol::VERSION, "id": id, "ok": false, "code": code});
+    if let (Some(frame), Some(extra)) = (frame.as_object_mut(), extra.as_object()) {
+        frame.extend(extra.clone());
+    }
+    frame
 }

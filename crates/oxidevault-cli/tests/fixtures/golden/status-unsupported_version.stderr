@@ -1,3 +1,2 @@
-oxidevault-cli: unsupported protocol version
-The CLI and desktop builds differ.
-Next: rebuild or update both so they match.
+oxidevault-cli: this CLI speaks version 4 and the desktop is older
+Next: use the CLI and the desktop from the same release.

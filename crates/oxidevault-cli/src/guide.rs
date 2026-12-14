@@ -411,6 +411,57 @@ pub(crate) fn next_step(code: Code) -> Option<Guidance> {
     Some(guidance)
 }
 
+/// A wait for a person: seconds under a minute, otherwise minutes rounded up.
+#[cfg(target_os = "macos")]
+pub(crate) fn wait_text(seconds: u32) -> String {
+    if seconds < 60 {
+        format!("{seconds} s")
+    } else {
+        format!("{} min", seconds.div_ceil(60))
+    }
+}
+
+/// The message of a refusal that states a wait. Every line stays within 80 columns for the
+/// longest wait the protocol allows.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-4] [DES-ERR]
+#[cfg(target_os = "macos")]
+pub(crate) fn wait_message(code: Code, seconds: u32) -> String {
+    let wait = wait_text(seconds);
+    match code {
+        Code::Declined => format!("declined on the desktop; this folder can ask again in {wait}"),
+        Code::ClientLimited => format!("too many requests from this client; try again in {wait}"),
+        _ => format!("client paused after repeated denials; try again in {wait}"),
+    }
+}
+
+/// The one next step of a refusal that states a wait.
+#[cfg(target_os = "macos")]
+pub(crate) fn wait_next(code: Code) -> Guidance {
+    match code {
+        Code::Declined => Guidance::new("wait, then run `oxidevault-cli setup` in this folder to ask again."),
+        Code::ClientLimited => Guidance::new("wait, then run this again, with fewer requests at once."),
+        _ => Guidance::new("wait, then run this again and answer in OxideVault."),
+    }
+}
+
+/// The message of a version refusal. Without the desktop's version, the desktop is older.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-ERR]
+#[cfg(target_os = "macos")]
+pub(crate) fn version_message(desktop: Option<u32>) -> String {
+    let own = oxidevault_access::protocol::VERSION;
+    match desktop {
+        Some(desktop) => format!("this CLI speaks version {own} and the desktop speaks version {desktop}"),
+        None => format!("this CLI speaks version {own} and the desktop is older"),
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn same_release() -> Guidance {
+    Guidance::new("use the CLI and the desktop from the same release.")
+}
+
 /// Name the aliases that are not bound and where to bind them.
 #[cfg(target_os = "macos")]
 pub(crate) fn missing(aliases: &[&str], environment: Option<&str>) -> Guidance {

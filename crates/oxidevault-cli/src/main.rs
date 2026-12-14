@@ -2,10 +2,13 @@
 //!
 //! Results that a tool parses are written to stdout. Guidance, the waiting line and
 //! failures are written to stderr. Exit statuses: 0 the command completed, 2 invalid
-//! input or template, 3 unavailable bindings or session, 4 denied, cancelled or expired,
-//! 5 transport, launch or provider failure.
+//! input or template, 3 unavailable bindings or session, 4 denied, declined, cancelled or
+//! expired, 5 transport, launch or provider failure, 6 reserved for a `guard` or `scan`
+//! finding (added in a later task), 7 this client is paused by a rate limit or a cool-down
+//! and must wait.
 //!
 //! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-1] [FR-2] [FR-4] [FR-5] [FR-9] [FR-10] [FR-15] [FR-17] [DES-OUTPUT]
+//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-4] [NFR-2] [DES-ERR] [DES-API]
 
 #[cfg(target_os = "macos")]
 mod client;
@@ -36,6 +39,9 @@ struct Failure {
     state: Option<StatusError>,
     #[cfg(target_os = "macos")]
     remote: Option<Code>,
+    /// The seconds a `declined`, `client_limited` or `cooling_down` refusal says to wait.
+    #[cfg(target_os = "macos")]
+    retry_after_s: Option<u32>,
 }
 
 impl Failure {
@@ -47,6 +53,8 @@ impl Failure {
             state: None,
             #[cfg(target_os = "macos")]
             remote: None,
+            #[cfg(target_os = "macos")]
+            retry_after_s: None,
         }
     }
     fn input(message: &str) -> Self {
@@ -78,10 +86,14 @@ impl Failure {
             Code::Disabled => (3, "disabled"),
             Code::Suspended => (3, "suspended"),
             Code::Busy => (3, "busy"),
+            // The two waits carry the seconds. `Failure::refusal` words them with the wait.
+            Code::ClientLimited => (7, "too many requests from this client"),
+            Code::CoolingDown => (7, "client paused after repeated denials"),
             Code::Unavailable => (3, "OxideVault is not accepting requests"),
             Code::ResultTooLarge => (5, "result exceeds the local message limit"),
             Code::MissingBinding => (3, "missing binding"),
             Code::Denied => (4, "denied"),
+            Code::Declined => (4, "declined on the desktop"),
             Code::Expired => (4, "expired"),
             Code::Cancelled => (4, "cancelled"),
             Code::BindingChanged => (4, "binding changed"),
@@ -110,7 +122,32 @@ impl Failure {
             }),
             #[cfg(target_os = "macos")]
             remote: Some(code),
+            #[cfg(target_os = "macos")]
+            retry_after_s: None,
         }
+    }
+
+    /// The failure for a refusal as the reply carried it: the wait of `declined`,
+    /// `client_limited` and `cooling_down`, and the desktop's version of a version refusal.
+    /// No message holds anything but a number of seconds or a version.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-4] [NFR-2] [DES-ERR]
+    #[cfg(target_os = "macos")]
+    fn refusal(code: Code, retry_after_s: Option<u32>, supported: Option<u32>) -> Self {
+        let mut failure = Self::remote(code);
+        match (code, retry_after_s, supported) {
+            (Code::Declined | Code::ClientLimited | Code::CoolingDown, Some(seconds), _) => {
+                failure.message = guide::wait_message(code, seconds);
+                failure.next = Some(guide::wait_next(code));
+                failure.retry_after_s = Some(seconds);
+            }
+            (Code::UnsupportedVersion, _, desktop) => {
+                failure.message = guide::version_message(desktop);
+                failure.next = Some(guide::same_release());
+            }
+            _ => {}
+        }
+        failure
     }
 }
 

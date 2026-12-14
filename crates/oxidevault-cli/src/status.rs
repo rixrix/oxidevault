@@ -408,12 +408,18 @@ pub(crate) fn projects(json: bool, out: &mut impl Write) -> Result<(), Failure> 
 /// no rows, the state as `error` and the next step.
 fn projects_failure(json: bool, style: Style, failure: Failure, out: &mut impl Write) -> Result<(), Failure> {
     if json {
-        let value = serde_json::json!({
+        let mut value = serde_json::json!({
             "projects": [],
             "truncated": false,
             "error": error_state(&failure).as_str(),
             "next_step": next_step(Some(&failure)),
         });
+        // A refusal that states a wait adds its code and the seconds. No other member changes.
+        // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-4] [DES-ERR]
+        if let (Some(code), Some(seconds)) = (failure.remote, failure.retry_after_s) {
+            value["code"] = serde_json::json!(code);
+            value["retry_after_s"] = seconds.into();
+        }
         write_out(out, &render::value_json(&value, style.pretty))?;
     }
     Err(failure)
