@@ -29,6 +29,8 @@ await withBrowser({ nativeHost, accessRoot }, async (b) => {
       if (step === "quit") break;
       else if (step === "action") {
         // The toolbar action on the current login tab, also after it was closed and reopened.
+        // It belongs to the login page, also when a person left another tab in front.
+        await page.bringToFront();
         const cdp = await b.context.browser().newBrowserCDPSession();
         try {
           const { targetInfos } = await cdp.send("Target.getTargets", { filter: [{ type: "tab" }] });
@@ -39,6 +41,13 @@ await withBrowser({ nativeHost, accessRoot }, async (b) => {
           });
         } finally {
           await cdp.detach();
+        }
+        // The steps press the buttons of a popup page in a tab. Load it again, as a popup
+        // that opens on the login page does.
+        // The first one can still show the last outcome. The next one is ready.
+        for (let opened = 0; opened < 2; opened++) {
+          await b.ui.reload();
+          await new Promise((resolve) => setTimeout(resolve, 300));
         }
         say("ok action");
       }

@@ -35,7 +35,16 @@ await withFirefox(firefox, { nativeHost, accessRoot }, async (b) => {
           "(() => { document.querySelectorAll('panel').forEach((p) => { if (p.state === 'open' || p.state === 'showing') p.hidePopup?.(); }); return JSON.stringify(true); })()",
         );
         await new Promise((resolve) => setTimeout(resolve, 400));
+        // The action belongs to the login page, also when a person left another tab in front.
+        await b.call("browsingContext.activate", { context: b.page });
         await b.triggerAction();
+        // The steps press the buttons of a popup page in a tab. Load it again, as a popup
+        // that opens on the login page does.
+        // The first one can still show the last outcome. The next one is ready.
+        for (let opened = 0; opened < 2; opened++) {
+          await b.call("browsingContext.reload", { context: b.ui, wait: "complete" });
+          await new Promise((resolve) => setTimeout(resolve, 300));
+        }
         say("ok action");
       }
       else if (step === "click")
@@ -62,6 +71,9 @@ await withFirefox(firefox, { nativeHost, accessRoot }, async (b) => {
         (await b.call("browsingContext.reload", { context: b.page, wait: "complete" }),
         say("ok reload"));
       else if (step === "goto") (await b.open(b.url + arg.replace(/^\//, "")), say("ok goto"));
+      else if (step === "close")
+        (await b.call("browsingContext.close", { context: b.page }), say("ok close"));
+      else if (step === "open") (await b.reopen(), say("ok open"));
       else if (step === "shot") (await shot(b.page, arg), say("ok shot"));
       else if (step === "popshot") (await shot(b.ui, arg), say("ok popshot"));
       else say("unknown " + step);

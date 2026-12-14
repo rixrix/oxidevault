@@ -94,6 +94,7 @@ export function loadBackground(target) {
     runtime: {
       id,
       lastError: undefined,
+      getManifest: () => ({ version: "0.1.0" }),
       getURL: (file) => base + (file.startsWith("/") ? file : "/" + file),
       connectNative(name) {
         if (control.connectFails) throw new Error("synthetic");
@@ -152,7 +153,7 @@ export function loadBackground(target) {
     await control.settle();
     const port = control.port();
     const request = port.sent.at(-1);
-    port.message({ v: 3, id: request.id, ...body });
+    port.message({ v: 4, id: request.id, ...body });
     await control.settle();
     return request;
   };

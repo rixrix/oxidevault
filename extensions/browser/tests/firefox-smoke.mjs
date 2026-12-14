@@ -95,6 +95,18 @@ await withFirefox(
           true,
           scenario,
         );
+        // The popup that shows the outcome has no fill. The next one that opens on the page
+        // must offer it again, through its own button.
+        const primary = () =>
+          evaluate(ui, "Promise.resolve(JSON.stringify(document.getElementById('primary')?.dataset.op ?? null))");
+        const heading = () =>
+          evaluate(ui, "Promise.resolve(JSON.stringify(document.querySelector('h1')?.textContent ?? null))");
+        await until(
+          async () => ["Filled", "Delivery not confirmed"].includes(await heading()),
+          "the outcome in the popup",
+        );
+        await call("browsingContext.reload", { context: ui, wait: "complete" });
+        await until(async () => (await primary()) === "fill", "the fill button in the next popup");
       } else {
         assert.equal(
           await inPage(

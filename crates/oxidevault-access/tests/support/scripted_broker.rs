@@ -10,6 +10,9 @@ use oxidevault_access::protocol::{
     read_incoming, write_reply, write_unsupported_version,
 };
 
+/// The build identifier the scripted desktop reports when a client authenticates.
+pub(crate) const SYNTHETIC_BUILD: &str = "0.2.6+synthetic";
+
 /// What the broker knows about one environment of the project. `None` is the default one.
 pub(crate) struct Environment {
     pub(crate) bindings: BTreeMap<String, BindingState>,
@@ -42,10 +45,14 @@ impl Script {
     }
 
     fn answer(&self, authenticated: &mut Option<Role>, operation: &Operation) -> Result<ResultBody, Code> {
-        if let Operation::Authenticate { role, bearer } = operation {
+        if let Operation::Authenticate { role, bearer, .. } = operation {
             *authenticated = (bearer.expose() == self.bearer).then_some(*role);
+            // Version 4 answers with the desktop's build. The empty acknowledgement now
+            // answers only `launch_ack`, `launch_failed` and `fill_ack`.
             return if authenticated.is_some() {
-                Ok(ResultBody::Authenticated)
+                Ok(ResultBody::Session {
+                    build: SYNTHETIC_BUILD.into(),
+                })
             } else {
                 Err(Code::Unpaired)
             };

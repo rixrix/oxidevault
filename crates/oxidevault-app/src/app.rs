@@ -1137,6 +1137,22 @@ impl OxideVault {
         }
     }
 
+    /// Show what the broker ended with nobody asking: timed approvals after a clock failure,
+    /// or local access after another user took the console. The text is fixed.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-1] [FR-3] [DES-ERR]
+    fn show_access_notice(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = self.access.take_notice() else {
+            return;
+        };
+        self.show_access_result(Err(text.to_owned()), cx);
+        self.notice = Some(text.into());
+        if let Some(session) = self.session() {
+            session.update(cx, |session, cx| session.set_status(text, cx));
+        }
+        cx.notify();
+    }
+
     fn open_access(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !cfg!(all(target_arch = "aarch64", debug_assertions)) {
             return;
@@ -1196,6 +1212,7 @@ impl OxideVault {
                             if app.access.tick(open.as_ref().map(|entity| entity.read(cx)), now) {
                                 cx.notify();
                             }
+                            app.show_access_notice(cx);
                             return app.access.serving_locked();
                         }
                         if !app.access.enabled() {
@@ -1208,6 +1225,7 @@ impl OxideVault {
                         };
                         let now = cx.background_executor().now();
                         let changed = app.access.tick(Some(entity.read(cx)), now);
+                        app.show_access_notice(cx);
                         // Announce a new request outside the window. The window is not raised.
                         app.sync_access_indicator(now, cx);
                         // A new card holds Allow once back for a moment. Redraw when that ends.

@@ -16,7 +16,7 @@ use oxidevault_access::protocol::{
 #[path = "support/scripted_broker.rs"]
 mod scripted_broker;
 
-use scripted_broker::{Environment, Script, serve};
+use scripted_broker::{Environment, SYNTHETIC_BUILD, Script, serve};
 
 const PROJECT: &str = "/synthetic/project";
 const DEFAULT_MARKER: &str = "SYNTHETIC_DEFAULT_FIELD";
@@ -79,9 +79,10 @@ fn authenticate(client: &mut Client, role: Role) -> io::Result<()> {
     assert!(matches!(
         client.ask(Operation::Authenticate {
             role,
-            bearer: Bearer::new("5b".repeat(32))?
+            bearer: Bearer::new("5b".repeat(32))?,
+            build: "synthetic-build".into(),
         })?,
-        Outcome::Success(ResultBody::Authenticated)
+        Outcome::Success(ResultBody::Session { build }) if build == SYNTHETIC_BUILD
     ));
     Ok(())
 }
@@ -128,9 +129,10 @@ fn answers_project_and_environment_requests() -> io::Result<()> {
         assert!(matches!(
             client.ask(Operation::Authenticate {
                 role: Role::Terminal,
-                bearer: Bearer::new("5b".repeat(32))?
+                bearer: Bearer::new("5b".repeat(32))?,
+                build: "synthetic-build".into(),
             })?,
-            Outcome::Success(ResultBody::Authenticated)
+            Outcome::Success(ResultBody::Session { build }) if build == SYNTHETIC_BUILD
         ));
         for name in [None, environment("staging")] {
             assert!(matches!(
@@ -221,6 +223,7 @@ fn reports_busy_and_refuses_an_older_client() -> io::Result<()> {
         client.ask(Operation::Authenticate {
             role: Role::Terminal,
             bearer: Bearer::new("5b".repeat(32))?,
+            build: "synthetic-build".into(),
         })?;
         assert!(matches!(
             client.ask(Operation::ShowProject {

@@ -12,7 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use oxidevault_access::protocol::{self, Bearer, Code, Operation, Outcome, Request, ResultBody, Role};
+use oxidevault_access::protocol::{self, Bearer, Code, Operation, Outcome, Reply, Request, ResultBody, Role};
 use oxidevault_access::transport;
 use oxidevault_app::app::OxideVault;
 use oxidevault_app::dialogs::Prompt;
@@ -140,7 +140,7 @@ fn project(root: &Path, name: &str, templates: &[(&str, &str)]) -> PathBuf {
 /// One connection to the desktop's real local socket, served from a worker thread.
 struct Peer {
     requests: mpsc::Sender<Operation>,
-    replies: mpsc::Receiver<io::Result<Outcome>>,
+    replies: mpsc::Receiver<io::Result<Reply>>,
 }
 
 impl Peer {
@@ -158,7 +158,7 @@ impl Peer {
                     protocol::write_request(&mut stream, &request)?;
                     let result = protocol::read_reply(&mut stream)?;
                     assert_eq!(result.id(), request.id());
-                    Ok(result.into_outcome())
+                    Ok(result)
                 })();
                 let ended = exchange.is_err();
                 if reply.send(exchange).is_err() || ended {
@@ -177,6 +177,11 @@ impl Peer {
     }
 
     fn next(&self, cx: &mut VisualTestContext) -> Outcome {
+        self.next_reply(cx).into_outcome()
+    }
+
+    /// The next reply as sent, with the wait a refusal states.
+    fn next_reply(&self, cx: &mut VisualTestContext) -> Reply {
         let end = Instant::now() + Duration::from_secs(10);
         loop {
             match self.replies.try_recv() {
@@ -224,11 +229,12 @@ fn paired_terminal(ipc: &Path, cx: &mut VisualTestContext) -> Peer {
         terminal.exchange(
             Operation::Authenticate {
                 role: Role::Terminal,
-                bearer
+                bearer,
+                build: "synthetic-build".into(),
             },
             cx
         ),
-        Outcome::Success(ResultBody::Authenticated)
+        Outcome::Success(ResultBody::Session { .. })
     ));
     terminal
 }
@@ -426,23 +432,27 @@ fn a_folder_named_by_a_terminal_waits_for_add_and_declining_reads_nothing(cx: &m
     wait_for("project-request-0", cx);
     click("project-request-decline-0", cx);
     assert!(shown("projects-empty", cx) && !shown("project-row-0", cx));
-    assert!(matches!(
-        terminal.exchange(
-            Operation::CheckBindings {
-                project: folder.to_str().expect("test path").into(),
-                environment: None,
-            },
-            cx
-        ),
-        Outcome::Failure(Code::Denied)
-    ));
+    // Not now is answered `declined` with the whole seconds left of the quiet time, through
+    // the real endpoint. [FR-4]
+    terminal.send(Operation::CheckBindings {
+        project: folder.to_str().expect("test path").into(),
+        environment: None,
+    });
+    let checked = terminal.next_reply(cx);
+    let waited = checked.retry_after_s().expect("the wait is stated");
+    assert!((1..=30).contains(&waited), "{waited}");
+    assert!(matches!(checked.into_outcome(), Outcome::Failure(Code::Declined)));
 
     // A request the user just dismissed is not shown again when the terminal repeats it.
     // The terminal receives the decision, and no card comes back for half a minute.
-    assert!(matches!(
-        terminal.exchange(show(&folder, None), cx),
-        Outcome::Failure(Code::Denied)
-    ));
+    terminal.send(show(&folder, None));
+    let repeated = terminal.next_reply(cx);
+    assert!(
+        repeated
+            .retry_after_s()
+            .is_some_and(|seconds| (1..=waited).contains(&seconds))
+    );
+    assert!(matches!(repeated.into_outcome(), Outcome::Failure(Code::Declined)));
     cx.background_executor.advance_clock(Duration::from_secs(2));
     draw(cx);
     assert!(!shown("project-request-0", cx) && shown("projects-empty", cx));
@@ -1043,10 +1053,11 @@ fn authenticated(ipc: &Path, token: &str, cx: &mut VisualTestContext) -> Peer {
             Operation::Authenticate {
                 role: Role::Terminal,
                 bearer: Bearer::new(token.to_owned()).expect("synthetic enrollment"),
+                build: "synthetic-build".into(),
             },
             cx
         ),
-        Outcome::Success(ResultBody::Authenticated)
+        Outcome::Success(ResultBody::Session { .. })
     ));
     terminal
 }
@@ -1622,10 +1633,11 @@ fn a_new_request_is_announced_once_with_fixed_text_and_the_window_is_left_alone(
             Operation::Authenticate {
                 role: Role::Terminal,
                 bearer: Bearer::new(bearer.expose().to_owned()).expect("synthetic enrollment"),
+                build: "synthetic-build".into(),
             },
             cx
         ),
-        Outcome::Success(ResultBody::Authenticated)
+        Outcome::Success(ResultBody::Session { .. })
     ));
 
     // A project request is announced too, also with the screen closed.

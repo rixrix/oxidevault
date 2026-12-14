@@ -190,10 +190,11 @@ impl<'a> Rig<'a> {
             Operation::Authenticate {
                 role: Role::Terminal,
                 bearer: Bearer::new(self.bearer.expose().to_owned()).expect("bearer"),
+                build: "synthetic-build".into(),
             },
             self.cx,
         );
-        assert!(matches!(login, Outcome::Success(ResultBody::Authenticated)));
+        assert!(matches!(login, Outcome::Success(ResultBody::Session { .. })));
         peer
     }
 
@@ -398,22 +399,21 @@ fn the_idle_lock_runs_on_its_timer_with_grants_present_and_ends_the_unmarked_one
     drop(rig.temp);
 }
 
-#[gpui::test]
-fn no_frame_from_a_client_creates_extends_lists_or_marks_a_grant(cx: &mut TestAppContext) {
-    let mut rig = Rig::new(cx);
-    rig.grant(KEPT, false);
-    let before = rig.app.update(rig.cx, |app, _| app.access_grants());
+/// Frames that ask for what only the desktop's own action may do: a lifetime, a marker, a
+/// created, listed or extended grant. Each is refused where it is read, so the connection
+/// ends with no answer.
+fn send_forged_grant_frames(rig: &mut Rig) {
     let project = rig.project.to_str().expect("test path").to_owned();
     let frames = [
         format!(
-            r#"{{"v":3,"id":"g1","op":"launch","project":"{project}","executable":"/bin/echo","argv":["{PLAIN}"],"lifetime":900}}"#
+            r#"{{"v":4,"id":"g1","op":"launch","project":"{project}","executable":"/bin/echo","argv":["{PLAIN}"],"lifetime":900}}"#
         ),
         format!(
-            r#"{{"v":3,"id":"g2","op":"launch","project":"{project}","executable":"/bin/echo","argv":["{KEPT}"],"after_lock":true}}"#
+            r#"{{"v":4,"id":"g2","op":"launch","project":"{project}","executable":"/bin/echo","argv":["{KEPT}"],"after_lock":true}}"#
         ),
-        r#"{"v":3,"id":"g3","op":"grant_create","lifetime_secs":900}"#.to_owned(),
-        r#"{"v":3,"id":"g4","op":"list_grants"}"#.to_owned(),
-        r#"{"v":3,"id":"g5","op":"grant_extend","grant":"grant-1"}"#.to_owned(),
+        r#"{"v":4,"id":"g3","op":"grant_create","lifetime_secs":900}"#.to_owned(),
+        r#"{"v":4,"id":"g4","op":"list_grants"}"#.to_owned(),
+        r#"{"v":4,"id":"g5","op":"grant_extend","grant":"grant-1"}"#.to_owned(),
     ];
     for frame in frames {
         let mut stream = transport::connect(&rig.profile.join("ipc")).expect("connect");
@@ -435,9 +435,53 @@ fn no_frame_from_a_client_creates_extends_lists_or_marks_a_grant(cx: &mut TestAp
             pump(rig.cx);
         }
     }
+}
+
+#[gpui::test]
+fn no_frame_from_a_client_creates_extends_lists_or_marks_a_grant(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx);
+    rig.grant(KEPT, false);
+    let before = rig.app.update(rig.cx, |app, _| app.access_grants());
+    send_forged_grant_frames(&mut rig);
     assert_eq!(rig.app.update(rig.cx, |app, _| app.access_grants()), before);
     assert_eq!(rig.app.read_with(rig.cx, |app, _| app.access_pending_approvals()), 0);
     // The grant is unchanged: its plan is still covered, as use 2.
     assert_eq!(rig.ask(KEPT).map(|(used, _)| used), Ok(2));
+    drop(rig.temp);
+}
+
+/// [NFR-3] [DES-SEC] The same frames while the vault is locked, when only a grant marked to keep
+/// working is served. None creates a grant, extends one, lists one or marks one: the grants,
+/// the held values and the journal are as they were, no card is waiting, and the grant
+/// that existed still serves exactly its own plan and nothing else.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-3] [DES-SEC]
+#[gpui::test]
+fn no_frame_from_a_client_creates_extends_lists_or_marks_a_grant_while_locked(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx);
+    rig.grant(KEPT, true);
+    rig.session.update(rig.cx, Session::lock);
+    rig.cx.run_until_parked();
+    assert!(rig.app.read_with(rig.cx, |app, _| app.access_serving_locked()));
+    let grants = rig.app.update(rig.cx, |app, _| app.access_grants());
+    let (held, unlocked) = rig.app.read_with(rig.cx, |app, _| app.access_secret_inventory());
+    assert!(!unlocked && grants == [(1, 1, 100, true)] && held == [digest(VALUES[1])]);
+    let journal = rig.journal();
+
+    send_forged_grant_frames(&mut rig);
+
+    assert_eq!(rig.app.update(rig.cx, |app, _| app.access_grants()), grants);
+    assert_eq!(
+        rig.app.read_with(rig.cx, |app, _| app.access_secret_inventory()),
+        (held, false)
+    );
+    assert_eq!(rig.app.read_with(rig.cx, |app, _| app.access_pending_approvals()), 0);
+    assert_eq!(rig.journal(), journal, "no frame wrote a record");
+    assert!(rig.app.read_with(rig.cx, |app, _| app.access_serving_locked()));
+    // The grant that existed serves its own plan only. A plan with a marker or a lifetime
+    // in its frame was never read as a request.
+    assert_eq!(rig.ask(KEPT), Ok((2, digest(VALUES[1]))));
+    assert_eq!(rig.ask(PLAIN), Err(Code::Locked));
+    rig.assert_files_hold_no_grant_state();
     drop(rig.temp);
 }

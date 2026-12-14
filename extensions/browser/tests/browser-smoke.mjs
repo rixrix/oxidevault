@@ -242,7 +242,9 @@ await withBrowser(
       const real = chrome.runtime.sendMessage.bind(chrome.runtime);
       chrome.runtime.sendMessage = (message) => {
         window.__sent.push(message.op);
-        return message.op === "state" ? Promise.resolve(window.__report) : real(message);
+        return ["open", "seen", "state"].includes(message.op)
+          ? Promise.resolve(window.__report)
+          : real(message);
       };
       chrome.tabs.query = async () => [{ url: "https://login.example.test/start" }];
     });

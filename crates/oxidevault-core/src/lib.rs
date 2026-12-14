@@ -23,6 +23,7 @@ mod history;
 mod import;
 mod kdf_limit;
 mod model;
+mod revision;
 mod save;
 mod search;
 mod service;

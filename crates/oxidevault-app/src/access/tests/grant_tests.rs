@@ -525,7 +525,7 @@ fn a_marked_grant_ends_when_the_vault_value_it_holds_changes(cx: &mut TestAppCon
     // The broker's regular look at its grants ends it, with no request needed.
     assert!(bench.desk.tick(Instant::now(), cx));
     assert!(bench.desk.access.held_value_digests().is_empty());
-    assert_eq!(bench.ended(), ["binding_changed"]);
+    assert_eq!(bench.ended(), [grants::ENTRY_CHANGED.as_str()]);
     bench.attach();
     let sent = bench.run(2, &[ARGUMENT], cx);
     assert!(bench.prompts(&sent, cx));
@@ -717,6 +717,7 @@ fn while_locked_only_the_exact_plan_of_a_marked_grant_is_served(cx: &mut TestApp
                 origin: "https://login.example.com".into(),
                 action: "https://login.example.com/login".into(),
                 nonce: "n1".into(),
+                fields: FillFields::Both,
             },
         ),
         (5, Operation::RedeemFill { ticket: "t".repeat(64) }),
@@ -743,9 +744,10 @@ fn while_locked_only_the_exact_plan_of_a_marked_grant_is_served(cx: &mut TestApp
         Operation::Authenticate {
             role: Role::Terminal,
             bearer,
+            build: "synthetic-build".into(),
         },
     );
-    assert!(matches!(login.result, Ok(Some(ResultBody::Authenticated))));
+    assert!(matches!(login.result, Ok(Some(ResultBody::Session { .. }))));
     let op = bench.op(&[ARGUMENT]);
     assert_eq!(bench.locked(7, op).code(), Some(Code::Locked));
 
@@ -963,6 +965,9 @@ fn no_grant_state_reaches_a_file_and_a_restart_leaves_no_grant(cx: &mut TestAppC
                 "unattended",
                 "digest_of",
                 "scope",
+                "salt",
+                "marks",
+                "revisions",
             ] {
                 assert!(
                     !contains(bytes, format!("\"{member}\"").as_bytes()),
@@ -973,8 +978,28 @@ fn no_grant_state_reaches_a_file_and_a_restart_leaves_no_grant(cx: &mut TestAppC
     };
     bench.grant(&[ARGUMENT], 900, true, cx);
     scan("created");
+    // The grant's salt in each form a file or a debug line could hold it. The entry
+    // revisions it keys cannot be read out at all, and print as a placeholder. [FR-2]
+    let grant = bench.desk.access.grants.iter().next().expect("grant");
+    let salt = [
+        data_encoding::HEXLOWER.encode(&grant.terms.salt),
+        serde_json::to_string(&grant.terms.salt).expect("array form"),
+    ];
+    let revisions = format!("{:?}", grant.terms.revisions);
+    assert!(revisions.contains("[redacted]") && !revisions.contains(&salt[0]));
+    let no_salt = |access: &DesktopAccess, stage: &str| {
+        let rows = format!("{:?}", access.history_rows());
+        for form in &salt {
+            assert!(!rows.contains(form.as_str()), "{stage}: the salt reached history");
+            for bytes in files(&profile) {
+                assert!(!contains(&bytes, form.as_bytes()), "{stage}: the salt reached a file");
+            }
+        }
+    };
+    no_salt(&bench.desk.access, "created");
     assert_eq!(granted(covered(&bench.run(2, &[ARGUMENT], cx))), 2);
     scan("used");
+    no_salt(&bench.desk.access, "used");
     bench.desk.access.vault_left(false).expect("lock");
     bench.attach();
     let op = bench.op(&[ARGUMENT]);
@@ -982,6 +1007,7 @@ fn no_grant_state_reaches_a_file_and_a_restart_leaves_no_grant(cx: &mut TestAppC
     scan("used while locked");
     bench.desk.access.stop_all_grants();
     scan("ended");
+    no_salt(&bench.desk.access, "ended");
 
     // A new desktop process over the same directory has no grant and asks.
     let Bench {
@@ -1395,7 +1421,7 @@ fn an_edit_of_a_bound_field_ends_exactly_that_grant_and_wipes_its_holder(cx: &mu
         let rows = bench.desk.access.grants();
         assert_eq!(rows.len(), 1, "kept: {keep}");
         assert_eq!(rows[0].project.environment.as_deref(), Some("staging"));
-        assert_eq!(bench.ended(), ["binding_changed"]);
+        assert_eq!(bench.ended(), [grants::ENTRY_CHANGED.as_str()]);
         assert_eq!(
             bench.desk.access.held_value_digests(),
             if keep { vec![other] } else { vec![] }
@@ -1424,7 +1450,7 @@ fn a_deleted_bound_entry_ends_its_grant_and_no_other(cx: &mut TestAppContext) {
             },
             cx,
         );
-        assert_eq!(bench.ended(), ["binding_changed"], "kept: {keep}");
+        assert_eq!(bench.ended(), [grants::ENTRY_CHANGED.as_str()], "kept: {keep}");
         assert_eq!(
             bench.desk.access.held_value_digests(),
             if keep { vec![other] } else { vec![] }
@@ -1472,7 +1498,7 @@ fn a_comparison_that_cannot_be_made_ends_the_grant(cx: &mut TestAppContext) {
         );
         assert!(bench.desk.access.grants().is_empty(), "kept: {keep}");
         assert!(bench.desk.access.held_value_digests().is_empty());
-        assert_eq!(bench.ended(), ["binding_changed"]);
+        assert_eq!(bench.ended(), [grants::ENTRY_CHANGED.as_str()]);
     }
     // A mark that is missing for a binding is a failed comparison too.
     let mut bench = Bench::new(cx);
@@ -1570,7 +1596,7 @@ fn after_unlock_a_held_value_that_no_longer_matches_the_vault_is_never_served(cx
         );
         assert_eq!(
             bench.ended().last().map(String::as_str),
-            Some("binding_changed"),
+            Some(grants::ENTRY_CHANGED.as_str()),
             "{seen_at}"
         );
     }
@@ -1671,4 +1697,923 @@ fn activating_the_window_starts_the_guard_again_in_the_broker_and_a_foreign_vaul
     bench.desk.access.window_activated(shown + Duration::from_secs(59));
     assert!(bench.desk.access.pending(shown + Duration::from_secs(59)).is_some());
     assert!(bench.desk.access.pending(shown + Duration::from_secs(60)).is_none());
+}
+
+// ---- Grant clock, entry change and user switch ------------------------------------------
+
+/// [FR-1] A lifetime is elapsed time on the injected raw clock. The wall clock reaches a
+/// grant as the end it shows, so moving that end as a wall clock set back or forward must
+/// change nothing about when the grant ends.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-1] [DES-SEC]
+#[gpui::test]
+fn a_grant_ends_after_its_elapsed_time_whatever_the_wall_clock_shows(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let set_wall = |bench: &mut Bench, ordinal: u64, shift: i64| {
+        let grant = bench.desk.access.grants.get_mut(ordinal).expect("grant");
+        grant.terms.expires_at = grant.terms.expires_at.saturating_add_signed(shift);
+    };
+    // Set back an hour during a simulated sleep: five minutes awake, then ten asleep.
+    bench.grant(&["set-back"], 900, false, cx);
+    let back = bench.desk.access.grants()[0].id;
+    bench.advance(300);
+    set_wall(&mut bench, back, 3_600);
+    bench.advance(599);
+    assert_eq!(granted(covered(&bench.run(2, &["set-back"], cx))), 2);
+    bench.advance(1);
+    let late = bench.run(2, &["set-back"], cx);
+    assert!(bench.prompts(&late, cx), "refused after 15 minutes of elapsed time");
+    assert_eq!(bench.ended(), ["lifetime"], "recorded as expired");
+
+    // Set forward a day: the shown end has passed, and the grant is still inside its lifetime.
+    bench.grant(&["set-forward"], 900, false, cx);
+    let forward = bench.desk.access.grants()[0].id;
+    set_wall(&mut bench, forward, -86_400);
+    bench.advance(60);
+    assert_eq!(granted(covered(&bench.run(2, &["set-forward"], cx))), 2);
+    assert_eq!(bench.desk.access.grants().len(), 1);
+    assert_eq!(bench.ended(), ["lifetime"]);
+}
+
+/// A grant clock the test can fail: `u64::MAX` milliseconds is a failed read.
+fn failing_clock(bench: &mut Bench) -> Arc<AtomicU64> {
+    let millis = Arc::new(AtomicU64::new(1_000_000));
+    let source = millis.clone();
+    bench.desk.access.grant_clock = grants::Continuous::new(Box::new(move || {
+        let now = source.load(Ordering::Acquire);
+        (now != u64::MAX).then(|| Duration::from_millis(now))
+    }));
+    millis
+}
+
+/// [FR-1] [DES-ERR] A failed read ends each grant it was asked about, recorded as expired,
+/// and the desktop is told. No grant starts without a reading, and a reading that goes back
+/// counts as failed.
+#[gpui::test]
+fn a_clock_that_cannot_be_read_ends_each_grant_it_was_asked_about(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let clock = failing_clock(&mut bench);
+    bench.grant(&["one"], 900, false, cx);
+    bench.grant(&["two"], 900, true, cx);
+    clock.store(u64::MAX, Ordering::Release);
+    // A request under the first grant ends that grant only, and asks again.
+    let sent = bench.run(2, &["one"], cx);
+    assert!(bench.prompts(&sent, cx));
+    assert_eq!(bench.desk.access.grants().len(), 1);
+    assert_eq!(bench.ended(), ["lifetime"]);
+    assert_eq!(bench.desk.access.take_notice(), Some(CLOCK_FAILED));
+    // The broker's regular look ends the rest and wipes the holder.
+    assert!(bench.desk.tick(Instant::now(), cx));
+    assert!(bench.desk.access.grants().is_empty());
+    assert!(bench.desk.access.held_value_digests().is_empty());
+    assert_eq!(bench.ended(), ["lifetime", "lifetime"]);
+    assert_eq!(bench.desk.access.take_notice(), Some(CLOCK_FAILED));
+    // Without a reading the approval fails and creates nothing.
+    bench.attach();
+    let sent = bench.run(1, &["three"], cx);
+    assert!(bench.approve(900, true, cx).is_err());
+    assert!(matches!(sent.reply(), Answer::Failure(Code::Unavailable)));
+    assert!(bench.desk.access.grants().is_empty() && bench.desk.access.held_value_digests().is_empty());
+    // A reading earlier than the last one is a failed read.
+    clock.store(2_000_000, Ordering::Release);
+    bench.attach();
+    bench.grant(&["four"], 900, true, cx);
+    clock.store(1_999_000, Ordering::Release);
+    bench.desk.tick(Instant::now() + GRANT_RECHECK, cx);
+    assert!(bench.desk.access.grants().is_empty());
+    assert_eq!(bench.ended().last().map(String::as_str), Some("lifetime"));
+}
+
+/// Run one command on the open vault, as the desktop's own controls do.
+fn execute(bench: &Bench, command: Command, cx: &mut TestAppContext) -> oxidevault_core::Outcome {
+    bench
+        .desk
+        .session
+        .update(cx, |s, cx| s.execute(command, cx).expect("vault command"))
+}
+
+fn new_group(
+    bench: &Bench,
+    parent: oxidevault_core::GroupId,
+    name: &str,
+    cx: &mut TestAppContext,
+) -> oxidevault_core::GroupId {
+    match execute(
+        bench,
+        Command::CreateGroup {
+            parent,
+            name: name.into(),
+        },
+        cx,
+    ) {
+        oxidevault_core::Outcome::GroupCreated(id) => id,
+        _ => panic!("group created"),
+    }
+}
+
+fn exists(bench: &Bench, id: EntryId, cx: &mut TestAppContext) -> bool {
+    bench
+        .desk
+        .session
+        .update(cx, |s, cx| s.execute(Command::Entry(id), cx).is_ok())
+}
+
+fn root_group(bench: &Bench, cx: &mut TestAppContext) -> oxidevault_core::GroupId {
+    bench
+        .desk
+        .session
+        .read_with(cx, |s, _| s.tree.as_ref().expect("tree").id)
+}
+
+/// Stored in a field no binding reads. It must not reach the journal or history.
+const UNBOUND_MARKER: &str = "synthetic-unbound-marker-64";
+
+/// [FR-2] Every change to a covered entry ends its grant before the next request is answered,
+/// with no save, tick or vault action in between, and the end is recorded. A request made
+/// after the change asks again, or is refused when the entry is gone.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-SEC]
+#[gpui::test]
+fn any_change_to_a_covered_entry_ends_its_grant_before_the_next_answer(cx: &mut TestAppContext) {
+    type Change = fn(&Bench, oxidevault_core::GroupId, &mut TestAppContext);
+    // Each row: what changes, and whether the entry can still be bound afterwards.
+    let changes: [(&str, bool, Change); 9] = [
+        ("moved to another group", true, |bench, _, cx| {
+            let to = new_group(bench, root_group(bench, cx), "Synthetic other", cx);
+            let id = bench.desk.entries[0];
+            execute(bench, Command::MoveEntry { id, to }, cx);
+        }),
+        ("its group moved", true, |bench, inner, cx| {
+            let to = new_group(bench, root_group(bench, cx), "Synthetic outer", cx);
+            execute(bench, Command::MoveGroup { id: inner, to }, cx);
+        }),
+        ("recycled", false, |bench, _, cx| {
+            let id = bench.desk.entries[0];
+            // The synthetic vault has its recycle bin turned off.
+            bench.desk.session.update(cx, |s, cx| {
+                let mut settings = s.settings().expect("settings");
+                settings.recycle_bin_enabled = true;
+                s.apply_settings(&settings, cx).expect("turn the recycle bin on");
+            });
+            execute(bench, Command::DeleteEntry(id), cx);
+            assert!(exists(bench, id, cx), "the entry is in the recycle bin");
+        }),
+        ("deleted", false, |bench, _, cx| {
+            let id = bench.desk.entries[0];
+            // With the recycle bin off, as in the synthetic vault, a delete is permanent.
+            execute(bench, Command::DeleteEntry(id), cx);
+            assert!(!exists(bench, id, cx));
+        }),
+        ("an unbound field edited", true, |bench, _, cx| {
+            bench.desk.edit(0, |edit| edit.notes = UNBOUND_MARKER.into(), cx);
+        }),
+        ("the user name edited", true, |bench, _, cx| {
+            bench
+                .desk
+                .edit(0, |edit| edit.username = "synthetic-other-user".into(), cx);
+        }),
+        ("a tag added", true, |bench, _, cx| {
+            bench.desk.edit(0, |edit| edit.tags.push("synthetic-tag".into()), cx);
+        }),
+        ("an attachment added", true, |bench, _, cx| {
+            let id = bench.desk.entries[0];
+            execute(
+                bench,
+                Command::AddAttachment {
+                    id,
+                    name: "synthetic.txt".into(),
+                    data: b"synthetic attachment".to_vec(),
+                },
+                cx,
+            );
+        }),
+        ("the bound field edited", true, |bench, _, cx| {
+            bench.desk.edit(
+                0,
+                |edit| edit.password = "synthetic-changed-value-33".to_owned().into(),
+                cx,
+            );
+        }),
+    ];
+    for (change, available, apply) in changes {
+        for keep in [false, true] {
+            let mut bench = Bench::new(cx);
+            // The covered entry sits in a group of its own, placed before the approval.
+            let inner = new_group(&bench, root_group(&bench, cx), "Synthetic inner", cx);
+            let id = bench.desk.entries[0];
+            execute(&bench, Command::MoveEntry { id, to: inner }, cx);
+            bench.grant(&[ARGUMENT], 900, keep, cx);
+            assert_eq!(granted(covered(&bench.run(2, &[ARGUMENT], cx))), 2, "{change}");
+            apply(&bench, inner, cx);
+            bench.attach();
+            let sent = bench.run(2, &[ARGUMENT], cx);
+            assert!(covered(&sent).is_none(), "{change} (kept: {keep}): nothing released");
+            if available {
+                assert!(bench.prompts(&sent, cx), "{change} (kept: {keep}): asks again");
+            } else {
+                assert_eq!(sent.code(), Some(Code::MissingBinding), "{change}");
+            }
+            assert!(bench.desk.access.grants().is_empty(), "{change} (kept: {keep})");
+            assert!(bench.desk.access.held_value_digests().is_empty(), "{change}");
+            assert_eq!(bench.ended(), [grants::ENTRY_CHANGED.as_str()], "{change}");
+            let journal = bench.desk.journal();
+            assert!(
+                !journal.contains(UNBOUND_MARKER),
+                "{change}: a value reached the journal"
+            );
+            let rows = format!("{:?}", bench.desk.access.history_rows());
+            assert!(!rows.contains(UNBOUND_MARKER), "{change}: a value reached history");
+        }
+    }
+}
+
+/// [FR-2] A change elsewhere in the vault, or a rename of the covered entry's group, which the
+/// revision leaves out, keeps the grant.
+#[gpui::test]
+fn a_change_outside_the_covered_entries_keeps_the_grant(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let inner = new_group(&bench, root_group(&bench, cx), "Synthetic inner", cx);
+    let id = bench.desk.entries[0];
+    execute(&bench, Command::MoveEntry { id, to: inner }, cx);
+    bench.grant(&[ARGUMENT], 900, true, cx);
+    bench
+        .desk
+        .edit(1, |edit| edit.notes = "synthetic other notes".into(), cx);
+    execute(
+        &bench,
+        Command::RenameGroup {
+            id: inner,
+            name: "Synthetic renamed".into(),
+        },
+        cx,
+    );
+    bench.desk.tick(Instant::now(), cx);
+    bench.attach();
+    assert_eq!(granted(covered(&bench.run(2, &[ARGUMENT], cx))), 2);
+    assert!(bench.ended().is_empty());
+}
+
+/// Open the synthetic vault file again in a new session, as an unlock does.
+fn reopen(bench: &Bench, cx: &mut TestAppContext) -> Entity<Session> {
+    let path = bench.desk.temp.path().join("vault.kdbx");
+    let service = VaultService::unlock(&path, Credentials::password("ov-fixture-password".to_owned().into()))
+        .expect("unlock synthetic vault");
+    cx.new(|cx| Session::new(service, cx))
+}
+
+/// [FR-2] A grant marked to keep working: while the vault is locked its entries cannot be read,
+/// and that alone ends nothing. A reopen of the unchanged file keeps it. A reopen after the
+/// file was changed elsewhere ends it before anything is served.
+#[gpui::test]
+fn a_held_grant_is_compared_with_the_reopened_vault_before_any_release(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.grant(&[ARGUMENT], 900, true, cx);
+    let held = bench.desk.access.held_value_digests();
+    bench.desk.access.vault_left(false).expect("lock");
+    let start = Instant::now();
+    for step in 1..=3 {
+        bench.desk.access.tick(None, start + GRANT_RECHECK * step);
+    }
+    assert_eq!(
+        bench.desk.access.held_grants(),
+        1,
+        "no revision while locked ends nothing"
+    );
+    bench.attach();
+    assert_eq!(granted(covered(&bench.locked(2, bench.op(&[ARGUMENT])))), 2);
+    let ack = bench.locked(2, Operation::LaunchAck { request: "r1".into() });
+    assert!(matches!(ack.result, Ok(Some(ResultBody::Authenticated))));
+
+    // The same file, read again: every revision compares equal.
+    let unchanged = reopen(&bench, cx);
+    let access = &mut bench.desk.access;
+    unchanged.read_with(cx, |s, _| access.vault_opened(s));
+    assert_eq!(bench.desk.access.held_grants(), 1);
+    assert_eq!(bench.desk.access.held_value_digests(), held);
+    assert!(bench.ended().is_empty());
+
+    // Another program edits a field no binding reads and saves the file.
+    let path = bench.desk.temp.path().join("vault.kdbx");
+    let mut other = VaultService::unlock(&path, Credentials::password("ov-fixture-password".to_owned().into()))
+        .expect("unlock synthetic vault");
+    let entry = bench.desk.entries[0];
+    let Ok(oxidevault_core::Outcome::Entry(detail)) = other.execute(Command::Entry(entry)) else {
+        panic!("entry detail");
+    };
+    let mut edit = EntryEdit::from(&*detail);
+    edit.username = "synthetic-edited-elsewhere".into();
+    other.execute(Command::UpdateEntry { id: entry, edit }).expect("edit");
+    other.execute(Command::Save).expect("save");
+    let changed = reopen(&bench, cx);
+    let access = &mut bench.desk.access;
+    changed.read_with(cx, |s, _| access.vault_opened(s));
+    assert_eq!(bench.desk.access.held_grants(), 0);
+    assert!(bench.desk.access.held_value_digests().is_empty());
+    assert_eq!(bench.ended(), [grants::ENTRY_CHANGED.as_str()]);
+    bench.attach();
+    let op = bench.op(&[ARGUMENT]);
+    assert!(
+        covered(&bench.locked(2, op)).is_none(),
+        "nothing is served from the holder"
+    );
+}
+
+/// [FR-2] Idle suspension leaves the vault open. A held grant is compared with it before a
+/// request is served from the holder, and on the broker's regular look.
+#[gpui::test]
+fn a_held_grant_is_compared_with_the_vault_during_idle_suspension(cx: &mut TestAppContext) {
+    for seen_at in ["request", "tick"] {
+        let mut bench = Bench::new(cx);
+        bench.grant(&[ARGUMENT], 900, true, cx);
+        bench.desk.access.suspend_idle();
+        bench.attach();
+        assert_eq!(granted(covered(&bench.run(2, &[ARGUMENT], cx))), 2, "unchanged: served");
+        bench
+            .desk
+            .edit(0, |edit| edit.username = "synthetic-idle-edit".into(), cx);
+        if seen_at == "tick" {
+            bench.desk.tick(Instant::now(), cx);
+            assert_eq!(bench.desk.access.held_grants(), 0, "{seen_at}");
+            bench.attach();
+        }
+        let sent = bench.run(2, &[ARGUMENT], cx);
+        assert_eq!(sent.code(), Some(Code::Suspended), "{seen_at}: nothing served");
+        assert!(sent.replies.try_recv().is_err());
+        assert!(bench.desk.access.held_value_digests().is_empty(), "{seen_at}");
+        assert_eq!(bench.ended(), [grants::ENTRY_CHANGED.as_str()], "{seen_at}");
+    }
+}
+
+/// Start a real save of the session and leave it running: the vault service is out of the
+/// session until `cx.run_until_parked()` lets the save finish.
+fn begin_save(bench: &Bench, cx: &mut TestAppContext) {
+    bench.desk.session.update(cx, Session::save);
+    let busy = bench
+        .desk
+        .session
+        .read_with(cx, |s, _| s.is_busy() && s.access_service().is_none());
+    assert!(busy, "the save holds the vault service");
+}
+
+/// [FR-2] [DES-SEC] [DES-ERR] A save during idle suspension is an internal pause, not a change.
+/// The desktop does not freeze the broker for it, because it is already suspended, so the
+/// vault is out of the session while the broker looks. No grant ends for that. Nothing is
+/// released under a grant until a comparison has been made, and an entry changed before or
+/// during the save ends its grant at the first look after it, before any value leaves.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-SEC] [DES-ERR]
+#[gpui::test]
+fn a_save_during_idle_suspension_ends_no_grant_and_releases_nothing_until_compared(cx: &mut TestAppContext) {
+    for changed in [false, true] {
+        let mut bench = Bench::new(cx);
+        bench.grant(&[ARGUMENT], 900, true, cx);
+        let held = bench.desk.access.held_value_digests();
+        let start = Instant::now();
+        bench.desk.tick(start, cx);
+        assert_eq!(bench.desk.access.held_grants(), 1, "compared once with the open vault");
+        bench.desk.access.suspend_idle();
+        bench.attach();
+        // The bound entry is edited just before the save, or an unrelated one is.
+        if changed {
+            bench
+                .desk
+                .edit(0, |edit| edit.username = "synthetic-edit-before-save".into(), cx);
+        } else {
+            bench
+                .desk
+                .edit(1, |edit| edit.title = "Synthetic renamed entry".into(), cx);
+        }
+        begin_save(&bench, cx);
+        let journal = bench.desk.journal();
+
+        // Every look during the save, at any time, leaves the grant and its holder alone.
+        for step in 1..=3 {
+            let access = &mut bench.desk.access;
+            bench
+                .desk
+                .session
+                .read_with(cx, |s, _| access.tick(Some(s), start + GRANT_RECHECK * step));
+            assert_eq!(bench.desk.access.held_grants(), 1, "changed: {changed}, look {step}");
+            assert_eq!(bench.desk.access.held_value_digests(), held);
+            assert!(bench.ended().is_empty(), "changed: {changed}: ended during the pause");
+        }
+        // A request meanwhile is not served and is not recorded: nothing was compared. The
+        // edit dropped the connections, as an edit does, so the client signs in again.
+        bench.attach();
+        let sent = bench.run(2, &[ARGUMENT], cx);
+        assert_eq!(sent.code(), Some(Code::Suspended), "changed: {changed}");
+        assert!(sent.replies.try_recv().is_err(), "nothing was released");
+        assert_eq!(bench.run(2, &["other-argument"], cx).code(), Some(Code::Suspended));
+        assert_eq!(bench.desk.journal(), journal, "changed: {changed}: nothing recorded");
+        assert_eq!(bench.desk.access.held_grants(), 1);
+
+        cx.run_until_parked();
+        let done = bench
+            .desk
+            .session
+            .read_with(cx, |s, _| !s.is_busy() && s.access_service().is_some());
+        assert!(done, "the save finished");
+
+        // The next request compares first. An unchanged grant is served, a changed one is not.
+        let sent = bench.run(2, &[ARGUMENT], cx);
+        if changed {
+            assert_eq!(sent.code(), Some(Code::Suspended), "the changed entry is not served");
+            assert!(sent.replies.try_recv().is_err());
+            assert!(bench.desk.access.held_value_digests().is_empty());
+            assert_eq!(bench.ended(), [grants::ENTRY_CHANGED.as_str()]);
+        } else {
+            assert_eq!(granted(covered(&sent)), 2, "unchanged: served after the comparison");
+            assert_eq!(sample(&sent), bench.value(0, cx));
+            assert_eq!(bench.desk.access.held_value_digests(), held);
+            assert!(bench.ended().is_empty());
+        }
+    }
+}
+
+/// [FR-2] [DES-SEC] A look skipped for a save does not count as a comparison. With nothing
+/// else changed, the first look after the save still compares and finds what moved during it.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-SEC]
+#[gpui::test]
+fn a_look_skipped_during_a_save_is_not_recorded_as_a_comparison(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.grant(&[ARGUMENT], 900, true, cx);
+    let start = Instant::now();
+    bench.desk.tick(start, cx);
+    bench.desk.access.suspend_idle();
+    bench
+        .desk
+        .edit(1, |edit| edit.title = "Synthetic renamed entry".into(), cx);
+    begin_save(&bench, cx);
+    let access = &mut bench.desk.access;
+    bench.desk.session.read_with(cx, |s, _| access.tick(Some(s), start));
+    assert_eq!(bench.desk.access.held_grants(), 1);
+    // The bound value cannot be compared with what the grant holds after this.
+    let id = bench.desk.access.grants()[0].id;
+    bench.desk.access.grants.get_mut(id).expect("grant").terms.marks.clear();
+    cx.run_until_parked();
+    // Well inside the recheck interval of the look that was skipped.
+    bench.desk.tick(start, cx);
+    assert_eq!(bench.desk.access.held_grants(), 0);
+    assert!(bench.desk.access.held_value_digests().is_empty());
+    assert_eq!(bench.ended(), ["binding_changed"]);
+}
+
+/// What a request must leave unchanged when it is refused: every stored byte, the card queue,
+/// the tickets, the grants and the receipts.
+fn untouched(bench: &mut Bench) -> (Vec<Vec<u8>>, Vec<HistoryOperation>, usize, usize, usize, usize, usize) {
+    let now = Instant::now();
+    let access = &bench.desk.access;
+    (
+        files(&bench.desk.temp.path().join("profile")),
+        operations(access),
+        access.waiting.len() + access.waiting_requests(now).len(),
+        access.tickets.len() + access.receipts.len(),
+        access.queue.live(now).count(),
+        access.grants.matching(|_| true).len(),
+        access.pending_approvals(),
+    )
+}
+
+/// [NFR-2] [DES-API] [DES-SEC] The six requests of protocol version 4, and a page step that asks
+/// for one field, are refused in this phase with no side effect: no card, ticket, notification,
+/// grant or history row, and not one byte written. The code says why, in each state of the
+/// vault. An unauthenticated peer is told it is not paired, and learns nothing else.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-API] [DES-SEC]
+#[gpui::test]
+fn the_version_4_requests_and_a_one_field_fill_are_refused_with_no_side_effect(cx: &mut TestAppContext) {
+    let project = |bench: &Bench| bench.desk.project.to_str().expect("test path").to_owned();
+    // The code each state answers with: the vault is open, locked, or idle-suspended.
+    for (state, code) in [
+        ("unlocked", Code::WrongCapability),
+        ("locked", Code::Locked),
+        ("idle", Code::Suspended),
+    ] {
+        let mut bench = Bench::new(cx);
+        bench.grant(&[ARGUMENT], 900, true, cx);
+        let browser = bench.desk.client(5, Role::Browser, "Browser");
+        match state {
+            "locked" => bench.desk.access.vault_left(false).expect("lock"),
+            "idle" => bench.desk.access.suspend_idle(),
+            _ => {}
+        }
+        bench.attach();
+        bench.desk.attach(5, &browser, Role::Browser);
+        let folder = project(&bench);
+        let probe = || Operation::DoctorProbe {
+            project: Some(folder.clone()),
+            environment: None,
+        };
+        let terminal = [
+            (
+                "describe",
+                Operation::Describe {
+                    project: folder.clone(),
+                    environment: None,
+                },
+            ),
+            ("doctor_probe", probe()),
+            (
+                "doctor_probe without a project",
+                Operation::DoctorProbe {
+                    project: None,
+                    environment: None,
+                },
+            ),
+            ("client_overview", Operation::ClientOverview {}),
+            (
+                "scan_exact",
+                Operation::ScanExact {
+                    project: folder.clone(),
+                    environment: None,
+                    paths: vec!["synthetic.txt".into()],
+                },
+            ),
+            ("worktree_offer", Operation::WorktreeOffer { folder: folder.clone() }),
+            (
+                "git_credential",
+                Operation::GitCredential {
+                    host: "git.example.com".into(),
+                    path: Some("synthetic/repository.git".into()),
+                },
+            ),
+        ];
+        let fill = |fields| Operation::PrepareFill {
+            tab_id: 1,
+            document_id: "d1".into(),
+            origin: "https://login.example.com".into(),
+            action: "https://login.example.com/login".into(),
+            nonce: "n1".into(),
+            fields,
+        };
+        let mut sends = vec![];
+        for (name, op) in terminal {
+            sends.push((format!("{name} ({state})"), 2, op));
+        }
+        sends.push((
+            format!("fill of the user name ({state})"),
+            5,
+            fill(FillFields::Username),
+        ));
+        sends.push((format!("fill of the password ({state})"), 5, fill(FillFields::Password)));
+        // A peer that never authenticated is not paired. The probe is the one request it may
+        // send, and it learns nothing from a refusal.
+        sends.push((format!("doctor_probe, unauthenticated ({state})"), 9, probe()));
+
+        let before = untouched(&mut bench);
+        for (name, connection, op) in sends {
+            let sent = if state == "locked" {
+                bench.locked(connection, op)
+            } else {
+                bench.desk.send(connection, op, cx)
+            };
+            let expected = if connection == 9 { Code::Unpaired } else { code };
+            assert_eq!(sent.code(), Some(expected), "{name}");
+            assert!(sent.replies.try_recv().is_err(), "{name}: nothing was dispatched");
+            assert!(
+                bench.desk.access.pending(Instant::now()).is_none(),
+                "{name}: a card appeared"
+            );
+            assert!(untouched(&mut bench) == before, "{name}: a refusal changed something");
+        }
+        assert_eq!(bench.desk.access.held_grants(), 1, "{state}: the grant is untouched");
+        assert!(bench.ended().is_empty(), "{state}");
+    }
+}
+
+/// [DES-SEC] The bound folder is replaced by a symbolic link after the approval. The link leads
+/// to a folder that holds the same template, so only the folder's identity tells them apart.
+/// Nothing is served under the grant, with the vault open or locked, and the grant ends at
+/// the next look with the reason it is recorded for a changed project input.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-3] [DES-SEC]
+#[gpui::test]
+fn a_bound_folder_replaced_by_a_symbolic_link_is_not_served_under_the_grant(cx: &mut TestAppContext) {
+    // `keep`: the grant is marked to keep working. `lock`: the vault is locked at the request.
+    for (keep, lock) in [(false, false), (true, false), (true, true)] {
+        let mut bench = Bench::new(cx);
+        bench.grant(&[ARGUMENT], 900, keep, cx);
+        bench.settle(1, cx);
+        let held = bench.desk.access.held_value_digests();
+        let intents = bench.desk.intents(HistoryOperation::Run);
+        // The same template in another folder, and the bound path made a link to it.
+        let project = bench.desk.project.clone();
+        let other = bench.desk.temp.path().canonicalize().expect("temp").join("other");
+        fs::create_dir(&other).expect("other folder");
+        fs::copy(project.join(".env.oxidevault"), other.join(".env.oxidevault")).expect("same template");
+        fs::remove_dir_all(&project).expect("remove bound folder");
+        std::os::unix::fs::symlink(&other, &project).expect("link");
+        if lock {
+            bench.desk.access.vault_left(false).expect("lock");
+        }
+        bench.attach();
+
+        let op = bench.op(&[ARGUMENT]);
+        let sent = if lock {
+            bench.locked(2, op)
+        } else {
+            bench.desk.send(2, op, cx)
+        };
+        assert!(
+            covered(&sent).is_none(),
+            "keep: {keep}, lock: {lock}: served under the grant"
+        );
+        assert!(sent.replies.try_recv().is_err(), "nothing was released");
+        assert_eq!(
+            bench.desk.intents(HistoryOperation::Run),
+            intents,
+            "no use was recorded"
+        );
+        assert_eq!(
+            bench.desk.access.held_value_digests(),
+            held,
+            "the request ended nothing"
+        );
+        assert_eq!(bench.uses(), [1], "the grant counted no use");
+
+        // At the next look the grant ends, recorded as a change of the project's inputs.
+        let access = &mut bench.desk.access;
+        let now = Instant::now() + GRANT_RECHECK;
+        if lock {
+            access.tick(None, now);
+        } else {
+            bench.desk.session.read_with(cx, |s, _| access.tick(Some(s), now));
+        }
+        assert!(
+            bench.desk.access.held_value_digests().is_empty(),
+            "keep: {keep}, lock: {lock}"
+        );
+        assert_eq!(bench.ended(), ["template_changed"], "keep: {keep}, lock: {lock}");
+    }
+}
+
+/// [FR-1] [NFR-3] [DES-SEC] A request under a grant marked to keep working arrives while the
+/// vault is locked. One millisecond before the end it is served, and the grant is untouched.
+/// At the end itself it is refused, nothing is released or counted, and the request itself ends
+/// the grant, recorded as expired, with no tick in between.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-1] [NFR-3] [DES-SEC]
+#[gpui::test]
+fn a_request_at_the_exact_end_of_a_grant_while_locked_is_refused_and_ends_it(cx: &mut TestAppContext) {
+    // The grant starts at the clock's 1 000 ms and lasts 900 s.
+    let end = 1_000 + 900_000;
+    for (instant, served) in [(end - 1, true), (end, false), (end + 1, false)] {
+        let mut bench = Bench::new(cx);
+        let held = bench.value(0, cx);
+        bench.grant(&[ARGUMENT], 900, true, cx);
+        bench.desk.access.vault_left(false).expect("lock");
+        bench.attach();
+        bench.clock.store(instant, Ordering::Release);
+        let intents = bench.desk.intents(HistoryOperation::Run);
+        let op = bench.op(&[ARGUMENT]);
+        let sent = bench.locked(2, op);
+        if served {
+            assert_eq!(granted(covered(&sent)), 2, "{instant} ms: one unit before the end");
+            assert_eq!(sample(&sent), held);
+            assert!(bench.ended().is_empty());
+            assert_eq!(bench.desk.access.held_grants(), 1);
+        } else {
+            assert_eq!(sent.code(), Some(Code::Locked), "{instant} ms: the end is refused");
+            assert!(sent.replies.try_recv().is_err());
+            assert_eq!(
+                bench.desk.intents(HistoryOperation::Run),
+                intents,
+                "no use was recorded"
+            );
+            assert_eq!(bench.uses(), [1], "no use was counted");
+            assert_eq!(bench.ended(), ["lifetime"], "ended by the request, as expired");
+            assert!(bench.desk.access.held_value_digests().is_empty(), "the holder is wiped");
+            assert_eq!(bench.desk.access.held_grants(), 0);
+        }
+    }
+}
+
+/// [FR-1] [NFR-3] [DES-SEC] The use cap is enforced by real requests, with the counter never set by
+/// the test: a grant of 15 minutes allows 100 uses, the approved one included. Each is served
+/// and counted, the last one ends the grant, and the next request is refused. Unlocked the
+/// request asks again. Locked it is answered `locked` and releases nothing.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-1] [NFR-3] [DES-SEC]
+#[gpui::test]
+fn the_use_cap_is_enforced_by_real_requests_unlocked_and_locked(cx: &mut TestAppContext) {
+    for lock in [false, true] {
+        let mut bench = Bench::new(cx);
+        let release = bench.grant(&[ARGUMENT], 900, lock, cx);
+        assert!(matches!(
+            release,
+            Release::Granted {
+                used: 1,
+                use_limit: 100,
+                ..
+            }
+        ));
+        if lock {
+            bench.desk.access.vault_left(false).expect("lock");
+        }
+        bench.attach();
+        for used in 2..=100 {
+            let sent = if lock {
+                // The client acknowledges each release before it asks again.
+                if used > 2 {
+                    let ack = bench.locked(2, Operation::LaunchAck { request: "r1".into() });
+                    assert!(matches!(ack.result, Ok(Some(ResultBody::Authenticated))), "use {used}");
+                }
+                let op = bench.op(&[ARGUMENT]);
+                bench.locked(2, op)
+            } else {
+                bench.run(2, &[ARGUMENT], cx)
+            };
+            assert_eq!(granted(covered(&sent)), used, "lock: {lock}: use {used} is served");
+        }
+        assert_eq!(
+            bench.uses(),
+            (1..=100).collect::<Vec<_>>(),
+            "every use was recorded once"
+        );
+        assert_eq!(bench.ended(), ["use_count"], "the last use ends the grant");
+        assert!(bench.desk.access.held_value_digests().is_empty(), "the holder is wiped");
+        // The 101st request. The last release is acknowledged first, as the client does.
+        if lock {
+            let ack = bench.locked(2, Operation::LaunchAck { request: "r1".into() });
+            assert!(matches!(ack.result, Ok(Some(ResultBody::Authenticated))));
+            let intents = bench.desk.intents(HistoryOperation::Run);
+            let op = bench.op(&[ARGUMENT]);
+            let sent = bench.locked(2, op);
+            assert_eq!(sent.code(), Some(Code::Locked), "locked: the next use is refused");
+            assert!(sent.replies.try_recv().is_err());
+            assert_eq!(bench.desk.intents(HistoryOperation::Run), intents, "no 101st use");
+        } else {
+            let sent = bench.run(2, &[ARGUMENT], cx);
+            assert!(covered(&sent).is_none(), "unlocked: not served under the grant");
+            assert!(bench.prompts(&sent, cx), "unlocked: the request asks again");
+        }
+        assert_eq!(bench.uses().len(), 100, "lock: {lock}: no 101st use was counted");
+        assert!(bench.desk.access.grants().is_empty());
+    }
+}
+
+/// [DES-SEC] The project is the canonical directory. A symbolic link to the bound folder is the
+/// same project: the request is served under the grant as one use, and what the desktop
+/// records names the real folder and never the link.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-3] [DES-SEC]
+#[gpui::test]
+fn an_alias_of_the_same_directory_is_the_same_project(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.grant(&[ARGUMENT], 900, false, cx);
+    bench.settle(1, cx);
+    let link = bench.desk.temp.path().canonicalize().expect("temp").join("alias");
+    std::os::unix::fs::symlink(&bench.desk.project, &link).expect("link");
+    let op = run_op(&link, None, &bench.tool, &[ARGUMENT]);
+    let sent = bench.desk.send(2, op, cx);
+    assert_eq!(granted(covered(&sent)), 2, "served under the grant, as one use");
+    assert!(bench.desk.access.pending(Instant::now()).is_none(), "no card");
+    assert_eq!(bench.uses(), [1, 2]);
+    let ack = bench.desk.send(2, Operation::LaunchAck { request: "r1".into() }, cx);
+    assert!(matches!(ack.result, Ok(Some(ResultBody::Authenticated))));
+    let rows = bench.desk.access.history_rows();
+    let runs: Vec<_> = rows
+        .iter()
+        .filter(|row| row.operation == HistoryOperation::Run)
+        .collect();
+    assert_eq!(runs.len(), 2);
+    for row in runs {
+        assert_eq!(row.project.as_ref(), Some(&bench.desk.project), "the canonical folder");
+        assert!(!row.scope.contains("alias"), "the link is not shown");
+    }
+    assert_eq!(runs_outcome(&rows), Some(HistoryOutcome::Delivered));
+    let needle = link.to_str().expect("test path").as_bytes();
+    for bytes in files(&bench.desk.temp.path().join("profile")) {
+        assert!(!contains(&bytes, needle), "the link's path reached a file");
+    }
+}
+
+fn runs_outcome(rows: &[HistoryRow]) -> Option<HistoryOutcome> {
+    rows.iter()
+        .find(|row| row.operation == HistoryOperation::Run && row.receipt.is_some())
+        .map(|row| row.outcome)
+}
+
+/// [DES-SEC] A link to a different directory that holds a byte-identical template is another
+/// project. The same command is not served under the grant, nothing is released or counted,
+/// and the folder, which is not registered, is refused.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-3] [DES-SEC]
+#[gpui::test]
+fn a_look_alike_directory_behind_a_link_is_not_the_bound_project(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.grant(&[ARGUMENT], 900, false, cx);
+    bench.settle(1, cx);
+    let root = bench.desk.temp.path().canonicalize().expect("temp");
+    let other = root.join("look-alike");
+    fs::create_dir(&other).expect("other folder");
+    fs::copy(
+        bench.desk.project.join(".env.oxidevault"),
+        other.join(".env.oxidevault"),
+    )
+    .expect("same template");
+    let link = root.join("alias");
+    std::os::unix::fs::symlink(&other, &link).expect("link");
+    let journal = bench.desk.journal();
+    let op = run_op(&link, None, &bench.tool, &[ARGUMENT]);
+    let sent = bench.desk.send(2, op, cx);
+    assert_eq!(sent.code(), Some(Code::MissingBinding), "the folder is not registered");
+    assert!(covered(&sent).is_none(), "not served under the grant");
+    assert!(sent.replies.try_recv().is_err(), "nothing was released");
+    assert_eq!(bench.uses(), [1], "no use was counted");
+    assert_eq!(bench.desk.journal(), journal, "nothing was recorded");
+    assert!(bench.desk.access.pending(Instant::now()).is_none(), "no card");
+    assert_eq!(bench.desk.access.grants().len(), 1, "the grant is untouched");
+}
+
+/// [DES-ERR] An entry change ends the grant even when its end cannot be recorded.
+#[gpui::test]
+fn an_entry_change_ends_the_grant_when_history_cannot_record_the_end(cx: &mut TestAppContext) {
+    for keep in [false, true] {
+        let mut bench = Bench::new(cx);
+        bench.grant(&[ARGUMENT], 900, keep, cx);
+        let store = bench.desk.access.store.as_mut().expect("store");
+        store.interrupt = Some(store::WriteStage::Appended);
+        store.interrupt_after = 0;
+        bench
+            .desk
+            .edit(0, |edit| edit.username = "synthetic-other-user".into(), cx);
+        bench.desk.tick(Instant::now(), cx);
+        assert!(bench.desk.access.grants().is_empty(), "kept: {keep}");
+        assert!(bench.desk.access.held_value_digests().is_empty());
+        assert!(bench.ended().is_empty(), "the end could not be recorded");
+        bench.desk.client_refused();
+    }
+}
+
+/// Replace the console owner with one the test sets. `None` is an owner that cannot be read.
+fn console(bench: &mut Bench) -> Arc<std::sync::Mutex<Option<u32>>> {
+    let owner = Arc::new(std::sync::Mutex::new(Some(nix::unistd::geteuid().as_raw())));
+    let source = owner.clone();
+    bench.desk.access.console_owner = Box::new(move || *source.lock().expect("owner"));
+    owner
+}
+
+/// [FR-3] On the recheck, a console owned by another user, or one whose owner cannot be read,
+/// ends every grant with `logout`, closes the endpoint and tells the desktop. Switching back
+/// opens nothing: only **Turn on** does.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-3] [DES-SEC]
+#[gpui::test]
+fn a_user_switch_ends_every_grant_and_local_access_stays_off(cx: &mut TestAppContext) {
+    let own = nix::unistd::geteuid().as_raw();
+    for switched in [Some(own.wrapping_add(1)), None] {
+        let mut bench = Bench::new(cx);
+        let owner = console(&mut bench);
+        bench.grant(&["plain"], 900, false, cx);
+        bench.grant(&["kept"], 900, true, cx);
+        // The same owner: nothing changes.
+        let start = Instant::now();
+        bench.desk.tick(start, cx);
+        assert!(bench.desk.access.enabled() && bench.desk.access.grants().len() == 2);
+        // Another owner is seen on the next recheck, not before.
+        *owner.lock().expect("owner") = switched;
+        bench.desk.tick(start + GRANT_RECHECK - Duration::from_millis(1), cx);
+        assert!(
+            bench.desk.access.enabled(),
+            "{switched:?}: checked on the recheck interval"
+        );
+        assert!(bench.desk.tick(start + GRANT_RECHECK, cx));
+        assert!(!bench.desk.access.enabled() && bench.desk.access.server.is_none());
+        assert!(bench.desk.access.grants().is_empty());
+        assert!(bench.desk.access.held_value_digests().is_empty());
+        assert_eq!(bench.ended(), ["logout", "logout"], "{switched:?}");
+        assert_eq!(bench.desk.access.take_notice(), Some(USER_SWITCHED));
+        // Switching back opens nothing by itself.
+        *owner.lock().expect("owner") = Some(own);
+        for step in 2..=4 {
+            bench.desk.tick(start + GRANT_RECHECK * step, cx);
+        }
+        assert!(!bench.desk.access.enabled() && bench.desk.access.server.is_none());
+        assert!(bench.desk.access.take_notice().is_none());
+        // The person turns it on again in the window, and the same request asks.
+        bench.enable(cx);
+        bench.attach();
+        let sent = bench.run(2, &["plain"], cx);
+        assert!(bench.prompts(&sent, cx));
+    }
+    // While the vault is locked a held grant ends the same way.
+    let mut bench = Bench::new(cx);
+    let owner = console(&mut bench);
+    bench.grant(&[ARGUMENT], 900, true, cx);
+    bench.desk.access.vault_left(false).expect("lock");
+    assert!(bench.desk.access.serving_locked());
+    *owner.lock().expect("owner") = Some(own.wrapping_add(1));
+    bench.desk.access.tick(None, Instant::now());
+    assert!(!bench.desk.access.serving_locked() && bench.desk.access.server.is_none());
+    assert!(bench.desk.access.held_value_digests().is_empty());
+    assert_eq!(bench.ended(), ["logout"]);
+}
+
+#[test]
+fn the_console_owner_can_be_read() {
+    // A session on this machine has a console device. Its owner is whoever has the console
+    // now, which need not be this user.
+    assert!(console_owner().is_some());
 }

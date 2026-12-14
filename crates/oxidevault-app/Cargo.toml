@@ -34,7 +34,8 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 data-encoding.workspace = true
-nix = { version = "=0.32.0", default-features = false, features = ["user"] }
+# `time` reads the sleep-counting raw monotonic clock for grant lifetimes. It adds no crate.
+nix = { version = "=0.32.0", default-features = false, features = ["time", "user"] }
 zeroize.workspace = true
 url = "=2.5.9"
 # Blocking GitHub Actions reads run on a worker with rustls and verified WebPKI roots (MIT/Apache-2.0).

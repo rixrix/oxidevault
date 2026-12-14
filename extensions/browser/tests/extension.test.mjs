@@ -23,6 +23,7 @@ const targets = (
   process.env.OXIDEVAULT_EXTENSION_TARGETS || "chromium,firefox"
 ).split(",");
 const BEARER = "a".repeat(64);
+const DESKTOP_BUILD = "0.2.6+synthetic.1";
 const ORIGIN = "https://login.example.test";
 
 test("the Chromium manifest keeps its identifier and a service worker", {
@@ -236,7 +237,7 @@ for (const target of targets) {
     assert.equal(background.port().name, "dev.oxidevault.browser");
     assert.deepEqual(
       { ...begin, id: null },
-      { v: 3, id: null, op: "pair_begin", role: "browser" },
+      { v: 4, id: null, op: "pair_begin", role: "browser" },
     );
     assert.deepEqual(
       { ...(await background.send("state")) },
@@ -275,15 +276,56 @@ for (const target of targets) {
     assert.deepEqual(Object.keys(background.session), []);
   });
 
+  test(target + ": a drawn outcome makes way for a fill and an undrawn one does not", async () => {
+    const background = loadBackground(target);
+    const phase = async (op) => (await background.send(op)).phase;
+    const drawn = (name) =>
+      background.deliver(
+        { op: "seen", phase: name },
+        { id: background.id, url: background.popupUrl },
+      );
+    await background.send("pair");
+    await background.answer({ ok: true, result: { code: "123456" } });
+    // Saying that something was drawn never ends or hides a request that is running.
+    await drawn("compare");
+    assert.equal(await phase("open"), "compare");
+    await background.send("confirm");
+    await background.answer({ ok: true, result: { bearer: BEARER } });
+    // Answers alone do not count. The browser can close a popup before it draws.
+    assert.equal(await phase("state"), "paired");
+    assert.equal(await phase("open"), "paired");
+    assert.equal(await phase("open"), "paired");
+    // Nor does a late message about another outcome.
+    await drawn("denied");
+    assert.equal(await phase("open"), "paired");
+    await drawn("paired");
+    assert.equal(await phase("state"), "paired");
+    assert.equal(await phase("open"), "idle");
+    assert.equal((await background.send("state")).paired, true);
+    // The next outcome starts undrawn, although the one before it was drawn.
+    assert.equal(await phase("pair"), "already_paired");
+    assert.equal(await phase("open"), "already_paired");
+    await drawn("already_paired");
+    assert.equal(await phase("open"), "idle");
+    // A page or another extension cannot say it.
+    assert.equal(await phase("pair"), "already_paired");
+    await background.deliver(
+      { op: "seen", phase: "already_paired" },
+      { id: background.id, url: "https://login.example.test/popup.html" },
+    );
+    assert.equal(await phase("open"), "already_paired");
+  });
+
   test(target + ": only the matching v2 response completes its outstanding operation", async () => {
     for (const [reply, phase] of [
-      [(id) => ({ v: 3, id: id + "-stale", ok: true, result: { code: "123456" } }), "invalid_response"],
+      [(id) => ({ v: 4, id: id + "-stale", ok: true, result: { code: "123456" } }), "invalid_response"],
       [(id) => ({ v: 1, id, ok: true, result: { code: "123456" } }), "invalid_response"],
-      [(id) => ({ v: 3, id, ok: true, result: ["123456"] }), "invalid_response"],
-      [(id) => ({ v: 3, id, ok: true, result: { code: "12345x" } }), "invalid_response"],
-      [(id) => ({ v: 3, id, ok: false, code: "synthetic backend details" }), "native_error"],
-      [(id) => ({ v: 3, id, ok: false, code: "unsupported_version" }), "unsupported_version"],
-      [(id) => ({ v: 3, id, ok: false, code: "locked" }), "locked"],
+      [(id) => ({ v: 3, id, ok: true, result: { code: "123456" } }), "invalid_response"],
+      [(id) => ({ v: 4, id, ok: true, result: ["123456"] }), "invalid_response"],
+      [(id) => ({ v: 4, id, ok: true, result: { code: "12345x" } }), "invalid_response"],
+      [(id) => ({ v: 4, id, ok: false, code: "synthetic backend details" }), "native_error"],
+      [(id) => ({ v: 4, id, ok: false, code: "unsupported_version" }), "unsupported_version"],
+      [(id) => ({ v: 4, id, ok: false, code: "locked" }), "locked"],
     ]) {
       const background = loadBackground(target);
       await background.send("pair");
@@ -337,9 +379,13 @@ for (const target of targets) {
       },
     ];
     await background.send("fill");
-    const authenticate = await background.answer({ ok: true, result: {} });
+    const authenticate = await background.answer({ ok: true, result: { build: DESKTOP_BUILD } });
+    assert.equal(authenticate.v, 4);
     assert.equal(authenticate.op, "authenticate");
     assert.equal(authenticate.role, "browser");
+    // The build names this extension by its manifest version, inside the desktop's bounds.
+    assert.equal(authenticate.build, "extension-0.1.0");
+    assert.match(authenticate.build, /^[A-Za-z0-9.+_-]{1,128}$/);
     assert.equal((await background.send("state")).phase, "desktop_approval");
     const prepare = await background.answer({
       ok: true,
@@ -348,7 +394,7 @@ for (const target of targets) {
     assert.deepEqual(
       { ...prepare, id: null, nonce: null },
       {
-        v: 3,
+        v: 4,
         id: null,
         op: "prepare_fill",
         tab_id: 7,
@@ -356,6 +402,7 @@ for (const target of targets) {
         origin: ORIGIN,
         action: ORIGIN + "/session",
         nonce: null,
+        fields: "both",
       },
     );
     const redeem = await background.answer({
@@ -367,7 +414,7 @@ for (const target of targets) {
     assert.deepEqual(
       { ...ack, id: null },
       {
-        v: 3,
+        v: 4,
         id: null,
         op: "fill_ack",
         ticket: "synthetic-ticket",
@@ -397,6 +444,29 @@ for (const target of targets) {
       [false, false, false, true],
     );
     assert.ok(background.storageLog.every(([, op]) => op !== "set"));
+  });
+
+  test(target + ": a login answer missing the user name or the password is refused for a both-fields request", async () => {
+    for (const result of [
+      { password: "synthetic-password" },
+      { username: "synthetic-user" },
+      {},
+      { username: "synthetic-user", password: 1 },
+    ]) {
+      const background = loadBackground(target);
+      background[target === "firefox" ? "session" : "local"].pairBearer = BEARER;
+      background.inject = (details) => [
+        { frameId: 0, documentId: "d", result: details.args[0] === "prepare" ? { action: ORIGIN + "/session" } : "ready" },
+      ];
+      await background.send("fill");
+      await background.answer({ ok: true, result: { build: DESKTOP_BUILD } });
+      await background.answer({ ok: true, result: { ticket: "synthetic-ticket" } });
+      await background.answer({ ok: true, result });
+      // The ticket was already redeemed, so the refusal is reported as an unknown delivery.
+      assert.equal((await background.send("state")).phase, "delivery_unknown");
+      assert.ok(background.injections.every((call) => call.args[3] == null));
+      assert.equal(background.port().sent.some((m) => m.op === "fill_ack"), false);
+    }
   });
 
   test(target + ": a fill is refused when a guarantee cannot be met", async () => {
@@ -433,7 +503,7 @@ for (const target of targets) {
       },
     ];
     await background.send("fill");
-    await background.answer({ ok: true, result: {} });
+    await background.answer({ ok: true, result: { build: DESKTOP_BUILD } });
     await background.answer({ ok: true, result: { ticket: "synthetic-ticket" } });
     assert.equal((await background.send("state")).phase, "document_changed");
     assert.deepEqual(
@@ -461,7 +531,7 @@ for (const target of targets) {
       background[target === "firefox" ? "session" : "local"].pairBearer = BEARER;
       background.inject = () => [{ frameId: 0, documentId: "document-1", result: prepared }];
       await background.send("fill");
-      await background.answer({ ok: true, result: {} });
+      await background.answer({ ok: true, result: { build: DESKTOP_BUILD } });
       assert.equal((await background.send("state")).phase, "desktop_approval", name);
       event(background);
       await background.settle();
@@ -810,7 +880,7 @@ for (const target of targets) {
       { frameId: 0, documentId: "d", result: details.args[0] === "prepare" ? { action: ORIGIN + "/session" } : "ready" },
     ];
     await background.send("fill");
-    await background.answer({ ok: true, result: {} });
+    await background.answer({ ok: true, result: { build: DESKTOP_BUILD } });
     await background.settle();
     const waiting = await background.send("state");
     assert.equal(waiting.phase, "desktop_approval");

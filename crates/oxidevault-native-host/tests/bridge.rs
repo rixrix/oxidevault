@@ -66,8 +66,8 @@ fn unsupported_or_missing_desktop_and_terminal_roles_return_stable_failures() {
     let root = tempfile::tempdir().unwrap();
     for (role, code) in [("browser", "unavailable"), ("terminal", "wrong_capability")] {
         let mut child = host(root.path(), ORIGIN);
-        send(&mut child, &json!({"v":3,"id":"r1","op":"pair_begin","role":role}));
-        assert_eq!(response(&mut child), json!({"v":3,"id":"r1","ok":false,"code":code}));
+        send(&mut child, &json!({"v":4,"id":"r1","op":"pair_begin","role":role}));
+        assert_eq!(response(&mut child), json!({"v":4,"id":"r1","ok":false,"code":code}));
         assert!(child.wait_with_output().unwrap().stderr.is_empty());
     }
 }
@@ -79,7 +79,7 @@ fn a_browser_pair_request_with_a_label_is_refused() {
         let mut child = host(root.path(), ORIGIN);
         send(
             &mut child,
-            &json!({"v":3,"id":"r1","op":"pair_begin","role":"browser","label":label}),
+            &json!({"v":4,"id":"r1","op":"pair_begin","role":"browser","label":label}),
         );
         let reply = response(&mut child);
         assert_eq!(reply["ok"], false, "{label}");
@@ -93,10 +93,10 @@ fn both_browser_launch_forms_are_served_and_other_forms_exit_silently() {
     let root = tempfile::tempdir().unwrap();
     for arguments in [&[ORIGIN][..], &[FIREFOX_MANIFEST, GECKO_ID]] {
         let mut child = host_with(root.path(), arguments);
-        send(&mut child, &json!({"v":3,"id":"r1","op":"pair_begin","role":"browser"}));
+        send(&mut child, &json!({"v":4,"id":"r1","op":"pair_begin","role":"browser"}));
         assert_eq!(
             response(&mut child),
-            json!({"v":3,"id":"r1","ok":false,"code":"unavailable"})
+            json!({"v":4,"id":"r1","ok":false,"code":"unavailable"})
         );
         assert!(child.wait_with_output().unwrap().stderr.is_empty());
     }
@@ -115,7 +115,7 @@ fn both_browser_launch_forms_are_served_and_other_forms_exit_silently() {
         let mut child = host_with(root.path(), arguments);
         // A rejected caller gets no reply, even to a well-formed request. The host may
         // already have exited, so a failed write is expected.
-        let frame = br#"{"v":3,"id":"r1","op":"pair_begin","role":"browser"}"#;
+        let frame = br#"{"v":4,"id":"r1","op":"pair_begin","role":"browser"}"#;
         let mut input = child.stdin.take().unwrap();
         let _ = input.write_all(&(frame.len() as u32).to_ne_bytes());
         let _ = input.write_all(frame);
@@ -129,16 +129,19 @@ fn both_browser_launch_forms_are_served_and_other_forms_exit_silently() {
 #[test]
 fn another_protocol_version_is_refused_in_native_framing() {
     let root = tempfile::tempdir().unwrap();
-    for version in [2, 4] {
+    for version in [3, 5] {
         let mut child = host(root.path(), ORIGIN);
         send(
             &mut child,
             &json!({"v":version,"id":"old-1","op":"pair_begin","role":"browser","later":true}),
         );
-        assert_eq!(
-            response(&mut child),
-            json!({"v":version,"id":"old-1","ok":false,"code":"unsupported_version"})
-        );
+        // A later extension also learns the desktop's version; an older one gets the
+        // shape it was built to read.
+        let mut expected = json!({"v":version,"id":"old-1","ok":false,"code":"unsupported_version"});
+        if version > 4 {
+            expected["supported"] = json!(4);
+        }
+        assert_eq!(response(&mut child), expected);
         let result = child.wait_with_output().unwrap();
         assert!(!result.status.success());
         assert!(result.stdout.is_empty() && result.stderr.is_empty());
@@ -155,7 +158,7 @@ fn browser_sequence_uses_one_connection_and_disconnect_closes_a_pending_approval
     let root = tempfile::tempdir_in("/private/tmp").unwrap();
     let listener = LocalListener::bind(&root.path().join("ipc")).unwrap();
     let mut child = host(root.path(), ORIGIN);
-    send(&mut child, &json!({"v":3,"id":"r1","op":"pair_begin","role":"browser"}));
+    send(&mut child, &json!({"v":4,"id":"r1","op":"pair_begin","role":"browser"}));
     let mut stream = listener.accept().unwrap();
     stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
     let req = protocol::read_request(&mut stream).unwrap();
@@ -167,7 +170,7 @@ fn browser_sequence_uses_one_connection_and_disconnect_closes_a_pending_approval
     assert_eq!(response(&mut child)["result"]["code"], "123456");
     send(
         &mut child,
-        &json!({"v":3,"id":"r2","op":"pair_confirm","code":"123456"}),
+        &json!({"v":4,"id":"r2","op":"pair_confirm","code":"123456"}),
     );
     assert_eq!(protocol::read_request(&mut stream).unwrap().id(), "r2");
     // Chrome closes the port during a pending GPUI decision. The desktop's reader sees EOF.
@@ -175,4 +178,67 @@ fn browser_sequence_uses_one_connection_and_disconnect_closes_a_pending_approval
     let mut byte = [0];
     assert_eq!(stream.read(&mut byte).unwrap(), 0);
     assert!(child.wait_with_output().unwrap().stderr.is_empty());
+}
+
+#[cfg(target_os = "macos")]
+fn authenticate_through_the_host(answer: oxidevault_access::protocol::ResultBody) -> (Option<Value>, Vec<u8>) {
+    use oxidevault_access::protocol::{self, Reply};
+    use oxidevault_access::transport::LocalListener;
+    use std::time::Duration;
+
+    let root = tempfile::tempdir_in("/private/tmp").expect("synthetic exchange");
+    let listener = LocalListener::bind(&root.path().join("ipc")).expect("synthetic exchange");
+    let mut child = host(root.path(), ORIGIN);
+    let bearer = "5b".repeat(32);
+    send(
+        &mut child,
+        &json!({"v":4,"id":"r1","op":"authenticate","role":"browser","bearer":bearer,"build":"synthetic"}),
+    );
+    let mut stream = listener.accept().expect("synthetic exchange");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .expect("synthetic exchange");
+    let req = protocol::read_request(&mut stream).expect("synthetic exchange");
+    protocol::write_reply(
+        &mut stream,
+        &Reply::success(req.id(), answer).expect("synthetic exchange"),
+    )
+    .expect("synthetic exchange");
+    let reply = {
+        // An answer the host refuses ends it without a frame.
+        let stdout = child.stdout.as_mut().expect("synthetic exchange");
+        let mut header = [0; 4];
+        match stdout.read_exact(&mut header) {
+            Ok(()) => {
+                let mut body = vec![0; u32::from_ne_bytes(header) as usize];
+                stdout.read_exact(&mut body).expect("synthetic exchange");
+                Some(serde_json::from_slice(&body).expect("synthetic exchange"))
+            }
+            Err(_) => None,
+        }
+    };
+    drop(child.stdin.take());
+    let out = child.wait_with_output().expect("synthetic exchange");
+    (reply, out.stderr)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_session_answer_to_authenticate_reaches_the_browser_and_another_answer_does_not() {
+    use oxidevault_access::protocol::ResultBody;
+
+    let (reply, stderr) = authenticate_through_the_host(ResultBody::Session {
+        build: "0.2.6+synthetic".into(),
+    });
+    let reply = reply.expect("a session is passed on");
+    assert_eq!(reply["id"], "r1");
+    assert_eq!(reply["ok"], true);
+    assert_eq!(reply["result"]["build"], "0.2.6+synthetic");
+    assert!(stderr.is_empty());
+
+    for wrong in [ResultBody::Authenticated, ResultBody::Shown] {
+        let (reply, stderr) = authenticate_through_the_host(wrong);
+        assert!(reply.is_none(), "a wrong answer must not reach the browser");
+        assert!(stderr.is_empty());
+    }
 }

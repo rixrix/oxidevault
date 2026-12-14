@@ -95,6 +95,40 @@ pub enum AccessFieldError {
     FieldMissing,
 }
 
+/// A salted digest of one entry's current content, for noticing any change to it.
+///
+/// Two revisions compare equal only if they were computed with the same salt over the same
+/// entry content. Equality runs in constant time. The digest is never printed and cannot be
+/// read out, so it stays in process memory.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-SEC]
+#[derive(Clone, PartialEq, Eq)]
+pub struct AccessRevision(pub(crate) hmac::digest::CtOutput<sha2::Sha256>);
+
+impl AccessRevision {
+    /// The shortest salt accepted, in bytes.
+    pub const MIN_SALT_LEN: usize = 16;
+}
+
+impl fmt::Debug for AccessRevision {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("AccessRevision([redacted])")
+    }
+}
+
+/// Why an entry revision could not be computed. Any of these ends an approval.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-SEC]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum AccessRevisionError {
+    /// The salt is shorter than [`AccessRevision::MIN_SALT_LEN`].
+    #[error("The revision salt is too short.")]
+    SaltTooShort,
+    /// The entry is unavailable for the same reason the other access reads give.
+    #[error(transparent)]
+    Entry(#[from] AccessFieldError),
+}
+
 /// One row in the entry list. Contains no secrets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntrySummary {

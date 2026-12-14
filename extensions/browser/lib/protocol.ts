@@ -1,7 +1,24 @@
-// Typed envelopes for the browser role of the local access protocol, version 3. The native
+// Typed envelopes for the browser role of the local access protocol, version 4. The native
 // host accepts these operations only and relays them to the desktop unchanged.
 
-export const VERSION = 3;
+/**
+ * Version carried by every frame.
+ *
+ * @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-API]
+ */
+export const VERSION = 4;
+
+/** The desktop accepts 1 to 128 bytes of ASCII letters, digits and `.`, `+`, `-` or `_`. */
+const BUILD_PATTERN = /^[A-Za-z0-9.+_-]{1,128}$/;
+
+/** The identifier this extension reports in `authenticate`, from its manifest version. */
+export function buildIdentifier(manifestVersion: unknown): string {
+  const build = `extension-${String(manifestVersion)}`;
+  return BUILD_PATTERN.test(build) ? build : "extension-unknown";
+}
+
+/** Which login fields a fill step shows. This extension asks for both. */
+export type FillFields = "both" | "username" | "password";
 
 export type FillOutcome = "filled" | "cancelled_before_write" | "unknown";
 
@@ -9,13 +26,14 @@ export type FillOutcome = "filled" | "cancelled_before_write" | "unknown";
 export interface Operations {
   pair_begin: { role: "browser" };
   pair_confirm: { code: string };
-  authenticate: { role: "browser"; bearer: string };
+  authenticate: { role: "browser"; bearer: string; build: string };
   prepare_fill: {
     tab_id: number;
     document_id: string;
     origin: string;
     action: string;
     nonce: string;
+    fields: FillFields;
   };
   redeem_fill: { ticket: string };
   fill_ack: { ticket: string; receipt: "received"; outcome: FillOutcome };
@@ -28,7 +46,8 @@ export interface Operations {
 export interface Results {
   pair_begin: { code?: unknown };
   pair_confirm: { bearer?: unknown };
-  authenticate: Record<string, unknown>;
+  /** Version 4 carries the desktop's build, which is neither stored nor shown. */
+  authenticate: { build?: unknown };
   prepare_fill: { ticket?: unknown };
   redeem_fill: { username?: unknown; password?: unknown };
   fill_ack: Record<string, unknown>;
@@ -88,6 +107,10 @@ export function parseReply(value: unknown): ReplyEnvelope | null {
 
 /** Messages from the popup to the background. */
 export const POPUP_OPS = [
+  // The first message of a popup that has just opened.
+  "open",
+  // The popup has drawn the outcome named by the message's `phase`.
+  "seen",
   "state",
   "pair",
   "confirm",

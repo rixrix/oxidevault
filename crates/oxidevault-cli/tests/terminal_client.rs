@@ -84,10 +84,19 @@ impl Setup {
             Operation::Authenticate {
                 role: oxidevault_access::protocol::Role::Terminal,
                 bearer,
+                ..
             } => assert_eq!(bearer.expose(), "91".repeat(32)),
             other => panic!("unexpected request {other:?}"),
         }
-        write_reply(&mut stream, &Reply::success(req.id(), ResultBody::Authenticated)?)?;
+        write_reply(
+            &mut stream,
+            &Reply::success(
+                req.id(),
+                ResultBody::Session {
+                    build: "0.2.6+synthetic".into(),
+                },
+            )?,
+        )?;
         Ok(stream)
     }
 }
@@ -355,7 +364,15 @@ fn each_labelled_session_presents_its_own_token_and_a_full_desktop_names_the_lim
             panic!("unexpected request {:?}", req.operation());
         };
         assert!(bearer.expose() == token, "{label} presented another session's token");
-        write_reply(&mut stream, &Reply::success(req.id(), ResultBody::Authenticated)?)?;
+        write_reply(
+            &mut stream,
+            &Reply::success(
+                req.id(),
+                ResultBody::Session {
+                    build: "0.2.6+synthetic".into(),
+                },
+            )?,
+        )?;
         let req = read_request(&mut stream)?;
         assert!(matches!(req.operation(), Operation::Launch { .. }));
         write_reply(&mut stream, &Reply::failure(req.id(), Code::Busy)?)?;

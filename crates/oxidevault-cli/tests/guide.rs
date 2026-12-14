@@ -24,7 +24,7 @@ use oxidevault_access::protocol::{
 use oxidevault_access::transport::LocalListener;
 
 use harness::scripted_broker::{Script, serve};
-use harness::{Done, LITERAL, MARKER, Setup, WAITING, ready, status_json};
+use harness::{Done, LITERAL, MARKER, Setup, WAITING, ready, session, status_json};
 
 /// The alias table of a result, one row for each declaration, as the CLI aligns it.
 fn rows(rows: &[(&str, &str, &str)]) -> String {
@@ -603,8 +603,8 @@ fn every_terminal_state_names_its_next_step_and_keeps_its_status() -> io::Result
         (
             Code::UnsupportedVersion,
             5,
-            "unsupported protocol version",
-            "The CLI and desktop builds differ.\nNext: rebuild or update both so they match.",
+            "this CLI speaks version 4 and the desktop is older",
+            "Next: use the CLI and the desktop from the same release.",
         ),
     ] {
         let script = setup.script(None, &[("synthetic", BindingState::Ready)], Err(code));
@@ -1151,7 +1151,7 @@ fn connection(
             Err(err) => return Err(err),
         };
         let (answer, close) = match request.operation() {
-            Operation::Authenticate { .. } => (Ok(ResultBody::Authenticated), false),
+            Operation::Authenticate { .. } => (Ok(session()), false),
             operation => match reply(operation) {
                 Some(answer) => answer,
                 None => return Ok(()),

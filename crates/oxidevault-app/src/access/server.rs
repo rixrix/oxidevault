@@ -37,6 +37,12 @@ impl Route {
         };
         reply.is_ok_and(|r| self.tx.try_send((generation, r)).is_ok())
     }
+    /// Refuse with a code that states how long to wait, such as `declined`.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-4] [DES-API]
+    pub(super) fn send_wait(&self, generation: u64, code: Code, retry_after_s: u32) -> bool {
+        Reply::retry(&self.id, code, retry_after_s).is_ok_and(|r| self.tx.try_send((generation, r)).is_ok())
+    }
 }
 
 pub(super) enum Message {
@@ -229,9 +235,12 @@ fn conversation(id: u64, mut stream: UnixStream, inbox: &mpsc::SyncSender<Messag
             break;
         }
         if !admitted {
+            // `Session` is the version 4 answer to `authenticate`.
             admitted = matches!(
                 reply.outcome(),
-                protocol::Outcome::Success(ResultBody::Authenticated | ResultBody::PairCode { .. })
+                protocol::Outcome::Success(
+                    ResultBody::Authenticated | ResultBody::Session { .. } | ResultBody::PairCode { .. }
+                )
             );
         }
     }
@@ -352,25 +361,66 @@ mod tests {
         worker.join().unwrap();
     }
 
+    /// [FR-4] A `declined` refusal carries its wait. A code that states no wait is never sent
+    /// through this path, so a client cannot receive a wait it does not expect.
+    #[test]
+    fn a_wait_is_sent_with_its_seconds() {
+        let (_client, peer) = UnixStream::pair().expect("socket pair");
+        let (tx, replies) = mpsc::sync_channel(2);
+        let route = Route {
+            connection: 1,
+            id: "r1".into(),
+            peer,
+            tx,
+        };
+        assert!(route.send_wait(3, Code::Declined, 20));
+        let (generation, reply) = replies.try_recv().expect("reply");
+        assert_eq!((generation, reply.retry_after_s()), (3, Some(20)));
+        assert!(matches!(reply.outcome(), protocol::Outcome::Failure(Code::Declined)));
+        assert!(!route.send_wait(3, Code::Denied, 20));
+        assert!(!route.send_wait(3, Code::Declined, 0));
+        assert!(replies.try_recv().is_err());
+    }
+
     #[test]
     fn only_an_admitted_pairing_exchange_gets_the_longer_deadline() {
-        let (mut client, broker) = UnixStream::pair().expect("socket pair");
-        let (tx, inbox) = mpsc::sync_channel(1);
-        let observed = broker.try_clone().expect("clone");
-        let worker = thread::spawn(move || conversation(9, broker, &tx, &RwLock::new(1)));
-        let request = Request::new(
-            "r1",
+        admitted_after(
             protocol::Operation::PairBegin {
                 role: protocol::Role::Terminal,
                 label: None,
             },
-        )
-        .expect("request");
+            ResultBody::PairCode { code: "472593".into() },
+        );
+    }
+
+    /// The version 4 answer to `authenticate` admits the connection as the earlier one did.
+    #[test]
+    fn a_session_answer_admits_the_connection() {
+        admitted_after(
+            protocol::Operation::Authenticate {
+                role: protocol::Role::Terminal,
+                bearer: protocol::Bearer::new("ab".repeat(32)).expect("bearer"),
+                build: "synthetic-build".into(),
+            },
+            ResultBody::Session {
+                build: "0.0.0-synthetic".into(),
+            },
+        );
+    }
+
+    /// Answer `operation` with `answer`, then check that the worker waits for the next frame
+    /// with the longer deadline of an admitted connection.
+    fn admitted_after(operation: protocol::Operation, answer: ResultBody) {
+        let (mut client, broker) = UnixStream::pair().expect("socket pair");
+        let (tx, inbox) = mpsc::sync_channel(1);
+        let observed = broker.try_clone().expect("clone");
+        let worker = thread::spawn(move || conversation(9, broker, &tx, &RwLock::new(1)));
+        let request = Request::new("r1", operation).expect("request");
         protocol::write_request(&mut client, &request).expect("write");
         let Ok(Message::Request(route, _)) = inbox.recv_timeout(Duration::from_secs(5)) else {
             panic!("the first request is dispatched");
         };
-        assert!(route.send(1, Ok(ResultBody::PairCode { code: "472593".into() })));
+        assert!(route.send(1, Ok(answer)));
         let mut reply = [0u8; 4];
         client.read_exact(&mut reply).expect("reply");
         // The worker is back in its read, now with the idle timeout.

@@ -301,10 +301,15 @@ export async function withFirefox(
       url: "moz-extension://" + hostname + "/popup.html",
       wait: "complete",
     });
-    const page = (await call("browsingContext.create", { type: "tab" })).context;
+    let page = (await call("browsingContext.create", { type: "tab" })).context;
     const open = async (address = url) => {
       await call("browsingContext.navigate", { context: page, url: address, wait: "complete" });
       await call("browsingContext.activate", { context: page });
+    };
+    /** Open the login page in a new tab, after the earlier one was closed. */
+    const reopen = async () => {
+      page = (await call("browsingContext.create", { type: "tab" })).context;
+      await open();
     };
     const command = (op) =>
       evaluate(
@@ -323,7 +328,10 @@ export async function withFirefox(
       onEvent,
       chrome,
       ui,
-      page,
+      get page() {
+        return page;
+      },
+      reopen,
       url,
       urls,
       requests,

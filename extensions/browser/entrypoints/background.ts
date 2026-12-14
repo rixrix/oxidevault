@@ -10,6 +10,7 @@ import { openHost, type Host } from "../lib/native";
 import { credentialStore } from "../lib/platform";
 import {
   POPUP_OPS,
+  buildIdentifier,
   type FillOutcome,
   type PopupOp,
   type PopupState,
@@ -40,6 +41,9 @@ interface Injection {
 // A stopped background loses these. An open native port keeps it running for one action.
 let operation: Operation | undefined;
 let last = "idle";
+// True once a popup has drawn the outcome in `last`. An answer alone does not count: the
+// browser can close the popup before it draws.
+let shown = false;
 
 const validBearer = (value: unknown): value is string =>
   typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
@@ -83,6 +87,7 @@ function end(ctx: Operation, status: string): void {
   clearTimeout(ctx.timer);
   operation = undefined;
   last = status;
+  shown = false;
   ctx.host.close();
 }
 
@@ -203,6 +208,7 @@ async function fill(): Promise<void> {
     await ctx.host.request("authenticate", {
       role: "browser",
       bearer: credential,
+      build: buildIdentifier(browser.runtime.getManifest().version),
     });
     ctx.phase = "desktop_approval";
     ctx.approvalSince = Date.now();
@@ -212,6 +218,7 @@ async function fill(): Promise<void> {
       origin,
       action: prepared.action,
       nonce,
+      fields: "both",
     });
     if (
       typeof ticket !== "string" ||
@@ -264,8 +271,18 @@ async function fill(): Promise<void> {
   }
 }
 
-async function handle(op: PopupOp): Promise<PopupState> {
+async function handle(op: PopupOp, phase: unknown): Promise<PopupState> {
   switch (op) {
+    case "open":
+      // The browser closes the popup while the person answers on the desktop, so a popup
+      // that opens next shows the outcome. Once shown, the outcome is over: without this a
+      // paired or filled popup would offer no fill until the browser stops the background.
+      if (!operation && shown) last = "idle";
+      break;
+    case "seen":
+      // A late message about an earlier outcome says nothing about this one.
+      if (!operation && phase === last) shown = true;
+      break;
     case "pair":
       void pair().catch(() => {});
       break;
@@ -283,6 +300,7 @@ async function handle(op: PopupOp): Promise<PopupState> {
       if (!operation) {
         await (await credentialStore()).remove("pairBearer");
         last = "forgotten";
+        shown = false;
       }
       break;
     case "state":
@@ -319,7 +337,7 @@ export default defineBackground(() => {
       sender: { id?: string; url?: string },
       respond: (state: PopupState) => void,
     ) => {
-      const op = (message as { op?: unknown } | null)?.op;
+      const { op, phase } = (message ?? {}) as { op?: unknown; phase?: unknown };
       // Compare against this installation's own popup address. One browser assigns a random
       // internal address per profile, so no fixed origin would be correct.
       if (
@@ -328,7 +346,7 @@ export default defineBackground(() => {
         !isPopupOp(op)
       )
         return false;
-      handle(op).then(respond, () =>
+      handle(op, phase).then(respond, () =>
         respond({ paired: false, phase: "storage_unavailable" }),
       );
       return true;
