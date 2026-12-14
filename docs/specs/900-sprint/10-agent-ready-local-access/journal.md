@@ -982,3 +982,46 @@ A script on the page must not be able to start a fill. Task 3.1 should add a tes
 
 **Related Files**: docs/security/threat-model.md, fixtures/local-access/README.md, extensions/browser/entrypoints/background.ts, extensions/browser/entrypoints/popup/main.ts, 10-agent-ready-local-access.md
 **Participants**: @rixrix
+
+### ARL-D024 - Phase 2 started on a stacked pull request
+
+`status:done` `2026-12-14T09:23:19.000Z` `[phase-2, scope, decision]`
+
+**Context**: The first pull request was open with its hosted checks running. The maintainer asked to start Phase 2 at once and allowed stacked pull requests. Gate G1 is otherwise unchanged: the first pull request still needs the `chromium` attended run before it is merged.
+
+**Summary**: Phase 2 is built on `feat/sprint-10-desktop`, stacked on the first pull request. Groups 2.1, 2.2, 2.4, 2.5, 2.7, 2.9 and 2.11 are built, and most of 2.10. Groups 2.3, 2.6 and 2.8 and the rest of 2.10 follow in a third pull request, so that this one stays readable.
+
+**Decisions**:
+
+- The fix that asks before quitting with unsaved changes is the first commit of the stack, as the maintainer decided. It was reviewed by the coordinator first.
+- The palette searches the whole vault and not only what the list shows, as `[FR-12]` asks. A new entry starts with the cursor in its title.
+- The cover offers **Stop all** for approvals that keep working, as the lock screen does.
+- The window has a minimum size of 960 by 720, so that an approval card and its confirm button always fit.
+- The worktree and branch row gives up after 80 ms and then shows nothing, so that it never moves a button after the card is drawn.
+
+**Related Files**: 10-agent-ready-local-access.md, crates/oxidevault-app/src/palette.rs, crates/oxidevault-app/src/cover.rs, crates/oxidevault-app/src/generator_ui.rs, crates/oxidevault-app/src/access/checkout.rs
+**Participants**: @rixrix
+
+### ARL-D025 - Review of the idle cover
+
+`status:done` `2026-12-14T09:23:19.000Z` `[phase-2, security, review, evidence]`
+
+**Context**: Group 2.11 needs an independent review before it is integrated. A reviewer who did not write the code read the change and looked for ways to see, copy, change or release vault content while the vault is hidden.
+
+**Summary**: No critical or high finding, and no way was found to see, copy or save a vault field while the vault is covered. Eleven smaller points were confirmed. Nine are fixed with tests and two are stated as limits.
+
+**Progress**:
+
+- [x] Fixed: a file picker opened before the cover could change the hidden draft; an approval not marked to keep working could survive the idle time after a save; the cover offered the key file of a vault that has no password, which was the whole key; a typed password could stay in the field; a key file was read without a limit; some typing did not count as activity; the threat model contradicted the code; a dialog could stay above the unlock screen.
+- [x] Found by the coordinator when the parts were joined: the three new menu actions were not held back at the idle time. They are now, and a test walks the whole action table, so that a new action cannot be forgotten.
+- [x] Limits stated in `ADR-0002` and the threat model: quitting from the Dock, a logout and a shutdown end the app without a question; a system file panel that is already open stays on screen.
+- [x] Mutation checks: 22 of 22 changes to the fixed code made a test fail.
+- [ ] An attended sleep with the new idle clock. The test platform sends no wake report.
+
+**Notes**:
+
+- **[ARL-D025.N1]** **[2026-12-14T09:23:19.000Z]** The decrypted vault stays in memory while it is covered. Only a lock removes it.
+- **[ARL-D025.N2]** **[2026-12-14T09:23:19.000Z]** Local access tests that run many clients failed at times while three builds shared the machine. The same tests failed in two checkouts without a common change, and passed one at a time.
+
+**Related Files**: docs/adr/ADR-0002-cover-an-idle-vault-with-unsaved-changes.md, docs/security/threat-model.md, crates/oxidevault-app/src/cover.rs, crates/oxidevault-app/tests/cover_ui.rs
+**Participants**: @rixrix

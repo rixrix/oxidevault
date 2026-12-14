@@ -3,9 +3,9 @@ afx: true
 type: SPRINT
 status: Approved
 owner: "@rixrix"
-version: "2.10"
+version: "2.11"
 created_at: "2026-12-12T13:19:37.000Z"
-updated_at: "2026-12-14T06:57:49.000Z"
+updated_at: "2026-12-14T09:23:19.000Z"
 tags: ["10-agent-ready-local-access", "sprint"]
 approval:
   spec: Approved # Draft | Approved
@@ -790,7 +790,7 @@ After G1, Phases 2, 3 and 4 touch separate files and run as three lanes. Within 
 
 ### Working location and execution rules
 
-- **Checkout.** One linked application checkout serves the sprint, on branch `feat/sprint-10-agent-ready-local-access`, cut from `main` at `26c95b2`. Later pull requests branch from it.
+- **Checkout.** Each pull request of the sprint has its own linked checkout, so that a fix to an open one stays apart from later work. The first is on branch `feat/sprint-10-agent-ready-local-access`, cut from `main` at `26c95b2`. The second, `feat/sprint-10-desktop`, is stacked on it. Implementers that work at the same time get a temporary checkout each, which is removed when its work is integrated.
 - **Sprint folder.** The sprint record is `docs/specs/900-sprint/10-agent-ready-local-access/` in that checkout: this brief and `journal.md`. Probe results, commands, evidence and limits go in that journal.
 - **Phase 0.** Probe code lives outside the checkout and is never committed. Phase 0 changes no tracked file except the journal and the checkboxes of this brief.
 - **One task group, one implementer.** A coordinator assigns each task group and integrates the result. An implementer can be a subagent. The `files` comment lists what a task may create or edit, and two tasks in the same wave never share a file.
@@ -912,19 +912,19 @@ After G1, Phases 2, 3 and 4 touch separate files and run as three lanes. Within 
 <!-- files: crates/oxidevault-app/src/actions.rs, crates/oxidevault-app/src/palette.rs, crates/oxidevault-app/src/shell.rs -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-12] [NFR-6] [DES-DESKTOP] [DES-UI] [DES-OVR] -->
 
-- [ ] One action table feeds the menus, the tooltips and the palette.
-- [ ] The palette finds entries and commands and runs the per-entry actions through the existing actions.
-- [ ] A test asserts that the index holds no protected value, that lock clears it and that using it changes no file.
+- [x] One action table feeds the menus, the tooltips and the palette.
+- [x] The palette finds entries and commands and runs the per-entry actions through the existing actions.
+- [x] A test asserts that the index holds no protected value, that lock clears it and that using it changes no file.
 
 #### 2.2 Keyboard list and shortcut hints
 
 <!-- files: crates/oxidevault-app/src/entry_list.rs, crates/oxidevault-app/src/shell.rs, crates/oxidevault-app/src/sidebar.rs -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-13] [DES-DESKTOP] -->
 
-- [ ] The list answers each navigation key, and Enter moves to the detail.
-- [ ] Typing outside a text field starts a search.
-- [ ] Every bound action shows its shortcut in its menu item and tooltip.
-- [ ] Focus is never lost: after an entry is saved, cancelled or deleted, after a dialog closes and after the local access screen closes, each File and Entry menu item that applies is enabled without a click. A test walks these five cases.
+- [x] The list answers each navigation key, and Enter moves to the detail.
+- [x] Typing outside a text field starts a search.
+- [x] Every bound action shows its shortcut in its menu item and tooltip.
+- [x] Focus is never lost: after an entry is saved, cancelled or deleted, after a dialog closes and after the local access screen closes, each File and Entry menu item that applies is enabled without a click. A test walks these five cases.
 
 #### 2.3 Notifications and copy countdown
 
@@ -940,17 +940,17 @@ After G1, Phases 2, 3 and 4 touch separate files and run as three lanes. Within 
 <!-- files: crates/oxidevault-app/src/shell.rs, crates/oxidevault-app/src/sidebar.rs, crates/oxidevault-app/src/prefs.rs -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-15] [DES-DESKTOP] [DES-DATA] [DES-ERR] -->
 
-- [ ] Panes resize within bounds, and the widths and the collapsed tags state survive a restart.
-- [ ] A stored value out of range falls back to the default.
-- [ ] The header groups save, auto-save and lock as designed.
+- [x] Panes resize within bounds, and the widths and the collapsed tags state survive a restart.
+- [x] A stored value out of range falls back to the default.
+- [x] The header groups save, auto-save and lock as designed.
 
 #### 2.5 Standalone generator
 
 <!-- files: crates/oxidevault-app/src/generator.rs, crates/oxidevault-app/src/entry_editor.rs, crates/oxidevault-app/src/palette.rs -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-16] [DES-DESKTOP] -->
 
-- [ ] The generator opens from the palette and the menu with a slider and a live strength estimate.
-- [ ] Its result is copied through the clipboard timer and nothing is stored.
+- [x] The generator opens from the palette and the menu with a slider and a live strength estimate.
+- [x] Its result is copied through the clipboard timer and nothing is stored.
 
 #### 2.6 Preferences screen
 
@@ -965,8 +965,8 @@ After G1, Phases 2, 3 and 4 touch separate files and run as three lanes. Within 
 <!-- files: crates/oxidevault-app/src/entry_detail.rs -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-18] [DES-DESKTOP] -->
 
-- [ ] Each field row has a copy action, and a click on the one-time code copies it.
-- [ ] Expired, expiring and weak entries show their badge.
+- [x] Each field row has a copy action, and a click on the one-time code copies it.
+- [x] Expired, expiring and weak entries show their badge.
 
 #### 2.8 Accessibility pass
 
@@ -981,23 +981,23 @@ After G1, Phases 2, 3 and 4 touch separate files and run as three lanes. Within 
 <!-- files: crates/oxidevault-app/src/access/ui/waiting.rs, crates/oxidevault-app/src/access/mod.rs -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-20] [DES-DESKTOP] [DES-SEC] -->
 
-- [ ] A card shows the worktree and branch read from the folder, escaped and labelled.
-- [ ] Deny holds focus when a card appears, and the guard and expiry are unchanged.
-- [ ] A fill card with one match has it selected and still needs **Allow once**.
+- [x] A card shows the worktree and branch read from the folder, escaped and labelled.
+- [x] Deny holds focus when a card appears, and the guard and expiry are unchanged.
+- [x] A fill card with one match has it selected and still needs **Allow once**.
 
 #### 2.10 Local access screen fixes from the first screen catalog
 
 <!-- files: crates/oxidevault-app/src/access/ui/, crates/oxidevault-app/src/access/mod.rs, crates/oxidevault-app/src/app.rs, crates/oxidevault-app/src/actions.rs, crates/oxidevault-app/tests/ -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-32] [FR-20] [FR-14] [FR-12] [DES-DESKTOP] [DES-SEC] [DES-TEST] -->
 
-- [ ] Confirm in reach: after a duration is chosen its confirm button is beside the choices and inside the window at the smallest window size. **Deny** keeps the default focus and the card's expiry is unchanged.
+- [x] Confirm in reach: after a duration is chosen its confirm button is beside the choices and inside the window at the smallest window size. **Deny** keeps the default focus and the card's expiry is unchanged.
 - [ ] Controls stay put: a test shows a card, then a notice, a second card and the setup guide, and the first card's buttons keep their bounds. Results that were inline notices use the notification component.
-- [ ] Setup guide: once setup has been completed it opens only from **Show setup guide**, including after the last client is revoked.
-- [ ] Move by keyboard: **Move to group...** is in the action table, the Entry menu and the palette. The bound-entry dialog still precedes the move.
+- [x] Setup guide: once setup has been completed it opens only from **Show setup guide**, including after the last client is revoked.
+- [x] Move by keyboard: **Move to group...** is in the action table, the Entry menu and the palette. The bound-entry dialog still precedes the move.
 - [ ] Stated consequence: the bound-entry dialog says that a timed approval covering the entry will end. After a move, an edit or a delete made in the app, the approval leaves the screen at once and a notification names the project and the reason and shows no value. A negative test: an approval whose entry did not change stays.
 - [ ] Turn-on offer: with local access off and at least one paired client, the vault view offers to turn it on. A test asserts that no request is served before the offer is chosen and that the app never turns local access on by itself.
-- [ ] Pairing words: the button says **Pair**. The card says that a Firefox pairing ends when Firefox quits and that any other lasts until it is revoked. The run and fill cards keep **Allow once**. The walkthrough and the script use the new word. Ref: `[FR-34]`.
-- [ ] Browser found: a browser counts as installed when its profile folder or its application exists. The empty text names the two ways forward. A browser keeps its place in the list when it is registered or removed.
+- [x] Pairing words: the button says **Pair**. The card says that a Firefox pairing ends when Firefox quits and that any other lasts until it is revoked. The run and fill cards keep **Allow once**. The walkthrough and the script use the new word. Ref: `[FR-34]`.
+- [x] Browser found: a browser counts as installed when its profile folder or its application exists. The empty text names the two ways forward. A browser keeps its place in the list when it is registered or removed.
 - [ ] Client upkeep: the client shows its browser, marks no use in seven days and offers **Remove unused**, which names the clients it removes. A test proves that a client used within seven days stays.
 
 #### 2.11 Cover an idle vault that has unsaved changes
@@ -1005,15 +1005,15 @@ After G1, Phases 2, 3 and 4 touch separate files and run as three lanes. Within 
 <!-- files: crates/oxidevault-core/src/vault.rs, crates/oxidevault-core/src/service.rs, crates/oxidevault-core/tests/, crates/oxidevault-app/src/app.rs, crates/oxidevault-app/src/unlock.rs, crates/oxidevault-app/src/dialogs.rs, crates/oxidevault-app/tests/, docs/adr/, docs/security/threat-model.md, README.md -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [NFR-1] [DES-DESKTOP] [DES-SEC] [DES-TEST] -->
 
-- [ ] A new decision record replaces `ADR-0001` with the decision of Open Question 19.
-- [ ] The core check accepts the right password and key file and refuses a wrong, missing or extra one. It writes nothing, and no error names which part was wrong.
-- [ ] The cover appears at the idle time for an open draft and for an unsaved change. A clean vault still locks.
+- [x] A new decision record replaces `ADR-0001` with the decision of Open Question 19.
+- [x] The core check accepts the right password and key file and refuses a wrong, missing or extra one. It writes nothing, and no error names which part was wrong.
+- [x] The cover appears at the idle time for an open draft and for an unsaved change. A clean vault still locks.
 - [ ] The idle timer counts sleep. A machine that slept past the idle time shows the lock or the cover before any vault content after the wake. A test advances the sleep-counting clock alone, and an attended sleep confirms it.
-- [ ] While covered, nothing from the vault is drawn, read out, copied or searchable, and no menu action, shortcut or local access request reaches the vault.
-- [ ] The right credentials return to the same draft with the same selection. A wrong answer keeps the cover and adds the delay.
-- [ ] Quit, window close and system sleep while covered follow the rules for unsaved changes and show no vault content.
-- [ ] The hint beside the idle timer, the README and the threat model state the new behaviour and what stays in memory.
-- [ ] An independent review covers this group before it is integrated.
+- [x] While covered, nothing from the vault is drawn, read out, copied or searchable, and no menu action, shortcut or local access request reaches the vault.
+- [x] The right credentials return to the same draft with the same selection. A wrong answer keeps the cover and adds the delay.
+- [x] Quit, window close and system sleep while covered follow the rules for unsaved changes and show no vault content.
+- [x] The hint beside the idle timer, the README and the threat model state the new behaviour and what stays in memory.
+- [x] An independent review covers this group before it is integrated.
 
 ### Phase 3: Part A, browser extension
 
