@@ -21,6 +21,7 @@ pub mod icons;
 pub mod idle;
 pub mod import_ui;
 pub mod key_form;
+pub mod palette;
 pub mod prefs;
 pub mod session;
 pub mod settings_ui;

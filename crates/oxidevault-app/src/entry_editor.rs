@@ -220,6 +220,11 @@ impl EntryEditor {
         )
     }
 
+    /// Put the cursor in the title.
+    pub(crate) fn focus_title(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.title.update(cx, |title, cx| title.focus(window, cx));
+    }
+
     /// An editor for an existing entry, filled from `detail`.
     pub fn edit_entry(
         session: Entity<Session>,

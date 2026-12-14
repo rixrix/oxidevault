@@ -15,8 +15,8 @@ use std::path::PathBuf;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    PathPromptOptions, Render, Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, PathPromptOptions, Render, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
@@ -27,12 +27,14 @@ use oxidevault_core::EntryId;
 
 use crate::actions::{
     ChangeMasterKey, CopyPassword, CopyTotp, CopyUsername, DeleteEntry, EditEntry, ExportCsv, Find, ImportVault, Lock,
-    NewEntry, OpenVault, Save, SecurityTimers, UpgradeFormat, VaultHealth, VaultSettings,
+    MoveToGroup, NewEntry, OpenPalette, OpenUrl, OpenVault, Save, SecurityTimers, UpgradeFormat, VaultHealth,
+    VaultSettings,
 };
 use crate::dialogs::{DialogEvent, Dialogs, LockChoice, Prompt, SwitchChoice};
 use crate::entry_detail::EntryDetailView;
-use crate::entry_list::EntryList;
+use crate::entry_list::{EntryList, EntryListEvent, typed_text};
 use crate::icons::{Ph, icon};
+use crate::palette::{Palette, PaletteEvent};
 use crate::session::{Recovery, Session, SessionEvent};
 use crate::sidebar::Sidebar;
 use crate::theme::{WARNING_TINT, brand_tile, icon_sm, tint};
@@ -43,6 +45,7 @@ pub struct Shell {
     list: Entity<EntryList>,
     detail: Entity<EntryDetailView>,
     dialogs: Entity<Dialogs>,
+    palette: Entity<Palette>,
     /// Keeps keyboard focus inside the shell so menu items and shortcuts always have a target.
     focus_handle: FocusHandle,
     /// The banner's "Also switch to Argon2" checkbox (on by default).
@@ -57,9 +60,28 @@ impl Shell {
         let list = cx.new(|cx| EntryList::new(session.clone(), window, cx));
         let detail = cx.new(|cx| EntryDetailView::new(session.clone(), window, cx));
         let focus_handle = cx.focus_handle();
+        let palette = cx.new(|cx| Palette::new(session.clone(), window, cx));
         let dialogs = cx.new(|cx| Dialogs::new(session.clone(), focus_handle.clone(), window, cx));
         let subscriptions = vec![
             cx.observe(&session, |_, _, cx| cx.notify()),
+            // Focus is taken back in this one place. Closing the editor, a dialog or the local
+            // access screen removes the focused element; with nothing focused the shell's actions
+            // have no dispatch path, so the menus would stay disabled until a click. [FR-13]
+            cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus_handle, cx)),
+            cx.subscribe_in(
+                &list,
+                window,
+                |this, _, event: &EntryListEvent, window, cx| match event {
+                    EntryListEvent::OpenDetail => this.focus_detail(window, cx),
+                },
+            ),
+            cx.subscribe_in(
+                &palette,
+                window,
+                |this, _, event: &PaletteEvent, window, cx| match event {
+                    PaletteEvent::ShowEntry => this.focus_detail(window, cx),
+                },
+            ),
             cx.subscribe(&dialogs, |this, _, event: &DialogEvent, cx| match event {
                 DialogEvent::VaultSwitch(choice, path) => {
                     this.answer_leave(*choice, SessionEvent::SwitchTo(path.clone()), cx);
@@ -78,6 +100,7 @@ impl Shell {
             list,
             detail,
             dialogs,
+            palette,
             upgrade_argon2: true,
             choosing_recovery_path: false,
             _subscriptions: subscriptions,
@@ -87,6 +110,59 @@ impl Shell {
     /// The shell's own focus target, used when no field has keyboard focus.
     pub fn focus_handle(&self) -> &FocusHandle {
         &self.focus_handle
+    }
+
+    /// Move focus to the selected entry's detail, unless a question about the editor is open.
+    fn focus_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.read(cx).prompt.is_none() {
+            self.detail.update(cx, |detail, cx| detail.focus(window, cx));
+        }
+    }
+
+    /// The palette. Used by tests.
+    pub fn palette(&self) -> Entity<Palette> {
+        self.palette.clone()
+    }
+
+    /// The entry list. Used by tests.
+    pub fn list(&self) -> Entity<EntryList> {
+        self.list.clone()
+    }
+
+    /// Keys typed while nothing that takes text has focus: the shell itself or the detail view.
+    /// A printable character starts a search; navigation keys drive the list. [FR-13]
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(focused) = window.focused(cx) else { return };
+        let on_shell = focused == self.focus_handle;
+        if !on_shell && focused != *self.detail.read(cx).focus_target() {
+            return;
+        }
+        if on_shell
+            && self
+                .list
+                .update(cx, |list, cx| list.navigate(event.keystroke.key.as_str(), window, cx))
+        {
+            cx.stop_propagation();
+        } else if let Some(text) = typed_text(event) {
+            self.list.update(cx, |list, cx| list.start_search(&text, window, cx));
+            cx.stop_propagation();
+        }
+    }
+
+    /// Ask where to move the selected entry. A bound entry is warned about first, through the same
+    /// session call as the list's context menu. [FR-12] [DES-DESKTOP]
+    pub fn move_selected(&mut self, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        let allowed = session.is_writable()
+            && !session.is_busy()
+            && session.prompt.is_none()
+            && session.scope != oxidevault_core::SearchScope::RecycleBin;
+        if self.detail.read(cx).is_editing() || !allowed {
+            return;
+        }
+        if let Some(id) = session.selected {
+            self.session.update(cx, |s, cx| s.move_entry_prompt(id, cx));
+        }
     }
 
     /// True if the vault or any pane has changes that aren't saved to disk.
@@ -512,6 +588,7 @@ impl Render for Shell {
         let save = Button::new("save")
             .icon(icon(Ph::FloppyDisk))
             .label(if saving { "Saving…" } else { "Save" })
+            .tooltip(crate::actions::tooltip::<Save>("Save"))
             .disabled(saving || !writable)
             .on_click(cx.listener(|this, _, _, cx| this.save(cx)));
         let save = if dirty && !editing && !can_upgrade {
@@ -575,6 +652,7 @@ impl Render for Shell {
                 Button::new("lock")
                     .icon(icon(Ph::Lock))
                     .label("Lock")
+                    .tooltip(crate::actions::tooltip::<Lock>("Lock"))
                     .disabled(busy)
                     .on_click(cx.listener(|this, _, _, cx| this.lock(cx))),
             );
@@ -750,6 +828,14 @@ impl Render for Shell {
             // Entry shortcuts work wherever focus is (usually the search field).
             .on_action(cx.listener(|this, _: &NewEntry, _, cx| this.new_entry(cx)))
             .on_action(cx.listener(|this, _: &DeleteEntry, _, cx| this.delete_selected(cx)))
+            .on_action(cx.listener(|this, _: &MoveToGroup, _, cx| this.move_selected(cx)))
+            .on_action(cx.listener(|this, _: &OpenUrl, _, cx| {
+                this.detail.update(cx, super::entry_detail::EntryDetailView::open_url);
+            }))
+            .on_action(cx.listener(|this, _: &OpenPalette, window, cx| {
+                this.palette.update(cx, |palette, cx| palette.toggle(window, cx));
+            }))
+            .on_key_down(cx.listener(Self::on_key_down))
             .on_action(cx.listener(|this, _: &EditEntry, _, cx| {
                 this.detail
                     .update(cx, super::entry_detail::EntryDetailView::toggle_edit);
@@ -798,6 +884,7 @@ impl Render for Shell {
             .children(upgrade_notice)
             .children(read_only_notice)
             .children(notice)
+            .child(self.palette.clone())
             .child(self.dialogs.clone())
     }
 }

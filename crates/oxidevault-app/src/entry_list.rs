@@ -8,9 +8,9 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, Render, ScrollStrategy, StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle,
-    Window, div, px, uniform_list,
+    AppContext as _, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, KeyDownEvent, ParentElement as _, Render, ScrollStrategy, StatefulInteractiveElement as _,
+    Styled as _, UniformListScrollHandle, Window, div, px, uniform_list,
 };
 use gpui_component::Disableable as _;
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -65,20 +65,49 @@ fn marker(row: usize, kind: &'static str, name: Ph, tip: &'static str, color: gp
         .child(icon_sm(name, color))
 }
 
+/// What the list tells the shell.
+pub enum EntryListEvent {
+    /// Enter was pressed: move focus to the selected entry's detail.
+    OpenDetail,
+}
+
+/// The text a key press types, if it is a printable character without a command modifier.
+/// [FR-13]
+pub fn typed_text(event: &KeyDownEvent) -> Option<String> {
+    let modifiers = event.keystroke.modifiers;
+    if modifiers.control || modifiers.platform || modifiers.function {
+        return None;
+    }
+    let text = event.keystroke.key_char.as_ref()?;
+    (!text.is_empty() && text.chars().all(|c| !c.is_control() && !c.is_whitespace())).then(|| text.clone())
+}
+
 pub struct EntryList {
     session: Entity<Session>,
     search: Entity<InputState>,
     scroll: UniformListScrollHandle,
+    /// Focus for the rows, which are not fields: the navigation keys work while it is held.
+    focus_handle: FocusHandle,
+}
+
+impl EventEmitter<EntryListEvent> for EntryList {}
+
+impl Focusable for EntryList {
+    fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
 }
 
 impl EntryList {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search title, user, URL, tag, group"));
-        cx.subscribe(&search, |this, search, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
+        cx.subscribe(&search, |this, search, event: &InputEvent, cx| match event {
+            InputEvent::Change => {
                 let query = search.read(cx).value().to_string();
                 this.session.update(cx, |s, cx| s.set_query(query, cx));
             }
+            InputEvent::PressEnter { .. } => cx.emit(EntryListEvent::OpenDetail),
+            _ => {}
         })
         .detach();
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
@@ -86,7 +115,50 @@ impl EntryList {
             session,
             search,
             scroll: UniformListScrollHandle::new(),
+            focus_handle: cx.focus_handle(),
         }
+    }
+
+    /// The focus target of the rows themselves.
+    pub fn list_focus(&self) -> &FocusHandle {
+        &self.focus_handle
+    }
+
+    /// Start a search with `text`: the search field takes focus and holds exactly that text.
+    pub fn start_search(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.to_string();
+        self.search.update(cx, |input, cx| {
+            input.set_value(text.clone(), window, cx);
+            input.focus(window, cx);
+        });
+        // A programmatic write raises no change event.
+        self.session.update(cx, |s, cx| s.set_query(text, cx));
+    }
+
+    /// Answer a navigation key. Returns true if it was one. Selecting goes through the session's
+    /// request, so an editor with changes still asks "apply or discard?" first. Home and End stay
+    /// with the text cursor while the search field has focus.
+    pub fn navigate(&mut self, key: &str, window: &Window, cx: &mut Context<Self>) -> bool {
+        let in_search = self.search.read(cx).focus_handle(cx).is_focused(window);
+        let page = {
+            let height = self.scroll.0.borrow().base_handle.bounds().size.height;
+            ((f32::from(height) / ROW_HEIGHT) as isize - 1).max(1)
+        };
+        match key {
+            "down" => self.step(1, cx),
+            "up" => self.step(-1, cx),
+            "pagedown" => self.step(page, cx),
+            "pageup" => self.step(-page, cx),
+            "home" if !in_search => self.step(isize::MIN / 2, cx),
+            "end" if !in_search => self.step(isize::MAX / 2, cx),
+            "enter" if !in_search => {
+                if self.session.read(cx).selected.is_some() {
+                    cx.emit(EntryListEvent::OpenDetail);
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -107,6 +179,7 @@ impl EntryList {
         }
         let next = match current {
             Some(i) => (i as isize + delta).clamp(0, len as isize - 1) as usize,
+            None if delta == isize::MAX / 2 => len - 1,
             None => 0,
         };
         let id = self.session.read(cx).results[next].id;
@@ -182,6 +255,7 @@ impl Render for EntryList {
                 .into_any_element()
         } else {
             let session = self.session.clone();
+            let list_focus = self.focus_handle.clone();
             uniform_list("entries", count, move |range, _window, cx| {
                 let s = session.read(cx);
                 let selected = s.selected;
@@ -203,6 +277,7 @@ impl Render for EntryList {
                             (true, _) => group,
                         };
                         let session = session.clone();
+                        let list_focus = list_focus.clone();
                         let (has_totp, has_passkey) = (e.has_totp, e.has_passkey);
                         let letter = avatar_letter(&e.title);
                         let (tile_bg, tile_fg) = if is_sel {
@@ -292,7 +367,9 @@ impl Render for EntryList {
                             )
                             .on_click({
                                 let session = session.clone();
-                                move |_, _, cx| {
+                                move |_, window, cx| {
+                                    // The rows are not fields: a click puts the keys on the list.
+                                    window.focus(&list_focus, cx);
                                     session.update(cx, |s, cx| s.request_select(id, cx));
                                 }
                             })
@@ -308,19 +385,18 @@ impl Render for EntryList {
         v_flex()
             .id("entry-list")
             .size_full()
-            .on_key_down(
-                cx.listener(|this, event: &KeyDownEvent, _, cx| match event.keystroke.key.as_str() {
-                    "down" => {
-                        this.step(1, cx);
-                        cx.stop_propagation();
-                    }
-                    "up" => {
-                        this.step(-1, cx);
-                        cx.stop_propagation();
-                    }
-                    _ => {}
-                }),
-            )
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.navigate(event.keystroke.key.as_str(), window, cx) {
+                    cx.stop_propagation();
+                } else if !this.search.read(cx).focus_handle(cx).is_focused(window)
+                    && let Some(text) = typed_text(event)
+                {
+                    // Typing with the rows focused starts a search with that character.
+                    this.start_search(&text, window, cx);
+                    cx.stop_propagation();
+                }
+            }))
             .child(
                 div()
                     .p_2()
@@ -343,6 +419,7 @@ impl Render for EntryList {
                             "New entry  Ctrl+N"
                         })
                         .disabled(!writable)
+                        .tooltip(crate::actions::tooltip::<crate::actions::NewEntry>("New entry"))
                         .on_click({
                             let session = self.session.clone();
                             move |_, _, cx| session.update(cx, |s, cx| s.request_editor(EditorRequest::New, cx))

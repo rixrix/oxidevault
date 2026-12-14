@@ -13,8 +13,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    App, AppContext as _, Context, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::progress::Progress;
@@ -46,6 +46,8 @@ pub struct EntryDetailView {
     /// Protected values currently shown in clear (`password` or `field:<name>`).
     revealed: HashSet<String>,
     totp: Option<TotpCode>,
+    /// Focus target of the read view, so Enter in the list can move here. [FR-13]
+    focus_handle: FocusHandle,
 }
 
 fn now_unix() -> u64 {
@@ -104,6 +106,7 @@ impl EntryDetailView {
             _editor_subscription: None,
             revealed: HashSet::new(),
             totp: None,
+            focus_handle: cx.focus_handle(),
         };
         this.sync(window, cx);
         // Refresh the TOTP code every second while an entry with TOTP is shown.
@@ -193,7 +196,13 @@ impl EntryDetailView {
                 let Some(group) = group.or_else(|| self.session.read(cx).target_group()) else {
                     return;
                 };
-                cx.new(|cx| EntryEditor::new_entry(session, group, window, cx))
+                let editor = cx.new(|cx| EntryEditor::new_entry(session, group, window, cx));
+                // A new entry is ready to type into. Focus moves after this frame is drawn.
+                let title = editor.clone();
+                window.defer(cx, move |window, cx| {
+                    title.update(cx, |editor, cx| editor.focus_title(window, cx));
+                });
+                editor
             }
             Plan::Edit => {
                 let Some(detail) = self.detail.clone() else { return };
@@ -239,6 +248,19 @@ impl EntryDetailView {
             self.totp = code;
             cx.notify();
         }
+    }
+
+    /// Move keyboard focus to the shown entry. Does nothing while the editor is open, which holds
+    /// focus in its own fields.
+    pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.detail.is_some() && !self.is_editing() {
+            window.focus(&self.focus_handle, cx);
+        }
+    }
+
+    /// The focus target of the read view.
+    pub fn focus_target(&self) -> &FocusHandle {
+        &self.focus_handle
     }
 
     /// True while the editor is open (or about to open).
@@ -449,7 +471,7 @@ impl EntryDetailView {
         };
         let theme = cx.theme();
         let (muted, mono, border) = (theme.muted_foreground, theme.mono_font_family.clone(), theme.border);
-        let tool = |id: ElementId, ph: Ph, tip: &'static str| icon_button(id, ph, tip);
+        let tool = |id: ElementId, ph: Ph, tip: gpui::SharedString| icon_button(id, ph, tip);
 
         let title = if d.summary.title.is_empty() {
             "(untitled)".to_string()
@@ -465,7 +487,7 @@ impl EntryDetailView {
             Ph::User,
             div().child(username.clone()).into_any_element(),
             vec![
-                tool("copy-user".into(), Ph::Copy, "Copy username")
+                tool("copy-user".into(), Ph::Copy, crate::actions::tooltip::<CopyUsername>("Copy username"))
                     .on_click(cx.listener(move |this, _, _, cx| this.copy_value(username.clone(), "Username", cx)))
                     .into_any_element(),
             ],
@@ -490,11 +512,11 @@ impl EntryDetailView {
                     tool(
                         "reveal-pass".into(),
                         if shown { Ph::EyeSlash } else { Ph::Eye },
-                        if shown { "Hide password" } else { "Show password" },
+                        (if shown { "Hide password" } else { "Show password" }).into(),
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_reveal("password".into(), cx)))
                     .into_any_element(),
-                    tool("copy-pass".into(), Ph::Copy, "Copy password")
+                    tool("copy-pass".into(), Ph::Copy, crate::actions::tooltip::<CopyPassword>("Copy password"))
                         .on_click(cx.listener(move |this, _, _, cx| this.copy_value(password.clone(), "Password", cx)))
                         .into_any_element(),
                 ],
@@ -518,10 +540,14 @@ impl EntryDetailView {
                         .child(url.clone())
                         .into_any_element(),
                     vec![
-                        tool("open-url".into(), Ph::ArrowSquareOut, "Open in browser")
-                            .on_click(cx.listener(|this, _, _, cx| this.open_url(cx)))
-                            .into_any_element(),
-                        tool("copy-url".into(), Ph::Copy, "Copy URL")
+                        tool(
+                            "open-url".into(),
+                            Ph::ArrowSquareOut,
+                            crate::actions::tooltip::<crate::actions::OpenUrl>("Open in browser"),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.open_url(cx)))
+                        .into_any_element(),
+                        tool("copy-url".into(), Ph::Copy, "Copy URL".into())
                             .on_click(cx.listener(move |this, _, _, cx| this.copy_value(url.clone(), "URL", cx)))
                             .into_any_element(),
                     ],
@@ -559,9 +585,13 @@ impl EntryDetailView {
                                 )
                                 .into_any_element(),
                             vec![
-                                tool("copy-totp".into(), Ph::Copy, "Copy one-time code")
-                                    .on_click(cx.listener(|this, _, _, cx| this.copy_totp(cx)))
-                                    .into_any_element(),
+                                tool(
+                                    "copy-totp".into(),
+                                    Ph::Copy,
+                                    crate::actions::tooltip::<CopyTotp>("Copy one-time code"),
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| this.copy_totp(cx)))
+                                .into_any_element(),
                             ],
                             cx,
                         ),
@@ -607,7 +637,7 @@ impl EntryDetailView {
                     tool(
                         ElementId::NamedInteger("reveal-field".into(), i as u64),
                         if visible { Ph::EyeSlash } else { Ph::Eye },
-                        if visible { "Hide value" } else { "Show value" },
+                        (if visible { "Hide value" } else { "Show value" }).into(),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_reveal(key.clone(), cx)))
                     .into_any_element(),
@@ -618,7 +648,7 @@ impl EntryDetailView {
                 tool(
                     ElementId::NamedInteger("copy-field".into(), i as u64),
                     Ph::Copy,
-                    "Copy value",
+                    "Copy value".into(),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.copy_value(copy_value.clone(), &copy_label, cx)))
                 .into_any_element(),
@@ -701,6 +731,7 @@ impl EntryDetailView {
                         Button::new("edit")
                             .icon(icon(Ph::PencilSimple))
                             .label("Edit")
+                            .tooltip(crate::actions::tooltip::<EditEntry>("Edit"))
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_edit(cx))),
                     )
                     .when(in_bin, |el| {
@@ -761,7 +792,7 @@ impl EntryDetailView {
                                 tool(
                                     ElementId::NamedInteger("save-attachment".into(), i as u64),
                                     Ph::DownloadSimple,
-                                    "Save attachment as…",
+                                    "Save attachment as…".into(),
                                 )
                                 .on_click(cx.listener(move |this, _, _, cx| this.save_attachment(id, &name, cx))),
                             )
@@ -929,6 +960,7 @@ impl Render for EntryDetailView {
         }
         div()
             .size_full()
+            .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &CopyUsername, _, cx| this.copy(false, cx)))
             .on_action(cx.listener(|this, _: &CopyPassword, _, cx| this.copy(true, cx)))
             .on_action(cx.listener(|this, _: &CopyTotp, _, cx| this.copy_totp(cx)))

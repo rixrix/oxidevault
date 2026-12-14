@@ -357,6 +357,28 @@ impl Session {
         }
     }
 
+    /// Summaries of every entry outside the recycle bin, whatever the list shows now. They are
+    /// the same summaries the list holds and carry no protected field.
+    pub(crate) fn all_entries(&mut self) -> Vec<EntrySummary> {
+        let all = Command::List {
+            scope: SearchScope::All,
+            query: String::new(),
+        };
+        match self.service.as_mut().map(|service| service.execute(all)) {
+            Some(Ok(Outcome::Entries(entries))) => entries,
+            _ => Vec::new(),
+        }
+    }
+
+    /// [`Session::request_select`], showing every group first when the list does not hold the
+    /// entry. Otherwise it would be open in the detail and missing from the list.
+    pub(crate) fn request_show(&mut self, id: EntryId, cx: &mut Context<Self>) {
+        if !self.results.iter().any(|entry| entry.id == id) {
+            self.set_scope(SearchScope::All, cx);
+        }
+        self.request_select(id, cx);
+    }
+
     pub fn set_query(&mut self, query: String, cx: &mut Context<Self>) {
         if self.query != query {
             self.query = query;
