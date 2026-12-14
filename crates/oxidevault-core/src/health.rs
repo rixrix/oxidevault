@@ -100,13 +100,24 @@ impl HealthScan {
             }
             if *estimates
                 .entry(password.as_str())
-                .or_insert_with(|| matches!(zxcvbn::zxcvbn(password, &[]).score(), Score::Zero | Score::One))
+                .or_insert_with(|| scores_weak(password))
             {
                 self.report.weak.push(entry.clone());
             }
         }
         (!cancelled()).then_some(self.report)
     }
+}
+
+fn scores_weak(password: &str) -> bool {
+    matches!(zxcvbn::zxcvbn(password, &[]).score(), Score::Zero | Score::One)
+}
+
+/// True if the health report would list this password as weak: a nonempty password of at most 100
+/// characters that the estimator scores 0 or 1. Longer passwords are not rated, as in the report.
+/// Lets the entry view mark one entry without scanning the vault.
+pub fn is_weak_password(password: &str) -> bool {
+    !password.is_empty() && password.chars().nth(MAX_SCORED_CHARS).is_none() && scores_weak(password)
 }
 
 fn active_entries(vault: &Vault) -> Vec<EntryRef<'_>> {
@@ -148,6 +159,17 @@ mod tests {
     use super::*;
     use crate::model::{Credentials, EntryEdit};
     use crate::{SecretString, groups};
+
+    #[test]
+    fn one_password_is_rated_by_the_rule_the_report_uses() {
+        assert!(is_weak_password("password123"));
+        assert!(!is_weak_password("jFg!qM32N*e!4GwAXy@uZnd7"));
+        assert!(!is_weak_password(""), "an empty password is not rated");
+        assert!(
+            !is_weak_password(&"a".repeat(101)),
+            "beyond the estimator's limit is not rated"
+        );
+    }
 
     #[test]
     fn reuse_reports_each_eligible_entry_and_leaves_the_vault_unchanged() {
@@ -212,6 +234,16 @@ mod tests {
                 .iter()
                 .any(|row| [strong, long, excluded, recycled].contains(&row.id))
         );
+        // The single-entry rule agrees with the report for every entry it rates.
+        for (id, password, listed) in [
+            (first, "shared", true),
+            (weak, "password123", true),
+            (strong, "jFg!qM32N*e!4GwAXy@uZnd7", false),
+            (long, &"a".repeat(101)[..], false),
+        ] {
+            assert_eq!(is_weak_password(password), listed);
+            assert_eq!(result.weak.iter().any(|row| row.id == id), listed);
+        }
         assert_eq!(result.unscored, 1);
         assert_eq!(result.checked, 7);
         assert_eq!(

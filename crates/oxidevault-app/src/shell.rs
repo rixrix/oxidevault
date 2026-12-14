@@ -21,23 +21,31 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_component::resizable::{ResizablePanelEvent, ResizableState, h_resizable, resizable_panel};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use oxidevault_core::EntryId;
 
 use crate::actions::{
     ChangeMasterKey, CopyPassword, CopyTotp, CopyUsername, DeleteEntry, EditEntry, ExportCsv, Find, ImportVault, Lock,
-    MoveToGroup, NewEntry, OpenPalette, OpenUrl, OpenVault, Save, SecurityTimers, UpgradeFormat, VaultHealth,
-    VaultSettings,
+    MoveToGroup, NewEntry, OpenGenerator, OpenPalette, OpenUrl, OpenVault, Save, SecurityTimers, UpgradeFormat,
+    VaultHealth, VaultSettings,
 };
 use crate::dialogs::{DialogEvent, Dialogs, LockChoice, Prompt, SwitchChoice};
 use crate::entry_detail::EntryDetailView;
 use crate::entry_list::{EntryList, EntryListEvent, typed_text};
+use crate::generator_ui::GeneratorPanel;
 use crate::icons::{Ph, icon};
 use crate::palette::{Palette, PaletteEvent};
+use crate::prefs::{LIST_WIDTHS, Prefs, SIDEBAR_WIDTHS};
 use crate::session::{Recovery, Session, SessionEvent};
 use crate::sidebar::Sidebar;
 use crate::theme::{WARNING_TINT, brand_tile, icon_sm, tint};
+
+/// The narrowest the detail pane may get, so a field row and its copy button stay usable. With the
+/// sidebar and list at their narrowest (160 + 240) the window needs 760 px; `main.rs` keeps it wider.
+/// [FR-15]
+pub const DETAIL_MIN_WIDTH: f32 = 360.;
 
 pub struct Shell {
     session: Entity<Session>,
@@ -46,6 +54,11 @@ pub struct Shell {
     detail: Entity<EntryDetailView>,
     dialogs: Entity<Dialogs>,
     palette: Entity<Palette>,
+    generator: Entity<GeneratorPanel>,
+    /// The three panes' sizes. Written to the preferences when a drag ends. [FR-15]
+    panes: Entity<ResizableState>,
+    /// The stored widths read at start, used as each pane's first size. Later sizes live in `panes`.
+    first_widths: (u32, u32),
     /// Keeps keyboard focus inside the shell so menu items and shortcuts always have a target.
     focus_handle: FocusHandle,
     /// The banner's "Also switch to Argon2" checkbox (on by default).
@@ -61,6 +74,8 @@ impl Shell {
         let detail = cx.new(|cx| EntryDetailView::new(session.clone(), window, cx));
         let focus_handle = cx.focus_handle();
         let palette = cx.new(|cx| Palette::new(session.clone(), window, cx));
+        let generator = cx.new(|cx| GeneratorPanel::new(session.clone(), window, cx));
+        let panes = cx.new(|_| ResizableState::default());
         let dialogs = cx.new(|cx| Dialogs::new(session.clone(), focus_handle.clone(), window, cx));
         let subscriptions = vec![
             cx.observe(&session, |_, _, cx| cx.notify()),
@@ -82,6 +97,10 @@ impl Shell {
                     PaletteEvent::ShowEntry => this.focus_detail(window, cx),
                 },
             ),
+            // One event per finished drag, never one per frame: the file is written once. [FR-15]
+            cx.subscribe(&panes, |this, panes, _: &ResizablePanelEvent, cx| {
+                this.remember_panes(&panes, cx);
+            }),
             cx.subscribe(&dialogs, |this, _, event: &DialogEvent, cx| match event {
                 DialogEvent::VaultSwitch(choice, path) => {
                     this.answer_leave(*choice, SessionEvent::SwitchTo(path.clone()), cx);
@@ -101,6 +120,13 @@ impl Shell {
             detail,
             dialogs,
             palette,
+            generator,
+            panes,
+            first_widths: {
+                // A missing, malformed or out of range value was already replaced by the default.
+                let prefs = Prefs::load();
+                (prefs.sidebar_width, prefs.list_width)
+            },
             upgrade_argon2: true,
             choosing_recovery_path: false,
             _subscriptions: subscriptions,
@@ -122,6 +148,31 @@ impl Shell {
     /// The palette. Used by tests.
     pub fn palette(&self) -> Entity<Palette> {
         self.palette.clone()
+    }
+
+    /// The standalone generator. Used by tests.
+    pub fn generator(&self) -> Entity<GeneratorPanel> {
+        self.generator.clone()
+    }
+
+    /// The sidebar. Used by tests.
+    pub fn sidebar(&self) -> Entity<Sidebar> {
+        self.sidebar.clone()
+    }
+
+    /// The pane sizes, for tests that drag a divider.
+    #[doc(hidden)]
+    pub fn pane_state(&self) -> Entity<ResizableState> {
+        self.panes.clone()
+    }
+
+    /// Store the sidebar and list widths once a drag has ended. Nothing but the two numbers goes to
+    /// the file. [FR-15] [DES-DATA]
+    fn remember_panes(&mut self, panes: &Entity<ResizableState>, cx: &mut Context<Self>) {
+        let sizes = panes.read(cx).sizes();
+        if let [sidebar, list, ..] = sizes.as_slice() {
+            Prefs::store_pane_widths(f32::from(*sidebar), f32::from(*list));
+        }
     }
 
     /// The entry list. Used by tests.
@@ -642,27 +693,44 @@ impl Render for Shell {
                         )
                     }),
             )
-            .child({
-                let session = self.session.clone();
-                div().text_color(muted).child(
-                    Switch::new("auto-save")
-                        .checked(auto_save)
-                        .label("Auto-save")
-                        .disabled(!writable)
-                        .on_click(move |on, _, cx| {
-                            let on = *on;
-                            session.update(cx, |s, cx| s.set_auto_save(on, cx));
-                        }),
-                )
-            })
-            .child(save)
+            // Grouped by how often they are used: the set-once switch first, then the two things
+            // done all day, Save and Lock. The ids and behaviour are unchanged. [FR-15]
             .child(
-                Button::new("lock")
-                    .icon(icon(Ph::Lock))
-                    .label("Lock")
-                    .tooltip(crate::actions::tooltip::<Lock>("Lock"))
-                    .disabled(busy)
-                    .on_click(cx.listener(|this, _, _, cx| this.lock(cx))),
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child({
+                        let session = self.session.clone();
+                        div()
+                            .debug_selector(|| "header-settings".into())
+                            .text_color(muted)
+                            .child(
+                                Switch::new("auto-save")
+                                    .checked(auto_save)
+                                    .label("Auto-save")
+                                    .disabled(!writable)
+                                    .on_click(move |on, _, cx| {
+                                        let on = *on;
+                                        session.update(cx, |s, cx| s.set_auto_save(on, cx));
+                                    }),
+                            )
+                    })
+                    .child(div().h(px(20.)).w_px().bg(border))
+                    .child(
+                        h_flex()
+                            .debug_selector(|| "header-actions".into())
+                            .gap_2()
+                            .items_center()
+                            .child(save)
+                            .child(
+                                Button::new("lock")
+                                    .icon(icon(Ph::Lock))
+                                    .label("Lock")
+                                    .tooltip(crate::actions::tooltip::<Lock>("Lock"))
+                                    .disabled(busy)
+                                    .on_click(cx.listener(|this, _, _, cx| this.lock(cx))),
+                            ),
+                    ),
             );
 
         let footer_notice = || {
@@ -844,6 +912,9 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &OpenPalette, window, cx| {
                 this.palette.update(cx, |palette, cx| palette.toggle(window, cx));
             }))
+            .on_action(cx.listener(|this, _: &OpenGenerator, window, cx| {
+                this.generator.update(cx, |generator, cx| generator.toggle(window, cx));
+            }))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_action(cx.listener(|this, _: &EditEntry, _, cx| {
                 this.detail
@@ -856,44 +927,67 @@ impl Render for Shell {
             }))
             .child(top)
             .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        div()
-                            .w(px(220.))
-                            .h_full()
-                            .border_r_1()
-                            .border_color(cx.theme().border)
-                            .bg(cx.theme().sidebar)
-                            .flex()
-                            .flex_col()
-                            .child(div().flex_1().min_h_0().child(self.sidebar.clone()))
-                            .child(
-                                h_flex()
-                                    .flex_shrink_0()
-                                    .px_2()
-                                    .py_1p5()
-                                    .border_t_1()
-                                    .border_color(cx.theme().border)
-                                    .child(vault_menu),
+                div().flex_1().min_h_0().child(
+                    h_resizable("panes")
+                        .with_state(&self.panes)
+                        .child(
+                            resizable_panel()
+                                .size(px(self.first_widths.0 as f32))
+                                .size_range(px(*SIDEBAR_WIDTHS.start() as f32)..px(*SIDEBAR_WIDTHS.end() as f32))
+                                .fixed()
+                                .child(
+                                    div()
+                                        .debug_selector(|| "pane-sidebar".into())
+                                        .size_full()
+                                        .border_r_1()
+                                        .border_color(cx.theme().border)
+                                        .bg(cx.theme().sidebar)
+                                        .flex()
+                                        .flex_col()
+                                        .child(div().flex_1().min_h_0().child(self.sidebar.clone()))
+                                        .child(
+                                            h_flex()
+                                                .flex_shrink_0()
+                                                .px_2()
+                                                .py_1p5()
+                                                .border_t_1()
+                                                .border_color(cx.theme().border)
+                                                .child(vault_menu),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            resizable_panel()
+                                .size(px(self.first_widths.1 as f32))
+                                .size_range(px(*LIST_WIDTHS.start() as f32)..px(*LIST_WIDTHS.end() as f32))
+                                .fixed()
+                                .child(
+                                    div()
+                                        .debug_selector(|| "pane-list".into())
+                                        .size_full()
+                                        .border_r_1()
+                                        .border_color(cx.theme().border)
+                                        .child(self.list.clone()),
+                                ),
+                        )
+                        .child(
+                            // The detail keeps room for its fields and the approval-free copy buttons.
+                            resizable_panel().size_range(px(DETAIL_MIN_WIDTH)..px(f32::MAX)).child(
+                                div()
+                                    .debug_selector(|| "pane-detail".into())
+                                    .size_full()
+                                    .min_w_0()
+                                    .child(self.detail.clone()),
                             ),
-                    )
-                    .child(
-                        div()
-                            .w(px(320.))
-                            .h_full()
-                            .border_r_1()
-                            .border_color(cx.theme().border)
-                            .child(self.list.clone()),
-                    )
-                    .child(div().flex_1().h_full().min_w_0().child(self.detail.clone())),
+                        ),
+                ),
             )
             .children(recovery_notice)
             .children(upgrade_notice)
             .children(read_only_notice)
             .children(notice)
             .child(self.palette.clone())
+            .child(self.generator.clone())
             .child(self.dialogs.clone())
     }
 }

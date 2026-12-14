@@ -6,7 +6,12 @@
 //! history viewer entry point.
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-6] [FR-7] [FR-8] [FR-9] [DES-UI]
+//! Each field row has a copy action with an accessible name and a tooltip, a click on the
+//! one-time code copies it, and a badge marks an expired, soon-expiring or weak entry. A badge
+//! shows only those words, never a value. [FR-18]
+//!
 //! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-5] [FR-7] [DES-UI]
+//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-18] [NFR-6] [DES-DESKTOP]
 
 use std::collections::HashSet;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -28,7 +33,44 @@ use crate::entry_editor::{EditorEvent, EntryEditor, is_managed_attribute};
 use crate::icons::{Ph, icon};
 use crate::session::binding_count;
 use crate::session::{EditorRequest, Session};
-use crate::theme::{divided, hint, icon_button, icon_sm, icon_tile, section_title};
+use crate::theme::{WARNING_TINT, divided, hint, icon_button, icon_sm, icon_tile, section_title, tint};
+
+/// An entry expiring within this many days gets the "Expires soon" badge. [FR-18]
+pub const EXPIRING_SOON_DAYS: i64 = 14;
+
+/// What a badge says about the shown entry. The words are all it shows: no date, no password text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Badge {
+    /// The expiry time has passed.
+    Expired,
+    /// The expiry falls within [`EXPIRING_SOON_DAYS`].
+    ExpiresSoon,
+    /// Vault Health would list the password as weak.
+    WeakPassword,
+}
+
+impl Badge {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Expired => "Expired",
+            Self::ExpiresSoon => "Expires soon",
+            Self::WeakPassword => "Weak password",
+        }
+    }
+}
+
+/// The expiry badge for an entry that expires at `expires` (Unix seconds), seen at `now`. The
+/// expired test is the one Vault Health uses: expiry at or before the moment of the check.
+pub fn expiry_badge(expires: Option<i64>, now: i64) -> Option<Badge> {
+    let expires = expires?;
+    if expires <= now {
+        Some(Badge::Expired)
+    } else if expires - now <= EXPIRING_SOON_DAYS * 86_400 {
+        Some(Badge::ExpiresSoon)
+    } else {
+        None
+    }
+}
 
 /// What to open the editor for once a window is at hand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +90,13 @@ pub struct EntryDetailView {
     totp: Option<TotpCode>,
     /// Focus target of the read view, so Enter in the list can move here. [FR-13]
     focus_handle: FocusHandle,
+    /// Whether the shown entry's password is weak, for the entry and vault revision it was rated
+    /// at. One estimate per entry and revision, never one per frame. [FR-18]
+    weak: Option<(EntryId, u64, bool)>,
+    /// The badges drawn last. Used by tests.
+    badges: Vec<Badge>,
+    /// The (accessible name, tooltip) of every icon button drawn last. Used by tests.
+    buttons: Vec<(String, String)>,
 }
 
 fn now_unix() -> u64 {
@@ -107,6 +156,9 @@ impl EntryDetailView {
             revealed: HashSet::new(),
             totp: None,
             focus_handle: cx.focus_handle(),
+            weak: None,
+            badges: Vec::new(),
+            buttons: Vec::new(),
         };
         this.sync(window, cx);
         // Refresh the TOTP code every second while an entry with TOTP is shown.
@@ -266,6 +318,41 @@ impl EntryDetailView {
     /// True while the editor is open (or about to open).
     pub fn is_editing(&self) -> bool {
         self.editor.is_some() || self.plan.is_some()
+    }
+
+    /// The badges drawn for the shown entry. Used by tests.
+    #[doc(hidden)]
+    pub fn badges(&self) -> Vec<Badge> {
+        self.badges.clone()
+    }
+
+    /// The accessible name and tooltip of each icon button drawn in the read view. Used by tests.
+    #[doc(hidden)]
+    pub fn button_labels(&self) -> Vec<(String, String)> {
+        self.buttons.clone()
+    }
+
+    /// The badges for `d` now. Weak uses the Vault Health rule on this one entry, unless the entry
+    /// is excluded from health checks, as the report does; expiry is judged the same way.
+    fn compute_badges(&mut self, d: &EntryDetail, cx: &Context<Self>) -> Vec<Badge> {
+        if d.exclude_from_health {
+            return Vec::new();
+        }
+        let mut badges = Vec::new();
+        badges.extend(expiry_badge(d.expires, i64::try_from(now_unix()).unwrap_or(i64::MAX)));
+        let key = (d.summary.id, self.session.read(cx).revision);
+        let weak = match self.weak {
+            Some((id, revision, weak)) if (id, revision) == key => weak,
+            _ => {
+                let weak = oxidevault_core::is_weak_password(d.password.as_str());
+                self.weak = Some((key.0, key.1, weak));
+                weak
+            }
+        };
+        if weak {
+            badges.push(Badge::WeakPassword);
+        }
+        badges
     }
 
     /// The open editor, if any.
@@ -486,7 +573,14 @@ impl EntryDetailView {
         };
         let theme = cx.theme();
         let (muted, mono, border) = (theme.muted_foreground, theme.mono_font_family.clone(), theme.border);
-        let tool = |id: ElementId, ph: Ph, tip: gpui::SharedString| icon_button(id, ph, tip);
+        // Every icon-only button gets an accessible name; the tooltip may add a shortcut. [FR-18]
+        let drawn = std::cell::RefCell::new(Vec::<(String, String)>::new());
+        let tool = |id: ElementId, ph: Ph, name: &str, tip: gpui::SharedString| {
+            drawn.borrow_mut().push((name.to_string(), tip.to_string()));
+            icon_button(id, ph, tip).accessibility_label(name.to_string())
+        };
+        let badges = self.compute_badges(&d, cx);
+        self.badges.clone_from(&badges);
 
         let title = if d.summary.title.is_empty() {
             "(untitled)".to_string()
@@ -502,10 +596,15 @@ impl EntryDetailView {
             Ph::User,
             div().child(username.clone()).into_any_element(),
             vec![
-                tool("copy-user".into(), Ph::Copy, crate::actions::tooltip::<CopyUsername>("Copy username"))
+                    tool(
+                        "copy-user".into(),
+                        Ph::Copy,
+                        "Copy username",
+                        crate::actions::tooltip::<CopyUsername>("Copy username"),
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| this.copy_value(username.clone(), "Username", cx)))
                     .into_any_element(),
-            ],
+                ],
             cx,
         ));
 
@@ -527,13 +626,19 @@ impl EntryDetailView {
                     tool(
                         "reveal-pass".into(),
                         if shown { Ph::EyeSlash } else { Ph::Eye },
+                        if shown { "Hide password" } else { "Show password" },
                         (if shown { "Hide password" } else { "Show password" }).into(),
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_reveal("password".into(), cx)))
                     .into_any_element(),
-                    tool("copy-pass".into(), Ph::Copy, crate::actions::tooltip::<CopyPassword>("Copy password"))
-                        .on_click(cx.listener(move |this, _, _, cx| this.copy_value(password.clone(), "Password", cx)))
-                        .into_any_element(),
+                    tool(
+                        "copy-pass".into(),
+                        Ph::Copy,
+                        "Copy password",
+                        crate::actions::tooltip::<CopyPassword>("Copy password"),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.copy_value(password.clone(), "Password", cx)))
+                    .into_any_element(),
                 ],
             cx,
         ));
@@ -558,11 +663,12 @@ impl EntryDetailView {
                         tool(
                             "open-url".into(),
                             Ph::ArrowSquareOut,
+                            "Open in browser",
                             crate::actions::tooltip::<crate::actions::OpenUrl>("Open in browser"),
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.open_url(cx)))
                         .into_any_element(),
-                        tool("copy-url".into(), Ph::Copy, "Copy URL".into())
+                        tool("copy-url".into(), Ph::Copy, "Copy URL", "Copy URL".into())
                             .on_click(cx.listener(move |this, _, _, cx| this.copy_value(url.clone(), "URL", cx)))
                             .into_any_element(),
                     ],
@@ -585,10 +691,15 @@ impl EntryDetailView {
                                 .gap_3()
                                 .items_center()
                                 .child(
+                                    // A click on the code copies it, like the button beside it.
                                     div()
+                                        .id("totp-code")
+                                        .debug_selector(|| "totp-code".into())
+                                        .cursor_pointer()
                                         .font_family(mono.clone())
                                         .text_2xl()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .on_click(cx.listener(|this, _, _, cx| this.copy_totp(cx)))
                                         .child(spaced(&t.code)),
                                 )
                                 .child(
@@ -603,6 +714,7 @@ impl EntryDetailView {
                                 tool(
                                     "copy-totp".into(),
                                     Ph::Copy,
+                                    "Copy one-time code",
                                     crate::actions::tooltip::<CopyTotp>("Copy one-time code"),
                                 )
                                 .on_click(cx.listener(|this, _, _, cx| this.copy_totp(cx)))
@@ -624,11 +736,16 @@ impl EntryDetailView {
 
         // Notes
         if !d.notes.is_empty() {
+            let notes = d.notes.clone();
             rows.push(self.field_row(
                 "Notes",
                 Ph::Note,
                 div().child(d.notes.clone()).into_any_element(),
-                vec![],
+                vec![
+                    tool("copy-notes".into(), Ph::Copy, "Copy notes", "Copy notes".into())
+                        .on_click(cx.listener(move |this, _, _, cx| this.copy_value(notes.clone(), "Notes", cx)))
+                        .into_any_element(),
+                ],
                 cx,
             ));
         }
@@ -652,6 +769,7 @@ impl EntryDetailView {
                     tool(
                         ElementId::NamedInteger("reveal-field".into(), i as u64),
                         if visible { Ph::EyeSlash } else { Ph::Eye },
+                        &format!("{} {}", if visible { "Hide" } else { "Show" }, f.name),
                         (if visible { "Hide value" } else { "Show value" }).into(),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_reveal(key.clone(), cx)))
@@ -663,6 +781,7 @@ impl EntryDetailView {
                 tool(
                     ElementId::NamedInteger("copy-field".into(), i as u64),
                     Ph::Copy,
+                    &format!("Copy {}", f.name),
                     "Copy value".into(),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.copy_value(copy_value.clone(), &copy_label, cx)))
@@ -715,7 +834,7 @@ impl EntryDetailView {
             row
         };
 
-        v_flex()
+        let read_view = v_flex()
             .id("entry-detail-read")
             .size_full()
             .p_6()
@@ -740,7 +859,8 @@ impl EntryDetailView {
                                     .whitespace_nowrap()
                                     .child(title),
                             )
-                            .child(crumbs),
+                            .child(crumbs)
+                            .when(!badges.is_empty(), |el| el.child(badge_row(&badges, cx))),
                     )
                     .child(
                         Button::new("edit")
@@ -807,6 +927,7 @@ impl EntryDetailView {
                                 tool(
                                     ElementId::NamedInteger("save-attachment".into(), i as u64),
                                     Ph::DownloadSimple,
+                                    &format!("Save attachment {}", a.name),
                                     "Save attachment as…".into(),
                                 )
                                 .on_click(cx.listener(move |this, _, _, cx| this.save_attachment(id, &name, cx))),
@@ -940,7 +1061,9 @@ impl EntryDetailView {
                         )
                     }),
             )
-            .into_any_element()
+            .into_any_element();
+        self.buttons = drawn.take();
+        read_view
     }
 }
 
@@ -983,4 +1106,36 @@ impl Render for EntryDetailView {
             .child(self.render_read(cx))
             .into_any_element()
     }
+}
+
+/// The badges as small labelled chips. Colour backs up the words and never replaces them; the text
+/// is the badge's fixed label.
+fn badge_row(badges: &[Badge], cx: &App) -> gpui::Div {
+    let theme = cx.theme();
+    let (background, foreground, border) = (theme.background, theme.foreground, theme.border);
+    h_flex()
+        .gap_1p5()
+        .flex_wrap()
+        .pt_1()
+        .children(badges.iter().map(|badge| {
+            let accent = match badge {
+                Badge::Expired => theme.danger,
+                Badge::ExpiresSoon | Badge::WeakPassword => theme.warning,
+            };
+            let label = badge.label();
+            h_flex()
+                .debug_selector(move || format!("badge-{}", label.to_lowercase().replace(' ', "-")))
+                .gap_1()
+                .items_center()
+                .px_1p5()
+                .py_0p5()
+                .rounded_md()
+                .border_1()
+                .border_color(border)
+                .bg(tint(accent, WARNING_TINT, background))
+                .text_xs()
+                .text_color(foreground)
+                .child(icon_sm(Ph::Warning, accent).size(gpui::px(12.)))
+                .child(label)
+        }))
 }

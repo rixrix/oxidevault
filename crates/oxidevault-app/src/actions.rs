@@ -6,6 +6,7 @@
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-11] [DES-UI]
 //! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-2] [FR-3] [DES-UI]
 //! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [FR-5] [DES-UI]
+//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-16] [DES-DESKTOP]
 
 use gpui::{Action, App, KeyBinding, Menu, MenuItem, SharedString, Window, actions};
 
@@ -34,6 +35,7 @@ actions!(
         SecurityTimers,
         VaultHealth,
         OpenPalette,
+        OpenGenerator,
         Quit
     ]
 );
@@ -113,7 +115,7 @@ macro_rules! def {
 }
 
 /// Every action with a menu item, in menu order. [FR-12] [DES-DESKTOP]
-static TABLE: [ActionDef; 23] = [
+static TABLE: [ActionDef; 24] = [
     def!("About OxideVault", App, 0, None, false, false, About),
     def!("Quit OxideVault", App, 1, Some("q"), false, false, Quit),
     def!("Open Vault…", File, 0, Some("o"), false, false, OpenVault),
@@ -124,6 +126,7 @@ static TABLE: [ActionDef; 23] = [
     def!("Security Timers…", File, 2, None, false, false, SecurityTimers),
     def!("Local Access…", File, 2, None, false, true, LocalAccess),
     def!("Vault Health…", File, 2, None, false, false, VaultHealth),
+    def!("Password Generator…", File, 2, None, false, false, OpenGenerator),
     def!("Upgrade to KDBX 4", File, 2, None, false, false, UpgradeFormat),
     def!("Import…", File, 3, None, false, false, ImportVault),
     def!("Export as CSV…", File, 3, None, false, false, ExportCsv),

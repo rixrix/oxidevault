@@ -642,6 +642,7 @@ impl Render for OxideVault {
         let page = Self::guard_action::<actions::MoveToGroup>(page, cx);
         let page = Self::guard_action::<actions::OpenUrl>(page, cx);
         let page = Self::guard_action::<actions::OpenPalette>(page, cx);
+        let page = Self::guard_action::<actions::OpenGenerator>(page, cx);
         #[cfg(target_os = "macos")]
         let page = page
             .on_action(cx.listener(|this, _: &crate::actions::LocalAccess, window, cx| this.open_access(window, cx)));
