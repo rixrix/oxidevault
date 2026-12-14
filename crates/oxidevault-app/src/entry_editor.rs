@@ -1220,9 +1220,18 @@ impl Render for EntryEditor {
         let password_row = v_flex()
             .gap_2()
             .child(
+                // In a narrow pane the buttons move below the field. The field itself always has
+                // room to type and to see that something is in it.
                 h_flex()
+                    .flex_wrap()
                     .gap_2()
-                    .child(div().flex_1().child(Input::new(&self.password)))
+                    .child(
+                        div()
+                            .debug_selector(|| "password-field".into())
+                            .flex_1()
+                            .min_w(px(160.))
+                            .child(Input::new(&self.password)),
+                    )
                     .child(
                         icon_button(
                             "reveal",

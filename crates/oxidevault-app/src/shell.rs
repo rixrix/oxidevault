@@ -58,14 +58,27 @@ pub struct Shell {
     generator: Entity<GeneratorPanel>,
     /// The three panes' sizes. Written to the preferences when a drag ends. [FR-15]
     panes: Entity<ResizableState>,
-    /// The stored widths read at start, used as each pane's first size. Later sizes live in `panes`.
-    first_widths: (u32, u32),
+    /// The size each side pane starts with: the chosen widths, fitted to the window. Later sizes
+    /// live in `panes`.
+    first_widths: (f32, f32),
+    /// The sidebar and list widths the person chose, also while a small window shows less.
+    wanted_widths: (f32, f32),
+    _panes_subscription: Subscription,
     /// Keeps keyboard focus inside the shell so menu items and shortcuts always have a target.
     focus_handle: FocusHandle,
     /// The banner's "Also switch to Argon2" checkbox (on by default).
     upgrade_argon2: bool,
     choosing_recovery_path: bool,
     _subscriptions: Vec<Subscription>,
+}
+
+/// The sidebar and list widths that leave the detail pane its smallest width in a window this wide.
+/// The list gives way first, then the sidebar, and neither goes below its own smallest width.
+fn fitted_widths((sidebar, list): (f32, f32), window: f32) -> (f32, f32) {
+    let room = window - DETAIL_MIN_WIDTH;
+    let list = list.min((room - sidebar).max(*LIST_WIDTHS.start() as f32));
+    let sidebar = sidebar.min((room - list).max(*SIDEBAR_WIDTHS.start() as f32));
+    (sidebar, list)
 }
 
 impl Shell {
@@ -98,10 +111,7 @@ impl Shell {
                     PaletteEvent::ShowEntry => this.focus_detail(window, cx),
                 },
             ),
-            // One event per finished drag, never one per frame: the file is written once. [FR-15]
-            cx.subscribe(&panes, |this, panes, _: &ResizablePanelEvent, cx| {
-                this.remember_panes(&panes, cx);
-            }),
+            cx.observe_window_bounds(window, |this, window, cx| this.fit_panes(window, cx)),
             cx.subscribe(&dialogs, |this, _, event: &DialogEvent, cx| match event {
                 DialogEvent::VaultSwitch(choice, path) => {
                     this.answer_leave(*choice, SessionEvent::SwitchTo(path.clone()), cx);
@@ -113,6 +123,10 @@ impl Shell {
             }),
         ];
         list.update(cx, |list, cx| list.focus_search(window, cx));
+        // A missing, malformed or out of range value was already replaced by the default.
+        let prefs = Prefs::load();
+        let wanted_widths = (prefs.sidebar_width as f32, prefs.list_width as f32);
+        let first_widths = fitted_widths(wanted_widths, f32::from(window.viewport_size().width));
         Self {
             focus_handle,
             session,
@@ -122,12 +136,10 @@ impl Shell {
             dialogs,
             palette,
             generator,
+            _panes_subscription: Self::watch_panes(&panes, cx),
             panes,
-            first_widths: {
-                // A missing, malformed or out of range value was already replaced by the default.
-                let prefs = Prefs::load();
-                (prefs.sidebar_width, prefs.list_width)
-            },
+            first_widths,
+            wanted_widths,
             upgrade_argon2: true,
             choosing_recovery_path: false,
             _subscriptions: subscriptions,
@@ -172,8 +184,36 @@ impl Shell {
     fn remember_panes(&mut self, panes: &Entity<ResizableState>, cx: &mut Context<Self>) {
         let sizes = panes.read(cx).sizes();
         if let [sidebar, list, ..] = sizes.as_slice() {
-            Prefs::store_pane_widths(f32::from(*sidebar), f32::from(*list));
+            self.wanted_widths = (f32::from(*sidebar), f32::from(*list));
+            Prefs::store_pane_widths(self.wanted_widths.0, self.wanted_widths.1);
         }
+    }
+
+    /// Keep room for the detail pane when the window changes size. The toolkit leaves the two side
+    /// panes as they are, so in a smaller window they would push the detail out of it. The chosen
+    /// widths are kept and come back when there is room again. Nothing is written. [FR-15]
+    fn fit_panes(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let fitted = fitted_widths(self.wanted_widths, f32::from(window.viewport_size().width));
+        let shown = match self.panes.read(cx).sizes().as_slice() {
+            [sidebar, list, ..] => (f32::from(*sidebar), f32::from(*list)),
+            _ => self.first_widths,
+        };
+        if (shown.0 - fitted.0).abs() < 1. && (shown.1 - fitted.1).abs() < 1. {
+            return;
+        }
+        // A new state takes its sizes from the panels below. Its resize call works from the last
+        // layout, so two calls in a row would undo each other.
+        self.first_widths = fitted;
+        self.panes = cx.new(|_| ResizableState::default());
+        self._panes_subscription = Self::watch_panes(&self.panes, cx);
+        cx.notify();
+    }
+
+    /// One event per finished drag, never one per frame: the file is written once. [FR-15]
+    fn watch_panes(panes: &Entity<ResizableState>, cx: &mut Context<Self>) -> Subscription {
+        cx.subscribe(panes, |this, panes, _: &ResizablePanelEvent, cx| {
+            this.remember_panes(&panes, cx);
+        })
     }
 
     /// The entry list. Used by tests.
@@ -953,7 +993,7 @@ impl Render for Shell {
                         .with_state(&self.panes)
                         .child(
                             resizable_panel()
-                                .size(px(self.first_widths.0 as f32))
+                                .size(px(self.first_widths.0))
                                 .size_range(px(*SIDEBAR_WIDTHS.start() as f32)..px(*SIDEBAR_WIDTHS.end() as f32))
                                 .fixed()
                                 .child(
@@ -979,7 +1019,7 @@ impl Render for Shell {
                         )
                         .child(
                             resizable_panel()
-                                .size(px(self.first_widths.1 as f32))
+                                .size(px(self.first_widths.1))
                                 .size_range(px(*LIST_WIDTHS.start() as f32)..px(*LIST_WIDTHS.end() as f32))
                                 .fixed()
                                 .child(

@@ -811,3 +811,36 @@ async fn the_new_surfaces_hold_no_field_value_outside_the_value_the_generator_ma
     let words: String = badges.iter().map(|b| b.label()).collect::<Vec<_>>().join(" ");
     assert!(!words.contains(WEAK) && !words.contains(NOTES_MARKER), "{words}");
 }
+
+/// The widest list and sidebar in the smallest window leave the narrowest detail pane. The
+/// password field must still be wide enough to type into.
+#[gpui::test]
+async fn the_password_field_stays_usable_in_the_narrowest_pane(cx: &mut TestAppContext) {
+    let desk = scratch("interop-sample.kdbx", "sidebar_width=400\nlist_width=560\n");
+    let (app, cx) = open_app(desk.path.clone(), cx);
+    unlock(&app, cx);
+    cx.simulate_resize(gpui::size(px(960.), px(720.)));
+    cx.dispatch_action(actions::NewEntry);
+    draw(cx);
+    let field = cx.debug_bounds("password-field").expect("the editor is open");
+    assert!(field.size.width >= px(160.), "{field:?}");
+    assert!(field.right() <= px(960.), "inside the window: {field:?}");
+}
+
+/// A smaller window takes the room from the side panes and keeps the detail in view. The chosen
+/// widths are not forgotten and the file is not touched.
+#[gpui::test]
+async fn a_smaller_window_keeps_the_detail_in_view_and_a_larger_one_restores_the_panes(cx: &mut TestAppContext) {
+    let desk = scratch("interop-sample.kdbx", "sidebar_width=400\nlist_width=560\n");
+    let (app, cx) = open_app(desk.path.clone(), cx);
+    let (_, shell) = unlock(&app, cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(800.)));
+    assert_eq!(pane_widths(&shell, cx), (400., 560.));
+    let stored = std::fs::read(&desk.prefs).ok();
+    for (window, wanted) in [(1200., (400., 440.)), (960., (360., 240.)), (1600., (400., 560.))] {
+        cx.simulate_resize(gpui::size(px(window), px(800.)));
+        draw(cx);
+        assert_eq!(pane_widths(&shell, cx), wanted, "in a window {window} wide");
+    }
+    assert_eq!(std::fs::read(&desk.prefs).ok(), stored, "nothing is written");
+}
