@@ -3,9 +3,9 @@ afx: true
 type: SPRINT
 status: Approved
 owner: "@rixrix"
-version: "2.12"
+version: "2.13"
 created_at: "2026-12-12T13:19:37.000Z"
-updated_at: "2026-12-14T11:20:33.000Z"
+updated_at: "2026-12-14T11:33:35.000Z"
 tags: ["10-agent-ready-local-access", "sprint"]
 approval:
   spec: Approved # Draft | Approved
@@ -283,7 +283,7 @@ Across the sprint:
 | 15 | Should a timed approval's row in the overview of `[FR-27]` carry its command? Task 0.5 found that it would let a process holding the bearer list every command that needs no prompt, which the threat model says a client cannot do. | Resolved | No | Resolved on 2026-12-13: no. A row carries the project, the environment, the time left and the uses left. The waiting request keeps its command. Journal `ARL-D004`. |
 | 16 | `[FR-3]` needs a logout and user-switch signal. Task 0.2 found that the system notification cannot be registered without `unsafe` code, which the workspace forbids. Which route? | Resolved | No | Resolved on 2026-12-13. The app compares the owner of the console device with its own user on the existing recheck. An attended user switch confirms it in task 1.3. If it fails, user switching becomes a stated limit. There is no exception to the `unsafe` rule. Journal `ARL-D007`. |
 | 17 | Git sends a released credential to every other configured helper after a successful operation, and the system Git configures the keychain helper by default. Git never tells a helper the operation. How does `[FR-10]` hold "for that one operation"? | Resolved | No | Resolved on 2026-12-13. Setup writes a helper list for the bound host that starts empty, and `doctor` checks it. The request and the card carry no operation. A binding may name a port, which is compared exactly. Journal `ARL-D007`. |
-| 18 | How does a test prove that no control lacks an accessible name? Task 0.3 found that listing a window's accessibility nodes in a test needs the toolkit's base crate as a direct development dependency, which adds four lock-file entries outside the approved list. | Open | No | Proposed: no new dependency. The icon-button helper takes a required name, so an unnamed control cannot be built, and the attended screen-reader pass covers the rest. See journal `ARL-D009`. |
+| 18 | How does a test prove that no control lacks an accessible name? Task 0.3 found that listing a window's accessibility nodes in a test needs the toolkit's base crate as a direct development dependency, which adds four lock-file entries outside the approved list. | Resolved | No | Resolved on 2026-12-14: no new dependency. The icon-button helper takes a required name, so an unnamed control cannot be built, and the attended screen-reader pass covers the rest. See journals `ARL-D009` and `ARL-D032`. |
 | 19 | An unsaved draft keeps the vault open and readable without a limit, which `ADR-0001` accepts on purpose. In the Firefox acceptance run a forgotten draft held a vault open for almost seven hours. Should the idle time hide the vault even then? | Resolved | No | Resolved on 2026-12-14: yes. Cover the window and ask for the master password again, and keep the draft in memory (`[FR-33]`). Rejected: locking with an encrypted draft on disk, which adds a new secret file and its recovery cases; and saving or discarding automatically, which can lose or publish an edit. Task 2.11 records it as a new decision record that replaces `ADR-0001`. See journals `ARL-D021` and `ARL-D022`. |
 
 ### Dependencies
@@ -781,16 +781,16 @@ References use Node IDs: `[FR-X]`, `[NFR-X]` (Spec section), `[DES-X]` (Design s
 | Gate | After | The maintainer decides |
 | --- | --- | --- |
 | G0 | Phase 0 | Open Questions 1, 7 to 13 and 15 to 17, from the probe results. Decided on 2026-12-13, journals `ARL-D008` and `ARL-D009` |
-| G1 | Phase 1 | The debt is closed and protocol version 4 is frozen. First pull request |
-| G2 | Phases 2 to 4 | Part A passes the attended run. Second pull request |
+| G1 | Phase 1 | The debt is closed and protocol version 4 is frozen. First pull request, merged on 2026-12-14 as #10 |
+| G2 | Phases 2 to 4 | Part A passes the attended run. Several pull requests: #11 and a second one for the desktop, then the extension and the CLI |
 | G3 | Phases 5 and 6 | Whether anything found changes Phase 7 |
-| G4 | Phase 8 | The sprint closes. Third pull request |
+| G4 | Phase 8 | The sprint closes with its last pull request |
 
 After G1, Phases 2, 3 and 4 touch separate files and run as three lanes. Within Part B, groups 5.1 to 5.5 and 6.1 to 6.5 run in parallel once task 4.1 has landed, because they add commands to the new parser. Phase 8 runs last.
 
 ### Working location and execution rules
 
-- **Checkout.** Each pull request of the sprint has its own linked checkout, so that a fix to an open one stays apart from later work. The first is on branch `feat/sprint-10-agent-ready-local-access`, cut from `main` at `26c95b2`. The second, `feat/sprint-10-desktop`, is stacked on it. Implementers that work at the same time get a temporary checkout each, which is removed when its work is integrated.
+- **Checkout.** Each pull request of the sprint has its own linked checkout, so that a fix to an open one stays apart from later work. The first is on branch `feat/sprint-10-agent-ready-local-access`, cut from `main` at `26c95b2`. The second, `feat/sprint-10-desktop`, was stacked on it and now targets `main`. The third, `feat/sprint-10-desktop-polish`, is stacked on the second and holds the open criteria of groups 2.3, 2.6, 2.8 and 2.10. A checkout is used again once its pull request is merged. Implementers that work at the same time get a temporary checkout each, which is removed when its work is integrated.
 - **Sprint folder.** The sprint record is `docs/specs/900-sprint/10-agent-ready-local-access/` in that checkout: this brief and `journal.md`. Probe results, commands, evidence and limits go in that journal.
 - **Phase 0.** Probe code lives outside the checkout and is never committed. Phase 0 changes no tracked file except the journal and the checkboxes of this brief.
 - **One task group, one implementer.** A coordinator assigns each task group and integrates the result. An implementer can be a subagent. The `files` comment lists what a task may create or edit, and two tasks in the same wave never share a file.

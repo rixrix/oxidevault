@@ -1123,3 +1123,35 @@ A script on the page must not be able to start a fill. Task 3.1 should add a tes
 
 **Related Files**: 10-agent-ready-local-access.md
 **Participants**: @rixrix
+
+### ARL-D031 - First pull request merged, and the rest of the desktop work planned
+
+`status:done` `2026-12-14T11:30:59.000Z` `[phase-2, scope, docs]`
+
+**Context**: The maintainer merged #10 and asked for the documents and their references to be brought up to date. #11 is ready for review with its hosted checks running.
+
+**Summary**: The third pull request finishes the desktop part of Phase 2: groups 2.3, 2.6 and 2.8, and the open criteria of 2.10. The README, the blueprint and the gate table now match what is merged and what is in review. The maintainer asked for these edits to go into #11.
+
+**Notes**:
+
+- **[ARL-D031.N1]** **[2026-12-14T11:30:59.000Z]** Group 2.3 comes first. Notices on the local access screen and the stated consequence in group 2.10 use its notification component.
+- **[ARL-D031.N2]** **[2026-12-14T11:30:59.000Z]** Open Question 18 had to be decided before group 2.8. It is decided in ARL-D032.
+- **[ARL-D031.N3]** **[2026-12-14T11:30:59.000Z]** One part of client upkeep in group 2.10, the browser's own label, needs the extension change of task 3.2 and stays open until Phase 3.
+
+**Related Files**: README.md, docs/specs/00-blueprint/blueprint.md, 10-agent-ready-local-access.md
+**Participants**: @rixrix
+
+### ARL-D032 - Accessible names without a new dependency
+
+`status:done` `2026-12-14T11:33:35.000Z` `[phase-2, accessibility, decision]`
+
+**Context**: Open Question 18 asked how to prove that no control lacks an accessible name. A test that lists the accessibility nodes needs the toolkit's base crate and adds four lock-file entries.
+
+**Summary**: The maintainer chose no new dependency. The icon-button helper takes a required name, so an icon button made with it cannot be built without one. The attended screen-reader pass covers the rest.
+
+**Notes**:
+
+- **[ARL-D032.N1]** **[2026-12-14T11:33:35.000Z]** Limit: a control made without the helper is found only by the test of group 2.8 that lists icon-only controls, by review or by the screen-reader pass.
+
+**Related Files**: 10-agent-ready-local-access.md
+**Participants**: @rixrix
