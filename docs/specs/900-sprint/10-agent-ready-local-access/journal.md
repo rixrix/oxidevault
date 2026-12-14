@@ -1009,3 +1009,14 @@ A script on the page must not be able to start a fill. Task 3.1 should add a tes
 
 **Related Files**: extensions/browser/tests/desktop-steps.mjs, fixtures/local-access/attended.sh, 10-agent-ready-local-access.md
 **Participants**: @rixrix
+
+### ARL-D028 - The maintainer accepted the attended criteria of Phase 1
+
+`status:done` `2026-12-14T10:43:33.000Z` `[phase-1, acceptance, decision]`
+
+**Context**: Only the maintainer marks an attended criterion. ARL-D023 and ARL-D027 left two open: the user switch of task 1.3 and the three attended modes of task 1.6.
+
+**Summary**: The maintainer accepted both and asked for the first pull request to be marked ready for review. The limit of ARL-D023 stays: the switch was made to the login window and not into a second account's own desktop.
+
+**Related Files**: 10-agent-ready-local-access.md
+**Participants**: @rixrix
