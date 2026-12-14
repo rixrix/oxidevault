@@ -164,10 +164,10 @@ await withBrowser(
         new Promise((resolve, reject) => {
           const id = crypto.randomUUID();
           waiting = (reply) =>
-            reply?.v === 3 && reply.id === id && reply.ok === true
+            reply?.v === 4 && reply.id === id && reply.ok === true
               ? resolve(reply.result)
               : reject(new Error("refused"));
-          port.postMessage({ ...fields, v: 3, id, op });
+          port.postMessage({ ...fields, v: 4, id, op });
         });
       const { pairBearer } = await chrome.storage.local.get("pairBearer");
       const [tab] = await chrome.tabs.query({
@@ -183,12 +183,15 @@ await withBrowser(
         }),
       });
       try {
-        await request("authenticate", { role: "browser", bearer: pairBearer });
+        await request("authenticate", { role: "browser", bearer: pairBearer,
+          build: "extension-0.0.0",
+        });
         const { ticket } = await request("prepare_fill", {
           tab_id: tab.id,
           document_id: document.documentId,
           ...document.result,
           nonce: crypto.randomUUID(),
+          fields: "both",
         });
         const data = await request("redeem_fill", { ticket });
         return (

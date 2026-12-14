@@ -42,6 +42,7 @@ let page: PageInfo | null = null;
 let view: View | null = null;
 let signature = "";
 let busy = false;
+let told = "";
 
 function button(action: Action): HTMLButtonElement {
   const made = node("button", undefined, action.label);
@@ -124,6 +125,13 @@ function draw(): void {
   }
   view = next;
   tick(next);
+  // Say what was drawn, once, so that the next popup can start afresh.
+  if (report && report.phase !== told) {
+    told = report.phase;
+    void browser.runtime
+      .sendMessage({ op: "seen" satisfies PopupOp, phase: told })
+      .catch(() => {});
+  }
 }
 
 async function send(op: PopupOp): Promise<void> {
@@ -154,5 +162,5 @@ async function act(action: Action): Promise<void> {
 // person must switch to the desktop to approve. The background owns the request.
 
 page = await pageInfo();
-await send("state");
+await send("open");
 setInterval(() => void send("state"), 400);

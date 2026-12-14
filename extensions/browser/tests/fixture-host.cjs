@@ -21,13 +21,13 @@ async function reply(request) {
       if (request.code === "123456") return { bearer: "a".repeat(64) };
       break;
     case "authenticate":
-      if (request.role === "browser" && request.bearer === "a".repeat(64)) {
+      if (request.role === "browser" && request.bearer === "a".repeat(64) && /^[A-Za-z0-9.+_-]{1,128}$/.test(request.build)) {
         authenticated = true;
-        return {};
+        return { build: "0.0.0-fixture" };
       }
       break;
     case "prepare_fill":
-      if (!authenticated) break;
+      if (!authenticated || request.fields !== "both") break;
       fs.writeFileSync(path.join(__dirname, "fixture-prepared"), "prepared");
       for (let n = 0; n < 400; n++) {
         if (fs.existsSync(path.join(__dirname, "fixture-permit")))
@@ -61,7 +61,7 @@ async function reply(request) {
     const data = Buffer.from(
       JSON.stringify({
         id: request.id,
-        v: 3,
+        v: 4,
         ok: true,
         result: await reply(request),
       }),

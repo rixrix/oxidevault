@@ -40,6 +40,13 @@ await withBrowser({ nativeHost, accessRoot }, async (b) => {
         } finally {
           await cdp.detach();
         }
+        // The steps press the buttons of a popup page in a tab. Load it again, as a popup
+        // that opens on the login page does.
+        // The first one can still show the last outcome. The next one is ready.
+        for (let opened = 0; opened < 2; opened++) {
+          await b.ui.reload();
+          await new Promise((resolve) => setTimeout(resolve, 300));
+        }
         say("ok action");
       }
       else if (step === "click")
