@@ -1090,3 +1090,25 @@ A script on the page must not be able to start a fill. Task 3.1 should add a tes
 
 **Related Files**: 10-agent-ready-local-access.md
 **Participants**: @rixrix
+
+### ARL-D029 - A real sleep hides or locks an idle vault
+
+`status:done` `2026-12-14T11:19:35.000Z` `[phase-2, acceptance, security, evidence]`
+
+**Context**: Task 2.11 asks for an attended sleep. The idle clock that counts sleep had only been tested with a simulated clock.
+
+**Summary**: Both cases gave the expected result on macOS 26.6.1 on Apple silicon with the default idle time of five minutes. The maintainer put the Mac to sleep, woke it and typed the password. An agent operated the rest, with a synthetic vault and the bundle of this branch.
+
+**Progress**:
+
+- [x] With an unsaved new entry: last input 23:55:32, sleep 23:56:31, full wake 00:08:04. The Mac was awake for less than three of those minutes. The window was covered and showed no vault content. After the master password the draft was back with its title and user name. The vault file was byte-identical.
+- [x] With nothing unsaved: last input 00:08:52, sleep 00:09:23, full wake 00:19:04. The Mac was awake for less than two of those minutes. The vault was locked, with **Locked after inactivity**.
+- [x] Leak scan of the run: no hits.
+
+**Notes**:
+
+- **[ARL-D029.N1]** **[2026-12-14T11:19:35.000Z]** The time awake was below the idle time in both cases, so only the counted sleep can have ended them. Before this change the vault stayed open in the same case (ARL-D023.N1).
+- **[ARL-D029.N2]** **[2026-12-14T11:19:35.000Z]** Limit: macOS woke for a short maintenance period during each sleep, after the idle time had passed, and the app may have hidden or locked the vault then. The first frame after a full wake without such a period was not recorded.
+
+**Related Files**: docs/security/threat-model.md, 10-agent-ready-local-access.md
+**Participants**: @rixrix
