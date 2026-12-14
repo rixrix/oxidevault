@@ -29,6 +29,8 @@ await withBrowser({ nativeHost, accessRoot }, async (b) => {
       if (step === "quit") break;
       else if (step === "action") {
         // The toolbar action on the current login tab, also after it was closed and reopened.
+        // It belongs to the login page, also when a person left another tab in front.
+        await page.bringToFront();
         const cdp = await b.context.browser().newBrowserCDPSession();
         try {
           const { targetInfos } = await cdp.send("Target.getTargets", { filter: [{ type: "tab" }] });
