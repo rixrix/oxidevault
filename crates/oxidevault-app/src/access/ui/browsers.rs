@@ -17,6 +17,7 @@ use crate::theme::hint;
 pub(super) fn browser_state_text(state: Option<BrowserState>) -> &'static str {
     match state {
         Some(BrowserState::BrowserAbsent) => "Browser not found",
+        Some(BrowserState::NeverOpened) => "Installed, not opened yet",
         Some(BrowserState::NotRegistered) => "Not registered",
         Some(BrowserState::Registered) => "Registered",
         Some(BrowserState::OtherInstallation) => "Registered for another installation",
@@ -35,7 +36,9 @@ impl Panel {
         let text = browser_state_text(state);
         let tag = match state {
             Some(BrowserState::Registered) => Tag::success(),
-            Some(BrowserState::NotRegistered | BrowserState::BrowserAbsent) => Tag::secondary(),
+            Some(BrowserState::NotRegistered | BrowserState::NeverOpened | BrowserState::BrowserAbsent) => {
+                Tag::secondary()
+            }
             _ => Tag::warning(),
         };
         let ours = matches!(state, Some(BrowserState::Registered | BrowserState::OtherInstallation));
@@ -57,7 +60,8 @@ impl Panel {
                                 Button::new(SharedString::from(format!("browser-register-{name}")))
                                     .small()
                                     .label(if ours { "Repair" } else { "Register" })
-                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                    .on_click(cx.listener(move |panel, _, _, cx| {
+                                        panel.pin_browser(browser);
                                         cx.emit(Action::ConfigureBrowser(browser, true));
                                     })),
                             ))
@@ -68,7 +72,8 @@ impl Panel {
                                 Button::new(SharedString::from(format!("browser-remove-{name}")))
                                     .small()
                                     .label("Remove")
-                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                    .on_click(cx.listener(move |panel, _, _, cx| {
+                                        panel.pin_browser(browser);
                                         cx.emit(Action::ConfigureBrowser(browser, false));
                                     })),
                             ))
@@ -77,12 +82,34 @@ impl Panel {
             )
     }
 
+    /// Whether a browser is listed under **Not installed**. A browser the person has just
+    /// registered or removed stays in the group it was in, so its row keeps its place and no
+    /// other button moves under the pointer. The pin ends when the person leaves the tab.
+    fn listed_absent(&self, browser: Browser, state: Option<BrowserState>) -> bool {
+        self.pinned_browsers
+            .get(&browser)
+            .copied()
+            .unwrap_or(state == Some(BrowserState::BrowserAbsent))
+    }
+
+    /// Hold a browser's row where it is drawn now, before its state changes.
+    fn pin_browser(&mut self, browser: Browser) {
+        let state = self
+            .state
+            .browsers
+            .iter()
+            .find(|(found, _)| *found == browser)
+            .and_then(|(_, state)| *state);
+        let absent = self.listed_absent(browser, state);
+        self.pinned_browsers.insert(browser, absent);
+    }
+
     pub(super) fn browser_tab(&self, cx: &Context<Self>) -> AnyElement {
         let (absent, present): (Vec<_>, Vec<_>) = self
             .state
             .browsers
             .iter()
-            .partition(|(_, state)| *state == Some(BrowserState::BrowserAbsent));
+            .partition(|(browser, state)| self.listed_absent(*browser, *state));
         let heads = HEADS;
         let installed = present.len();
         let hidden = absent.len();
@@ -100,7 +127,8 @@ impl Panel {
                 ),
             ))
             .when(installed == 0, |el| {
-                let next = "No supported browser was found. Install one, then register it here.";
+                let next = "No supported browser was found. Install one, or open one once so it makes its \
+                            folder. Or choose Register on one of the browsers listed under Not installed.";
                 self.note("browsers-next", next);
                 el.child(empty_state("browsers-empty", "No browser found", next, None))
             })
@@ -151,6 +179,7 @@ mod tests {
     fn every_browser_state_has_its_own_text() {
         let states = [
             Some(BrowserState::BrowserAbsent),
+            Some(BrowserState::NeverOpened),
             Some(BrowserState::NotRegistered),
             Some(BrowserState::Registered),
             Some(BrowserState::OtherInstallation),

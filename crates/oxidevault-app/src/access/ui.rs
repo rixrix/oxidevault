@@ -37,9 +37,9 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement,
-    Styled as _, Subscription, Window, div, px,
+    AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable as _, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    StyleRefinement, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::empty::{Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle};
@@ -243,9 +243,21 @@ pub(crate) struct Gate {
     pub reason: String,
 }
 
+/// A card of the waiting area, by what identifies it. The area keeps the order in which cards
+/// first appeared, so a card that arrives later never lands above one the person is reading.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CardKey {
+    Approval(ApprovalId),
+    Project(u64),
+    Folder,
+}
+
 /// A revoke, unbind or removal that waits for the user's confirmation.
 struct Removal {
-    action: Action,
+    /// Emitted one after the other when the person confirms. One for a single removal.
+    actions: Vec<Action>,
+    /// **Remove unused**: only the clients that are still unused at the confirmation go.
+    unused_only: bool,
     title: &'static str,
     /// Names the target: the client, the alias and its project, or the project.
     body: String,
@@ -279,6 +291,19 @@ pub(crate) struct Panel {
     track: Option<guide::Track>,
     /// **Show setup guide** was chosen, so the guide stays even when a track is complete.
     guide_shown: bool,
+    /// Setup was completed at some point, so the guide opens only when asked for.
+    setup_done: bool,
+    /// Browsers whose row stays where it was while the person registers or removes them.
+    pinned_browsers: BTreeMap<Browser, bool>,
+    /// Order in which the visible cards first appeared.
+    card_order: RefCell<Vec<CardKey>>,
+    /// The keyboard focus of **Deny** on the visible card.
+    deny: FocusHandle,
+    /// Worktree and branch of the visible run card's folder, read once when the card appeared.
+    checkout: Option<(ApprovalId, super::checkout::Checkout)>,
+    /// The card whose folder has been read, whether or not it held a checkout, so a folder
+    /// that is not a repository is not read again at every refresh.
+    checkout_read: Option<ApprovalId>,
     /// The **Not installed** browser group is open.
     absent_open: bool,
     /// Folders chosen in the picker and waiting for a confirmation, in order.
@@ -475,6 +500,19 @@ pub(crate) fn binding_count(count: usize) -> String {
 /// tests and exists only while the option is selected.
 fn choice(selector: impl Into<String>, mark: impl Into<String>, button: Button, selected: bool) -> Div {
     let button = if selected { button.icon(icon(Ph::Check)) } else { button };
+    tagged(selector, button.selected(selected)).when(selected, |el| el.child(tagged(mark, div())))
+}
+
+/// [`choice`] for a list whose buttons sit above other controls. An unselected option holds the
+/// place of the check mark with an invisible one, so choosing never changes the width of the
+/// button, never re-wraps its text and never moves a control below it.
+fn reserved_choice(selector: impl Into<String>, mark: impl Into<String>, button: Button, selected: bool) -> Div {
+    let check = icon(Ph::Check);
+    let button = if selected {
+        button.icon(check)
+    } else {
+        button.icon(check.text_color(gpui::transparent_black()))
+    };
     tagged(selector, button.selected(selected)).when(selected, |el| el.child(tagged(mark, div())))
 }
 
@@ -675,7 +713,7 @@ impl Panel {
                 cx.notify();
             }
         });
-        Self {
+        let mut panel = Self {
             focus: cx.focus_handle(),
             state,
             notice: None,
@@ -688,6 +726,12 @@ impl Panel {
             gates: RefCell::default(),
             track: None,
             guide_shown: false,
+            setup_done: false,
+            pinned_browsers: BTreeMap::new(),
+            card_order: RefCell::default(),
+            deny: cx.focus_handle(),
+            checkout: None,
+            checkout_read: None,
             absent_open: false,
             adding: VecDeque::new(),
             filter: None,
@@ -708,6 +752,43 @@ impl Panel {
             repo,
             workflow,
             _subscriptions: vec![subscription, amount],
+        };
+        panel.adopt_state();
+        panel
+    }
+
+    /// What follows from a new state, whoever set it: the checkout of a new run card, the one
+    /// login of a fill card, and whether setup has been completed.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-20] [FR-32] [DES-DESKTOP]
+    fn adopt_state(&mut self) {
+        let pending = self.state.pending.as_ref();
+        match pending {
+            Some(request) => {
+                // Read once per card, within a short time limit, and before the card is first
+                // drawn: the row never appears later and moves nothing.
+                if self.checkout_read != Some(request.id) {
+                    self.checkout_read = Some(request.id);
+                    self.checkout = request
+                        .project
+                        .as_deref()
+                        .and_then(|folder| super::checkout::read_within(folder, super::checkout::BUDGET))
+                        .map(|found| (request.id, found));
+                }
+                // One matching login is chosen at once. **Allow once** is still the answer.
+                if let [only] = request.choices.as_slice()
+                    && self.login.is_none_or(|(id, _)| id != request.id)
+                {
+                    self.login = Some((request.id, only.id));
+                }
+            }
+            None => {
+                self.checkout = None;
+                self.checkout_read = None;
+            }
+        }
+        if guide::ever_completed(&self.state) {
+            self.setup_done = true;
         }
     }
 
@@ -757,6 +838,7 @@ impl Panel {
             self.notice = None;
         }
         self.state = state;
+        self.adopt_state();
         cx.notify();
     }
 
@@ -897,7 +979,8 @@ impl Panel {
             }
         };
         self.removal = Some(Removal {
-            action,
+            actions: vec![action],
+            unused_only: false,
             title,
             body,
             confirm,
@@ -912,7 +995,17 @@ impl Panel {
 
     fn confirm_removal(&mut self, cx: &mut Context<Self>) {
         if let Some(removal) = self.removal.take() {
-            cx.emit(removal.action);
+            // A client used since the confirmation opened is not removed with the others.
+            let unused = removal.unused_only.then(|| self.unused_ids());
+            for action in removal.actions {
+                let keep = match (&action, &unused) {
+                    (Action::Revoke { id, .. }, Some(unused)) => unused.contains(id),
+                    _ => true,
+                };
+                if keep {
+                    cx.emit(action);
+                }
+            }
         }
         cx.notify();
     }
@@ -974,6 +1067,21 @@ impl Panel {
             .child(dialog)
     }
 
+    /// Whether the person is typing in one of the screen's text fields.
+    fn typing(&self, window: &Window, cx: &gpui::App) -> bool {
+        [
+            &self.custom_amount,
+            &self.environment,
+            &self.search,
+            &self.pair_label,
+            &self.owner,
+            &self.repo,
+            &self.workflow,
+        ]
+        .into_iter()
+        .any(|input| input.read(cx).focus_handle(cx).is_focused(window))
+    }
+
     fn start_pair(&mut self, role: Role, cx: &mut Context<Self>) {
         let label = self.pair_label.read(cx).value().to_string();
         if label.chars().count() > 64 || label.chars().any(char::is_control) {
@@ -984,6 +1092,9 @@ impl Panel {
     }
 
     fn select_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if tab != Tab::Browser {
+            self.pinned_browsers.clear();
+        }
         self.tab = tab;
         cx.emit(Action::Refresh);
         cx.notify();
@@ -1016,9 +1127,24 @@ impl Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Leaving the picker removes the focused search input. Without a focused element
         // inside the screen, Escape and the menu shortcuts would stop reaching it.
-        if self.refocus || !self.focus.contains_focused(window, cx) {
+        // A new card puts the focus on **Deny**, the answer that releases nothing, so Enter
+        // or Space on a card that has just arrived can only refuse. A text field the person is
+        // typing in keeps the focus: taking it would send their next characters to a button.
+        // The card is then answered with the pointer or by Tab, and the guard still holds.
+        // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-20] [DES-DESKTOP]
+        // A field that is no longer drawn can still be the window's focus. Only a field inside
+        // the screen counts as typing, so a stale one never leaves the screen without focus.
+        let inside = self.focus.contains_focused(window, cx);
+        if self.refocus || !inside {
             self.refocus = false;
-            window.focus(&self.focus, cx);
+            if !(inside && self.typing(window, cx)) {
+                let target = if self.state.pending.is_some() && self.removal.is_none() {
+                    &self.deny
+                } else {
+                    &self.focus
+                };
+                window.focus(target, cx);
+            }
         }
         self.copy_controls.borrow_mut().clear();
         self.texts.borrow_mut().clear();
@@ -1048,7 +1174,13 @@ impl Render for Panel {
             .w_full()
             .max_w(px(860.))
             .child(heading)
-            .child(self.status_header(cx))
+            .child(self.status_header(cx));
+        // Requests and grants stay above the tabs, so they can be answered from every tab.
+        // Nothing that comes and goes sits above the cards: a notice, a grant or the guide
+        // appearing never moves a button of a card. The notice is directly below them.
+        // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-32] [DES-DESKTOP]
+        content = content
+            .children(self.waiting_area(cx))
             .when_some(self.notice.as_ref(), |el, notice| {
                 el.child(
                     tagged("access-notice", notice.text.clone())
@@ -1057,10 +1189,7 @@ impl Render for Panel {
                             el.text_color(danger).child(tagged("access-notice-failed", div()))
                         }),
                 )
-            });
-        // Requests and grants stay above the tabs, so they can be answered from every tab.
-        content = content
-            .children(self.waiting_area(cx))
+            })
             .children(self.grants_area(cx))
             // Choosing an entry for a binding is the task in hand: the guide steps aside, and
             // the request cards above stay. It returns when the picker closes.

@@ -300,7 +300,7 @@ cli() {
     gate "choose Pair terminal (the pairing window stays open for two minutes, so do this now)"
     say "Setup: pair this terminal and add the project"
     act "compare the code printed here with the one on the desktop, then type it here"
-    act "Desktop: Allow once on the pairing card (greyed for half a second), then Add on 'Add this project?'"
+    act "Desktop: Pair on the pairing card (greyed for half a second), then Add on 'Add this project?'"
     act "Desktop: on the Projects tab bind demo_user to Example Login / UserName, demo_value to Example Login / Password, mail_value to Mail Account / Password"
     expect "setup prints each alias as ready as you bind it, then a run line; exit 0"
     printf '$ %s setup\n' "$cli"
@@ -693,13 +693,13 @@ browser() {
     step "click confirm"
     act "Desktop: a pairing card appears. Deny"
     expect_phase 90 denied
-    say "Pair, then Allow once"
+    say "Pair, then approve"
     gate "choose Pair browser again"
     step "click pair"
     expect_phase 30 compare
     gate "compare the six digits again; they must be identical"
     step "click confirm"
-    act "Desktop: a pairing card appears. Allow once"
+    act "Desktop: a pairing card appears. Pair"
     expect_phase 90 paired
     say "Fill, then Deny"
     begin_fill

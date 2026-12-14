@@ -108,6 +108,7 @@ fn run_card(program: &str, arguments: &[&str], project: &str) -> PromptSummary {
         choices: vec![],
         project: Some(PathBuf::from(project)),
         environment: None,
+        pairing: None,
         run: Some(RunSummary {
             program: program.into(),
             arguments: arguments.iter().map(|argument| (*argument).to_owned()).collect(),
@@ -152,6 +153,7 @@ fn other_cards() -> [PromptSummary; 3] {
         choices,
         project: None,
         environment: None,
+        pairing: None,
         run: None,
     };
     let entry = entry_id;
@@ -774,11 +776,16 @@ fn a_window_activating_click_cannot_allow_or_choose_a_time(cx: &mut TestAppConte
     assert_eq!(*log.borrow(), ["allow-for 3600 false", "decide true"]);
 }
 
-/// Finding: a new card takes the focus off every control, so Enter answers nothing.
+/// [FR-20]: a new card puts the keyboard focus on **Deny**, so no allow control keeps the
+/// focus of the card before it and Enter on a fresh card can only refuse.
 #[gpui::test]
-fn a_new_card_moves_the_focus_to_the_screen_so_no_allow_control_keeps_it(cx: &mut TestAppContext) {
+fn a_new_card_puts_the_focus_on_deny_so_no_allow_control_keeps_it(cx: &mut TestAppContext) {
     let (panel, _, cx) = open(plain_run(), cx);
-    // Give Allow once the focus, as a click or Tab would.
+    assert!(
+        cx.update(|window, cx| panel.read(cx).deny.is_focused(window)),
+        "Deny holds the focus"
+    );
+    // Give the screen's root the focus, as a click on the background would.
     cx.update(|window, cx| {
         let focus = panel.read(cx).focus.clone();
         window.focus(&focus, cx);
@@ -789,8 +796,301 @@ fn a_new_card_moves_the_focus_to_the_screen_so_no_allow_control_keeps_it(cx: &mu
     }
     panel.update(cx, |panel, cx| panel.set_state(next, cx));
     draw(cx);
-    let on_root = cx.update(|window, cx| panel.read(cx).focus.is_focused(window));
-    assert!(on_root, "the screen's root holds the focus after a new card");
+    assert!(
+        cx.update(|window, cx| panel.read(cx).deny.is_focused(window)),
+        "Deny holds the focus after a new card"
+    );
+}
+
+/// [FR-20]: Enter on the card that has just appeared denies it and nothing else.
+#[gpui::test]
+fn enter_on_a_fresh_card_denies_it(cx: &mut TestAppContext) {
+    let (_, log, cx) = open(plain_run(), cx);
+    // The button activates on the key going down and up, as the toolkit's own tests drive it.
+    let keystroke = gpui::Keystroke::parse("enter").expect("key");
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    draw(cx);
+    assert_eq!(*log.borrow(), ["decide false"]);
+}
+
+/// [FR-20]: a card that arrives while the person types in a text field does not take the
+/// focus from it. The conflict is settled in favour of the typing: the card waits for the
+/// pointer or Tab, and the half-second guard on Allow once still holds.
+#[gpui::test]
+fn a_new_card_does_not_take_the_focus_from_a_text_field(cx: &mut TestAppContext) {
+    use gpui::Focusable as _;
+    let (panel, _, cx) = open(
+        ViewState {
+            enabled: true,
+            ..Default::default()
+        },
+        cx,
+    );
+    cx.update(|window, cx| {
+        let field = panel.read(cx).pair_label.read(cx).focus_handle(cx);
+        window.focus(&field, cx);
+    });
+    draw(cx);
+    panel.update(cx, |panel, cx| panel.set_state(plain_run(), cx));
+    draw(cx);
+    let (typing, deny) = cx.update(|window, cx| {
+        let panel = panel.read(cx);
+        (
+            panel.pair_label.read(cx).focus_handle(cx).is_focused(window),
+            panel.deny.is_focused(window),
+        )
+    });
+    assert!(typing && !deny, "the field keeps the focus");
+    // The next card arrives while the field still has it.
+    let mut next = plain_run();
+    if let Some(card) = next.pending.as_mut() {
+        card.id = ApprovalId(11);
+    }
+    panel.update(cx, |panel, cx| panel.set_state(next, cx));
+    draw(cx);
+    assert!(cx.update(|window, cx| panel.read(cx).pair_label.read(cx).focus_handle(cx).is_focused(window)));
+}
+
+/// A state with setup completed, so the guide is closed, and one run card.
+fn settled_run() -> ViewState {
+    use crate::access::{ClientRow, HistoryOperation, HistoryOutcome, HistoryRow, ProjectRow, ProjectState};
+    let mut state = plain_run();
+    state.clients = vec![ClientRow {
+        id: "0123456789abcdef".into(),
+        role: oxidevault_access::protocol::Role::Terminal,
+        label: "Synthetic terminal".into(),
+        created: Some("2026-12-10T09:30:00Z".into()),
+        client_label: None,
+        last_request: None,
+        record_from: None,
+    }];
+    state.projects = vec![ProjectRow {
+        project: key("/synthetic/home/work/shop-api"),
+        state: ProjectState::Ready,
+        ready: 2,
+        total: 2,
+    }];
+    state.history = vec![HistoryRow {
+        time: "2026-12-11T09:30:00Z".into(),
+        operation: HistoryOperation::Run,
+        caller: "Synthetic terminal".into(),
+        project: None,
+        client: None,
+        scope: "synthetic".into(),
+        environment: None,
+        outcome: HistoryOutcome::Delivered,
+        receipt: Some("received".into()),
+    }];
+    state
+}
+
+fn card_buttons(cx: &mut VisualTestContext) -> Vec<gpui::Bounds<gpui::Pixels>> {
+    draw(cx);
+    ["access-deny", "access-allow-for", "access-allow"]
+        .map(|selector| {
+            cx.debug_bounds(selector)
+                .unwrap_or_else(|| panic!("missing {selector}"))
+        })
+        .to_vec()
+}
+
+/// [FR-32]: while a card is shown its buttons keep their bounds when a notice appears and
+/// goes, a second approval and a project request arrive, and the setup guide opens. At the
+/// smallest widths too, where a wrapped header or notice would show first.
+#[gpui::test]
+fn a_cards_buttons_keep_their_bounds_through_a_notice_a_second_card_and_the_guide(cx: &mut TestAppContext) {
+    use crate::access::ProjectRequest;
+    for width in [620., 830., 1120.] {
+        let (panel, _, cx) = open(settled_run(), cx);
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(2600.)));
+        let before = card_buttons(cx);
+        let held = |step: &str, cx: &mut VisualTestContext| {
+            assert_eq!(card_buttons(cx), before, "width {width}: {step}");
+        };
+        panel.update(cx, |panel, cx| {
+            panel.set_notice(
+                Some(Notice {
+                    text: "Stopped the synthetic grant, and a second sentence that is long enough to wrap onto \
+                           more than one line at the narrowest width of the screen."
+                        .into(),
+                    failed: false,
+                }),
+                cx,
+            );
+        });
+        assert!(shown("access-notice", cx));
+        held("a notice appears", cx);
+        panel.update(cx, |panel, cx| panel.set_notice(None, cx));
+        held("the notice goes", cx);
+        let mut second = settled_run();
+        second.behind = 2;
+        second.project_requests = vec![ProjectRequest {
+            id: 5,
+            project: key("/synthetic/home/work/other"),
+            client: "Synthetic terminal".into(),
+            remaining: Duration::from_secs(40),
+        }];
+        panel.update(cx, |panel, cx| panel.set_state(second, cx));
+        assert!(shown("project-request-0", cx) && shown("access-waiting-behind", cx));
+        held("a second card arrives", cx);
+        assert!(!shown("access-guide", cx), "setup is complete, so the guide is closed");
+        click("access-guide-show", cx);
+        assert!(shown("access-guide", cx));
+        held("the setup guide opens", cx);
+    }
+}
+
+/// [FR-32]: when the first card is a project request, an approval that arrives later is
+/// drawn below it, so the request's buttons do not move.
+#[gpui::test]
+fn a_later_approval_is_drawn_below_an_earlier_project_request(cx: &mut TestAppContext) {
+    use crate::access::ProjectRequest;
+    let mut state = ViewState {
+        enabled: true,
+        ..Default::default()
+    };
+    state.project_requests = vec![ProjectRequest {
+        id: 5,
+        project: key("/synthetic/home/work/other"),
+        client: "Synthetic terminal".into(),
+        remaining: Duration::from_secs(40),
+    }];
+    let (panel, _, cx) = open(state, cx);
+    draw(cx);
+    let before = cx.debug_bounds("project-request-add-0").expect("add");
+    let mut next = plain_run();
+    next.project_requests = vec![ProjectRequest {
+        id: 5,
+        project: key("/synthetic/home/work/other"),
+        client: "Synthetic terminal".into(),
+        remaining: Duration::from_secs(40),
+    }];
+    panel.update(cx, |panel, cx| panel.set_state(next, cx));
+    draw(cx);
+    assert_eq!(cx.debug_bounds("project-request-add-0"), Some(before));
+    assert!(
+        cx.debug_bounds("access-deny").expect("deny").top() > before.bottom(),
+        "the approval is below the request"
+    );
+}
+
+/// [FR-32] [FR-20]: choosing a login on a fill card moves neither Allow once nor Deny, and
+/// a single matching login is chosen at once but still needs Allow once.
+#[gpui::test]
+fn choosing_a_login_moves_no_button_and_one_match_is_chosen_but_not_allowed(cx: &mut TestAppContext) {
+    let [_, card, _] = other_cards();
+    let (panel, log, cx) = open(waiting(card), cx);
+    let fill_buttons = |cx: &mut VisualTestContext| {
+        draw(cx);
+        ["access-deny", "access-allow", "access-login-0", "access-login-1"]
+            .map(|selector| cx.debug_bounds(selector).expect(selector))
+            .to_vec()
+    };
+    for width in [620., 1100.] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(2600.)));
+        let before = fill_buttons(cx);
+        click("access-login-1", cx);
+        let after = fill_buttons(cx);
+        assert_eq!(&before[..2], &after[..2], "width {width}: Deny and Allow once stay put");
+        assert_eq!(before[2..], after[2..], "the choices keep their size too");
+        click("access-login-0", cx);
+        assert_eq!(&before[..2], &fill_buttons(cx)[..2]);
+        assert!(log.borrow().is_empty());
+    }
+    let [_, mut one, _] = other_cards();
+    one.choices.truncate(1);
+    one.id = ApprovalId(12);
+    panel.update(cx, |panel, cx| panel.set_state(waiting(one), cx));
+    assert!(shown("access-login-selected-0", cx), "the only match is chosen");
+    let ready = gate(&panel, "access-allow", cx).expect("gate");
+    assert!(ready.reason.is_empty() || ready.reason.contains("moment"), "{ready:?}");
+    assert!(log.borrow().is_empty(), "choosing is not allowing");
+    // Two matches still choose nothing in advance.
+    let [_, two, _] = other_cards();
+    let mut two = waiting(two);
+    if let Some(card) = two.pending.as_mut() {
+        card.id = ApprovalId(13);
+    }
+    panel.update(cx, |panel, cx| panel.set_state(two, cx));
+    assert!(!shown("access-login-selected-0", cx) && !shown("access-login-selected-1", cx));
+}
+
+/// [FR-20]: with one match, only Allow once answers, with that login.
+#[gpui::test]
+fn the_single_match_is_allowed_only_by_allow_once(cx: &mut TestAppContext) {
+    let [_, mut one, _] = other_cards();
+    one.choices.truncate(1);
+    let (panel, _, cx) = open(waiting(one), cx);
+    let seen = Rc::new(RefCell::new(None));
+    let sink = seen.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&panel, move |_, event: &Action, _| {
+            if let Action::Decide { allow, login, .. } = event {
+                *sink.borrow_mut() = Some((*allow, *login));
+            }
+        })
+        .detach();
+    });
+    cx.executor().advance_clock(ALLOW_GUARD);
+    panel.update(cx, |panel, cx| {
+        panel.state.allow_guarded = false;
+        cx.notify();
+    });
+    assert!(seen.borrow().is_none());
+    click("access-allow", cx);
+    assert_eq!(*seen.borrow(), Some((true, Some(entry_id(1)))));
+}
+
+/// [FR-32]: after a duration is chosen its confirm button is beside the choices and inside
+/// the window at the smallest sizes, and it is not the focused control.
+#[gpui::test]
+fn the_confirm_button_is_beside_the_choices_and_inside_the_smallest_window(cx: &mut TestAppContext) {
+    for (width, height) in [(620., 1100.), (830., 656.), (1120., 656.)] {
+        let mut card = run_card("/usr/bin/printenv", &["APP_MODE"], "/synthetic/home/work/shop-api");
+        if let Some(run) = card.run.as_mut() {
+            run.values.push(value("DB_HOST", "db_host", "Shop database", "URL"));
+        }
+        let (panel, _, cx) = open(waiting(card), cx);
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
+        click("access-allow-for", cx);
+        click("access-lifetime-15m", cx);
+        for _ in 0..4 {
+            draw(cx);
+        }
+        let confirm = cx.debug_bounds("access-allow-for-confirm").expect("confirm");
+        let row = cx.debug_bounds("access-lifetime-row").expect("the row of choices");
+        let choice = cx.debug_bounds("access-lifetime-15m").expect("a choice");
+        assert!(
+            row.contains(&confirm.center()) && confirm.top() >= row.top() && confirm.bottom() <= row.bottom(),
+            "{width}: the confirm button is in the row of the choices: {confirm:?} in {row:?}"
+        );
+        assert!(
+            (confirm.center().y - choice.center().y).abs() <= choice.size.height * 2.,
+            "{width}: beside the choices, at most one wrapped line away"
+        );
+        // At 620 points wide the card alone is taller than 656 points, so that width is tried
+        // in a taller window. The button is held to the window at every size listed.
+        let window = gpui::Bounds::new(
+            gpui::point(gpui::px(0.), gpui::px(0.)),
+            gpui::size(gpui::px(width), gpui::px(height)),
+        );
+        assert!(
+            window.contains(&confirm.origin) && window.contains(&confirm.bottom_right()),
+            "{width}x{height}: inside the window: {confirm:?}"
+        );
+        // The label states the time and the card's expiry text is unchanged.
+        assert!(said(&panel, "approval-remaining", cx).is_some_and(|text| text == "Expires in 51 s"));
+        // Choosing a time and showing the confirm button leave the focus on Deny.
+        assert!(
+            cx.update(|window, cx| panel.read(cx).deny.is_focused(window)),
+            "{width}"
+        );
+    }
 }
 
 /// Finding: the chosen time is stated, and the heading never promises a single use.
@@ -941,4 +1241,103 @@ fn requests_behind_the_visible_card_are_counted_and_named_under_it(cx: &mut Test
         said("access-waiting-behind", cx).as_deref(),
         Some("3 more requests are waiting behind this one.")
     );
+}
+
+fn synthetic_repository(head: &str) -> (tempfile::TempDir, PathBuf) {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let root = temp.path().canonicalize().expect("canonical");
+    std::fs::create_dir_all(root.join(".git")).expect("git dir");
+    std::fs::write(root.join(".git/HEAD"), head).expect("head");
+    (temp, root)
+}
+
+/// [FR-20]: a run card from a linked worktree names the worktree and branch, labelled as read
+/// from the folder, and escapes what the folder says.
+#[gpui::test]
+fn a_run_card_shows_the_worktree_and_branch_read_from_the_folder_escaped(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let root = temp.path().canonicalize().expect("canonical");
+    let (main, project) = (root.join("main"), root.join("feature-tree"));
+    let admin = main.join(".git/worktrees/feature-tree");
+    std::fs::create_dir_all(&admin).unwrap();
+    std::fs::write(admin.join("HEAD"), "ref: refs/heads/feat/x\u{202e}y\n").unwrap();
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join(".git"), format!("gitdir: {}\n", admin.display())).unwrap();
+    let card = run_card("/usr/bin/npm", &["test"], &project.display().to_string());
+    let (panel, _, cx) = open(waiting(card), cx);
+    let row = said(&panel, "approval-checkout", cx).expect("the row");
+    assert_eq!(row, "Worktree feature-tree \u{b7} branch feat/x\\u{202e}y");
+    let note = said(&panel, "approval-checkout-note", cx).expect("the label");
+    assert!(note.starts_with("Read from the project folder"), "{note}");
+    assert!(shown("approval-checkout", cx));
+}
+
+/// [FR-20]: a folder that is not a repository shows neither the worktree nor the branch, nor
+/// the label. The same for a malformed head and for a card that has no folder.
+#[gpui::test]
+fn a_folder_that_is_not_a_repository_shows_no_checkout_row(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let root = temp.path().canonicalize().expect("canonical");
+    let card = run_card("/usr/bin/npm", &["test"], &root.display().to_string());
+    let (panel, _, cx) = open(waiting(card), cx);
+    assert!(!shown("approval-checkout", cx) && !shown("approval-checkout-note", cx));
+    assert!(said(&panel, "approval-checkout", cx).is_none());
+    let (_keep, malformed) = synthetic_repository(&"ref: refs/heads/x".repeat(200));
+    let mut next = waiting(run_card("/usr/bin/npm", &["test"], &malformed.display().to_string()));
+    if let Some(card) = next.pending.as_mut() {
+        card.id = ApprovalId(21);
+    }
+    panel.update(cx, |panel, cx| panel.set_state(next, cx));
+    assert!(!shown("approval-checkout", cx), "a huge head shows nothing");
+    let [_, fill, _] = other_cards();
+    panel.update(cx, |panel, cx| panel.set_state(waiting(fill), cx));
+    assert!(!shown("approval-checkout", cx), "a fill card has no folder");
+}
+
+/// [FR-20]: the row is there from the card's first frame, so it never moves a button later.
+#[gpui::test]
+fn the_checkout_row_is_in_the_first_frame_of_its_card(cx: &mut TestAppContext) {
+    let (_keep, root) = synthetic_repository("ref: refs/heads/main\n");
+    let card = run_card("/usr/bin/npm", &["test"], &root.display().to_string());
+    let (_panel, _, cx) = open(waiting(card), cx);
+    let before = card_buttons(cx);
+    draw(cx);
+    draw(cx);
+    assert_eq!(card_buttons(cx), before);
+    assert!(shown("approval-checkout", cx));
+}
+
+/// [FR-34]: a pairing card says **Pair** and how long the pairing lasts, true of every
+/// browser. Run and fill cards keep **Allow once**. The client's label decides nothing.
+#[gpui::test]
+fn a_pairing_card_says_pair_and_how_long_it_lasts_and_the_other_cards_keep_allow_once(cx: &mut TestAppContext) {
+    use oxidevault_access::protocol::Role;
+    for (role, label) in [
+        (Role::Browser, "firefox"),
+        (Role::Browser, "chromium"),
+        (Role::Browser, "not-a-known-browser\u{202e}"),
+        (Role::Terminal, "firefox"),
+    ] {
+        let [mut pair, _, _] = other_cards();
+        pair.details[0] = label.to_owned();
+        pair.pairing = Some(role);
+        let (panel, _, cx) = open(waiting(pair), cx);
+        assert_eq!(said(&panel, "access-allow-label", cx).as_deref(), Some("Pair"));
+        let lasts = said(&panel, "approval-pair-lasts", cx).expect("how long");
+        match role {
+            Role::Browser => assert!(
+                lasts.contains("If this is Firefox, the pairing ends when Firefox quits")
+                    && lasts.contains("In any other browser it lasts until you revoke it"),
+                "{label}: {lasts}"
+            ),
+            Role::Terminal => assert!(lasts.contains("lasts until you revoke it"), "{lasts}"),
+        }
+        assert!(!lasts.to_lowercase().contains(&label.to_lowercase()) || label == "firefox");
+    }
+    let [_, fill, workflow] = other_cards();
+    for card in [fill, workflow, plain_run().pending.expect("run")] {
+        let (panel, _, cx) = open(waiting(card), cx);
+        assert_eq!(said(&panel, "access-allow-label", cx).as_deref(), Some("Allow once"));
+        assert!(said(&panel, "approval-pair-lasts", cx).is_none());
+    }
 }

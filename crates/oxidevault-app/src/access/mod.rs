@@ -1,5 +1,6 @@
 //! macOS desktop broker. Only the unlocked desktop can resolve a vault field.
 //! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [DES-SESSION]
+mod checkout;
 mod grants;
 mod launch;
 pub(crate) mod notify;
@@ -59,6 +60,9 @@ pub(crate) struct PromptSummary {
     pub environment: Option<String>,
     /// The parts of a run in the order the approval card shows them. `None` for other requests.
     pub run: Option<RunSummary>,
+    /// The kind the client says it is, for a pairing request. `None` for other requests. The
+    /// client's own label is only text on the card and never decides anything.
+    pub pairing: Option<Role>,
 }
 /// A login a fill may use. The user name is shown beside the title so two entries with one
 /// title can be told apart. The password is never read for the card.
@@ -243,6 +247,9 @@ pub(crate) struct DesktopAccess {
     /// A notice for the desktop window about something that ended local access or a grant
     /// with nobody asking. Fixed text only: it never holds a path, a name or a value.
     notice: Option<&'static str>,
+    /// What to tell the person about timed approvals that ended because an entry they cover
+    /// changed. Each names the project and the reason and never a value.
+    ended_notes: Vec<String>,
     /// The vault locked while a holder existed. The endpoint stays open for held grants only.
     locked: bool,
     /// Suspended by a vault action or the person's pause, not by idleness: while this
@@ -399,6 +406,7 @@ impl DesktopAccess {
             console_owner: Box::new(console_owner),
             console_checked: None,
             notice: None,
+            ended_notes: Vec::new(),
             locked: false,
             frozen: false,
             unheld: None,
@@ -847,6 +855,10 @@ impl DesktopAccess {
             project,
             environment,
             run,
+            pairing: match &p.action {
+                Action::Pair(role, ..) => Some(*role),
+                _ => None,
+            },
         })
     }
     pub(crate) fn choose_login(&mut self, id: ApprovalId, entry: EntryId) -> Result<(), String> {
@@ -1833,6 +1845,13 @@ pub(crate) struct ClientRow {
     pub created: Option<String>,
     /// The label the client chose for itself at pairing, when it sent one.
     pub client_label: Option<String>,
+    /// When the client last made a request, in any vault. UTC, RFC 3339. `None` when the
+    /// record holds none, which is not the same as never: see [`Self::record_from`].
+    pub last_request: Option<String>,
+    /// The time from which the record of requests is complete. `None`: the whole record is
+    /// kept. `Some(t)`: older records were trimmed, so a request before `t` may be missing and
+    /// no request in the record does not prove the client unused.
+    pub record_from: Option<String>,
 }
 
 /// Accept a client-supplied folder for display without touching the disk: absolute, with no
@@ -2343,6 +2362,8 @@ impl DesktopAccess {
                 label: pair.label.clone(),
                 created: pair.created.clone(),
                 client_label: pair.client.clone(),
+                last_request: store.last_request(&pair.id),
+                record_from: store.request_record_from(),
             })
             .collect()
     }
@@ -2691,6 +2712,31 @@ impl DesktopAccess {
         self.notice.take()
     }
 
+    /// The notice for approvals that ended because an entry they cover changed, read once.
+    /// `None` when none did.
+    pub(crate) fn take_ended_notice(&mut self) -> Option<String> {
+        (!self.ended_notes.is_empty()).then(|| std::mem::take(&mut self.ended_notes).join(" "))
+    }
+
+    /// After a change the app made to the vault, compare every timed approval with it now and
+    /// end each whose covered entry changed, so the screen and the list of approvals tell the
+    /// truth at once and not at the next look. This is the comparison made before each
+    /// release, unchanged, run earlier: that one stays the control, and an approval that
+    /// survives here is still compared again before its next release. An approval whose
+    /// entry did not change stays. While a save or another vault action holds the vault, the
+    /// comparison waits as it always did and runs after it.
+    ///
+    /// Returns whether anything ended.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-32] [DES-SEC]
+    pub(crate) fn compare_after_change(&mut self, s: &Session, now: Instant) -> bool {
+        if self.grants.is_empty() {
+            return false;
+        }
+        self.grants_checked = None;
+        self.keep_grants(Some(s), now)
+    }
+
     fn pair_label(&self, pair: &str) -> String {
         self.store
             .as_ref()
@@ -2727,6 +2773,16 @@ impl DesktopAccess {
             self.report_scope.clone_from(&self.vault_scope);
         }
         let (name, pair) = (grant.name(), grant.terms.pair.clone());
+        if reason == grants::ENTRY_CHANGED {
+            let project = ui::project_label(&ProjectKey {
+                path: grant.terms.scope.project.clone(),
+                environment: grant.terms.scope.environment.clone(),
+            });
+            self.ended_notes.push(format!(
+                "The timed approval for {project} ended because a vault entry it covers was changed. \
+                 Nothing more is released under it."
+            ));
+        }
         drop(grant);
         if let Some(store) = self.store.as_mut().filter(|store| store.writable()) {
             let _ = store.grant(&pair, GrantRecord::GrantEnded { grant: name, reason });

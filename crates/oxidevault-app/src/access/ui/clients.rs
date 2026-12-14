@@ -5,7 +5,7 @@ use gpui::{AnyElement, Context, InteractiveElement as _, IntoElement as _, Paren
 use gpui_component::button::Button;
 use gpui_component::table::TableRow;
 use gpui_component::tag::Tag;
-use gpui_component::{ActiveTheme as _, Sizable as _, v_flex};
+use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use oxidevault_access::protocol::Role;
 
 use super::copy::CopyText;
@@ -38,10 +38,132 @@ const HEADS: [(&str, Col); 6] = [
     ("", COLS[5]),
 ];
 
+/// A client with no request for this long, and paired for longer, is marked unused.
+const UNUSED_SECONDS: i64 = 7 * 24 * 60 * 60;
+
+/// What the record says about a client's use.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Upkeep {
+    /// A request within seven days.
+    Active,
+    /// Paired within seven days, or its age is not recorded: too early to call it unused.
+    Recent,
+    /// Paired for longer than seven days, and the record shows no request in that time.
+    Unused,
+    /// No request is recorded, but the record was trimmed after the window began, or a time
+    /// cannot be read, so the client may have been used. It is never removed with the unused.
+    Unknown,
+}
+
+/// Classify one client. `shown` is the newest request the history on screen names, which is
+/// taken with the record's own last request, whichever is later.
+///
+/// Only a request the record shows, or a complete record, can make a client unused. Trimming
+/// drops the oldest records first, so the newest request survives it: a client whose newest
+/// request is older than the window is unused whatever was trimmed.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-34] [DES-DESKTOP]
+pub(super) fn upkeep(client: &ClientRow, shown: Option<&str>, now: jiff::Timestamp) -> Upkeep {
+    let cutoff = now.as_second().saturating_sub(UNUSED_SECONDS);
+    let parse = |text: &str| text.parse::<jiff::Timestamp>().map(jiff::Timestamp::as_second);
+    let mut last = None;
+    for text in client.last_request.as_deref().into_iter().chain(shown) {
+        let Ok(at) = parse(text) else { return Upkeep::Unknown };
+        last = last.max(Some(at));
+    }
+    if let Some(last) = last {
+        return if last >= cutoff { Upkeep::Active } else { Upkeep::Unused };
+    }
+    let Some(created) = client.created.as_deref() else {
+        return Upkeep::Recent;
+    };
+    match parse(created) {
+        Err(_) => Upkeep::Unknown,
+        Ok(created) if created >= cutoff => Upkeep::Recent,
+        Ok(_) => match client.record_from.as_deref().map(parse) {
+            None => Upkeep::Unused,
+            Some(Ok(from)) if from <= cutoff => Upkeep::Unused,
+            Some(_) => Upkeep::Unknown,
+        },
+    }
+}
+
 impl Panel {
+    /// The state of one client now.
+    fn client_upkeep(&self, client: &ClientRow) -> Upkeep {
+        upkeep(
+            client,
+            self.last_request_time(client).as_deref(),
+            jiff::Timestamp::now(),
+        )
+    }
+
+    /// Identifiers of the clients that are unused now.
+    pub(super) fn unused_ids(&self) -> Vec<String> {
+        self.state
+            .clients
+            .iter()
+            .filter(|client| self.client_upkeep(client) == Upkeep::Unused)
+            .map(|client| client.id.clone())
+            .collect()
+    }
+
+    /// **Remove unused**: one confirmation that names every client it would remove.
+    fn request_unused_removal(&mut self, cx: &mut Context<Self>) {
+        let ids = self.unused_ids();
+        let clients: Vec<&ClientRow> = self.state.clients.iter().filter(|c| ids.contains(&c.id)).collect();
+        if clients.is_empty() {
+            return;
+        }
+        let names = clients
+            .iter()
+            .map(|client| {
+                let short: String = client.id.chars().take(8).collect();
+                let own = client
+                    .client_label
+                    .as_deref()
+                    .map(display_text)
+                    .filter(|own| !own.is_empty())
+                    .map(|own| format!(" \u{201c}{own}\u{201d}"))
+                    .unwrap_or_default();
+                format!(
+                    "{}{own} ({} client {short})",
+                    display_text(&client.label),
+                    role_label(client.role)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        let count = clients.len();
+        let body = format!(
+            "{names}. {} no request in 7 days and will no longer be able to send requests to this \
+             desktop. Any of them can pair again. A client used in the last 7 days is not removed.",
+            if count == 1 { "It made" } else { "Each made" }
+        );
+        let actions = clients
+            .iter()
+            .map(|client| Action::Revoke {
+                id: client.id.clone(),
+                label: client.label.clone(),
+            })
+            .collect();
+        self.removal = Some(super::Removal {
+            actions,
+            unused_only: true,
+            title: if count == 1 {
+                "Remove this unused client?"
+            } else {
+                "Remove these unused clients?"
+            },
+            body,
+            confirm: "Remove unused",
+        });
+        cx.notify();
+    }
+
     /// When the client last asked for something, from the history. The history names a pair
     /// as `label (Role · first eight characters of its id)`.
-    fn last_request(&self, client: &ClientRow) -> String {
+    fn last_request_time(&self, client: &ClientRow) -> Option<String> {
         let start = format!("{} (", client.label);
         let end = format!("· {})", client.id.chars().take(8).collect::<String>());
         self.state
@@ -55,7 +177,13 @@ impl Panel {
                         HistoryOperation::Run | HistoryOperation::WorkflowStatus | HistoryOperation::Fill
                     )
             })
-            .map_or_else(|| "—".to_owned(), |row| short_time(&row.time))
+            .map(|row| row.time.clone())
+    }
+
+    fn last_request(&self, client: &ClientRow) -> String {
+        self.last_request_time(client)
+            .or_else(|| client.last_request.clone())
+            .map_or_else(|| "—".to_owned(), |time| short_time(&time))
     }
 
     fn client_row(&self, index: usize, client: &ClientRow, cx: &Context<Self>) -> TableRow {
@@ -94,7 +222,24 @@ impl Panel {
                 Tag::secondary().small().child(role_label(client.role)),
             )))
             .child(cells.put(self.said(format!("client-paired-{index}"), created)))
-            .child(cells.put(self.said(format!("client-last-{index}"), self.last_request(client))))
+            .child(
+                cells.put(
+                    v_flex()
+                        .child(self.said(format!("client-last-{index}"), self.last_request(client)))
+                        .children(match self.client_upkeep(client) {
+                            Upkeep::Unused => Some(self.said(format!("client-upkeep-{index}"), "No request in 7 days")),
+                            Upkeep::Unknown => Some(
+                                self.said(
+                                    format!("client-upkeep-{index}"),
+                                    "No request recorded. Older history was trimmed, so it may have been used.",
+                                )
+                                .text_color(muted),
+                            ),
+                            Upkeep::Active | Upkeep::Recent => None,
+                        })
+                        .text_xs(),
+                ),
+            )
             .child(
                 cells.put(tagged(
                     format!("access-revoke-{index}"),
@@ -125,6 +270,7 @@ impl Panel {
             .enumerate()
             .map(|(index, client)| self.client_row(index, client, cx))
             .collect();
+        let unused = self.unused_ids().len();
         let next = if state.suspended {
             "No clients yet. Resume local access to pair one."
         } else {
@@ -142,6 +288,27 @@ impl Panel {
                     next,
                     self.copy_control("clients-pair", CopyText::PairCommand, cx),
                 ))
+            })
+            .when(unused > 0, |el| {
+                let text = if unused == 1 {
+                    "1 client made no request in 7 days.".to_owned()
+                } else {
+                    format!("{unused} clients made no request in 7 days.")
+                };
+                el.child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(self.said("clients-unused", text).text_sm())
+                        .child(tagged(
+                            "access-remove-unused",
+                            Button::new("access-remove-unused")
+                                .small()
+                                .label("Remove unused…")
+                                .on_click(cx.listener(|panel, _, _, cx| panel.request_unused_removal(cx))),
+                        )),
+                )
             })
             .when(!rows.is_empty(), |el| el.child(table("Paired clients", &HEADS, rows)))
             .when(pairing, |el| el.child(card(cx).p_3().child(self.pairing_controls(cx))))

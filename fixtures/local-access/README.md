@@ -57,7 +57,7 @@ The project has two template files, `.env.oxidevault` and `.env.oxidevault.stagi
 
 4. **Terminal B and Desktop.** Compare the codes by eye, then type the code in the terminal. The desktop has no copy action for it on purpose.
 
-5. **Desktop.** A card appears in **Waiting for you**. **Allow once** is unavailable for half a second. Choose it. Then choose **Add** on **Add this project?**.
+5. **Desktop.** A pairing card appears in **Waiting for you**. It says how long the pairing lasts. **Pair** is unavailable for half a second. Choose it. Then choose **Add** on **Add this project?**.
 
 6. **Desktop.** Open the project on the **Projects** tab and bind each alias with **Bind**: pick the entry, then the field, keep **Run command**, and choose **Save binding**.
 
@@ -87,7 +87,7 @@ The project has two template files, `.env.oxidevault` and `.env.oxidevault.stagi
    cd /private/tmp/ov-walkthrough/second
    ```
 
-2. **Desktop.** Choose **Pair terminal**. **Terminal C.** Run `oxidevault-cli pair`. Compare the codes and type the code. **Desktop.** Choose **Allow once**. The **Clients** tab now lists a **Client label** of `second`. A label keeps its own token file, so this terminal waits on its own request and does not queue behind Terminal B.
+2. **Desktop.** Choose **Pair terminal**. **Terminal C.** Run `oxidevault-cli pair`. Compare the codes and type the code. **Desktop.** Choose **Pair**. The **Clients** tab now lists a **Client label** of `second`. A label keeps its own token file, so this terminal waits on its own request and does not queue behind Terminal B.
 
 3. **Desktop.** On the **Projects** tab choose **Add project folder…**, pick `/private/tmp/ov-walkthrough/second`, and choose **Add** on **Add this folder?**. Nothing in the folder is read before that.
 
@@ -184,7 +184,7 @@ You need a Chromium-family browser in Applications and OpenSSL. The helper never
 
    If the browser ignores the load request, the helper prints the **Load unpacked** steps. Run it with `--dry-run` to see what it would start.
 
-4. **Desktop.** Choose **Pair browser**. **Test browser.** Pin the extension, open it and choose **Pair with desktop**. Compare the codes and choose **Codes match**. **Desktop.** Choose **Allow once**.
+4. **Desktop.** Choose **Pair browser**. **Test browser.** Pin the extension, open it and choose **Pair with desktop**. Compare the codes and choose **Codes match**. **Desktop.** Choose **Pair**. The card says that a Firefox pairing ends when Firefox quits and that any other lasts until it is revoked.
 
 5. **Test browser.** Open the extension on the login page and choose **Fill this login**. The popup says **Waiting for approval**. You can close it: the request stays open.
 
@@ -299,7 +299,7 @@ The gates are in this order. Each names what you do on the desktop and what you 
 | --- | --- | --- |
 | 1 | Unlock the vault and choose **Enable local access**. | Header on. `status` then says this terminal is not paired, exit 3. |
 | 2 | Choose **Pair terminal**. | The pairing window opens for two minutes. `setup` follows at once. |
-| `setup` | Compare the code, type it in the terminal, **Allow once**, **Add**, then bind the three aliases on the **Projects** tab. | `setup` prints each alias as `ready` and ends with exit 0. |
+| `setup` | Compare the code, type it in the terminal, **Pair**, **Add**, then bind the three aliases on the **Projects** tab. | `setup` prints each alias as `ready` and ends with exit 0. |
 | 3 | Move **Example Login** to **Email**. | **Moved.** The next run asks again. See part 9. |
 | 4 | Check **Activity**, filtered by `grant_ended`. | `entry_changed` for the approval. |
 | 5 | Choose **Pause**. | `run` ends with `suspended`, exit 3. |
@@ -319,14 +319,14 @@ The two optional steps ask `Run this step now? [y/N]`. The end of the run lists 
 
 The browser modes load the extension from the bundle, not from the working tree, and send the steps themselves. You answer the gates. The second tab of the test browser is the extension page. Bring it to the front to read the pairing code. The driver returns to the login page by itself for each fill.
 
-Keep part of the desktop window visible during the run: macOS does not redraw a window that is fully covered. The vault locks after five minutes without input in it. In the throwaway home no browser has a folder yet, so the browser's row is under **Not installed** on the **Browsers** tab. **Register** works there. The scenario order is: pair then **Deny**, pair then **Allow once**, fill then **Deny**, fill then **Allow once**, reload, navigate and close while waiting, expiry, paused, locked, revoked. The script reads the extension's phase after each step and checks it.
+Keep part of the desktop window visible during the run: macOS does not redraw a window that is fully covered. The vault locks after five minutes without input in it. In the throwaway home no browser has a folder yet, so the browser's row reads **Installed, not opened yet** on the **Browsers** tab when its application is in `/Applications` or `~/Applications`, and sits under **Not installed** when it is not. **Register** works there. The scenario order is: pair then **Deny**, pair then **Pair**, fill then **Deny**, fill then **Allow once**, reload, navigate and close while waiting, expiry, paused, locked, revoked. The script reads the extension's phase after each step and checks it.
 
 Before the first step the script pauses until you have done this on the desktop: unlock, **Enable local access**, **New entry** with the user name `synthetic-user`, the password `synthetic-password` and the URL `https://127.0.0.1:<port>/login`, saved, and **Register** on the browser's row of the **Browsers** tab. The values are synthetic and public on purpose: the `fields` check compares the filled fields with them. You type them yourself, because the script never types a password.
 
 | Scenario | You do | You should see |
 | --- | --- | --- |
 | Pair, Deny | **Pair browser**; compare the six digits in the browser's extension tab with the desktop and confirm; **Deny**. | Phase `compare`, then `denied`. |
-| Pair, Allow once | The same, then **Allow once**. | Phase `paired`. |
+| Pair, approve | The same, then **Pair**. | Phase `paired`. |
 | Fill, Deny | **Deny** the fill card. | Phase `desktop_approval`, then `denied`. The fields are empty. |
 | Fill, Allow once | Choose the entry, then **Allow once**. | Phase `filled`. Both fields hold the synthetic login. |
 | Reload, navigate, close | If a card is still showing, **Deny**. | Phase `document_changed` (or a cancelled phase). |

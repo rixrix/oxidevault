@@ -1123,7 +1123,13 @@ impl OxideVault {
             // Idle suspension spares a timed approval marked to keep working.
             self.access.suspend_idle();
         }
-        if suspended || self.access.observe_revision(session.revision) {
+        let revised = !suspended && self.access.observe_revision(session.revision);
+        if revised {
+            // A change the app made: end an approval whose entry changed now, not at the next tick.
+            self.access
+                .compare_after_change(session, cx.background_executor().now());
+        }
+        if suspended || revised {
             self.access_notify.reset(&mut notify::System(cx));
             self.refresh_access_panel(cx);
             cx.notify();
@@ -1362,11 +1368,16 @@ impl OxideVault {
     ///
     /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-1] [FR-3] [DES-ERR]
     fn show_access_notice(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = self.access.take_notice() else {
+        let Some(text) = self
+            .access
+            .take_notice()
+            .map(str::to_owned)
+            .or_else(|| self.access.take_ended_notice())
+        else {
             return;
         };
-        self.show_access_result(Err(text.to_owned()), cx);
-        self.notice = Some(text.into());
+        self.show_access_result(Err(text.clone()), cx);
+        self.notice = Some(text.clone().into());
         if let Some(session) = self.session() {
             session.update(cx, |session, cx| session.set_status(text, cx));
         }

@@ -21,7 +21,7 @@ const SUPPORT: &str = "Library/Application Support";
 
 /// A browser with its own native-messaging folder. A browser that reads another
 /// browser's folder needs no entry of its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Browser {
     Chrome,
     Chromium,
@@ -32,8 +32,11 @@ pub(crate) enum Browser {
 /// What one browser's folder holds for this installation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum State {
-    /// The browser has no per-user folder, so it is probably not installed.
+    /// The browser has neither a per-user folder nor an application, so it is not installed.
     BrowserAbsent,
+    /// The browser's application exists but it has never run, so it has no per-user folder
+    /// yet. Registering creates the folder it will read at its first start.
+    NeverOpened,
     NotRegistered,
     /// The manifest is ours and names this installation's helper.
     Registered,
@@ -75,6 +78,23 @@ impl Browser {
             Self::Firefox => "Mozilla",
         };
         home.join(SUPPORT).join(folder).join("NativeMessagingHosts")
+    }
+
+    /// The application bundle's fixed name.
+    fn application(self) -> &'static str {
+        match self {
+            Self::Chrome => "Google Chrome.app",
+            Self::Chromium => "Chromium.app",
+            Self::Edge => "Microsoft Edge.app",
+            Self::Firefox => "Firefox.app",
+        }
+    }
+
+    /// Whether the application exists in one of `roots`, by its fixed name. Only the
+    /// existence of the folder is looked at, through a link too, because a package manager
+    /// may link the bundle in. Nothing is opened or run.
+    fn installed_in(self, roots: &[PathBuf]) -> bool {
+        roots.iter().any(|root| root.join(self.application()).is_dir())
     }
 
     fn present(self, home: &Path) -> bool {
@@ -163,15 +183,35 @@ pub(crate) fn configure_browser(browser: Browser, install: bool) -> io::Result<b
 /// Report what one browser's folder holds for this installation. Reads only.
 pub(crate) fn browser_state(browser: Browser) -> io::Result<State> {
     let (home, host) = current_installation()?;
-    state_in(&home, &host, browser)
+    state_with(&home, &host, browser, &application_roots(&home))
 }
 
+/// The folders a browser application is looked for in: the system one and the user's own.
+fn application_roots(home: &Path) -> [PathBuf; 2] {
+    [PathBuf::from("/Applications"), home.join("Applications")]
+}
+
+/// [`browser_state`] for a given home folder. Applications are looked for only below that
+/// home, never in the system's `/Applications`, so a synthetic home gives the same answer on
+/// every machine.
 pub(crate) fn state_in(home: &Path, host: &Path, browser: Browser) -> io::Result<State> {
+    state_with(home, host, browser, &[home.join("Applications")])
+}
+
+/// [`state_in`] with the folders to look for the application in.
+///
+/// A browser counts as installed when its profile folder or its application exists. One
+/// that is installed and has never run has no profile folder, so it is reported as
+/// [`State::NeverOpened`] and can be registered.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-34] [DES-DESKTOP]
+pub(crate) fn state_with(home: &Path, host: &Path, browser: Browser, roots: &[PathBuf]) -> io::Result<State> {
     match existing(&browser.manifest_directory(home).join(FILENAME)) {
         Ok(Some(manifest)) if !manifest.owned(browser) => Ok(State::Foreign),
         Ok(Some(manifest)) if manifest.path == host => Ok(State::Registered),
         Ok(Some(_)) => Ok(State::OtherInstallation),
         Ok(None) if browser.present(home) => Ok(State::NotRegistered),
+        Ok(None) if browser.installed_in(roots) => Ok(State::NeverOpened),
         Ok(None) => Ok(State::BrowserAbsent),
         Err(error) if error.kind() == ErrorKind::InvalidData => Ok(State::Foreign),
         Err(error) => Err(error),
@@ -565,5 +605,45 @@ mod tests {
         for browser in Browser::ALL {
             assert!(!browser.manifest_directory(&home).join(FILENAME).exists());
         }
+    }
+
+    #[test]
+    fn an_installed_browser_that_never_ran_is_found_by_its_application() {
+        let (_temp, home) = home();
+        let helper = home.join("native-host");
+        host(&helper);
+        let roots = [home.join("Applications"), home.join("System Applications")];
+        for browser in Browser::ALL {
+            assert_eq!(
+                state_with(&home, &helper, browser, &roots).unwrap(),
+                State::BrowserAbsent
+            );
+        }
+        // Each browser's own fixed bundle name, in either folder, and nothing else.
+        fs::create_dir_all(roots[0].join("Google Chrome.app")).unwrap();
+        fs::create_dir_all(roots[1].join("Firefox.app")).unwrap();
+        fs::create_dir_all(roots[0].join("Chromium Fork.app")).unwrap();
+        fs::write(roots[0].join("Microsoft Edge.app"), b"a file is not an application").unwrap();
+        assert_eq!(
+            Browser::ALL.map(|browser| state_with(&home, &helper, browser, &roots).unwrap()),
+            [
+                State::NeverOpened,
+                State::BrowserAbsent,
+                State::BrowserAbsent,
+                State::NeverOpened
+            ]
+        );
+        // Once the profile folder exists the browser has run.
+        fs::create_dir_all(home.join(SUPPORT).join("Google/Chrome")).unwrap();
+        assert_eq!(
+            state_with(&home, &helper, Browser::Chrome, &roots).unwrap(),
+            State::NotRegistered
+        );
+        // Registering the never-opened browser works and reads back as registered.
+        assert!(configure_installation(&home, &helper, Browser::Firefox, true).unwrap());
+        assert_eq!(
+            state_with(&home, &helper, Browser::Firefox, &roots).unwrap(),
+            State::Registered
+        );
     }
 }

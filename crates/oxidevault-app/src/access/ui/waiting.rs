@@ -15,11 +15,31 @@ use gpui_component::{ActiveTheme as _, Disableable as _, Selectable as _, Sizabl
 
 use super::copy::CopyText;
 use super::{
-    Action, Cells, Col, Panel, ProjectName, arguments_text, choice, compact_empty, display_text, environment_scope,
-    group, table, tagged,
+    Action, CardKey, Cells, Col, Panel, ProjectName, arguments_text, compact_empty, display_text, environment_scope,
+    group, reserved_choice, table, tagged,
 };
 use crate::access::{ProjectRequest, PromptSummary, RunSummary};
 use crate::theme::hint;
+use oxidevault_access::protocol::Role;
+
+/// What the checkout row says about where it came from.
+const CHECKOUT_NOTE: &str = "Read from the project folder. Treat it as a hint, not a check.";
+
+/// How long a pairing lasts. Only the kind is known, terminal or browser, and the label the
+/// client chose is never used for this: the sentence is true for every browser. Firefox keeps
+/// its credential in memory, so its pairing ends when it quits; any other browser keeps it
+/// until it is revoked.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-34] [DES-DESKTOP]
+pub(super) fn pairing_lasts(role: Role) -> &'static str {
+    match role {
+        Role::Terminal => "This pairing lasts until you revoke it on the Clients tab.",
+        Role::Browser => {
+            "If this is Firefox, the pairing ends when Firefox quits. In any other browser it lasts until \
+             you revoke it on the Clients tab."
+        }
+    }
+}
 
 /// The keys table of a run card: the source is the long column.
 const COLS: [Col; 2] = [Col::flex(110.), Col::Flex { min: 160., grow: 2. }];
@@ -33,6 +53,32 @@ impl Panel {
         usize::from(state.pending.is_some()) + state.behind + state.project_requests.len() + self.adding.len().min(1)
     }
 
+    /// The visible cards in the order they first appeared. Cards that went are forgotten and
+    /// new ones come last, approval first, then project requests, then the chosen folder.
+    fn ordered_cards(&self) -> Vec<CardKey> {
+        let state = &self.state;
+        let live: Vec<CardKey> = state
+            .pending
+            .iter()
+            .map(|pending| CardKey::Approval(pending.id))
+            .chain(
+                state
+                    .project_requests
+                    .iter()
+                    .map(|request| CardKey::Project(request.id)),
+            )
+            .chain(self.adding.front().map(|_| CardKey::Folder))
+            .collect();
+        let mut order = self.card_order.borrow_mut();
+        order.retain(|key| live.contains(key));
+        for key in live {
+            if !order.contains(&key) {
+                order.push(key);
+            }
+        }
+        order.clone()
+    }
+
     /// The area above the tabs. Drawn while local access is on or something still waits.
     pub(super) fn waiting_area(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let state = &self.state;
@@ -42,28 +88,47 @@ impl Panel {
         let count = self.waiting_count();
         self.note("access-waiting-title", format!("Waiting for you ({count})"));
         let mut body = v_flex().gap_3();
-        if let Some(pending) = state.pending.as_ref() {
-            body = body.child(self.pending(pending, cx));
-            // The other cards are not drawn and the queue is not changed: the person is told
-            // that they exist and that this one comes first.
-            if state.behind > 0 {
-                let text = if state.behind == 1 {
-                    "1 more request is waiting behind this one.".to_owned()
-                } else {
-                    format!("{} more requests are waiting behind this one.", state.behind)
-                };
-                body = body.child(
-                    self.said("access-waiting-behind", text)
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground),
-                );
+        // Cards keep the order in which they first appeared. A card that arrives later is
+        // added below, so no button of a card moves because another one came.
+        // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-32] [DES-DESKTOP]
+        for key in self.ordered_cards() {
+            match key {
+                CardKey::Approval(_) => {
+                    if let Some(pending) = state.pending.as_ref() {
+                        body = body.child(self.pending(pending, cx));
+                    }
+                }
+                CardKey::Project(id) => {
+                    if let Some((index, request)) = state
+                        .project_requests
+                        .iter()
+                        .enumerate()
+                        .find(|(_, request)| request.id == id)
+                    {
+                        body = body.child(self.project_request(index, request, cx));
+                    }
+                }
+                CardKey::Folder => {
+                    if let Some(folder) = self.adding.front() {
+                        body = body.child(self.add_folder_card(folder, cx));
+                    }
+                }
             }
         }
-        for (index, request) in state.project_requests.iter().enumerate() {
-            body = body.child(self.project_request(index, request, cx));
-        }
-        if let Some(folder) = self.adding.front() {
-            body = body.child(self.add_folder_card(folder, cx));
+        // The other approvals are not drawn and the queue is not changed: the person is told
+        // that they exist and that the visible one comes first. The line is below every
+        // card, where its appearing moves none of them.
+        if state.pending.is_some() && state.behind > 0 {
+            let text = if state.behind == 1 {
+                "1 more request is waiting behind this one.".to_owned()
+            } else {
+                format!("{} more requests are waiting behind this one.", state.behind)
+            };
+            body = body.child(
+                self.said("access-waiting-behind", text)
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground),
+            );
         }
         if count == 0 {
             let (next, copy) = if state.projects.is_empty() {
@@ -188,7 +253,7 @@ impl Panel {
                 .as_ref()
                 .map(|path| path.display().to_string())
                 .unwrap_or_default();
-            let facts = DescriptionList::horizontal()
+            let mut facts = DescriptionList::horizontal()
                 .small()
                 .columns(1)
                 .label_width(px(110.))
@@ -221,6 +286,28 @@ impl Panel {
                     whole("approval-recipient", display_text(&run.recipient)).into_any_element(),
                     1,
                 );
+            // Read from the folder before the card was first drawn, so the row never moves a
+            // control. The folder can say anything, so the card says where it came from.
+            if let Some((_, found)) = self.checkout.as_ref().filter(|(id, _)| *id == request.id) {
+                self.note("approval-checkout-note", CHECKOUT_NOTE);
+                facts = facts.item(
+                    "Checkout",
+                    v_flex()
+                        .child(
+                            self.said("approval-checkout", found.text())
+                                .text_sm()
+                                .min_w_0()
+                                .whitespace_normal(),
+                        )
+                        .child(
+                            self.said("approval-checkout-note", CHECKOUT_NOTE)
+                                .text_xs()
+                                .text_color(muted),
+                        )
+                        .into_any_element(),
+                    1,
+                );
+            }
             body = body.child(facts);
             let rows: Vec<TableRow> = run
                 .values
@@ -277,6 +364,13 @@ impl Panel {
                     .iter()
                     .map(|text| div().text_sm().child(display_text(text))),
             );
+            if let Some(role) = request.pairing {
+                body = body.child(
+                    self.said("approval-pair-lasts", pairing_lasts(role))
+                        .text_sm()
+                        .text_color(muted),
+                );
+            }
         }
         if let Some(remaining) = self.state.remaining {
             body = body
@@ -295,6 +389,14 @@ impl Panel {
                     .w_48(),
                 );
         }
+        // A pairing is not a one-time release, so its button does not say so.
+        // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-34] [DES-DESKTOP]
+        let answer = if request.pairing.is_some() {
+            "Pair"
+        } else {
+            "Allow once"
+        };
+        self.note("access-allow-label", answer);
         let timed_offered = request.run.is_some() && !self.state.grant_cap;
         let timed_open = self.timed.as_ref().is_some_and(|timed| timed.id == id);
         let fill = !request.choices.is_empty();
@@ -326,7 +428,7 @@ impl Panel {
                         } else {
                             format!("{} \u{b7} {}", display_text(&login.title), display_text(&login.user))
                         };
-                        choice(
+                        reserved_choice(
                             format!("access-login-{index}"),
                             format!("access-login-selected-{index}"),
                             Button::new(("choose-login", index))
@@ -351,6 +453,7 @@ impl Panel {
                             .child(tagged(
                                 "access-deny",
                                 Button::new("access-deny")
+                                    .track_focus(&self.deny)
                                     .label("Deny")
                                     .on_click(cx.listener(move |_, _, _, cx| {
                                         cx.emit(Action::Decide {
@@ -384,7 +487,7 @@ impl Panel {
                                     "access-allow",
                                     Button::new("access-allow")
                                         .primary()
-                                        .label("Allow once")
+                                        .label(answer)
                                         // Greyed out while the guard runs. Deny stays available.
                                         .disabled(!chosen || guarded)
                                         .on_click(cx.listener(move |panel, event: &ClickEvent, _, cx| {

@@ -805,6 +805,51 @@ impl Store {
         rows
     }
 
+    /// When `pair` last made a request, in any vault: a run, a fill or a workflow status,
+    /// whatever its outcome. UTC, RFC 3339. `None` when the record holds none.
+    pub(super) fn last_request(&self, pair: &str) -> Option<String> {
+        self.state
+            .events
+            .iter()
+            .rev()
+            .find(|e| e.peer == pair && matches!(e.operation.as_str(), "launch" | "fill" | "workflow"))
+            .map(|e| e.utc.clone())
+    }
+
+    /// The time from which the record of requests is complete. `None`: nothing has ever been
+    /// dropped, so it is complete from the start. `Some(t)`: a budget is full and the oldest
+    /// record it keeps is from `t`, so a request made before `t` may have been trimmed away.
+    /// The two budgets drop their oldest records separately, so the later boundary counts.
+    pub(super) fn request_record_from(&self) -> Option<String> {
+        let mut boundary: Option<String> = None;
+        for (uses, kept) in [(true, KEPT_GRANT_USES), (false, KEPT_RECORDS)] {
+            let class: Vec<&Event> = self
+                .state
+                .events
+                .iter()
+                .filter(|e| e.completed() && e.grant_use() == uses)
+                .collect();
+            if class.len() < kept {
+                continue;
+            }
+            let Some(oldest) = class.first() else { continue };
+            let later = match &boundary {
+                Some(current) => {
+                    let parse = |text: &str| text.parse::<jiff::Timestamp>().ok();
+                    match (parse(current), parse(&oldest.utc)) {
+                        (Some(a), Some(b)) => b > a,
+                        _ => oldest.utc > *current,
+                    }
+                }
+                None => true,
+            };
+            if later {
+                boundary = Some(oldest.utc.clone());
+            }
+        }
+        boundary
+    }
+
     pub(super) fn history(&self) -> Vec<String> {
         self.history_rows()
             .into_iter()
@@ -1550,5 +1595,60 @@ mod tests {
         assert!(store.state.bindings[0].environment.is_none());
         drop(store);
         assert!(Store::open(root.path()).unwrap().state.projects.is_empty());
+    }
+
+    /// [FR-34]: a client's last request is the newest request record of that client in any
+    /// vault, and the record says from when it is complete once a budget has been trimmed.
+    #[test]
+    fn the_last_request_and_the_start_of_a_complete_record_come_from_the_events() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open(root.path()).unwrap();
+        let pair = store
+            .add_pair(Role::Terminal, "Synthetic terminal", &super::super::random_id())
+            .unwrap();
+        assert_eq!(store.last_request(&pair), None);
+        assert_eq!(store.request_record_from(), None);
+        let event = |peer: &str, operation: &str, utc: &str, vault: &str| Event {
+            vault: vault.into(),
+            id: super::super::random_id(),
+            peer: peer.into(),
+            operation: operation.into(),
+            binding_ids: vec![],
+            utc: utc.into(),
+            outcome: "denied".into(),
+            receipt: None,
+            environment: None,
+            admin: None,
+            grant: None,
+            granted: false,
+        };
+        store.state.events = vec![
+            event(&pair, "launch", "2026-12-01T10:00:00Z", "vault-a"),
+            event(&pair, "fill", "2026-12-05T10:00:00Z", "vault-b"),
+            event("other", "launch", "2026-12-09T10:00:00Z", "vault-a"),
+            event(&pair, "pair", "2026-12-10T10:00:00Z", "vault-a"),
+        ];
+        // The newest request of this client, in another vault too. A pairing is not a request.
+        assert_eq!(store.last_request(&pair).as_deref(), Some("2026-12-05T10:00:00Z"));
+        assert_eq!(store.last_request("nobody"), None);
+        // Under the budget nothing has been dropped.
+        assert_eq!(store.request_record_from(), None);
+        // A full budget may have dropped older records: the record is complete from its oldest.
+        store.state.events = (0..KEPT_RECORDS)
+            .map(|n| {
+                event(
+                    "other",
+                    "launch",
+                    &format!("2026-12-{:02}T10:00:00Z", 1 + n * 14 / KEPT_RECORDS),
+                    "v",
+                )
+            })
+            .collect();
+        assert_eq!(store.request_record_from().as_deref(), Some("2026-12-01T10:00:00Z"));
+        // The later boundary of the two budgets counts.
+        let mut uses = event("other", "launch", "2026-12-12T10:00:00Z", "v");
+        uses.granted = true;
+        store.state.events.extend((0..KEPT_GRANT_USES).map(|_| uses.clone()));
+        assert_eq!(store.request_record_from().as_deref(), Some("2026-12-12T10:00:00Z"));
     }
 }

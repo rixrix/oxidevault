@@ -126,12 +126,13 @@ pub fn bound_entry_warning(title: &str, uses: &[&EntryUse], moving: bool) -> Str
     if moving {
         format!(
             "\u{201c}{title}\u{201d} has {bindings} in local access ({places}{more}). Moving it keeps them, \
-             because they follow the entry, not its group."
+             because they follow the entry, not its group. A timed approval that covers it will end, \
+             because the entry no longer matches what you approved."
         )
     } else {
         format!(
             "\u{201c}{title}\u{201d} has {bindings} in local access ({places}{more}). Deleting it stops \
-             those keys from receiving a value until you bind them to another entry."
+             those keys from receiving a value until you bind them to another entry. A timed approval that covers it will end."
         )
     }
 }
