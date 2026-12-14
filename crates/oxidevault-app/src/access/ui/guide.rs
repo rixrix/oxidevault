@@ -137,10 +137,10 @@ fn marked(state: &ViewState, track: Track) -> Vec<(Kind, StepState)> {
     kinds(track)
         .iter()
         .map(|kind| {
-            let step = if recorded(state, *kind) {
-                StepState::Done
-            } else if now_seen {
+            let step = if now_seen {
                 StepState::Todo
+            } else if recorded(state, *kind) {
+                StepState::Done
             } else {
                 now_seen = true;
                 StepState::Now
@@ -491,7 +491,7 @@ mod tests {
             ..Default::default()
         };
         // Pairing is the next thing to do. It is not queued behind steps that are done.
-        assert_eq!(words(&state, Track::Terminal), ["done", "now", "done", "done", "todo"]);
+        assert_eq!(words(&state, Track::Terminal), ["done", "now", "todo", "todo", "todo"]);
     }
 
     #[test]
@@ -507,7 +507,7 @@ mod tests {
             .map(|(title, _)| title)
             .collect();
         assert!(titles.iter().all(|title| !title.contains("project")), "{titles:?}");
-        assert_eq!(words(&state, Track::Browser), ["done", "now", "done", "todo"]);
+        assert_eq!(words(&state, Track::Browser), ["done", "now", "todo", "todo"]);
     }
 
     #[test]

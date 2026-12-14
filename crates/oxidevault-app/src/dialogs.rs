@@ -29,7 +29,7 @@ use crate::health_ui::HealthView;
 use crate::icons::{Ph, icon};
 use crate::import_ui::{ImportView, Step};
 use crate::key_form::{KeyForm, KeyFormEvent};
-use crate::prefs::{CLIPBOARD_SECONDS, IDLE_MINUTES, Prefs};
+use crate::prefs::Prefs;
 use crate::session::Session;
 use crate::settings_ui::{SettingsForm, SettingsFormEvent};
 use crate::theme::{hint, icon_button, icon_sm, icon_tile, scrim};
@@ -81,7 +81,7 @@ pub enum Prompt {
     ExportCsv,
     /// Vault name, recycle bin, history and key derivation.
     VaultSettings,
-    SecurityTimers,
+    Preferences,
     /// Password findings for the active vault.
     VaultHealth,
 }
@@ -318,22 +318,27 @@ impl Dialogs {
         self.settings_form.clone()
     }
 
-    fn save_timers(&mut self, idle_minutes: u64, clipboard_seconds: u64, cx: &mut Context<Self>) {
-        let prefs = Prefs {
-            idle_minutes,
-            clipboard_seconds,
-            ..Prefs::load()
-        };
+    pub(crate) fn save_preferences(
+        &mut self,
+        change: impl FnOnce(&mut Prefs),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.session.read(cx).is_covered() {
+            return;
+        }
+        let mut prefs = Prefs::load();
+        let appearance = prefs.appearance;
+        change(&mut prefs);
         if prefs.try_save().is_err() {
-            self.error =
-                Some("Could not save the timer settings. Check the app preferences directory and try again.".into());
+            self.error = Some("Could not save preferences. Check the app preferences directory and try again.".into());
         } else {
             self.error = None;
-            self.session.update(cx, |session, cx| {
-                session.idle_minutes = idle_minutes;
-                session.clipboard_seconds = clipboard_seconds;
-                cx.notify();
-            });
+            self.session
+                .update(cx, |session, cx| session.apply_preferences(&prefs, cx));
+            if prefs.appearance != appearance {
+                crate::theme::follow_system(Some(window), cx);
+            }
         }
         cx.notify();
     }
@@ -353,7 +358,7 @@ impl Dialogs {
             Ok(changed) => self.session.update(cx, |s, cx| {
                 s.prompt = None;
                 if !changed {
-                    s.set_status("Vault settings unchanged.", cx);
+                    s.notify_result("Vault settings unchanged.", false, cx);
                 }
             }),
             Err(err) => {
@@ -441,7 +446,7 @@ impl Dialogs {
             Ok(_) => {
                 self.session.update(cx, |s, cx| {
                     s.prompt = None;
-                    s.set_status("Restored the earlier version.", cx);
+                    s.notify_result("Restored the earlier version.", false, cx);
                 });
             }
             Err(err) => {
@@ -485,7 +490,7 @@ impl Dialogs {
                 match result {
                     Ok(_) => self.session.update(cx, |s, cx| {
                         s.prompt = None;
-                        s.set_status("Group created.", cx);
+                        s.notify_result("Group created.", false, cx);
                     }),
                     Err(err) => {
                         self.error = Some(err.to_string());
@@ -500,7 +505,7 @@ impl Dialogs {
                 match result {
                     Ok(_) => self.session.update(cx, |s, cx| {
                         s.prompt = None;
-                        s.set_status("Group renamed.", cx);
+                        s.notify_result("Group renamed.", false, cx);
                     }),
                     Err(err) => {
                         self.error = Some(err.to_string());
@@ -537,7 +542,7 @@ impl Dialogs {
                 }
             }
             Prompt::VaultSettings => self.apply_settings(cx),
-            Prompt::SecurityTimers => self.close(cx),
+            Prompt::Preferences => self.close(cx),
             Prompt::ExportCsv => self.choose_export_file(window, cx),
             Prompt::MoveGroup { .. }
             | Prompt::MoveEntry { .. }
@@ -626,7 +631,7 @@ fn title_of(prompt: &Prompt) -> &'static str {
         Prompt::Import => "Import",
         Prompt::ExportCsv => "Export as CSV",
         Prompt::VaultSettings => "Vault settings",
-        Prompt::SecurityTimers => "Security timers",
+        Prompt::Preferences => "Preferences",
         Prompt::VaultHealth => "Vault Health",
     }
 }
@@ -971,38 +976,10 @@ impl Render for Dialogs {
                         .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                 );
             }
-            Prompt::SecurityTimers => {
-                let session = self.session.read(cx);
-                let (idle, clipboard) = (session.idle_minutes, session.clipboard_seconds);
-                body = body
-                    .child("Lock after inactivity")
-                    .child(h_flex().gap_1().children(IDLE_MINUTES.map(|minutes| {
-                        div().debug_selector(move || format!("idle-{minutes}")).child(
-                            Button::new(("idle-minutes", minutes))
-                                .small()
-                                .selected(minutes == idle)
-                                .label(format!("{minutes} min"))
-                                .on_click(cx.listener(move |this, _, _, cx| this.save_timers(minutes, clipboard, cx))),
-                        )
-                    })))
-                    .child(hint(
-                        "With unsaved changes, the window is covered instead and asks for your master password. \
-                         Your changes are kept.",
-                        cx,
-                    ))
-                    .child("Clear copied secrets after")
-                    .child(h_flex().gap_1().children(CLIPBOARD_SECONDS.map(|seconds| {
-                        div().debug_selector(move || format!("clipboard-{seconds}")).child(
-                            Button::new(("clipboard-seconds", seconds))
-                                .small()
-                                .selected(seconds == clipboard)
-                                .label(format!("{seconds} s"))
-                                .on_click(cx.listener(move |this, _, _, cx| this.save_timers(idle, seconds, cx))),
-                        )
-                    })))
-                    .child(hint("Applies the next time you copy a secret.", cx));
+            Prompt::Preferences => {
+                body = crate::preferences_ui::controls(body, self.session.read(cx), cx);
                 buttons = buttons.child(
-                    Button::new("timers-done")
+                    Button::new("preferences-done")
                         .label("Done")
                         .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                 );
@@ -1247,7 +1224,7 @@ fn dialog_icon(prompt: &Prompt) -> Ph {
         Prompt::Import => Ph::DownloadSimple,
         Prompt::ExportCsv => Ph::ArrowSquareOut,
         Prompt::VaultSettings => Ph::SlidersHorizontal,
-        Prompt::SecurityTimers => Ph::Clock,
+        Prompt::Preferences => Ph::Clock,
         Prompt::VaultHealth => Ph::ShieldCheck,
     }
 }

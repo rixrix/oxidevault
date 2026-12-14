@@ -291,9 +291,31 @@ impl Panel {
                 v_flex()
                     .gap_2()
                     .child(
-                        self.said("access-allow-for-title", "Allow this command for how long?")
-                            .text_sm()
-                            .font_weight(gpui::FontWeight::SEMIBOLD),
+                        h_flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .justify_between()
+                            .items_center()
+                            .child(
+                                self.said("access-allow-for-title", "Allow this command for how long?")
+                                    .text_sm()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD),
+                            )
+                            .child(
+                                tagged(
+                                    "access-keep",
+                                    Checkbox::new("access-keep")
+                                        .checked(keep)
+                                        .label("Keep working after the vault locks")
+                                        .on_click(cx.listener(|panel, checked: &bool, _, cx| {
+                                            if let Some(timed) = &mut panel.timed {
+                                                timed.keep = *checked;
+                                            }
+                                            cx.notify();
+                                        })),
+                                )
+                                .when(keep, |el| el.child(tagged("access-keep-selected", div()))),
+                            ),
                     )
                     .child(
                         self.said(
@@ -317,21 +339,6 @@ impl Panel {
                             .text_xs()
                             .text_color(cx.theme().danger)
                     }))
-                    .child(
-                        tagged(
-                            "access-keep",
-                            Checkbox::new("access-keep")
-                                .checked(keep)
-                                .label("Keep working after the vault locks")
-                                .on_click(cx.listener(|panel, checked: &bool, _, cx| {
-                                    if let Some(timed) = &mut panel.timed {
-                                        timed.keep = *checked;
-                                    }
-                                    cx.notify();
-                                })),
-                        )
-                        .when(keep, |el| el.child(tagged("access-keep-selected", div()))),
-                    )
                     .child(self.said("access-keep-keys", held).text_xs().text_color(muted))
                     .when(keep, |el| {
                         self.note(

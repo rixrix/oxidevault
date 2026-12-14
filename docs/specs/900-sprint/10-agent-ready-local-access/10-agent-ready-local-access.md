@@ -931,9 +931,9 @@ After G1, Phases 2, 3 and 4 touch separate files and run as three lanes. Within 
 <!-- files: crates/oxidevault-app/src/notify_ui.rs, crates/oxidevault-app/src/session.rs, crates/oxidevault-app/src/app.rs -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-14] [NFR-6] [DES-DESKTOP] [DES-UI] -->
 
-- [ ] A copy shows the field and entry names, a countdown tied to the clipboard timer and **Clear now**.
-- [ ] Save, import and error results use the notification.
-- [ ] A test asserts that no notification text holds a field value.
+- [x] A copy shows the field and entry names, a countdown tied to the clipboard timer and **Clear now**.
+- [x] Save, import and error results use the notification.
+- [x] A test asserts that no notification text holds a field value.
 
 #### 2.4 Resizable panes and header
 
@@ -957,8 +957,8 @@ After G1, Phases 2, 3 and 4 touch separate files and run as three lanes. Within 
 <!-- files: crates/oxidevault-app/src/preferences_ui.rs, crates/oxidevault-app/src/settings_ui.rs, crates/oxidevault-app/src/theme.rs, crates/oxidevault-app/src/prefs.rs -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-17] [DES-DESKTOP] [DES-DATA] -->
 
-- [ ] One screen holds appearance, timers, auto-save and backup, and each control changes the same stored value as before.
-- [ ] Light and dark can be chosen against the system setting, and both pass the existing contrast tests.
+- [x] One screen holds appearance, timers, auto-save and backup, and each control changes the same stored value as before.
+- [x] Light and dark can be chosen against the system setting, and both pass the existing contrast tests.
 
 #### 2.7 Entry detail actions and badges
 
@@ -991,12 +991,12 @@ After G1, Phases 2, 3 and 4 touch separate files and run as three lanes. Within 
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-32] [FR-20] [FR-14] [FR-12] [DES-DESKTOP] [DES-SEC] [DES-TEST] -->
 
 - [x] Confirm in reach: after a duration is chosen its confirm button is beside the choices and inside the window at the smallest window size. **Deny** keeps the default focus and the card's expiry is unchanged.
-- [ ] Controls stay put: a test shows a card, then a notice, a second card and the setup guide, and the first card's buttons keep their bounds. Results that were inline notices use the notification component.
+- [x] Controls stay put: a test shows a card, then a notice, a second card and the setup guide, and the first card's buttons keep their bounds. Results that were inline notices use the notification component.
 - [x] Setup guide: once setup has been completed it opens only from **Show setup guide**, including after the last client is revoked.
-- [ ] Setup guide after a revoke: when an earlier step has to be done again, no later step is shown as **Done**. A test revokes the last client after a delivered fill. Ref: journal `ARL-D027.N2`.
+- [x] Setup guide after a revoke: when an earlier step has to be done again, no later step is shown as **Done**. A test revokes the last client after a delivered fill. Ref: journal `ARL-D027.N2`.
 - [x] Move by keyboard: **Move to group...** is in the action table, the Entry menu and the palette. The bound-entry dialog still precedes the move.
-- [ ] Stated consequence: the bound-entry dialog says that a timed approval covering the entry will end. After a move, an edit or a delete made in the app, the approval leaves the screen at once and a notification names the project and the reason and shows no value. A negative test: an approval whose entry did not change stays.
-- [ ] Turn-on offer: with local access off and at least one paired client, the vault view offers to turn it on. A test asserts that no request is served before the offer is chosen and that the app never turns local access on by itself.
+- [x] Stated consequence: the bound-entry dialog says that a timed approval covering the entry will end. After a move, an edit or a delete made in the app, the approval leaves the screen at once and a notification names the project and the reason and shows no value. A negative test: an approval whose entry did not change stays.
+- [x] Turn-on offer: with local access off and at least one paired client, the vault view offers to turn it on. A test asserts that no request is served before the offer is chosen and that the app never turns local access on by itself.
 - [x] Pairing words: the button says **Pair**. The card says that a Firefox pairing ends when Firefox quits and that any other lasts until it is revoked. The run and fill cards keep **Allow once**. The walkthrough and the script use the new word. Ref: `[FR-34]`.
 - [x] Browser found: a browser counts as installed when its profile folder or its application exists. The empty text names the two ways forward. A browser keeps its place in the list when it is registered or removed.
 - [ ] Client upkeep: the client shows its browser, marks no use in seven days and offers **Remove unused**, which names the clients it removes. A test proves that a client used within seven days stays.

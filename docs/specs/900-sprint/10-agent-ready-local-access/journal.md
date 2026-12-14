@@ -1155,3 +1155,16 @@ A script on the page must not be able to start a fill. Task 3.1 should add a tes
 
 **Related Files**: 10-agent-ready-local-access.md
 **Participants**: @rixrix
+
+### ARL-D033 - Desktop polish and verification
+
+**Scope.** Groups 2.3, 2.10, 2.6 and 2.8 on `feat/sprint-10-desktop-polish`, based on pull request #11 at `23944f7`. The browser extension and terminal work remain in Phases 3 and 4.
+
+- Copying through the entry detail, keyboard, command palette and generator shares the existing clipboard deadline. The notice shows the field and, when present, its entry title. **Clear now** checks the current clipboard before clearing it. Lock and cover remove the app's notification layers immediately, including during an exit animation. Save and import results, and command errors, use in-app notices.
+- Local Access results use the same notification component without changing request card layout. A revoked browser's guide shows later steps as pending. The keep-after-lock choice is closer to the duration controls. The desktop compares affected timed approvals immediately after an entry change and shows the reason for an end. The vault view offers to turn Local Access back on if a pair exists. Reading the hint opens no listener and writes no policy.
+- One Preferences screen holds appearance, the existing timers, auto-save and backup. The new appearance key defaults to System and a forced theme survives a system appearance change. The existing preference keys are preserved.
+- Icon-only button helpers require accessible names. Status and notification messages use live regions without announcing each countdown tick.
+
+**Evidence and limits.** Headless tests on Apple silicon macOS 26.6.1 use synthetic vaults and profiles. The initial clipboard test failed because **Clear now** was missing, and the browser guide test failed because **Try it** was still marked Done after revocation. App-wide verification of icon-only names, focus traversal on every screen, and the live screen-reader pass remain open. The client browser name still depends on task 3.2. No attended criterion was marked.
+
+**Checks.** The workspace check passed formatting, linting, API documentation, and the 45 extension tests. The test of the Local Access offer passed after changing it to try connecting to the socket; the directory is expected to persist after shutdown. The app suites passed across split runs, including all eight multi-client cases in the serial rerun after three timed out in the earlier run. The remaining workspace crates also passed their tests in a separate run. No dependencies changed.

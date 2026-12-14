@@ -421,6 +421,19 @@ impl DesktopAccess {
     pub(crate) fn fixture_pages(&mut self, fixture: provider::Fixture) {
         self.provider.fixture = Some(fixture);
     }
+    /// Read the pairing hint without opening an endpoint or changing policy.
+    pub(crate) fn has_paired_clients(&self) -> bool {
+        if let Some(store) = &self.store {
+            return !store.state.pairs.is_empty();
+        }
+        use std::os::unix::fs::MetadataExt as _;
+        self.root.is_absolute()
+            && self.root.symlink_metadata().is_ok_and(|meta| {
+                meta.is_dir() && meta.uid() == nix::unistd::geteuid().as_raw() && meta.mode() & 0o777 == 0o700
+            })
+            && Store::has_paired_clients(&self.root).unwrap_or(false)
+    }
+
     /// Local access is on for the open vault. False while only held grants are served.
     pub(crate) fn enabled(&self) -> bool {
         self.server.is_some() && !self.locked

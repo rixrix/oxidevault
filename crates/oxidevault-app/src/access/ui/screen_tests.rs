@@ -193,7 +193,13 @@ fn a_finished_browser_track_hides_the_guide_and_a_browser_only_guide_has_no_proj
         !shown("access-guide", cx),
         "the finished browser track hides the stepper"
     );
-    assert!(shown("access-guide-show", cx));
+    let mut revoked = browser_only(true);
+    revoked.clients.clear();
+    panel.update(cx, |panel, cx| panel.set_state(revoked, cx));
+    assert!(!shown("access-guide", cx));
+    click("access-guide-show", cx);
+    let (_, steps) = panel.read_with(cx, |panel, _| panel.guide_steps()).expect("guide");
+    assert_eq!(steps[2..], [("Pair the browser", "now"), ("Try it", "todo")]);
 }
 
 /// Every disabled control states its reason beside it, and an enabled one states none.

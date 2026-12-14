@@ -9,7 +9,7 @@ use std::time::Duration;
 use gpui::{AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 use oxidevault_app::app::OxideVault;
 use oxidevault_app::entry_detail::{Badge, EXPIRING_SOON_DAYS, expiry_badge};
-use oxidevault_app::prefs::{self, Prefs};
+use oxidevault_app::prefs::{self, Appearance, Prefs};
 use oxidevault_app::session::Session;
 use oxidevault_app::shell::Shell;
 use oxidevault_app::{actions, generator};
@@ -350,11 +350,31 @@ async fn the_header_groups_the_setting_apart_from_save_and_lock(cx: &mut TestApp
     let actions_group = bounds(cx, "header-actions").expect("action group");
     assert!(
         settings.right() <= actions_group.left(),
-        "auto-save sits before Save and Lock"
+        "Preferences sits before Save and Lock"
     );
-    // The existing controls keep their ids: the switch still toggles auto-save, Lock still locks.
     click(cx, "header-settings");
-    assert!(Prefs::load().auto_save, "the switch works");
+    for control in [
+        "appearance-dark",
+        "idle-1",
+        "clipboard-10",
+        "preferences-auto-save",
+        "preferences-backup",
+    ] {
+        assert!(bounds(cx, control).is_some(), "{control} is on the same screen");
+    }
+    click(cx, "preferences-auto-save");
+    assert!(Prefs::load().auto_save, "the switch uses the existing preference");
+    click(cx, "appearance-dark");
+    assert_eq!(Prefs::load().appearance, Appearance::Dark);
+    cx.update(|_, cx| assert!(gpui_component::Theme::global(cx).is_dark()));
+    click(cx, "appearance-light");
+    assert_eq!(Prefs::load().appearance, Appearance::Light);
+    cx.update(|_, cx| assert!(!gpui_component::Theme::global(cx).is_dark()));
+    cx.update(|window, cx| {
+        gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
+        oxidevault_app::theme::init(window, cx);
+        assert!(!gpui_component::Theme::global(cx).is_dark());
+    });
 }
 
 // ---- generator [FR-16] ----
@@ -495,22 +515,19 @@ async fn the_strength_estimate_follows_the_length_and_the_character_sets(cx: &mu
 async fn the_copy_uses_the_clipboard_timer_and_close_drops_the_value(cx: &mut TestAppContext) {
     let desk = scratch("interop-sample.kdbx", "clipboard_seconds=10\n");
     let (app, cx) = open_app(desk.path.clone(), cx);
-    let (session, shell) = unlock(&app, cx);
+    let (_, shell) = unlock(&app, cx);
     let generator = shell.read_with(cx, |s, _| s.generator());
     open_generator_from_palette(&shell, cx);
     let value = generator.read_with(cx, |g, _| g.value()).expect("value");
 
     click(cx, "generator-copy");
     assert_eq!(clipboard(cx), value, "the generated value is on the clipboard");
-    let status = session
-        .read_with(cx, |s, _| s.status.clone())
-        .expect("status")
-        .to_string();
-    assert!(
-        status.contains("Clipboard clears in 10s"),
-        "same timer as every copy: {status}"
-    );
-    assert!(!status.contains(&value), "the status names no value");
+    assert!(bounds(cx, "copy-clear-now").is_some(), "copy offers Clear now");
+    assert!(bounds(cx, "copy-countdown-10").is_some(), "copy shows a countdown");
+    let announcement = app.read_with(cx, |a, _| a.last_announcement().expect("copy notice").to_owned());
+    assert!(!announcement.contains(&value));
+    cx.background_executor.advance_clock(Duration::from_secs(1));
+    assert!(bounds(cx, "copy-countdown-9").is_some());
 
     // Close with Escape: the panel forgets the value; the clipboard still has it until the timer.
     cx.simulate_keystrokes("escape");
@@ -529,6 +546,38 @@ async fn the_copy_uses_the_clipboard_timer_and_close_drops_the_value(cx: &mut Te
 }
 
 #[gpui::test]
+async fn clear_now_and_an_older_timer_leave_a_newer_copy_alone(cx: &mut TestAppContext) {
+    let desk = scratch("interop-sample.kdbx", "clipboard_seconds=10\n");
+    let (app, cx) = open_app(desk.path.clone(), cx);
+    let (session, _) = unlock(&app, cx);
+    session.update(cx, |session, cx| {
+        session.copy_secret("first marker".into(), "First field", cx);
+    });
+    cx.background_executor.advance_clock(Duration::from_secs(2));
+    draw(cx);
+    session.update(cx, |session, cx| {
+        session.copy_secret("second marker".into(), "Second field", cx);
+    });
+    cx.background_executor.advance_clock(Duration::from_secs(8));
+    assert!(bounds(cx, "copy-countdown-2").is_some());
+    assert_eq!(clipboard(cx), "second marker");
+    let message = app.read_with(cx, |app, _| app.last_announcement().expect("copy notice").to_owned());
+    assert_eq!(message, "Second field copied.");
+    click(cx, "copy-clear-now");
+    assert!(clipboard(cx).is_empty());
+    assert!(bounds(cx, "copy-clear-now").is_none());
+
+    session.update(cx, |session, cx| {
+        session.copy_secret("app marker".into(), "Third field", cx);
+    });
+    cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("external marker".into())));
+    cx.background_executor.advance_clock(Duration::from_millis(250));
+    click(cx, "copy-clear-now");
+    assert_eq!(clipboard(cx), "external marker");
+    assert!(bounds(cx, "copy-clear-now").is_none());
+}
+
+#[gpui::test]
 async fn lock_closes_the_generator_and_drops_its_value_and_the_copy(cx: &mut TestAppContext) {
     let desk = scratch("interop-sample.kdbx", "");
     let (app, cx) = open_app(desk.path.clone(), cx);
@@ -543,6 +592,7 @@ async fn lock_closes_the_generator_and_drops_its_value_and_the_copy(cx: &mut Tes
     assert_eq!(generator.read_with(cx, |g, _| g.value()), None, "value dropped");
     assert_eq!(clipboard(cx), "", "the lock cleared the copy");
     assert!(app.read_with(cx, |a, _| a.session().is_none()), "locked");
+    assert!(bounds(cx, "copy-clear-now").is_none());
 }
 
 #[gpui::test]
@@ -579,6 +629,7 @@ async fn the_cover_of_an_idle_vault_drops_an_open_generator_and_its_value(cx: &m
     cx.background_executor.advance_clock(Duration::from_secs(300));
     cx.run_until_parked();
     assert!(app.read_with(cx, |a, _| a.cover_view().is_some()), "the cover is up");
+    assert!(bounds(cx, "copy-clear-now").is_none());
     assert!(!generator.read_with(cx, |g, _| g.is_open()), "closed under the cover");
     assert_eq!(
         generator.read_with(cx, |g, _| g.value()),
@@ -713,10 +764,7 @@ async fn a_click_on_the_one_time_code_copies_it(cx: &mut TestAppContext) {
         "the clipboard holds the current code"
     );
     assert!(copied.chars().all(|c| c.is_ascii_digit()) && !copied.is_empty());
-    let status = session
-        .read_with(cx, |s, _| s.status.clone())
-        .expect("status")
-        .to_string();
+    let status = app.read_with(cx, |a, _| a.last_announcement().expect("TOTP notice").to_owned());
     assert!(
         status.contains("TOTP code copied") && !status.contains(&copied),
         "{status}"

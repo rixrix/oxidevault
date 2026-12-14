@@ -277,6 +277,8 @@ pub(crate) struct Panel {
     pub focus: FocusHandle,
     state: ViewState,
     notice: Option<Notice>,
+    notice_pending: bool,
+    notifications: crate::notify_ui::Notifications,
     tab: Tab,
     opened: Option<ProjectKey>,
     picker: Option<Picker>,
@@ -719,6 +721,8 @@ impl Panel {
             focus: cx.focus_handle(),
             state,
             notice: None,
+            notice_pending: false,
+            notifications: Default::default(),
             tab: Tab::Projects,
             opened: None,
             picker: None,
@@ -848,6 +852,10 @@ impl Panel {
     /// The one place where the result of an action becomes visible.
     pub(crate) fn set_notice(&mut self, notice: Option<Notice>, cx: &mut Context<Self>) {
         self.notice = notice;
+        self.notice_pending = self.notice.is_some();
+        if self.notice.is_none() {
+            self.notifications = Default::default();
+        }
         cx.notify();
     }
 
@@ -1153,7 +1161,7 @@ impl Render for Panel {
         self.texts.borrow_mut().clear();
         self.gates.borrow_mut().clear();
         let theme = cx.theme();
-        let (border, danger) = (theme.border, theme.danger);
+        let border = theme.border;
         let heading = h_flex()
             .justify_between()
             .items_center()
@@ -1180,19 +1188,10 @@ impl Render for Panel {
             .child(self.status_header(cx));
         // Requests and grants stay above the tabs, so they can be answered from every tab.
         // Nothing that comes and goes sits above the cards: a notice, a grant or the guide
-        // appearing never moves a button of a card. The notice is directly below them.
+        // appearing never moves a button of a card. Notices are drawn on a separate layer.
         // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-32] [DES-DESKTOP]
         content = content
             .children(self.waiting_area(cx))
-            .when_some(self.notice.as_ref(), |el, notice| {
-                el.child(
-                    tagged("access-notice", notice.text.clone())
-                        .text_sm()
-                        .when(notice.failed, |el| {
-                            el.text_color(danger).child(tagged("access-notice-failed", div()))
-                        }),
-                )
-            })
             .children(self.grants_area(cx))
             // Choosing an entry for a binding is the task in hand: the guide steps aside, and
             // the request cards above stay. It returns when the picker closes.
@@ -1225,11 +1224,30 @@ impl Render for Panel {
                     .border_color(border)
                     .child(content),
             );
+        if std::mem::take(&mut self.notice_pending)
+            && let Some(notice) = &self.notice
+        {
+            let selector = if notice.failed {
+                "access-notice-failed"
+            } else {
+                "access-notice"
+            };
+            self.notifications
+                .result(notice.text.clone().into(), notice.failed, Some(selector), window, cx);
+        }
         // The confirmation sits outside the scrolling screen, so it stays in view.
         div()
             .relative()
             .size_full()
             .child(screen)
+            .child(gpui::deferred(self.notifications.layers().into_any_element()))
+            .child(crate::notify_ui::announcement(
+                "access-announcement",
+                self.notice
+                    .as_ref()
+                    .map(|notice| notice.text.clone().into())
+                    .unwrap_or_default(),
+            ))
             .when_some(self.removal.as_ref(), |el, removal| {
                 el.child(self.removal_dialog(removal, cx))
             })

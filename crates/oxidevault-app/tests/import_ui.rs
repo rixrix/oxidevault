@@ -252,9 +252,7 @@ async fn bitwarden_import_previews_then_applies_in_memory_and_can_be_discarded(c
     assert_eq!(entry_count(&session, cx), before + summary.total);
     assert!(session.read_with(cx, |s, _| s.is_dirty()), "in memory until Save");
     assert_eq!(std::fs::read(&path).expect("read"), on_disk, "the file is untouched");
-    let status = session
-        .read_with(cx, |s, _| s.status.clone().map(|t| t.to_string()))
-        .unwrap_or_default();
+    let status = app.read_with(cx, |app, _| app.last_announcement().expect("import notice").to_owned());
     assert!(status.contains(&summary.total.to_string()), "{status}");
     let undo = session.read_with(cx, |s, _| s.undo.clone());
     assert_eq!(undo.as_ref().map(Undo::label), Some("Discard import"));
@@ -295,19 +293,17 @@ async fn bitwarden_import_previews_then_applies_in_memory_and_can_be_discarded(c
 }
 
 #[gpui::test]
-async fn nothing_from_an_import_reaches_the_status_line(cx: &mut TestAppContext) {
+async fn import_notice_contains_no_vault_data(cx: &mut TestAppContext) {
     let s = scratch();
     let path = copy_vault(&s, "interop-sample.kdbx");
     let (app, cx) = open_app(path, cx);
-    let (session, shell) = unlock(&app, cx);
+    let (_, shell) = unlock(&app, cx);
     let view = open_import(&shell, cx);
     view.update(cx, |v, cx| v.open_path(import_sample("keepassxc-sample.csv"), cx));
     cx.run_until_parked();
     cx.update(|window, cx| view.update(cx, |v, cx| v.proceed(window, cx)));
     cx.run_until_parked();
-    let status = session
-        .read_with(cx, |s, _| s.status.clone().map(|t| t.to_string()))
-        .unwrap_or_default();
+    let status = app.read_with(cx, |app, _| app.last_announcement().expect("import notice").to_owned());
     for secret in [
         "kx-root-pass-001",
         "kx-mail-pass-002",
@@ -481,7 +477,7 @@ async fn import_is_refused_on_a_read_only_vault(cx: &mut TestAppContext) {
         session.read_with(cx, |s, _| s.prompt.is_none()),
         "no import dialog on a read-only vault"
     );
-    assert!(session.read_with(cx, |s, _| s.status.is_some()));
+    assert!(app.read_with(cx, |app, _| app.last_announcement().is_some()));
 }
 
 // ---- CSV export ----

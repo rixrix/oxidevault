@@ -26,6 +26,7 @@ use crate::actions::{self, About, guard_quit};
 use crate::cover::{CoverView, DiscardAndQuit};
 use crate::icons::{Ph, icon};
 use crate::idle::{Activity, IDLE_CHECK_EVERY, Keys, system_sleep_clock};
+use crate::notify_ui::{Notice, Notifications, announcement};
 use crate::session::{CredentialsChecked, Session, SessionEvent, Undo};
 use crate::shell::Shell;
 use crate::theme::brand_tile;
@@ -62,6 +63,8 @@ pub struct OxideVault {
     access_generation: u64,
     #[cfg(target_os = "macos")]
     access_watch: u64,
+    #[cfg(target_os = "macos")]
+    paired_clients: bool,
     /// When the approval card on screen first appeared, to show the time left.
     #[cfg(target_os = "macos")]
     access_shown: Option<(crate::access::ApprovalId, std::time::Instant)>,
@@ -90,6 +93,8 @@ pub struct OxideVault {
     about_focus: FocusHandle,
     /// Message carried across a screen change, e.g. "Locked."
     notice: Option<SharedString>,
+    announcement: Option<SharedString>,
+    notifications: Notifications,
     activity: Activity,
     keys: Keys,
     _subscriptions: Vec<Subscription>,
@@ -112,6 +117,8 @@ impl OxideVault {
             #[cfg(target_os = "macos")]
             access_watch: 0,
             #[cfg(target_os = "macos")]
+            paired_clients: false,
+            #[cfg(target_os = "macos")]
             access_shown: None,
             #[cfg(target_os = "macos")]
             access_refreshed: None,
@@ -129,6 +136,8 @@ impl OxideVault {
             unlock_report: Vec::new(),
             about_focus: cx.focus_handle(),
             notice: None,
+            announcement: None,
+            notifications: Notifications::default(),
             activity: Activity::new(cx.background_executor().now(), system_sleep_clock()),
             keys: Keys::default(),
             _subscriptions: Vec::new(),
@@ -238,6 +247,7 @@ impl OxideVault {
                     {
                         let same_vault = this.access.is_scoped_to(session.read(cx));
                         this.access.vault_opened(session.read(cx));
+                        this.paired_clients = this.access.has_paired_clients();
                         // Read once: what held approvals ran while nobody was watching. A
                         // report belongs to the vault it ran for, so another vault's is dropped.
                         let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -279,6 +289,8 @@ impl OxideVault {
                     }
                     this.covered = None;
                     // Before the unlock screen takes the keyboard focus, which they give back.
+                    this.announcement = None;
+                    this.notifications = Notifications::default();
                     Self::close_layers(window, cx);
                     this.screen = Screen::Locked(cx.new(|cx| UnlockView::new(path, window, cx)));
                     this.about_open = false;
@@ -287,6 +299,12 @@ impl OxideVault {
                     cx.notify();
                     if matches!(event, SessionEvent::Quit) {
                         cx.quit();
+                    }
+                }),
+                cx.subscribe_in(session, window, |this, session, notice: &Notice, window, cx| {
+                    if this.covered.is_none() && this.session().as_ref() == Some(session) {
+                        this.announcement = Some(this.notifications.show(notice, session.downgrade(), window, cx));
+                        cx.notify();
                     }
                 }),
                 cx.observe(session, |this, _, cx| {
@@ -437,6 +455,8 @@ impl OxideVault {
     /// open dialog stay as they are.
     fn cover(&mut self, session: &Entity<Session>, window: &mut Window, cx: &mut Context<Self>) {
         session.update(cx, Session::cover);
+        self.announcement = None;
+        self.notifications = Notifications::default();
         self.about_open = false;
         Self::close_layers(window, cx);
         self.tell_panel_covered(true, cx);
@@ -479,7 +499,12 @@ impl OxideVault {
     fn tell_panel_covered(&self, covered: bool, cx: &mut Context<Self>) {
         #[cfg(target_os = "macos")]
         if let Some(panel) = &self.access_panel {
-            panel.update(cx, |panel, _| panel.covered = covered);
+            panel.update(cx, |panel, cx| {
+                panel.covered = covered;
+                if covered {
+                    panel.set_notice(None, cx);
+                }
+            });
         }
         #[cfg(not(target_os = "macos"))]
         let _ = (covered, cx);
@@ -519,6 +544,12 @@ impl OxideVault {
             Screen::Unlocked { session, .. } if session.read(cx).undo.is_some() => Some(session.clone()),
             _ => None,
         }
+    }
+
+    /// Text mirrored from the last notification into the window's live region.
+    #[doc(hidden)]
+    pub fn last_announcement(&self) -> Option<&str> {
+        self.announcement.as_deref()
     }
 
     fn status(&self, cx: &Context<Self>) -> SharedString {
@@ -696,6 +727,13 @@ impl Render for OxideVault {
             return page;
         }
         let page = page
+            .relative()
+            .child(gpui::deferred(self.notifications.layers().into_any_element()))
+            .child(announcement("vault-status-announcement", self.status(cx)))
+            .child(announcement(
+                "vault-notice-announcement",
+                self.announcement.clone().unwrap_or_default(),
+            ))
             .on_action(cx.listener(|this, _: &About, window, cx| this.open_about(window, cx)))
             .capture_key_up(cx.listener(|this, _, _, _| this.keys.released()))
             .on_modifiers_changed(cx.listener(|this, _, _, _| this.keys.released()))
@@ -717,7 +755,7 @@ impl Render for OxideVault {
         let page = Self::guard_action::<actions::ExportCsv>(page, cx);
         let page = Self::guard_action::<actions::VaultSettings>(page, cx);
         let page = Self::guard_action::<actions::LocalAccess>(page, cx);
-        let page = Self::guard_action::<actions::SecurityTimers>(page, cx);
+        let page = Self::guard_action::<actions::Preferences>(page, cx);
         let page = Self::guard_action::<actions::VaultHealth>(page, cx);
         let page = Self::guard_action::<actions::MoveToGroup>(page, cx);
         let page = Self::guard_action::<actions::OpenUrl>(page, cx);
@@ -749,6 +787,33 @@ impl Render for OxideVault {
         if self.about_open {
             return page.child(self.about_view(cx));
         }
+        #[cfg(target_os = "macos")]
+        let page = if cfg!(all(target_arch = "aarch64", debug_assertions))
+            && self.session().is_some_and(|session| !session.read(cx).is_busy())
+            && self.paired_clients
+            && !self.access.enabled()
+        {
+            page.child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .px_3()
+                    .py_1()
+                    .child("Local access is off. Paired clients are available.")
+                    .child(
+                        div().debug_selector(|| "enable-paired-local-access".into()).child(
+                            Button::new("enable-paired-local-access")
+                                .small()
+                                .label("Turn on local access")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.access_action(&local_ui::Action::Enable, window, cx);
+                                })),
+                        ),
+                    ),
+            )
+        } else {
+            page
+        };
 
         // Closing the editor or a dialog drops the focused element. With nothing focused, actions
         // have no dispatch path: shortcuts stop working and the menu bar greys out. While a vault
@@ -1219,10 +1284,15 @@ impl OxideVault {
             self.access.suspend_idle();
         }
         let revised = !suspended && self.access.observe_revision(session.revision);
-        if revised {
+        let ended = if revised {
             // A change the app made: end an approval whose entry changed now, not at the next tick.
             self.access
-                .compare_after_change(session, cx.background_executor().now());
+                .compare_after_change(session, cx.background_executor().now())
+        } else {
+            false
+        };
+        if ended {
+            self.show_access_notice(cx);
         }
         if suspended || revised {
             self.access_notify.reset(&mut notify::System(cx));
@@ -1455,28 +1525,32 @@ impl OxideVault {
         };
         if let Some(panel) = &self.access_panel {
             panel.update(cx, |panel, cx| panel.set_notice(notice, cx));
+        } else if let Some(notice) = notice
+            && let Some(session) = self.session()
+        {
+            session.update(cx, |session, cx| session.notify_result(notice.text, notice.failed, cx));
         }
     }
 
-    /// Show what the broker ended with nobody asking: timed approvals after a clock failure,
-    /// or local access after another user took the console. The text is fixed.
+    /// Show the reason for a broker-initiated end. Only fixed messages may cross a lock.
     ///
     /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-1] [FR-3] [DES-ERR]
     fn show_access_notice(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = self
-            .access
-            .take_notice()
-            .map(str::to_owned)
-            .or_else(|| self.access.take_ended_notice())
-        else {
-            return;
-        };
-        self.show_access_result(Err(text.clone()), cx);
-        self.notice = Some(text.clone().into());
-        if let Some(session) = self.session() {
-            session.update(cx, |session, cx| session.set_status(text, cx));
+        let visible = self.covered.is_none() && self.session().is_some();
+        if let Some(text) = self.access.take_notice() {
+            if visible {
+                self.show_access_result(Err(text.to_owned()), cx);
+            } else {
+                self.notice = Some(text.into());
+            }
+            cx.notify();
         }
-        cx.notify();
+        if let Some(text) = self.access.take_ended_notice()
+            && visible
+        {
+            self.show_access_result(Err(text), cx);
+            cx.notify();
+        }
     }
 
     fn open_access(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1679,6 +1753,7 @@ impl OxideVault {
                 Ok(format!("Resumed {}.", local_ui::project_label(key)))
             }
             Action::Disable => {
+                self.paired_clients = self.access.has_paired_clients();
                 let audit = self.access.disable();
                 audit.map(|()| "Local access is off for this vault. Paired clients cannot send requests.".to_owned())
             }

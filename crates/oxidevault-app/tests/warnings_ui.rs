@@ -188,15 +188,19 @@ async fn backup_is_on_by_default_and_the_switch_turns_it_off(cx: &mut TestAppCon
     let backup = path.with_file_name("vault.old.kdbx");
     let previous = std::fs::read(&path).expect("read");
     let (app, cx) = open_app(path.clone(), cx);
-    let (session, shell) = unlock(&app, cx);
-    let form = open_settings(&shell, cx);
-    assert!(form.read_with(cx, |f, _| f.backup_before_save()), "on by default");
+    let (session, _) = unlock(&app, cx);
+    assert!(prefs::Prefs::load().backup_before_save, "on by default");
 
     edit_and_save(&session, cx);
     assert_eq!(std::fs::read(&backup).expect("backup written"), previous);
 
     std::fs::remove_file(&backup).expect("remove");
-    form.update(cx, |f, cx| f.set_backup_before_save(false, cx));
+    cx.update(|window, cx| window.dispatch_action(Box::new(oxidevault_app::actions::Preferences), cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let toggle = cx.debug_bounds("preferences-backup").expect("backup preference");
+    cx.simulate_click(toggle.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
     assert!(!prefs::Prefs::load().backup_before_save, "remembered");
     edit_and_save(&session, cx);
     assert!(!backup.exists(), "no backup when switched off");
