@@ -5,7 +5,7 @@ status: Approved
 owner: "@rixrix"
 version: "2.12"
 created_at: "2026-12-12T13:19:37.000Z"
-updated_at: "2026-12-14T10:35:50.000Z"
+updated_at: "2026-12-14T10:43:33.000Z"
 tags: ["10-agent-ready-local-access", "sprint"]
 approval:
   spec: Approved # Draft | Approved
@@ -876,7 +876,7 @@ After G1, Phases 2, 3 and 4 touch separate files and run as three lanes. Within 
 - [x] The core's access projection returns a content-derived revision that changes on a move, on a move of a containing group, and on an edit to any field, tag or attachment, with tests.
 - [x] Move, recycle, delete and edit of a covered entry each end the grant before the next request is answered.
 - [x] The logout handler and the console-owner check each end all grants and close the endpoint, with a test for each.
-- [ ] Attended: a real user switch ends approvals within the recheck interval, or the limit is recorded in the journal for the threat model.
+- [x] Attended: a real user switch ends approvals within the recheck interval, or the limit is recorded in the journal for the threat model.
 - [x] Each end is recorded with its reason, and a failed history write does not keep the grant alive.
 
 #### 1.4 Declined message
@@ -900,7 +900,7 @@ After G1, Phases 2, 3 and 4 touch separate files and run as three lanes. Within 
 <!-- files: fixtures/local-access/attended.sh, fixtures/local-access/README.md -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-11] [DES-TEST] -->
 
-- [ ] `attended.sh cli`, `chromium` and `firefox` each complete against the bundle.
+- [x] `attended.sh cli`, `chromium` and `firefox` each complete against the bundle.
 - [x] The walkthrough names each gate where a person acts.
 
 ### Phase 2: Part A, desktop
