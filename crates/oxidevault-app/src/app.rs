@@ -3,6 +3,7 @@
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [DES-ARCH] [DES-UI]
 //! @see docs/specs/900-sprint/08-security-timers/08-security-timers.md [FR-2] [DES-TIMERS]
+//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -10,19 +11,20 @@ use std::time::Duration;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AppContext as _, Context, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakFocusHandle, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 
 #[cfg(target_os = "macos")]
 use crate::access::registration::{self, Browser};
 #[cfg(target_os = "macos")]
 use crate::access::{DesktopAccess, PromptSummary, notify, ui as local_ui};
-use crate::actions::{About, guard_quit};
+use crate::actions::{self, About, guard_quit};
+use crate::cover::{CoverView, DiscardAndQuit};
 use crate::icons::{Ph, icon};
-use crate::idle::{Activity, IDLE_CHECK_EVERY};
-use crate::session::{Session, SessionEvent, Undo};
+use crate::idle::{Activity, IDLE_CHECK_EVERY, system_sleep_clock};
+use crate::session::{CredentialsChecked, Session, SessionEvent, Undo};
 use crate::shell::Shell;
 use crate::theme::brand_tile;
 use crate::unlock::{UnlockEvent, UnlockView};
@@ -35,8 +37,18 @@ enum Screen {
     },
 }
 
+/// The cover over an idle vault with unsaved changes.
+struct Covered {
+    view: Entity<CoverView>,
+    /// What had keyboard focus before, to go back to it.
+    focus: Option<WeakFocusHandle>,
+    _subscriptions: [Subscription; 2],
+}
+
 pub struct OxideVault {
     screen: Screen,
+    /// While this is set it is the only thing the window draws.
+    covered: Option<Covered>,
     about_open: bool,
     #[cfg(target_os = "macos")]
     access: DesktopAccess,
@@ -84,6 +96,7 @@ impl OxideVault {
     pub fn new(initial_path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
             screen: Screen::Locked(cx.new(|cx| UnlockView::new(initial_path, window, cx))),
+            covered: None,
             about_open: false,
             #[cfg(target_os = "macos")]
             access: DesktopAccess::default(),
@@ -113,7 +126,7 @@ impl OxideVault {
             unlock_report: Vec::new(),
             about_focus: cx.focus_handle(),
             notice: None,
-            activity: Activity::new(cx.background_executor().now()),
+            activity: Activity::new(cx.background_executor().now(), system_sleep_clock()),
             _subscriptions: Vec::new(),
         };
         #[cfg(target_os = "macos")]
@@ -128,13 +141,15 @@ impl OxideVault {
         .detach();
         // A window in the background is not being read. When it comes to the front, the
         // card on it starts its answer guard again.
-        #[cfg(target_os = "macos")]
         cx.observe_window_activation(window, |app, window, cx| {
             if window.is_window_active() {
+                app.check_idle(window, cx);
+                #[cfg(target_os = "macos")]
                 app.restart_guards(cx);
             }
         })
         .detach();
+        Self::watch_wake_and_keys(window, cx);
         let app = cx.weak_entity();
         guard_quit(window, cx, move |cx| app.update(cx, Self::may_quit).unwrap_or(true));
         this.watch_screen(window, cx);
@@ -143,8 +158,16 @@ impl OxideVault {
     }
 
     /// False while the open vault has changes to ask about or a save to finish.
+    ///
+    /// Under a cover the question is the cover's: saving needs the master key first.
     fn may_quit(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(shell) = self.shell() else { return true };
+        if let Some(covered) = &self.covered
+            && shell.read(cx).has_unsaved(cx)
+        {
+            covered.view.update(cx, CoverView::ask_quit);
+            return false;
+        }
         if shell.update(cx, Shell::may_quit) {
             return true;
         }
@@ -165,6 +188,19 @@ impl OxideVault {
             Screen::Locked(view) => Some(view.clone()),
             Screen::Unlocked { .. } => None,
         }
+    }
+
+    /// The cover over an idle vault, when it is up. Used by tests.
+    #[doc(hidden)]
+    pub fn cover_view(&self) -> Option<Entity<CoverView>> {
+        self.covered.as_ref().map(|covered| covered.view.clone())
+    }
+
+    /// Replace the clock that counts sleep with one the test moves, and count from now.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn set_sleep_clock(&mut self, clock: crate::idle::SleepClock, cx: &mut Context<Self>) {
+        self.activity = Activity::new(cx.background_executor().now(), Some(clock));
     }
 
     /// The shell, when unlocked. Used by tests.
@@ -235,6 +271,7 @@ impl OxideVault {
                         this.access_subscription = None;
                         this.unlock_report.clear();
                     }
+                    this.covered = None;
                     this.screen = Screen::Locked(cx.new(|cx| UnlockView::new(path, window, cx)));
                     this.about_open = false;
                     this.notice.get_or_insert("Locked.".into());
@@ -259,7 +296,7 @@ impl OxideVault {
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(IDLE_CHECK_EVERY).await;
-                let alive = this.update(cx, OxideVault::check_idle).is_ok();
+                let alive = this.update_in(cx, Self::check_idle).is_ok();
                 if !alive {
                     break;
                 }
@@ -268,29 +305,137 @@ impl OxideVault {
         .detach();
     }
 
-    fn check_idle(&mut self, cx: &mut Context<Self>) {
+    /// Check the idle time at the moments a timer can miss. Timers stand still while the machine
+    /// sleeps, and a key with a shortcut runs its action before any view sees the key.
+    fn watch_wake_and_keys(window: &Window, cx: &mut Context<Self>) {
+        let handle = window.window_handle();
+        let app = cx.weak_entity();
+        cx.on_system_wake(move |cx| {
+            let app = app.clone();
+            handle
+                .update(cx, |_, window, cx| {
+                    app.update(cx, |app, cx| app.check_idle(window, cx)).ok();
+                })
+                .ok();
+        })
+        .detach();
+        let app = cx.weak_entity();
+        cx.intercept_keystrokes(move |_, window, cx| {
+            if window.window_handle() == handle
+                && app.update(cx, |app, cx| app.enforce_idle(window, cx)).unwrap_or(false)
+            {
+                cx.stop_propagation();
+            }
+        })
+        .detach();
+    }
+
+    fn is_idle(&self, session: &Session, cx: &Context<Self>) -> bool {
+        self.activity.is_idle(
+            cx.background_executor().now(),
+            Duration::from_secs(session.idle_minutes * 60),
+        )
+    }
+
+    fn check_idle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(target_os = "macos")]
         self.guard_access(cx);
+        self.enforce_idle(window, cx);
+    }
+
+    /// Past the idle time, lock a vault with nothing to lose and cover one with unsaved changes
+    /// or a running save. True if that happened now: what caused the check must not reach the
+    /// vault then.
+    fn enforce_idle(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Screen::Unlocked { session, shell } = &self.screen else {
-            return;
+            return false;
         };
-        let minutes = session.read(cx).idle_minutes;
-        if !self
-            .activity
-            .is_idle(cx.background_executor().now(), Duration::from_secs(minutes * 60))
-            || session.read(cx).is_busy()
-        {
-            return;
+        let (session, shell) = (session.clone(), shell.clone());
+        let unsaved = session.read(cx).is_busy() || shell.read(cx).has_unsaved(cx);
+        if self.covered.is_some() {
+            // The save that was running has finished, so the cover keeps nothing any more.
+            if !unsaved {
+                self.notice = Some("Locked after inactivity.".into());
+                session.update(cx, Session::lock);
+            }
+            return false;
         }
-        if shell.read(cx).has_unsaved(cx) {
-            // Don't throw away edits; ask the user to save or lock.
-            session.update(cx, |s, cx| {
-                s.set_status("Vault still unlocked. Save your changes or lock the vault.", cx);
-            });
+        if !self.is_idle(session.read(cx), cx) {
+            return false;
+        }
+        #[cfg(target_os = "macos")]
+        self.guard_access(cx);
+        if unsaved {
+            self.cover(&session, window, cx);
         } else {
             self.notice = Some("Locked after inactivity.".into());
-            session.update(cx, super::session::Session::lock);
+            session.update(cx, Session::lock);
         }
+        true
+    }
+
+    /// Hide the vault behind a question for the master key. The session, the open editor and the
+    /// open dialog stay as they are.
+    fn cover(&mut self, session: &Entity<Session>, window: &mut Window, cx: &mut Context<Self>) {
+        session.update(cx, Session::cover);
+        self.about_open = false;
+        // These are drawn above the window's content, so they have to go.
+        cx.stop_active_drag(window);
+        window.close_all_dialogs(cx);
+        window.close_sheet(cx);
+        window.clear_notifications(cx);
+        let focus = window.focused(cx).map(|handle| handle.downgrade());
+        let view = cx.new(|cx| CoverView::new(session.clone(), window, cx));
+        view.update(cx, |view, cx| view.focus_password(window, cx));
+        let subscriptions = [
+            cx.subscribe_in(
+                session,
+                window,
+                |this, _, CredentialsChecked(accepted): &CredentialsChecked, window, cx| {
+                    if *accepted {
+                        this.uncover(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe(&view, |this, _, _: &DiscardAndQuit, cx| {
+                if let Some(shell) = this.shell() {
+                    shell.update(cx, Shell::discard_and_quit);
+                }
+            }),
+        ];
+        self.covered = Some(Covered {
+            view,
+            focus,
+            _subscriptions: subscriptions,
+        });
+        cx.notify();
+    }
+
+    /// The session accepted the master key. Show the vault as it was left.
+    fn uncover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(covered) = self.covered.take() else { return };
+        self.activity.touch(cx.background_executor().now());
+        let focus = covered
+            .focus
+            .and_then(|handle| handle.upgrade())
+            .or_else(|| self.shell().map(|shell| shell.read(cx).focus_handle().clone()));
+        if let Some(focus) = focus {
+            window.focus(&focus, cx);
+        }
+        // Local access stays suspended until it is resumed, as after any idle time.
+        #[cfg(target_os = "macos")]
+        self.restart_guards(cx);
+        cx.notify();
+    }
+
+    /// Stop one action in front of every handler when the window is covered or its idle time has
+    /// passed. A menu can send an action without any key or mouse event.
+    fn guard_action<A: gpui::Action>(page: Div, cx: &Context<Self>) -> Div {
+        page.capture_action(cx.listener(|this, _: &A, window, cx| {
+            if this.covered.is_some() || this.enforce_idle(window, cx) {
+                cx.stop_propagation();
+            }
+        }))
     }
 
     /// The session, if it has something to undo.
@@ -311,7 +456,13 @@ impl OxideVault {
             .unwrap_or_else(|| "OxideVault".into())
     }
 
-    fn touch(&mut self, cx: &mut Context<Self>) {
+    /// The person used the keyboard or the mouse. Input after the idle time does not count: it
+    /// locks or covers the vault and goes no further.
+    fn touch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.covered.is_some() || self.enforce_idle(window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         #[cfg(target_os = "macos")]
         self.guard_access(cx);
         self.activity.touch(cx.background_executor().now());
@@ -437,10 +588,60 @@ impl Render for OxideVault {
         let page = v_flex()
             .size_full()
             .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
+            .text_color(cx.theme().foreground);
+        // The cover is the whole page: no vault view, footer, screen or action handler with it.
+        if let Some(covered) = &self.covered {
+            if window.focused(cx).is_none() {
+                covered.view.update(cx, |view, cx| view.focus_password(window, cx));
+            }
+            // What keeps working behind the cover can be stopped here, as on the lock screen.
+            #[cfg(target_os = "macos")]
+            let page = if self.access.held_grants() > 0 {
+                page.child(local_ui::lock::strip(
+                    local_ui::lock::covered_lines(self.access.held_grants()),
+                    cx,
+                    cx.listener(|this, _, _, cx| this.stop_all_from_lock(cx)),
+                ))
+            } else {
+                page
+            };
+            return page.child(covered.view.clone());
+        }
+        // A frame past the idle time stays empty. The lock or the cover follows right after it.
+        if let Screen::Unlocked { session, .. } = &self.screen
+            && self.is_idle(session.read(cx), cx)
+        {
+            cx.defer_in(window, |this, window, cx| {
+                this.enforce_idle(window, cx);
+            });
+            return page;
+        }
+        let page = page
             .on_action(cx.listener(|this, _: &About, window, cx| this.open_about(window, cx)))
-            .capture_key_down(cx.listener(|this, _, _, cx| this.touch(cx)))
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.touch(cx)));
+            .capture_key_down(cx.listener(|this, _, window, cx| this.touch(window, cx)))
+            .capture_any_mouse_down(cx.listener(|this, _, window, cx| this.touch(window, cx)));
+        let page = Self::guard_action::<About>(page, cx);
+        let page = Self::guard_action::<actions::OpenVault>(page, cx);
+        let page = Self::guard_action::<actions::Save>(page, cx);
+        let page = Self::guard_action::<actions::Lock>(page, cx);
+        let page = Self::guard_action::<actions::Find>(page, cx);
+        let page = Self::guard_action::<actions::NewEntry>(page, cx);
+        let page = Self::guard_action::<actions::EditEntry>(page, cx);
+        let page = Self::guard_action::<actions::DeleteEntry>(page, cx);
+        let page = Self::guard_action::<actions::CopyUsername>(page, cx);
+        let page = Self::guard_action::<actions::CopyPassword>(page, cx);
+        let page = Self::guard_action::<actions::CopyTotp>(page, cx);
+        let page = Self::guard_action::<actions::ChangeMasterKey>(page, cx);
+        let page = Self::guard_action::<actions::UpgradeFormat>(page, cx);
+        let page = Self::guard_action::<actions::ImportVault>(page, cx);
+        let page = Self::guard_action::<actions::ExportCsv>(page, cx);
+        let page = Self::guard_action::<actions::VaultSettings>(page, cx);
+        let page = Self::guard_action::<actions::LocalAccess>(page, cx);
+        let page = Self::guard_action::<actions::SecurityTimers>(page, cx);
+        let page = Self::guard_action::<actions::VaultHealth>(page, cx);
+        let page = Self::guard_action::<actions::MoveToGroup>(page, cx);
+        let page = Self::guard_action::<actions::OpenUrl>(page, cx);
+        let page = Self::guard_action::<actions::OpenPalette>(page, cx);
         #[cfg(target_os = "macos")]
         let page = page
             .on_action(cx.listener(|this, _: &crate::actions::LocalAccess, window, cx| this.open_access(window, cx)));
@@ -506,7 +707,7 @@ impl Render for OxideVault {
         let page = match &self.screen {
             Screen::Locked(_) if self.access.serving_locked() && self.access.held_grants() > 0 => {
                 page.child(local_ui::lock::strip(
-                    self.access.held_grants(),
+                    local_ui::lock::lines(self.access.held_grants()),
                     cx,
                     cx.listener(|this, _, _, cx| this.stop_all_from_lock(cx)),
                 ))
@@ -913,10 +1114,7 @@ impl OxideVault {
             return;
         };
         let session = entity.read(cx);
-        let idle = self.activity.is_idle(
-            cx.background_executor().now(),
-            Duration::from_secs(session.idle_minutes * 60),
-        );
+        let idle = self.covered.is_some() || self.is_idle(session, cx);
         let vault_action = session.is_busy() || session.access_generation != self.access_generation;
         let suspended = idle || vault_action;
         if vault_action {
@@ -1132,7 +1330,8 @@ impl OxideVault {
     }
 
     fn refresh_access_panel(&mut self, cx: &mut Context<Self>) {
-        let Some(panel) = self.access_panel.clone() else {
+        let Some(panel) = self.access_panel.clone().filter(|_| self.covered.is_none()) else {
+            // Under a cover the screen is not drawn, so no card on it may count as shown.
             return;
         };
         // A terminal showed a known project, or one was just added. The screen follows it
@@ -1311,6 +1510,10 @@ impl OxideVault {
 
     fn access_action(&mut self, action: &local_ui::Action, window: &mut Window, cx: &mut Context<Self>) {
         use local_ui::Action;
+        // A folder picker of this screen can answer after the window was covered.
+        if self.covered.is_some() {
+            return;
+        }
         self.guard_access(cx);
         let Some(entity) = self.session() else {
             return;

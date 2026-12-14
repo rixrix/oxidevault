@@ -8,8 +8,8 @@ use std::path::PathBuf;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
-    PathPromptOptions, Render, SharedString, Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathPromptOptions, Render, SharedString, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -23,6 +23,87 @@ use crate::prefs::Prefs;
 use crate::theme::{brand_tile, hint, icon_sm};
 
 const LABEL_WIDTH: f32 = 88.;
+
+/// What the password and key file fields stand for, on the unlock screen and on the cover of an
+/// idle vault. An empty password box with a key file means "key file only".
+pub(crate) fn typed_credentials(password: &Entity<InputState>, key_file: Option<PathBuf>, cx: &App) -> Credentials {
+    let password = SecretString::new(password.read(cx).value().to_string());
+    Credentials {
+        password: (!password.is_empty() || key_file.is_none()).then_some(password),
+        key_file,
+    }
+}
+
+fn field_label(text: &'static str, cx: &App) -> gpui::Div {
+    div()
+        .w(px(LABEL_WIDTH))
+        .flex_none()
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
+        .child(text)
+}
+
+/// The password row of the unlock screen and of the cover.
+pub(crate) fn password_row(input: &Entity<InputState>, cx: &App) -> gpui::Div {
+    h_flex()
+        .gap_2()
+        .items_center()
+        .child(field_label("Password", cx))
+        .child(div().flex_1().child(Input::new(input)))
+}
+
+/// The key file row of the unlock screen and of the cover. It shows the file's name only.
+pub(crate) fn key_file_row(
+    key_file: Option<&PathBuf>,
+    busy: bool,
+    clear: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    choose: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> gpui::Div {
+    let muted = cx.theme().muted_foreground;
+    let foreground = cx.theme().foreground;
+    let has_key_file = key_file.is_some();
+    let name = key_file.map_or_else(
+        || "none".into(),
+        |p| {
+            p.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        },
+    );
+    h_flex()
+        .gap_2()
+        .items_center()
+        .child(field_label("Key file", cx))
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1p5()
+                .items_center()
+                .text_sm()
+                .text_color(if has_key_file { foreground } else { muted })
+                .child(icon_sm(Ph::File, muted))
+                .child(div().min_w_0().overflow_hidden().whitespace_nowrap().child(name)),
+        )
+        .when(has_key_file, |el| {
+            el.child(
+                Button::new("clear-key-file")
+                    .ghost()
+                    .icon(icon(Ph::X))
+                    .label("Clear")
+                    .disabled(busy)
+                    .on_click(clear),
+            )
+        })
+        .child(
+            Button::new("choose-key-file")
+                .icon(icon(Ph::File))
+                .label("Choose…")
+                .disabled(busy)
+                .on_click(choose),
+        )
+}
 
 pub enum UnlockEvent {
     /// A vault was unlocked or created; take it with [`UnlockView::take_service`].
@@ -320,14 +401,8 @@ impl UnlockView {
             cx.notify();
             return;
         }
-        let password = self.password_input.read(cx).value().to_string();
         let key_file = self.key_file.clone();
-        // An empty password box with a key file means "key file only".
-        let password = (!password.is_empty() || key_file.is_none()).then(|| SecretString::new(password));
-        let credentials = Credentials {
-            password,
-            key_file: key_file.clone(),
-        };
+        let credentials = typed_credentials(&self.password_input, key_file.clone(), cx);
         self.busy = Some("Unlocking…");
         self.error = None;
         cx.notify();
@@ -435,36 +510,15 @@ impl UnlockView {
 }
 
 impl UnlockView {
-    fn label(&self, text: &'static str, cx: &Context<Self>) -> gpui::Div {
-        div()
-            .w(px(LABEL_WIDTH))
-            .flex_none()
-            .text_sm()
-            .text_color(cx.theme().muted_foreground)
-            .child(text)
-    }
-
     fn unlock_form(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let muted = cx.theme().muted_foreground;
-        let foreground = cx.theme().foreground;
         let busy = self.busy.is_some();
-        let key_file_name = self
-            .key_file
-            .as_ref()
-            .map(|p| {
-                p.file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            })
-            .unwrap_or_else(|| "none".into());
-        let has_key_file = self.key_file.is_some();
         v_flex()
             .gap_3()
             .child(
                 h_flex()
                     .gap_2()
                     .items_center()
-                    .child(self.label("Vault", cx))
+                    .child(field_label("Vault", cx))
                     .child(div().flex_1().child(Input::new(&self.path_input)))
                     .child(
                         Button::new("choose-vault")
@@ -474,56 +528,17 @@ impl UnlockView {
                             .on_click(cx.listener(|this, _, window, cx| this.pick(Pick::Vault, window, cx))),
                     ),
             )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(self.label("Password", cx))
-                    .child(div().flex_1().child(Input::new(&self.password_input))),
-            )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(self.label("Key file", cx))
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1p5()
-                            .items_center()
-                            .text_sm()
-                            .text_color(if has_key_file { foreground } else { muted })
-                            .child(icon_sm(Ph::File, muted))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .child(key_file_name),
-                            ),
-                    )
-                    .when(has_key_file, |el| {
-                        el.child(
-                            Button::new("clear-key-file")
-                                .ghost()
-                                .icon(icon(Ph::X))
-                                .label("Clear")
-                                .disabled(busy)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.key_file = None;
-                                    cx.notify();
-                                })),
-                        )
-                    })
-                    .child(
-                        Button::new("choose-key-file")
-                            .icon(icon(Ph::File))
-                            .label("Choose…")
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, window, cx| this.pick(Pick::KeyFile, window, cx))),
-                    ),
-            )
+            .child(password_row(&self.password_input, cx))
+            .child(key_file_row(
+                self.key_file.as_ref(),
+                busy,
+                cx.listener(|this, _, _, cx| {
+                    this.key_file = None;
+                    cx.notify();
+                }),
+                cx.listener(|this, _, window, cx| this.pick(Pick::KeyFile, window, cx)),
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -535,7 +550,7 @@ impl UnlockView {
                 h_flex()
                     .gap_2()
                     .items_center()
-                    .child(self.label("File", cx))
+                    .child(field_label("File", cx))
                     .child(div().flex_1().child(Input::new(&self.new_file_input)))
                     .child(
                         Button::new("choose-new-file")
@@ -549,7 +564,7 @@ impl UnlockView {
                 h_flex()
                     .gap_2()
                     .items_center()
-                    .child(self.label("Name", cx))
+                    .child(field_label("Name", cx))
                     .child(div().flex_1().child(Input::new(&self.new_name_input))),
             )
             .child(self.key_form.clone())

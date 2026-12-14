@@ -1628,16 +1628,17 @@ async fn idle_preserves_the_editor_and_applied_changes_until_explicit_save(cx: &
     let editor = edit_editor(&session, &shell, cx);
     let id = session.read_with(cx, |s, _| s.selected).unwrap();
     cx.update(|window, cx| editor.update(cx, |e, cx| e.set_password("synthetic-new-password", window, cx)));
-    let verify_deferred = |cx: &mut VisualTestContext| {
-        assert!(app.read_with(cx, |a, _| a.session().is_some()));
-        assert_eq!(
-            session.read_with(cx, |s, _| s.status.clone()).as_deref(),
-            Some("Vault still unlocked. Save your changes or lock the vault.")
-        );
+    // The cover comes up instead of the lock. The tests in `cover_ui.rs` look at the cover itself.
+    let verify_kept = |cx: &mut VisualTestContext| {
+        assert!(app.read_with(cx, |a, _| a.session().is_some() && a.cover_view().is_some()));
         assert_eq!(std::fs::read(&path).unwrap(), original);
+        cx.simulate_input(FIXTURE_PASSWORD);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(app.read_with(cx, |a, _| a.cover_view().is_none()));
     };
     elapse(300, cx);
-    verify_deferred(cx);
+    verify_kept(cx);
     assert_eq!(
         editor.read_with(cx, EntryEditor::password_text),
         "synthetic-new-password"
@@ -1646,8 +1647,8 @@ async fn idle_preserves_the_editor_and_applied_changes_until_explicit_save(cx: &
     editor.update(cx, EntryEditor::done).expect("apply editor");
     cx.run_until_parked();
     assert!(session.read_with(cx, |s, _| s.is_dirty()));
-    elapse(10, cx);
-    verify_deferred(cx);
+    elapse(300, cx);
+    verify_kept(cx);
     cx.dispatch_action(actions::Lock);
     cx.run_until_parked();
     assert_eq!(

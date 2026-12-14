@@ -244,7 +244,8 @@ impl Shell {
     /// Lock, unless there are unsaved changes: then ask (Save and lock / Discard and lock /
     /// Cancel). Nothing is locked until the prompt is answered.
     pub fn lock(&mut self, cx: &mut Context<Self>) {
-        if self.session.read(cx).prompt == Some(Prompt::UnsavedOnLock) {
+        let session = self.session.read(cx);
+        if session.is_covered() || session.prompt == Some(Prompt::UnsavedOnLock) {
             return;
         }
         if self.has_unsaved(cx) {
@@ -297,6 +298,7 @@ impl Shell {
     pub fn switch_vault(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
         if session.is_busy()
+            || session.is_covered()
             || session.prompt.is_some()
             || session.current_path().is_some_and(|current| {
                 current == path
@@ -319,6 +321,12 @@ impl Shell {
     /// The answer to the unsaved-changes prompt (also what its buttons do).
     pub fn answer_lock_prompt(&mut self, choice: LockChoice, cx: &mut Context<Self>) {
         self.answer_leave(choice, SessionEvent::Locked, cx);
+    }
+
+    /// Quit without saving, from the cover of an idle vault. A save that was already running
+    /// still finishes first.
+    pub(crate) fn discard_and_quit(&mut self, cx: &mut Context<Self>) {
+        self.answer_leave(LockChoice::DiscardAndLock, SessionEvent::Quit, cx);
     }
 
     fn answer_leave(&mut self, choice: LockChoice, next: SessionEvent, cx: &mut Context<Self>) {
@@ -809,6 +817,7 @@ impl Render for Shell {
         });
 
         v_flex()
+            .debug_selector(|| "vault-shell".into())
             .size_full()
             .relative()
             .track_focus(&self.focus_handle)

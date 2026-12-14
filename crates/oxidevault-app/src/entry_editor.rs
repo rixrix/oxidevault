@@ -791,6 +791,10 @@ impl EntryEditor {
                     .spawn(async move { std::fs::read(&path) })
                     .await;
                 this.update(cx, |this, cx| match read {
+                    // The file picker can outlast the idle time. The draft stays as it was left.
+                    _ if this.session.read(cx).is_covered() => {
+                        this.error = Some("The vault was idle, so the file was not attached. Attach it again.".into());
+                    }
                     Ok(data) => this.add_attachment_bytes(name, data, cx),
                     Err(err) => {
                         this.error = Some(format!("Couldn't read the file: {err}"));

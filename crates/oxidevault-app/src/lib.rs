@@ -11,6 +11,7 @@
 
 pub mod actions;
 pub mod app;
+pub mod cover;
 pub mod dialogs;
 pub mod entry_detail;
 pub mod entry_editor;

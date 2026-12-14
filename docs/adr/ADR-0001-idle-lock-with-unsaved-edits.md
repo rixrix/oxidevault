@@ -1,15 +1,17 @@
 ---
 afx: true
 type: "ADR"
-status: "Accepted"
+status: "Superseded"
 owner: "@rixrix"
-version: "1.0"
+version: "1.1"
 created_at: "2026-12-09T08:20:07.000Z"
-updated_at: "2026-12-09T08:20:07.000Z"
+updated_at: "2026-12-14T07:30:00.000Z"
 tags: ["adr", "idle-lock", "vault-editing"]
 ---
 
 # ADR-0001 — Idle locking with unsaved edits
+
+Superseded by [ADR-0002](ADR-0002-cover-an-idle-vault-with-unsaved-changes.md) on 14 December 2026. An idle vault with unsaved changes is now covered instead of staying open and readable.
 
 ## Context
 

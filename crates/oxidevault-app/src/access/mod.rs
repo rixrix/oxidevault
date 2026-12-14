@@ -11,6 +11,7 @@ mod store;
 pub(crate) mod ui;
 
 use crate::session::Session;
+pub(crate) use grants::raw_monotonic;
 pub(crate) use oxidevault_access::history::GrantEndReason;
 use oxidevault_access::history::{AdminKind, AdminRecord, GrantCreated, GrantRecord};
 use oxidevault_access::protocol::{

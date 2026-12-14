@@ -28,9 +28,28 @@ pub(crate) fn lines(count: usize) -> [String; 3] {
     ]
 }
 
-/// The strip. `stop_all` runs on **Stop all**.
-pub(crate) fn strip(count: usize, cx: &App, stop_all: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Div {
-    let [summary, stop, hint] = lines(count);
+/// The same strip over the cover of an idle vault with unsaved changes. The vault is hidden there
+/// and not locked, so it makes no promise about the report that an unlock shows.
+pub(crate) fn covered_lines(count: usize) -> [String; 3] {
+    let noun = if count == 1 {
+        "timed approval is"
+    } else {
+        "timed approvals are"
+    };
+    [
+        format!("{count} {noun} still working while the vault is hidden."),
+        "Stop all".to_owned(),
+        "Stopping needs no password.".to_owned(),
+    ]
+}
+
+/// The strip, built from [`lines`] or [`covered_lines`]. `stop_all` runs on **Stop all**.
+pub(crate) fn strip(
+    text: [String; 3],
+    cx: &App,
+    stop_all: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    let [summary, stop, hint] = text;
     let theme = cx.theme();
     tagged(
         "lock-grants",

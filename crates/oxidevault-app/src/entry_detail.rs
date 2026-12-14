@@ -396,6 +396,21 @@ impl EntryDetailView {
         let target = cx.prompt_for_new_path(&dir, Some(name));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = target.await else { return };
+            // The file picker can outlast the idle time. Nothing leaves a locked or covered vault.
+            let open = this.update(cx, |this, cx| {
+                this.session.update(cx, |s, cx| {
+                    if s.is_covered() {
+                        s.set_status(
+                            "The vault was idle, so the attachment was not saved. Save it again.",
+                            cx,
+                        );
+                    }
+                    !s.is_covered()
+                })
+            });
+            if !open.unwrap_or(false) {
+                return;
+            }
             let result = cx
                 .background_executor()
                 .spawn(async move { std::fs::write(path, bytes) })

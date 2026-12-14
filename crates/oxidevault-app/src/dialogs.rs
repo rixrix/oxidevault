@@ -976,7 +976,11 @@ impl Render for Dialogs {
                                 .on_click(cx.listener(move |this, _, _, cx| this.save_timers(minutes, clipboard, cx))),
                         )
                     })))
-                    .child(hint("Unsaved changes keep your vault unlocked.", cx))
+                    .child(hint(
+                        "With unsaved changes, the window is covered instead and asks for your master password. \
+                         Your changes are kept.",
+                        cx,
+                    ))
                     .child("Clear copied secrets after")
                     .child(h_flex().gap_1().children(CLIPBOARD_SECONDS.map(|seconds| {
                         div().debug_selector(move || format!("clipboard-{seconds}")).child(

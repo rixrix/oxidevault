@@ -13,7 +13,7 @@ OxideVault has yet to undergo an independent security audit. The controls below 
 | Another app changed the vault while it was open | The app checks for external changes before saving and refuses a detected conflict. The user can save local edits to a new, verified encrypted KDBX with the session’s current credentials. Recovery preserves the source file and its backup. A concurrent write after the ordinary save check can still race with replacement. |
 | A hostile import file (CSV, JSON, 1PUX) | Importers apply limits such as size, item count and nesting depth. Archive processing checks the bytes read. An import can be discarded before saving. |
 | A secret left on the clipboard | The app attempts to clear its copied value after the interval selected at copy time (default 30 seconds) and on lock. Other software may already have copied it. |
-| An unattended, unlocked app | A clean vault locks after the configured idle interval (default five minutes), which does not count time asleep. Unsaved editor or vault changes defer the lock and trigger a footer warning. Copies may remain in memory. |
+| An unattended, unlocked app | A vault without unsaved changes locks after the configured idle interval (default five minutes). With unsaved changes the window is covered instead: no vault content is drawn and no command reaches the vault until the master password, and the key file if there is one, is given again. On macOS the interval includes time asleep. **The decrypted vault, the draft and the master credentials stay in memory while the window is covered.** After a lock, copies may remain in memory. |
 
 ## What is not protected
 
@@ -35,6 +35,8 @@ The app uses best-effort wiping for the master password and key-file bytes, pass
 - Vault Health runs locally and reports counts and affected entries. OxideVault wipes the password copies it prepares for scoring. The strength estimator uses its own temporary buffers, which OxideVault cannot wipe.
 - The allocator or the compiler may have copied a value before it is wiped.
 - Memory is not locked against swapping.
+- A covered window hides the vault from a person at the machine, not from software that can read the app's memory. The vault stays decrypted in memory for as long as the cover is up, which has no limit. The master password typed on the cover is compared in constant time with the one the app already holds, without the vault's slow key derivation. Wrong answers add a wait of up to 30 seconds.
+- A person at a covered window can discard the unsaved changes and quit without the password, after a second confirmation. They cannot save.
 
 ## Cryptography
 
@@ -82,7 +84,9 @@ A coding tool can repeat one command many times a minute. **Allow for…** on a 
 
 - Grant lifetimes are measured on the system's raw monotonic clock, which the platform documents as counting time asleep and as unaffected by changes to the wall clock. The wall clock only displays the end time. A failed clock read ends the approvals it was asked about, recorded with the lifetime reason, and no approval is made without a reading. A reading earlier than the last one counts as a failed read.
 - That the raw monotonic clock counts sleep was observed on macOS 26.6.1 on Apple silicon: a five-minute approval whose end passed during system sleep was recorded as ended with `lifetime` at the next wake, and its command asked again.
-- The vault's idle timer does not count sleep yet. A vault left open when the machine sleeps is still open when it wakes, and locks after the rest of the idle interval.
+- On macOS the vault's idle timer uses the same clock and counts time asleep. The app checks it when the system reports the wake, when the window comes to the front, before each key, click and menu action, before each drawn frame and once a second. The screen can show the last frame from before the sleep until the first of these checks runs, normally within a second. A failed clock read counts as idle. These checks are covered by tests with a substituted clock. An attended sleep has not been recorded yet.
+- On other platforms the idle timer does not use a clock that is known to count sleep. On Linux, a vault left open when the machine sleeps is still open when it wakes, and locks or is covered after the rest of the idle interval.
+- While an idle window is covered, a timed approval marked to keep working is still served, as at any idle time. Stopping it needs the master password first, because the local access screen is hidden too.
 - A grant ends when an entry it covers changes in any way, or when the comparison cannot be made, as described above.
 - A grant covers the command, not what the command reads. A program such as a build tool, test runner or script interpreter takes its behaviour from files in the project and from the person's own configuration. A process that can edit those files can change what an approved command does with its values and run it again without a prompt, up to the use limit. Approve for a time only a command whose inputs you would trust for that time, and prefer a program that does one fixed thing.
 - The child's `HOME` comes from the account database and never from the caller, the temporary folder is passed on only when it is a private folder of the same user, and terminal and locale values only when they are plain names. The files in that home folder are still the person's own and can be changed by any process running as them.

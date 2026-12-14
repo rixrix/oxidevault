@@ -399,6 +399,75 @@ fn the_idle_lock_runs_on_its_timer_with_grants_present_and_ends_the_unmarked_one
     drop(rig.temp);
 }
 
+/// A vault with an unsaved change is covered instead of locked. Requests get what idle suspension
+/// gives them: the marked grant is served, everything else is refused, and no card opens. The
+/// right master key does not turn local access back on.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
+#[gpui::test]
+fn a_covered_vault_serves_only_the_marked_grant_until_local_access_is_resumed(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx);
+    rig.grant(KEPT, true);
+    rig.grant(PLAIN, false);
+    rig.session.update(rig.cx, |s, cx| {
+        let parent = s.tree.as_ref().expect("group tree").id;
+        let name = "Synthetic unsaved group".into();
+        s.execute(VaultCommand::CreateGroup { parent, name }, cx)
+            .expect("unsaved edit");
+    });
+    // The compare after the edit finds both grants unchanged.
+    pump(rig.cx);
+    rig.cx.background_executor.advance_clock(Duration::from_secs(300));
+    access_ui::draw(rig.cx);
+    let refuse_all_but_the_marked_grant = |rig: &mut Rig<'_>, uses: u32| {
+        assert_eq!(rig.ask(KEPT), Ok((uses, digest(VALUES[1]))));
+        assert_eq!(rig.ask(PLAIN), Err(Code::Suspended));
+        assert_eq!(rig.ask("synthetic-other-argument"), Err(Code::Suspended));
+        let peer = rig.peer();
+        let check = Operation::CheckBindings {
+            project: rig.project.to_str().expect("test path").into(),
+            environment: None,
+        };
+        assert!(matches!(
+            peer.exchange(check, rig.cx),
+            Outcome::Failure(Code::Suspended)
+        ));
+        assert_eq!(rig.app.read_with(rig.cx, |app, _| app.access_pending_approvals()), 0);
+        assert!(rig.cx.debug_bounds("access-pending").is_none());
+    };
+    let covered = |rig: &mut Rig<'_>| rig.app.read_with(rig.cx, |app, _| app.cover_view().is_some());
+    assert!(covered(&mut rig) && rig.cx.debug_bounds("cover").is_some());
+    refuse_all_but_the_marked_grant(&mut rig, 2);
+    assert!(
+        rig.journal()
+            .lines()
+            .last()
+            .expect("state")
+            .contains("\"reason\":\"idle_suspended\"")
+    );
+    // A wrong answer takes the vault to a background thread and back. No grant ends for it.
+    rig.cx.simulate_input("synthetic-wrong");
+    rig.cx.simulate_keystrokes("enter");
+    pump(rig.cx);
+    assert!(covered(&mut rig));
+    refuse_all_but_the_marked_grant(&mut rig, 3);
+    assert!(
+        rig.cx.debug_bounds("lock-stop-all").is_some(),
+        "the cover offers Stop all while a grant keeps working"
+    );
+
+    rig.cx.background_executor.advance_clock(Duration::from_secs(1));
+    access_ui::draw(rig.cx);
+    rig.cx.simulate_input("ov-fixture-password");
+    rig.cx.simulate_keystrokes("enter");
+    access_ui::draw(rig.cx);
+    assert!(!covered(&mut rig));
+    refuse_all_but_the_marked_grant(&mut rig, 4);
+    access_ui::click("access-resume", rig.cx);
+    assert!(rig.session.read_with(rig.cx, |session, _| session.is_dirty()));
+    drop(rig.temp);
+}
+
 /// Frames that ask for what only the desktop's own action may do: a lifetime, a marker, a
 /// created, listed or extended grant. Each is refused where it is read, so the connection
 /// ends with no answer.
@@ -483,5 +552,29 @@ fn no_frame_from_a_client_creates_extends_lists_or_marks_a_grant_while_locked(cx
     assert_eq!(rig.ask(KEPT), Ok((2, digest(VALUES[1]))));
     assert_eq!(rig.ask(PLAIN), Err(Code::Locked));
     rig.assert_files_hold_no_grant_state();
+    drop(rig.temp);
+}
+
+/// **Stop all** on the cover needs no password, ends the marked grant and leaves the vault hidden.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
+#[gpui::test]
+fn stop_all_on_the_cover_ends_the_marked_grant(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx);
+    rig.grant(KEPT, true);
+    rig.session.update(rig.cx, |s, cx| {
+        let parent = s.tree.as_ref().expect("group tree").id;
+        let name = "Synthetic unsaved group".into();
+        s.execute(VaultCommand::CreateGroup { parent, name }, cx)
+            .expect("unsaved edit");
+    });
+    pump(rig.cx);
+    rig.cx.background_executor.advance_clock(Duration::from_secs(300));
+    access_ui::draw(rig.cx);
+    assert_eq!(rig.ask(KEPT), Ok((2, digest(VALUES[1]))));
+    access_ui::click("lock-stop-all", rig.cx);
+    assert!(rig.app.read_with(rig.cx, |app, _| app.cover_view().is_some()));
+    assert_eq!(rig.ask(KEPT), Err(Code::Suspended));
+    assert!(rig.cx.debug_bounds("lock-stop-all").is_none());
     drop(rig.temp);
 }

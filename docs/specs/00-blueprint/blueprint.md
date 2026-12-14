@@ -29,6 +29,6 @@ Mobile vault access and cloud-hosted agents remain exploratory. [Product roadmap
 
 - **Data preservation.** Open a vault read-only when the application cannot safely preserve its contents.
 - **Interoperability.** Preserve compatibility with other KDBX applications. The behavioural reference is [KeePassXC at revision 2bc4c18](https://github.com/keepassxreboot/keepassxc/tree/2bc4c186808a877226d3ec5bc1ed247d0dccc70e).
-- **Session security.** Limit exposure of decrypted credentials and preserve unfinished edits during inactivity. [Idle-lock policy](../../adr/ADR-0001-idle-lock-with-unsaved-edits.md)
+- **Session security.** Limit exposure of decrypted credentials and preserve unfinished edits during inactivity. [Idle-lock policy](../../adr/ADR-0002-cover-an-idle-vault-with-unsaved-changes.md)
 - **Plain, guided interfaces.** Use the platform's standard controls, group related facts, label them, and show the next step on every surface: desktop, command line and browser extension. Add hints where a person needs them. [Interface principles](../900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md#des-ux-interface-principles-for-every-surface)
 - **Visual identity.** Use the rust/copper accent defined in the [desktop theme](../../../crates/oxidevault-app/src/theme.rs).

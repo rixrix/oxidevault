@@ -138,7 +138,10 @@ impl Palette {
             cx.subscribe(&session, |this, _, _: &SessionEvent, cx| this.reset(cx)),
             // A dialog opened by anything else takes over; the palette never sits over a prompt.
             cx.observe_in(&session, window, |this, session, window, cx| {
-                if this.open && session.read(cx).prompt.is_some() {
+                // A covered vault must be found again after the master password, not shown.
+                if this.open && session.read(cx).is_covered() {
+                    this.reset(cx);
+                } else if this.open && session.read(cx).prompt.is_some() {
                     this.close(false, window, cx);
                 }
             }),
@@ -219,7 +222,7 @@ impl Palette {
         }
         {
             let session = self.session.read(cx);
-            if session.prompt.is_some() || session.tree.is_none() {
+            if session.prompt.is_some() || session.tree.is_none() || session.is_covered() {
                 return;
             }
         }

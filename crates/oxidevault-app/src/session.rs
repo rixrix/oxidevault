@@ -8,6 +8,7 @@
 //! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [FR-4] [FR-5] [FR-6] [FR-8] [DES-UI]
 //! @see docs/specs/900-sprint/07-save-conflict-recovery/07-save-conflict-recovery.md [FR-1] [FR-3] [DES-SESSION]
 //! @see docs/specs/900-sprint/08-security-timers/08-security-timers.md [FR-3] [DES-TIMERS]
+//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -54,6 +55,26 @@ pub enum SessionEvent {
     SwitchTo(PathBuf),
     /// Locked as above, and the app quits next.
     Quit,
+}
+
+/// The answer to [`Session::check_credentials`]. True means the window is no longer covered.
+pub(crate) struct CredentialsChecked(pub(crate) bool);
+
+/// Where the vault is while the window is covered. [`Session::service`] is empty for all of that
+/// time, so every command, save, export and settings change is refused by the same check that
+/// refuses them during a save, also when it comes from a file picker that was open before.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
+enum Cover {
+    /// The window is not covered.
+    Off,
+    Held(Box<VaultService>),
+    /// A save or upgrade that was already running has the vault and hands it back here.
+    Away,
+    /// A background thread compares credentials with the vault.
+    Checking {
+        dirty: bool,
+    },
 }
 
 /// Recovery belongs to this unlocked session. Only the copied revision can be left without
@@ -125,8 +146,10 @@ pub fn binding_count(count: usize) -> String {
 }
 
 pub struct Session {
-    /// `None` only while a save runs on the background executor, or after locking.
+    /// `None` only while a save runs on the background executor, while the window is covered, or
+    /// after locking.
     service: Option<VaultService>,
+    cover: Cover,
     /// Detect even a very short background handoff between two foreground polls.
     #[cfg(target_os = "macos")]
     pub(crate) access_generation: u64,
@@ -179,6 +202,7 @@ pub struct Session {
 }
 
 impl EventEmitter<SessionEvent> for Session {}
+impl EventEmitter<CredentialsChecked> for Session {}
 
 impl Session {
     pub fn new(service: VaultService, _cx: &mut Context<Self>) -> Self {
@@ -189,6 +213,7 @@ impl Session {
             name: service.name().into(),
             read_only_reason: read_only_reason(&service),
             service: Some(service),
+            cover: Cover::Off,
             #[cfg(target_os = "macos")]
             access_generation: 0,
             scope: SearchScope::All,
@@ -227,7 +252,25 @@ impl Session {
 
     #[cfg(target_os = "macos")]
     pub(crate) fn access_service(&self) -> Option<&VaultService> {
-        self.service.as_ref()
+        self.held_service()
+    }
+
+    /// The vault, whether or not the window is covered. For facts about it and for local access,
+    /// which has its own idle rules. Commands use `service`, which a cover empties.
+    fn held_service(&self) -> Option<&VaultService> {
+        match &self.cover {
+            Cover::Held(service) => Some(service),
+            _ => self.service.as_ref(),
+        }
+    }
+
+    /// Take the vault back from a background thread.
+    fn put_service(&mut self, service: VaultService) {
+        if self.is_covered() {
+            self.cover = Cover::Held(Box::new(service));
+        } else {
+            self.service = Some(service);
+        }
     }
 
     fn take_service(&mut self) -> Option<VaultService> {
@@ -243,7 +286,10 @@ impl Session {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.service.as_ref().is_some_and(VaultService::is_dirty)
+        match self.cover {
+            Cover::Checking { dirty } => dirty,
+            _ => self.held_service().is_some_and(VaultService::is_dirty),
+        }
     }
 
     pub(crate) fn health_scan(&self) -> Option<oxidevault_core::HealthScan> {
@@ -256,9 +302,77 @@ impl Session {
         self.saving
     }
 
-    /// True while a save or the format upgrade holds the vault on a background thread.
+    /// True while a save, the format upgrade or a check of credentials holds the vault on a
+    /// background thread.
     pub fn is_busy(&self) -> bool {
-        self.saving || self.upgrading
+        self.saving || self.upgrading || matches!(self.cover, Cover::Checking { .. })
+    }
+
+    /// True while the window is covered. The vault takes no command then.
+    pub fn is_covered(&self) -> bool {
+        !matches!(self.cover, Cover::Off)
+    }
+
+    /// Cover the vault after the idle time. Only [`Session::check_credentials`] undoes this.
+    pub(crate) fn cover(&mut self, cx: &mut Context<Self>) {
+        if self.is_covered() {
+            return;
+        }
+        self.cover = match self.service.take() {
+            Some(service) => Cover::Held(Box::new(service)),
+            None => Cover::Away,
+        };
+        cx.notify();
+    }
+
+    /// Compare credentials with the covered vault on a background thread, and uncover it if they
+    /// are its own. Emits [`CredentialsChecked`]. Returns false, without a check, when a save,
+    /// an upgrade or another check has the vault.
+    pub(crate) fn check_credentials(&mut self, credentials: Credentials, cx: &mut Context<Self>) -> bool {
+        let dirty = self.is_dirty();
+        let service = match std::mem::replace(&mut self.cover, Cover::Checking { dirty }) {
+            Cover::Held(service) => service,
+            other => {
+                self.cover = other;
+                return false;
+            }
+        };
+        cx.notify();
+        let task = cx.background_spawn(async move {
+            let accepted = service.verify_credentials(credentials).is_ok();
+            (service, accepted)
+        });
+        // Detached: the vault comes back here whatever happens to the view that asked.
+        cx.spawn(async move |this, cx| {
+            let (service, accepted) = task.await;
+            this.update(cx, |this, cx| {
+                if accepted {
+                    this.cover = Cover::Off;
+                    this.service = Some(*service);
+                    // An upgrade that finished meanwhile could not refresh these.
+                    this.reload();
+                } else {
+                    this.cover = Cover::Held(service);
+                }
+                cx.emit(CredentialsChecked(accepted));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        true
+    }
+
+    /// The key file to offer on the cover: the one chosen in an unsaved master-key change, else
+    /// the one remembered for this vault, as on the unlock screen.
+    pub(crate) fn expected_key_file(&self) -> Option<PathBuf> {
+        if let Some(pending) = &self.pending_key_file {
+            return pending.clone();
+        }
+        let prefs = Prefs::load();
+        prefs
+            .last_key_file
+            .filter(|file| prefs.last_vault.as_deref() == self.current_path() && file.exists())
     }
 
     pub(crate) fn is_upgrading(&self) -> bool {
@@ -421,7 +535,7 @@ impl Session {
     }
 
     pub(crate) fn current_path(&self) -> Option<&Path> {
-        self.service.as_ref().map(VaultService::path)
+        self.held_service().map(VaultService::path)
     }
 
     fn start_save(&mut self, next: Option<SessionEvent>, cx: &mut Context<Self>) {
@@ -444,7 +558,7 @@ impl Session {
         cx.spawn(async move |this, cx| {
             let (service, result) = task.await;
             this.update(cx, |this, cx| {
-                this.service = Some(service);
+                this.put_service(service);
                 this.saving = false;
                 let next = this.after_save.take().filter(|_| result.is_ok());
                 if matches!(result, Err(VaultError::Save(SaveError::ChangedOnDisk))) {
@@ -499,7 +613,7 @@ impl Session {
         cx.spawn(async move |this, cx| {
             let (service, path, result) = task.await;
             this.update(cx, |this, cx| {
-                this.service = Some(service);
+                this.put_service(service);
                 this.saving = false;
                 this.after_save = None;
                 match result {
@@ -556,7 +670,7 @@ impl Session {
             let (service, result, kdf) = task.await;
             this.update(cx, |this, cx| {
                 this.read_only_reason = read_only_reason(&service);
-                this.service = Some(service);
+                this.put_service(service);
                 this.upgrading = false;
                 match result {
                     Ok(()) => {
@@ -743,6 +857,9 @@ impl Session {
         if let Some(service) = self.take_service() {
             service.lock();
         }
+        if let Cover::Held(service) = std::mem::replace(&mut self.cover, Cover::Off) {
+            service.lock();
+        }
         self.results.clear();
         self.detail = None;
         self.selected = None;
@@ -915,6 +1032,10 @@ impl Session {
     /// Copy a value and clear it from the clipboard after the timeout selected at copy time if it is
     /// still there.
     pub fn copy_secret(&mut self, value: String, label: &str, cx: &mut Context<Self>) {
+        // The panes keep what they showed, so this needs its own check.
+        if self.is_covered() {
+            return;
+        }
         if value.is_empty() {
             self.set_status(format!("{label} is empty."), cx);
             return;
