@@ -146,9 +146,10 @@ fn pairing_requires_a_desktop_decision_and_lock_removes_the_endpoint(cx: &mut Te
             Operation::Authenticate {
                 role: Role::Terminal,
                 bearer,
+                build: "synthetic-build".into(),
             },
         )?;
-        assert!(matches!(authenticated, Outcome::Success(ResultBody::Authenticated)));
+        assert!(matches!(authenticated, Outcome::Success(ResultBody::Session { .. })));
         exchange(
             &mut stream,
             "check",
@@ -542,8 +543,15 @@ impl Peer {
         let bearer = Bearer::new(bearer.expose().to_owned()).expect("synthetic enrollment");
         let role = Role::Terminal;
         assert!(matches!(
-            peer.exchange(Operation::Authenticate { role, bearer }, cx),
-            Outcome::Success(ResultBody::Authenticated)
+            peer.exchange(
+                Operation::Authenticate {
+                    role,
+                    bearer,
+                    build: "synthetic-build".into(),
+                },
+                cx
+            ),
+            Outcome::Success(ResultBody::Session { .. })
         ));
         peer
     }

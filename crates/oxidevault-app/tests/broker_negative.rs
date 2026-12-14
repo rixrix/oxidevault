@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui::{TestAppContext, VisualTestContext};
-use oxidevault_access::protocol::{self, Bearer, Code, Operation, Outcome, Request, ResultBody, Role};
+use oxidevault_access::protocol::{self, Bearer, Code, FillFields, Operation, Outcome, Request, ResultBody, Role};
 use oxidevault_access::transport;
 use oxidevault_app::{actions, prefs};
 
@@ -87,6 +87,7 @@ fn authenticate(peer: &Peer, token: &Bearer, role: Role, cx: &mut VisualTestCont
         Operation::Authenticate {
             role,
             bearer: Bearer::new(token.expose().to_owned()).expect("synthetic enrollment"),
+            build: "synthetic-build".into(),
         },
         cx,
     )
@@ -145,7 +146,7 @@ fn role_ticket_and_revocation_survive_a_new_listener(cx: &mut TestAppContext) {
     let browser = Peer::open(&ipc);
     assert!(matches!(
         authenticate(&browser, &bearer, Role::Browser, cx),
-        Outcome::Success(ResultBody::Authenticated)
+        Outcome::Success(ResultBody::Session { .. })
     ));
     assert!(matches!(
         browser.exchange(
@@ -163,6 +164,7 @@ fn role_ticket_and_revocation_survive_a_new_listener(cx: &mut TestAppContext) {
         origin: "https://login.example.com".into(),
         action: "https://login.example.com/login".into(),
         nonce: "n1".into(),
+        fields: FillFields::Both,
     });
     access_ui::wait_for("access-login-0", cx);
     access_ui::click("access-login-0", cx);
@@ -173,7 +175,7 @@ fn role_ticket_and_revocation_survive_a_new_listener(cx: &mut TestAppContext) {
     let other = Peer::open(&ipc);
     assert!(matches!(
         authenticate(&other, &bearer, Role::Browser, cx),
-        Outcome::Success(ResultBody::Authenticated)
+        Outcome::Success(ResultBody::Session { .. })
     ));
     assert!(matches!(
         other.exchange(Operation::RedeemFill { ticket: ticket.clone() }, cx),
@@ -194,6 +196,7 @@ fn role_ticket_and_revocation_survive_a_new_listener(cx: &mut TestAppContext) {
         origin: "https://login.example.com".into(),
         action: "https://login.example.com/login".into(),
         nonce: "n2".into(),
+        fields: FillFields::Both,
     });
     access_ui::wait_for("access-login-0", cx);
     access_ui::click("access-login-0", cx);
@@ -294,7 +297,7 @@ fn environments_and_project_requests_are_scoped_over_the_real_socket(cx: &mut Te
     let terminal = Peer::open(&ipc);
     assert!(matches!(
         authenticate(&terminal, &bearer, Role::Terminal, cx),
-        Outcome::Success(ResultBody::Authenticated)
+        Outcome::Success(ResultBody::Session { .. })
     ));
     // The folder has templates but no binding and was never added, so it is not read.
     for environment in [None, Some("staging")] {
@@ -327,7 +330,7 @@ fn environments_and_project_requests_are_scoped_over_the_real_socket(cx: &mut Te
     let terminal = Peer::open(&ipc);
     assert!(matches!(
         authenticate(&terminal, &bearer, Role::Terminal, cx),
-        Outcome::Success(ResultBody::Authenticated)
+        Outcome::Success(ResultBody::Session { .. })
     ));
     let Outcome::Success(ResultBody::Bindings { bindings }) = terminal.exchange(check(&project, None), cx) else {
         panic!("default readiness")
@@ -370,7 +373,7 @@ fn environments_and_project_requests_are_scoped_over_the_real_socket(cx: &mut Te
     let terminal = Peer::open(&ipc);
     assert!(matches!(
         authenticate(&terminal, &bearer, Role::Terminal, cx),
-        Outcome::Success(ResultBody::Authenticated)
+        Outcome::Success(ResultBody::Session { .. })
     ));
     // With no request pending, the staging run reaches the binding check: the default
     // binding does not answer for the staging template.

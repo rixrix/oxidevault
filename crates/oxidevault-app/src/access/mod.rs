@@ -14,7 +14,7 @@ use crate::session::Session;
 pub(crate) use oxidevault_access::history::GrantEndReason;
 use oxidevault_access::history::{AdminKind, AdminRecord, GrantCreated, GrantRecord};
 use oxidevault_access::protocol::{
-    self, Bearer, BindingState, Code, FillOutcome, Operation, Release, ResultBody, Role, Secret,
+    self, Bearer, BindingState, Code, FillFields, FillOutcome, Operation, Release, ResultBody, Role, Secret,
 };
 use oxidevault_access::template::{self, Value};
 use oxidevault_core::{AccessFieldError, EntryId, VaultService};
@@ -233,8 +233,15 @@ pub(crate) struct DesktopAccess {
     focus: Option<ProjectKey>,
     /// Approvals for a limited time. Memory only.
     grants: grants::Grants,
-    /// Time for grant lifetimes, counting sleep. Injected so a test can move it.
-    grant_clock: Box<dyn FnMut() -> Duration>,
+    /// Time for grant lifetimes, counting sleep. Injected so a test can move it or fail it.
+    grant_clock: grants::Continuous,
+    /// The owner of the console device. Injected so a test can switch the user.
+    console_owner: ConsoleOwner,
+    /// When the console owner was last compared with this process's user.
+    console_checked: Option<Instant>,
+    /// A notice for the desktop window about something that ended local access or a grant
+    /// with nobody asking. Fixed text only: it never holds a path, a name or a value.
+    notice: Option<&'static str>,
     /// The vault locked while a holder existed. The endpoint stays open for held grants only.
     locked: bool,
     /// Suspended by a vault action or the person's pause, not by idleness: while this
@@ -253,6 +260,48 @@ pub(crate) struct DesktopAccess {
 fn random_id() -> String {
     data_encoding::HEXLOWER.encode(&rand::random::<[u8; 32]>())
 }
+/// Reads the user that owns the console device. `None` when it cannot be read.
+type ConsoleOwner = Box<dyn FnMut() -> Option<u32>>;
+/// The user that owns the console device, which is the user whose session is in front.
+/// When the person switches to another user, the console passes to that user.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-3] [DES-SEC]
+fn console_owner() -> Option<u32> {
+    use std::os::unix::fs::MetadataExt as _;
+    fs::metadata("/dev/console").ok().map(|meta| meta.uid())
+}
+/// The build identifier the desktop reports in its answer to `authenticate`. The package
+/// version stands in until Phase 5 derives the identifier of the build itself.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-API]
+fn desktop_build() -> String {
+    env!("CARGO_PKG_VERSION").to_owned()
+}
+/// Why a request is refused: a code alone, or a code with the whole seconds until the
+/// client may ask again.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Refusal {
+    Code(Code),
+    /// The code is one that [`Code::needs_retry_after`] holds for.
+    Wait(Code, u32),
+}
+impl From<Code> for Refusal {
+    fn from(code: Code) -> Self {
+        Self::Code(code)
+    }
+}
+/// Whole seconds left of `remaining`, rounded up so the client never asks too early, and
+/// at least 1, which is the shortest wait the protocol can state.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-4] [DES-ERR]
+fn retry_seconds(remaining: Duration) -> u32 {
+    let up = remaining
+        .as_secs()
+        .saturating_add(u64::from(remaining.subsec_nanos() > 0));
+    u32::try_from(up)
+        .unwrap_or(u32::MAX)
+        .clamp(1, protocol::MAX_RETRY_AFTER)
+}
 fn clock() -> i64 {
     jiff::Timestamp::now().as_second()
 }
@@ -262,6 +311,17 @@ fn field_id(binding: &Binding) -> Result<EntryId, Code> {
         .parse()
         .map(EntryId::from_uuid)
         .map_err(|_| Code::BindingChanged)
+}
+/// Each entry the bindings read, once, in binding order. A grant's revisions follow it.
+fn covered_entries(bindings: &[Binding]) -> Result<Vec<EntryId>, Code> {
+    let mut entries = Vec::with_capacity(bindings.len());
+    for b in bindings {
+        let entry = field_id(b)?;
+        if !entries.contains(&entry) {
+            entries.push(entry);
+        }
+    }
+    Ok(entries)
 }
 fn vault(session: &Session) -> Result<(&VaultService, PathBuf, String), Code> {
     let service = session.access_service().ok_or(Code::Locked)?;
@@ -334,10 +394,10 @@ impl DesktopAccess {
             declined: BTreeMap::new(),
             focus: None,
             grants: grants::Grants::default(),
-            grant_clock: {
-                let mut clock = grants::Continuous::new();
-                Box::new(move || clock.now())
-            },
+            grant_clock: grants::Continuous::raw(),
+            console_owner: Box::new(console_owner),
+            console_checked: None,
+            notice: None,
             locked: false,
             frozen: false,
             unheld: None,
@@ -462,6 +522,7 @@ impl DesktopAccess {
         self.unheld = None;
         self.paused_projects.clear();
         self.grants_checked = None;
+        self.console_checked = None;
         self.invalidate();
         self.declined.clear();
         self.focus = None;
@@ -972,7 +1033,20 @@ impl DesktopAccess {
                     None => (Release::Approved, None),
                     Some((lifetime_secs, keep)) => {
                         let (mut values, mut marks) = (BTreeMap::new(), BTreeMap::new());
+                        // Fresh for each grant, from the crate's usual randomness source, and
+                        // kept in memory only, with the revisions and marks it keys.
                         let salt: [u8; 32] = rand::random();
+                        // What every covered entry is now, so any later change to one of them
+                        // ends the grant. An entry whose revision cannot be computed gets no
+                        // grant. [FR-2] [DES-SEC]
+                        let revisions = covered_entries(&bindings)?
+                            .into_iter()
+                            .map(|entry| {
+                                svc.access_entry_revision(entry, &salt, clock())
+                                    .map(|revision| (entry, revision))
+                                    .map_err(|_| Code::BindingChanged)
+                            })
+                            .collect::<Result<Vec<_>, Code>>()?;
                         for b in &bindings {
                             let value = svc
                                 .read_access_field(field_id(b)?, &b.field, clock())
@@ -1000,6 +1074,7 @@ impl DesktopAccess {
                             lifetime_secs,
                             holder: keep.then(|| grants::Holder::new(values)),
                             marks,
+                            revisions,
                             salt,
                             expires_at: u64::try_from(clock())
                                 .unwrap_or_default()
@@ -1120,26 +1195,27 @@ impl DesktopAccess {
         route: &Arc<Route>,
         op: Operation,
         now: Instant,
-    ) -> Result<Option<ResultBody>, Code> {
+    ) -> Result<Option<ResultBody>, Refusal> {
         if !route.connected() {
-            return Err(Code::Cancelled);
+            return Err(Code::Cancelled.into());
         }
         self.storage()?;
         let conn = route.connection;
-        if let Operation::Authenticate { role, bearer } = op {
+        // The client's build is not compared: it detects a stale helper and proves nothing.
+        if let Operation::Authenticate { role, bearer, .. } = op {
             if self.peers.contains_key(&conn) {
-                return Err(Code::Replay);
+                return Err(Code::Replay.into());
             }
             let peer = self
                 .storage()?
                 .authenticate(role, bearer.expose())
                 .ok_or(Code::Unpaired)?;
             self.peers.insert(conn, (peer, role));
-            return Ok(Some(ResultBody::Authenticated));
+            return Ok(Some(ResultBody::Session { build: desktop_build() }));
         }
         let is_pair = matches!(op, Operation::PairBegin { .. } | Operation::PairConfirm { .. });
         if !is_pair && !self.peers.contains_key(&conn) {
-            return Err(Code::Unpaired);
+            return Err(Code::Unpaired.into());
         }
         // With the vault locked only a held grant is served. Everything else, pairing
         // included, is answered `locked` before any project, template or program is read.
@@ -1150,34 +1226,44 @@ impl DesktopAccess {
                 self.grants_checked = None;
                 self.keep_grants(Some(open), now);
             }
-            return self.held_only(route, op, Code::Locked, now);
+            return Ok(self.held_only(route, op, Code::Locked, now)?);
         };
         if self.paused {
             if is_pair {
-                return Err(Code::Denied);
+                return Err(Code::Denied.into());
             }
             // A vault action or the person's pause: nothing is served, a grant's plan included.
             if self.frozen {
-                return Err(Code::Suspended);
+                return Err(Code::Suspended.into());
             }
-            // Idle suspension spares a held grant. It is served from its holder.
-            return self.held_only(route, op, Code::Suspended, now);
+            // Idle suspension spares a held grant. It is served from its holder, but only
+            // after it is compared with the open vault, which a person may have edited
+            // since the suspension began. [FR-2]
+            self.grants_checked = None;
+            self.keep_grants(Some(s), now);
+            // Not compared, so not served: a save may hold the vault, and what it saves
+            // may be an edit this grant has not been compared with.
+            // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-SEC]
+            if Self::vault_unavailable(s) {
+                return Err(Code::Suspended.into());
+            }
+            return Ok(self.held_only(route, op, Code::Suspended, now)?);
         }
         if s.is_busy() || s.prompt.is_some() {
-            return Err(if is_pair { Code::Denied } else { Code::Busy });
+            return Err(if is_pair { Code::Denied } else { Code::Busy }.into());
         }
         let (svc, _, _) = vault(s)?;
         match op {
             Operation::PairBegin { role, label } => {
                 if self.peers.contains_key(&conn) {
-                    return Err(Code::Replay);
+                    return Err(Code::Replay.into());
                 }
                 // The frame reader checked the label. Check it again where it is stored.
                 if label
                     .as_deref()
                     .is_some_and(|label| !template::valid_client_label(label))
                 {
-                    return Err(Code::InvalidRequest);
+                    return Err(Code::InvalidRequest.into());
                 }
                 let en = self
                     .enrollment
@@ -1217,14 +1303,7 @@ impl DesktopAccess {
                     }
                     Operation::CheckBindings { project, environment } if role == Role::Terminal => {
                         let environment = environment.as_deref();
-                        let project = self.registered_project(&project, environment).map_err(|code| {
-                            if code == Code::MissingBinding {
-                                self.project_outcome(&peer, Path::new(&project), environment, now)
-                                    .unwrap_or(code)
-                            } else {
-                                code
-                            }
-                        })?;
+                        let project = self.registered_or_quiet(&peer, &project, environment, now)?;
                         self.served(&project, environment)?;
                         let parsed = launch::template(&project, environment)?.0;
                         let bindings = parsed
@@ -1250,7 +1329,7 @@ impl DesktopAccess {
                         argv,
                     } if role == Role::Terminal => {
                         self.admit(conn, Some(&peer))?;
-                        let project = self.registered_project(&project, environment.as_deref())?;
+                        let project = self.registered_or_quiet(&peer, &project, environment.as_deref(), now)?;
                         self.served(&project, environment.as_deref())?;
                         // Template digest, bindings and prompt all come from this one scope.
                         let (scope, parsed) = launch::Scope::prepare(project, environment)?;
@@ -1258,7 +1337,7 @@ impl DesktopAccess {
                             .canonicalize()
                             .map_err(|_| Code::PlanChanged)?;
                         if !program.to_str().is_some_and(oxidevault_access::protocol::displayable) {
-                            return Err(Code::InvalidRequest);
+                            return Err(Code::InvalidRequest.into());
                         }
                         let identity = launch::Identity::executable(&program)?;
                         // A grant that covers this exact plan releases without a prompt.
@@ -1324,7 +1403,7 @@ impl DesktopAccess {
                         Ok(None)
                     }
                     Operation::LaunchAck { .. } | Operation::LaunchFailed { .. } if role == Role::Terminal => {
-                        self.receipt(conn, op)
+                        Ok(self.receipt(conn, op)?)
                     }
                     Operation::WorkflowStatus {
                         project,
@@ -1333,7 +1412,7 @@ impl DesktopAccess {
                     } if role == Role::Terminal => {
                         self.admit(conn, Some(&peer))?;
                         // A workflow lookup carries no environment, so it uses the default one.
-                        let project = self.registered_project(&project, None)?;
+                        let project = self.registered_or_quiet(&peer, &project, None, now)?;
                         self.served(&project, None)?;
                         let binding = self.binding(s, &project, None, &binding, false)?;
                         self.enqueue(route, peer, s.revision, Action::Workflow { binding, revision }, now)?;
@@ -1345,14 +1424,20 @@ impl DesktopAccess {
                         origin: site,
                         action,
                         nonce,
+                        fields,
                     } if role == Role::Browser => {
+                        // Least release for one page step is not served yet, so a step that
+                        // asks for one field is refused rather than given both.
+                        if fields != FillFields::Both {
+                            return Err(Code::WrongCapability.into());
+                        }
                         self.admit(conn, Some(&peer))?;
                         if origin(&site)? != site || origin(&action)? != site {
-                            return Err(Code::InvalidRequest);
+                            return Err(Code::InvalidRequest.into());
                         }
                         let choices = logins(svc, &site);
                         if choices.is_empty() {
-                            return Err(Code::MissingBinding);
+                            return Err(Code::MissingBinding.into());
                         }
                         self.enqueue(
                             route,
@@ -1377,10 +1462,10 @@ impl DesktopAccess {
                             .filter(|t| t.connection == conn && t.peer == peer)
                             .ok_or(Code::Replay)?;
                         if now >= t.expires || t.revision != s.revision {
-                            return Err(Code::Expired);
+                            return Err(Code::Expired.into());
                         }
                         if !logins(svc, &t.origin).iter().any(|login| login.id == t.entry) {
-                            return Err(Code::BindingChanged);
+                            return Err(Code::BindingChanged.into());
                         }
                         let read = |field: &str| {
                             svc.read_access_field(t.entry, field, clock())
@@ -1390,8 +1475,8 @@ impl DesktopAccess {
                         let body = bounded(
                             &route.id,
                             ResultBody::Login {
-                                username: read("UserName")?,
-                                password: read("Password")?,
+                                username: Some(read("UserName")?),
+                                password: Some(read("Password")?),
                             },
                         )?;
                         let event = t.event.clone();
@@ -1420,9 +1505,9 @@ impl DesktopAccess {
                         Ok(Some(ResultBody::Authenticated))
                     }
                     Operation::ListProjects {} if role == Role::Terminal => {
-                        bounded(&route.id, ResultBody::projects(self.listed_projects(s))).map(Some)
+                        Ok(bounded(&route.id, ResultBody::projects(self.listed_projects(s))).map(Some)?)
                     }
-                    _ => Err(Code::WrongCapability),
+                    _ => Err(Code::WrongCapability.into()),
                 }
             }
         }
@@ -1471,6 +1556,10 @@ impl DesktopAccess {
     /// Serve what arrived and expire what is due. `s` is `None` while the vault is
     /// locked: then only held grants are served.
     pub(crate) fn tick(&mut self, s: Option<&Session>, now: Instant) -> bool {
+        // Before anything is served: after a user switch nothing more is.
+        if self.end_on_user_switch(now) {
+            return true;
+        }
         let mut changed = self.keep_grants(s, now);
         if self.server.is_none() {
             return changed;
@@ -1528,8 +1617,11 @@ impl DesktopAccess {
                         Ok(Some(body)) => {
                             route.send(self.epoch(), Ok(body));
                         }
-                        Err(code) => {
+                        Err(Refusal::Code(code)) => {
                             route.send(self.epoch(), Err(code));
+                        }
+                        Err(Refusal::Wait(code, seconds)) => {
+                            route.send_wait(self.epoch(), code, seconds);
                         }
                         Ok(None) => {}
                     }
@@ -1837,12 +1929,12 @@ impl DesktopAccess {
         project: &str,
         environment: Option<String>,
         now: Instant,
-    ) -> Result<(), Code> {
+    ) -> Result<(), Refusal> {
         if environment
             .as_deref()
             .is_some_and(|name| !template::valid_environment(name))
         {
-            return Err(Code::InvalidRequest);
+            return Err(Code::InvalidRequest.into());
         }
         let key = ProjectKey {
             path: lexical_project(project)?,
@@ -1860,11 +1952,13 @@ impl DesktopAccess {
             return if ask.route.connection == route.connection && ask.key == key {
                 Ok(())
             } else {
-                Err(Code::Busy)
+                Err(Code::Busy.into())
             };
         }
-        if let Some(code) = self.project_outcome(pair, &key.path, key.environment.as_deref(), now) {
-            return Err(code);
+        // In the quiet time after the person's answer no card is made, so nothing is
+        // announced either.
+        if let Some(refusal) = self.project_outcome(pair, &key.path, key.environment.as_deref(), now) {
+            return Err(refusal);
         }
         // A new request is a prompt, and a pair has one prompt at a time: it waits until
         // the pair's pending approval is answered or ends.
@@ -1879,9 +1973,38 @@ impl DesktopAccess {
         Ok(())
     }
 
-    fn project_outcome(&self, pair: &str, path: &Path, environment: Option<&str>, now: Instant) -> Option<Code> {
-        self.declined.get(pair).and_then(|(key, code, until)| {
-            (key.path == path && key.environment.as_deref() == environment && now < *until).then_some(*code)
+    /// The answer for a project the person answered a moment ago, during its quiet time.
+    /// After **Not now** it is `declined` with the whole seconds left, so the client can
+    /// say how long to wait. After a card that ran out unanswered it stays `expired`.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-4] [DES-ERR] [DES-API]
+    fn project_outcome(&self, pair: &str, path: &Path, environment: Option<&str>, now: Instant) -> Option<Refusal> {
+        let (key, code, until) = self.declined.get(pair)?;
+        if key.path != path || key.environment.as_deref() != environment || now >= *until {
+            return None;
+        }
+        Some(if code.needs_retry_after() {
+            Refusal::Wait(*code, retry_seconds(until.saturating_duration_since(now)))
+        } else {
+            Refusal::Code(*code)
+        })
+    }
+
+    /// [`Self::registered_project`], except that an unknown project in its quiet time is
+    /// answered as [`Self::project_outcome`] says, for `setup` and `run` alike.
+    fn registered_or_quiet(
+        &self,
+        pair: &str,
+        project: &str,
+        environment: Option<&str>,
+        now: Instant,
+    ) -> Result<PathBuf, Refusal> {
+        self.registered_project(project, environment).map_err(|code| {
+            let quiet = (code == Code::MissingBinding)
+                .then(|| lexical_project(project).ok())
+                .flatten()
+                .and_then(|path| self.project_outcome(pair, &path, environment, now));
+            quiet.unwrap_or(Refusal::Code(code))
         })
     }
 
@@ -1924,15 +2047,16 @@ impl DesktopAccess {
         Ok(ask)
     }
 
-    /// Drop a project request. Nothing is read from the folder. For [`DECLINED_QUIET`] the
-    /// same pair asking for the same project receives the previous refusal.
+    /// Drop a project request: the person's **Not now**. Nothing is read from the folder. For
+    /// [`DECLINED_QUIET`] the same pair asking for the same project receives `declined` with
+    /// the time left, and no card.
     ///
     /// # Errors
     /// The request has expired or was already answered.
     pub(crate) fn decline_project(&mut self, id: u64, now: Instant) -> Result<(), String> {
         let ask = self.take_project_request(id, now)?;
         self.declined
-            .insert(ask.pair, (ask.key, Code::Denied, now + DECLINED_QUIET));
+            .insert(ask.pair, (ask.key, Code::Declined, now + DECLINED_QUIET));
         Ok(())
     }
 
@@ -2234,6 +2358,13 @@ const GRANT_RECHECK: Duration = Duration::from_secs(2);
 const CLOSE_SETTLE: Duration = Duration::from_secs(1);
 /// The longest the endpoint waits for that acknowledgement.
 const CLOSE_GRACE: Duration = Duration::from_secs(5);
+/// Shown when the grant clock could not be read and every grant it was asked about ended.
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-1] [DES-ERR]
+const CLOCK_FAILED: &str = "Timed approvals ended because the system clock could not be read.";
+/// Shown when another user took the console and local access was turned off.
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-3] [DES-SEC]
+const USER_SWITCHED: &str =
+    "Local access was turned off because another user took over this computer. Turn it on to use it again.";
 
 /// One active grant as the grants list shows it. It names keys and never holds a value.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2336,7 +2467,8 @@ impl DesktopAccess {
 
     /// Active grants in the order they were approved.
     pub(crate) fn grants(&mut self) -> Vec<GrantRow> {
-        let clock = (self.grant_clock)();
+        // Display only. A failed read shows no time left; the next check ends the grant.
+        let clock = self.grant_clock.now().unwrap_or(Duration::MAX);
         self.grants
             .iter()
             .map(|grant| GrantRow {
@@ -2517,10 +2649,45 @@ impl DesktopAccess {
         let _ = self.shutdown(GrantEndReason::Quit);
     }
 
-    /// The person is logging out of the computer.
-    #[allow(dead_code, reason = "called when the platform reports a logout")]
+    /// The person is leaving their session: every grant ends with `logout`, every holder is
+    /// wiped and the endpoint closes. Only **Turn on** in the desktop window opens it again.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-3] [DES-SEC]
     pub(crate) fn logout(&mut self) {
         let _ = self.shutdown(GrantEndReason::Logout);
+    }
+
+    /// Fast user switching. While the endpoint is open, compare the owner of the console
+    /// device with this process's user on the grant recheck interval. When another user
+    /// has the console, or its owner cannot be read, run [`Self::logout`] and report that
+    /// it did. Local access stays off when the person switches back.
+    ///
+    /// No `unsafe` code is needed for this, unlike the system's session notifications. If
+    /// an attended switch shows that the console owner does not change, remove this check
+    /// and its call in [`Self::tick`] and state user switching as a limit instead.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-3] [DES-SEC]
+    fn end_on_user_switch(&mut self, now: Instant) -> bool {
+        if self.server.is_none()
+            || self
+                .console_checked
+                .is_some_and(|at| now.saturating_duration_since(at) < GRANT_RECHECK)
+        {
+            return false;
+        }
+        self.console_checked = Some(now);
+        // Fail closed: an owner that cannot be read is not known to be this user.
+        if (self.console_owner)() == Some(nix::unistd::geteuid().as_raw()) {
+            return false;
+        }
+        self.logout();
+        self.notice = Some(USER_SWITCHED);
+        true
+    }
+
+    /// The notice for the desktop window, read once: a grant clock failure or a user switch.
+    pub(crate) fn take_notice(&mut self) -> Option<&'static str> {
+        self.notice.take()
     }
 
     fn pair_label(&self, pair: &str) -> String {
@@ -2573,6 +2740,17 @@ impl DesktopAccess {
         ending.len()
     }
 
+    /// The grant clock could not be read. Without the elapsed time no grant can be shown to
+    /// be inside its lifetime, so every grant the reading was for ends, recorded as expired,
+    /// and the desktop says why.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-1] [DES-ERR]
+    fn clock_failed(&mut self, ends: impl Fn(&grants::Grant) -> bool) {
+        if self.end_grants(GrantEndReason::Lifetime, ends) > 0 {
+            self.notice = Some(CLOCK_FAILED);
+        }
+    }
+
     /// With the vault locked and no holder left, close the endpoint unless the answer to
     /// a final release is still on its way.
     fn close_unheld(&mut self) {
@@ -2581,15 +2759,42 @@ impl DesktopAccess {
         }
     }
 
+    /// The session has no vault service to compare with, only because a save or an upgrade
+    /// holds it. The vault is unchanged in the meantime as far as the broker can tell, which
+    /// is not the same as a comparison that was made and failed.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-SEC] [DES-ERR]
+    fn vault_unavailable(s: &Session) -> bool {
+        s.is_busy() || s.access_service().is_none()
+    }
+
     /// End every grant that ran out or whose plan changed, and close the endpoint when
     /// the last holder has ended while the vault is locked.
     fn keep_grants(&mut self, s: Option<&Session>, now: Instant) -> bool {
         let mut changed = false;
-        if !self.grants.is_empty() {
-            let clock = (self.grant_clock)();
+        let clock = if self.grants.is_empty() {
+            None
+        } else {
+            let clock = self.grant_clock.now();
+            if clock.is_none() {
+                self.clock_failed(|_| true);
+                changed = true;
+            }
+            clock
+        };
+        if let Some(clock) = clock {
             // Compare with the vault whenever it is open, also after an unlock that has
             // not turned local access back on: a held value must not outlive a change.
-            let vault = s.filter(|s| !self.paused && (!self.locked || self.same_vault(s)));
+            // An idle suspension leaves the vault readable, so held grants are compared with
+            // it then too. Only a vault action, which may be rewriting it, skips the look.
+            // A save or upgrade that began during an idle suspension is such an action, yet
+            // the desktop never freezes the broker for it: the session has no vault service
+            // for the time, so the look is skipped as it is for a freeze. It is not a
+            // comparison that failed, so no grant ends for it, and it is not recorded as a
+            // comparison made, so the first look after it compares every grant.
+            // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-SEC] [DES-ERR]
+            let paused = !self.locked && s.is_some_and(Self::vault_unavailable);
+            let vault = s.filter(|s| !self.frozen && !paused && (!self.locked || self.same_vault(s)));
             let revision = vault.map_or(0, |s| s.revision);
             let due = self
                 .grants_checked
@@ -2606,7 +2811,7 @@ impl DesktopAccess {
                 }
             }
             if due {
-                self.grants_checked = Some((revision, now));
+                self.grants_checked = (!paused).then_some((revision, now));
             }
         }
         if self.locked && self.server.is_some() {
@@ -2651,7 +2856,9 @@ impl DesktopAccess {
             return Some(GrantEndReason::TemplateChanged);
         }
         let Some(s) = s else {
-            // No vault to compare with: the stored bindings and the holder are checked.
+            // No vault to compare with: the stored bindings and the holder are checked. The
+            // entry revisions and the bound values cannot be read without the vault, so they
+            // are compared at the first look at the open vault, before anything is served.
             let kept = terms.bindings.iter().all(|b| {
                 self.stored_run_binding(b) == Some(b.id.as_str())
                     && terms.holder.as_ref().is_none_or(|holder| holder.value(&b.id).is_some())
@@ -2666,6 +2873,27 @@ impl DesktopAccess {
         let Ok((svc, _, _)) = vault(s) else {
             return Some(GrantEndReason::BindingChanged);
         };
+        // Every covered entry must be exactly as it was at approval: not moved, nor a group
+        // above it, not recycled, deleted or expired, and no field, tag or attachment edited,
+        // whether the binding reads it or not. This runs before the bindings are looked up,
+        // so an entry that is gone ends the grant as a change to the entry. A revision that
+        // cannot be computed is a change. With no vault open the check waits: see above.
+        // [FR-2] [DES-SEC]
+        let unchanged = covered_entries(&terms.bindings).is_ok_and(|entries| {
+            entries.len() == terms.revisions.len()
+                && entries
+                    .iter()
+                    .zip(&terms.revisions)
+                    .all(|(entry, (approved_entry, approved))| {
+                        entry == approved_entry
+                            && svc
+                                .access_entry_revision(*entry, &terms.salt, clock())
+                                .is_ok_and(|current| current == *approved)
+                    })
+        });
+        if !unchanged {
+            return Some(grants::ENTRY_CHANGED);
+        }
         for b in &terms.bindings {
             let current = self.binding(
                 s,
@@ -2680,6 +2908,9 @@ impl DesktopAccess {
             // The bound field must hold what it held at approval. A changed, missing or
             // unreadable field ends the grant, so a held value is never served stale and
             // a new value is never released without a prompt. Any failure counts as changed.
+            // The entry revision above already covers this field. This check is kept: it
+            // compares the bound value itself, whatever the revision's encoding, and it is
+            // the direct proof that a holder's copy still equals the vault. [FR-2]
             let same = field_id(b)
                 .ok()
                 .and_then(|entry| svc.read_access_field(entry, &b.field, clock()).ok())
@@ -2695,7 +2926,12 @@ impl DesktopAccess {
     /// Record a new grant and count the approved release as its first use. Both records
     /// are written before the grant can release anything.
     fn open_grant(&mut self, terms: grants::Terms) -> Result<(Release, u64), Code> {
-        let now = (self.grant_clock)();
+        // A lifetime needs a start. Without a clock reading no grant is created and the
+        // approved request fails. [FR-1] [DES-ERR]
+        let Some(now) = self.grant_clock.now() else {
+            self.notice = Some(CLOCK_FAILED);
+            return Err(Code::Unavailable);
+        };
         let (pair, expires_at, lifetime_secs, after_lock) = (
             terms.pair.clone(),
             terms.expires_at,
@@ -2778,7 +3014,12 @@ impl DesktopAccess {
         {
             return Err(Code::Busy);
         }
-        let clock = (self.grant_clock)();
+        let Some(clock) = self.grant_clock.now() else {
+            // The lifetime cannot be checked, so the grant ends and the request is treated
+            // as one no grant covers. [FR-1] [DES-ERR]
+            self.clock_failed(|grant| grant.ordinal == ordinal);
+            return Ok(None);
+        };
         // Before anything is written: a grant that ran out or whose plan changed ends
         // here, and the request is treated as one no grant covers.
         if let Some(reason) = self.grant_fault(s, ordinal, clock) {
@@ -3042,7 +3283,9 @@ fn held_run(grant: &grants::Grant, seen: grants::Unattended, ended: Option<Grant
 impl DesktopAccess {
     /// Replace the grant clock with one the test moves, in milliseconds.
     pub(crate) fn set_grant_clock(&mut self, millis: Arc<std::sync::atomic::AtomicU64>) {
-        self.grant_clock = Box::new(move || Duration::from_millis(millis.load(std::sync::atomic::Ordering::Acquire)));
+        self.grant_clock = grants::Continuous::new(Box::new(move || {
+            Some(Duration::from_millis(millis.load(std::sync::atomic::Ordering::Acquire)))
+        }));
     }
 
     /// SHA-256 of every value in every holder: all the field values this broker keeps.
@@ -3116,6 +3359,9 @@ mod tests {
         fs::create_dir(temp.path().join("project")).expect("project");
         let project = temp.path().join("project").canonicalize().expect("canonical project");
         let mut access = DesktopAccess::at(temp.path().join("profile"));
+        // The console belongs to this user whoever runs the tests. The user switch tests
+        // set their own owner.
+        access.console_owner = Box::new(|| Some(nix::unistd::geteuid().as_raw()));
         session.read_with(cx, |s, _| access.enable(s)).expect("enable");
         Desk {
             setup_connections: vec![],
@@ -3277,14 +3523,17 @@ mod tests {
     }
 
     struct Sent {
-        result: Result<Option<ResultBody>, Code>,
+        result: Result<Option<ResultBody>, Refusal>,
         _peer: UnixStream,
         replies: mpsc::Receiver<(u64, Reply)>,
     }
 
     impl Sent {
         fn code(&self) -> Option<Code> {
-            self.result.as_ref().err().copied()
+            match self.result {
+                Err(Refusal::Code(code) | Refusal::Wait(code, _)) => Some(code),
+                Ok(_) => None,
+            }
         }
 
         fn shown(&self) -> bool {
@@ -3344,6 +3593,7 @@ mod tests {
                     origin: "https://login.example.com".into(),
                     action: "https://login.example.com/login".into(),
                     nonce: "n1".into(),
+                    fields: FillFields::Both,
                 },
                 cx,
             )
@@ -3762,7 +4012,10 @@ mod tests {
         assert_eq!(bindings.get("sample"), Some(&BindingState::Ready));
         assert_eq!(bindings.get("extra"), Some(&BindingState::Missing));
         // No binding and no added project for this environment. The default never stands in.
-        assert_eq!(check(&mut desk, Some("prod"), cx).err(), Some(Code::MissingBinding));
+        assert_eq!(
+            check(&mut desk, Some("prod"), cx).err(),
+            Some(Refusal::Code(Code::MissingBinding))
+        );
         let stored = &desk.access.store.as_ref().expect("store").state.bindings;
         assert_eq!(stored.len(), 2);
         assert_ne!(stored[0].entry, stored[1].entry);
@@ -3952,18 +4205,22 @@ mod tests {
         // A repeat is answered `shown` and leaves the one request, with its expiry, as it was.
         let later = start + Duration::from_secs(5);
         assert_eq!(show(&mut desk, 1, &absent, later, cx), Ok(true));
-        assert_eq!(show(&mut desk, 2, &absent, later, cx), Err(Code::Busy));
+        assert_eq!(show(&mut desk, 2, &absent, later, cx), Err(Refusal::Code(Code::Busy)));
         let asks = desk.access.project_requests(later);
         assert_eq!((asks.len(), asks[0].id), (1, id));
         assert_eq!(asks[0].remaining, policy::TIMEOUT - Duration::from_secs(5));
         // Another project from that pair still waits for the first answer.
-        assert_eq!(show(&mut desk, 1, &other, later, cx), Err(Code::Busy));
+        assert_eq!(show(&mut desk, 1, &other, later, cx), Err(Refusal::Code(Code::Busy)));
 
-        // Declined: the same project stays away for the quiet time, on either connection.
+        // Declined: the same project stays away for the quiet time, on either connection, and
+        // the answer says how many whole seconds are left, rounded up.
         desk.access.decline_project(id, later).expect("decline");
         let quiet = later + DECLINED_QUIET - Duration::from_millis(1);
         for connection in [1, 2] {
-            assert_eq!(show(&mut desk, connection, &absent, quiet, cx), Err(Code::Denied));
+            assert_eq!(
+                show(&mut desk, connection, &absent, quiet, cx),
+                Err(Refusal::Wait(Code::Declined, 1))
+            );
         }
         assert!(desk.access.project_requests(quiet).is_empty());
         assert!(desk.access.take_focus().is_none() && desk.projects(cx).is_empty());
@@ -4011,6 +4268,123 @@ mod tests {
         decline_one(&mut desk, cx);
         desk.access.disable().expect("disable");
         assert!(desk.access.declined.is_empty());
+    }
+
+    /// After **Not now**, `show_project`, `check_bindings` and `launch` for that folder are each
+    /// answered `declined` with the whole seconds left, rounded up. No card is made and nothing
+    /// is announced. Once the quiet time is over the card is shown again.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-4] [DES-ERR]
+    #[gpui::test]
+    fn after_not_now_the_folder_is_declined_with_the_wait_and_no_card(cx: &mut TestAppContext) {
+        let mut desk = desk(cx);
+        let folder = desk.temp.path().canonicalize().expect("temp").join("declined");
+        fs::create_dir(&folder).expect("folder");
+        fs::write(folder.join(".env.oxidevault"), "SAMPLE={{sample}}\n").expect("template");
+        let pair = desk.client(1, Role::Terminal, "Terminal A");
+        desk.attach(2, &pair, Role::Terminal);
+        let path = folder.to_str().expect("test path").to_owned();
+        let ask = |desk: &mut Desk, op: Operation, at: Instant, cx: &mut TestAppContext| {
+            let (route, _peer, _replies) = Route::for_test(2, "r1");
+            let access = &mut desk.access;
+            desk.session
+                .read_with(cx, |s, _| access.request(Some(s), &Arc::new(route), op, at))
+                .map(|body| matches!(body, Some(ResultBody::Shown)))
+        };
+        let show = || Operation::ShowProject {
+            project: path.clone(),
+            environment: None,
+        };
+        let (mut watch, mut posted) = (notify::Watch::default(), Posted::default());
+
+        let start = Instant::now();
+        assert_eq!(ask(&mut desk, show(), start, cx), Ok(true));
+        let id = desk.access.project_requests(start)[0].id;
+        assert_eq!(desk.announce(&mut watch, &mut posted), 1);
+        desk.access.decline_project(id, start).expect("not now");
+        desk.announce(&mut watch, &mut posted);
+
+        let during = start + Duration::from_millis(10_500);
+        let requests = [
+            ("show_project", show()),
+            (
+                "check_bindings",
+                Operation::CheckBindings {
+                    project: path.clone(),
+                    environment: None,
+                },
+            ),
+            (
+                "launch",
+                Operation::Launch {
+                    project: path.clone(),
+                    environment: None,
+                    executable: "/bin/echo".into(),
+                    argv: vec![],
+                },
+            ),
+        ];
+        for (name, op) in requests {
+            // 19.5 seconds are left, which is stated as 20.
+            assert_eq!(
+                ask(&mut desk, op, during, cx),
+                Err(Refusal::Wait(Code::Declined, 20)),
+                "{name}"
+            );
+            assert!(desk.access.project_requests(during).is_empty(), "{name}: no card");
+            assert!(desk.access.pending(during).is_none(), "{name}: no approval");
+            assert!(desk.access.waiting_requests(during).is_empty(), "{name}");
+            assert_eq!(desk.announce(&mut watch, &mut posted), 1, "{name}: nothing announced");
+        }
+        // The last moment of the quiet time still states a whole second.
+        let last = start + DECLINED_QUIET - Duration::from_millis(1);
+        assert_eq!(ask(&mut desk, show(), last, cx), Err(Refusal::Wait(Code::Declined, 1)));
+        // After the wait the card is shown again, as a new request.
+        let after = start + DECLINED_QUIET;
+        assert_eq!(ask(&mut desk, show(), after, cx), Ok(true));
+        let again = desk.access.project_requests(after);
+        assert_eq!(again.len(), 1);
+        assert_ne!(again[0].id, id);
+        assert_eq!(desk.announce(&mut watch, &mut posted), 2);
+    }
+
+    #[test]
+    fn a_wait_is_whole_seconds_rounded_up_and_at_least_one() {
+        assert_eq!(retry_seconds(Duration::ZERO), 1);
+        assert_eq!(retry_seconds(Duration::from_nanos(1)), 1);
+        assert_eq!(retry_seconds(Duration::from_secs(1)), 1);
+        assert_eq!(retry_seconds(Duration::from_millis(1_001)), 2);
+        assert_eq!(retry_seconds(DECLINED_QUIET), 30);
+        assert_eq!(retry_seconds(Duration::MAX), protocol::MAX_RETRY_AFTER);
+    }
+
+    /// The answer to `authenticate` is the version 4 `session` answer with the desktop's build.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-API]
+    #[gpui::test]
+    fn authenticate_is_answered_with_the_desktop_build(cx: &mut TestAppContext) {
+        let mut desk = desk(cx);
+        let token = random_id();
+        desk.access
+            .storage()
+            .expect("store")
+            .add_pair(Role::Terminal, "Terminal A", &token)
+            .expect("pair");
+        let sent = desk.send(
+            1,
+            Operation::Authenticate {
+                role: Role::Terminal,
+                bearer: Bearer::new(token).expect("bearer"),
+                build: "synthetic-client-build".into(),
+            },
+            cx,
+        );
+        let Ok(Some(ResultBody::Session { build })) = sent.result else {
+            panic!("expected the session answer");
+        };
+        assert_eq!(build, env!("CARGO_PKG_VERSION"));
+        assert!(protocol::valid_build(&build));
+        assert!(desk.access.peers.contains_key(&1));
     }
 
     #[gpui::test]
@@ -4112,7 +4486,7 @@ mod tests {
         let owner = desk.access.clients()[1].id.clone();
         assert_eq!(
             desk.access.project_outcome(&owner, &absent, None, late),
-            Some(Code::Expired)
+            Some(Refusal::Code(Code::Expired))
         );
         let absent = desk.temp.path().join("another-folder");
         // Suspension, as on idle or a vault action, drops a request and refuses new ones.

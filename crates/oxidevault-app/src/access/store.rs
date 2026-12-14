@@ -1238,6 +1238,71 @@ mod tests {
         assert_eq!(rows[0].scope, "grant-1 · stopped");
     }
 
+    /// A synthetic journal in the shape the Sprint 09 build writes: labelled pairs, bindings
+    /// for the default and a named environment and a workflow, projects, and administrative,
+    /// run and grant records.
+    const SPRINT_09_JOURNAL: &str = include_str!("fixtures/policy-sprint-09.log");
+
+    /// [NFR-2] A journal written by the Sprint 09 build opens unchanged: pairs and bindings load
+    /// intact, the state reads back to the same bytes, and a save writes it back without loss.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-DATA]
+    #[test]
+    fn a_journal_written_by_the_sprint_09_build_opens_unchanged() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("policy.log");
+        fs::write(&path, SPRINT_09_JOURNAL).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let mut store = Store::open(root.path()).unwrap();
+        // Nothing was rewritten on open, and the state serializes to the stored line.
+        assert_eq!(fs::read_to_string(&path).unwrap(), SPRINT_09_JOURNAL);
+        assert_eq!(
+            format!("{}\n", serde_json::to_string(&store.state).unwrap()),
+            SPRINT_09_JOURNAL
+        );
+        let pairs = &store.state.pairs;
+        assert_eq!(pairs.len(), 2);
+        assert_eq!(pairs[0].client.as_deref(), Some("editor-2"));
+        assert_eq!(pairs[0].created.as_deref(), Some("2026-12-01T09:00:00Z"));
+        assert!(pairs[1].client.is_none());
+        assert!(
+            store
+                .authenticate(Role::Terminal, "synthetic-sprint-09-pair-token")
+                .is_some()
+        );
+        assert!(
+            store
+                .authenticate(Role::Browser, "synthetic-sprint-09-browser-token")
+                .is_some()
+        );
+        let bindings = &store.state.bindings;
+        assert_eq!(bindings.len(), 3);
+        assert_eq!(bindings[1].environment.as_deref(), Some("staging"));
+        assert_eq!(bindings[1].field, "UserName");
+        assert_eq!(bindings[2].destination, Some((11, 15)));
+        assert!(matches!(bindings[2].purpose, BindingPurpose::Workflow { .. }));
+        assert_eq!(store.state.projects.len(), 2);
+        let before = lines(&store).pop().unwrap();
+        // A save: every stored member is written back as it was, beside the new record.
+        store.vault = "c9".repeat(32);
+        store.admin(AdminRecord::Enable {}).unwrap();
+        drop(store);
+        let mut reopened = Store::open(root.path()).unwrap();
+        reopened.vault = "c9".repeat(32);
+        let after = lines(&reopened).pop().unwrap();
+        for member in ["version", "pairs", "bindings", "projects"] {
+            assert_eq!(after[member], before[member], "{member}");
+        }
+        let events = after["events"].as_array().unwrap();
+        assert_eq!(events.len(), before["events"].as_array().unwrap().len() + 1);
+        assert_eq!(events[..events.len() - 1], before["events"].as_array().unwrap()[..]);
+        let rows = reopened.history_rows();
+        assert!(
+            rows.iter()
+                .any(|row| row.operation == HistoryOperation::Grant(GrantKind::GrantEnded))
+        );
+    }
+
     #[test]
     fn journal_written_before_environments_loads_in_the_default_environment() {
         let root = tempfile::tempdir().unwrap();

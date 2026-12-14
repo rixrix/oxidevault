@@ -425,6 +425,7 @@ impl<'a> Rig<'a> {
             Operation::Authenticate {
                 role: Role::Terminal,
                 bearer: Bearer::new(bearer.expose().to_owned()).expect("bearer"),
+                build: "synthetic-build".into(),
             },
             self.cx,
         );
@@ -435,7 +436,7 @@ impl<'a> Rig<'a> {
     fn peer(&mut self, client: usize) -> Peer {
         let (peer, login) = self.login(client);
         assert!(
-            matches!(login, Outcome::Success(ResultBody::Authenticated)),
+            matches!(login, Outcome::Success(ResultBody::Session { .. })),
             "client {client} authenticates"
         );
         peer
@@ -999,7 +1000,7 @@ fn revoking_one_client_leaves_the_other_four_paired(cx: &mut TestAppContext) {
             assert!(!scope.folder.join("revoked-ran").exists());
             assert_eq!(rig.pending(), 0, "a revoked client reaches no card");
         } else {
-            assert!(matches!(login, Outcome::Success(ResultBody::Authenticated)));
+            assert!(matches!(login, Outcome::Success(ResultBody::Session { .. })));
             assert_eq!(status.code, Some(0), "client {client}: {}", status.stderr);
             assert_eq!((&facts["pair"], &facts["ready"]), (&"paired".into(), &true.into()));
             assert_eq!(

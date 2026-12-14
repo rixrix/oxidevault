@@ -46,6 +46,7 @@ fn ended_text(reason: Option<GrantEndReason>) -> &'static str {
         Some(GrantEndReason::ProgramChanged) => "Program changed",
         Some(GrantEndReason::HistoryWriteFailed) => "Record could not be written",
         Some(GrantEndReason::Logout) => "Logged out",
+        Some(GrantEndReason::EntryChanged) => "Entry changed",
     }
 }
 

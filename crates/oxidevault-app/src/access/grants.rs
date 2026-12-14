@@ -5,47 +5,73 @@
 //! values of its own bindings in the core's wiping container. Dropping the grant wipes them.
 //!
 //! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-18] [DES-GRANT]
+//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-1] [FR-2] [DES-SEC]
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::Duration;
 
+use nix::time::{ClockId, clock_gettime};
 use oxidevault_access::history::{GrantEndReason, MAX_ACTIVE_GRANTS, grant_use_limit, valid_grant_lifetime};
-use oxidevault_core::AccessFieldValue;
+use oxidevault_core::{AccessFieldValue, AccessRevision, EntryId};
 
 use super::launch;
 use super::store::Binding;
 
-/// Time since this clock was made, counting time the machine was asleep.
+/// The end reason recorded when an entry a grant covers changed in any way, or its
+/// revision could not be computed. Every caller and test names this constant.
 ///
-/// The standard monotonic clock stops while the machine sleeps, and the wall clock can be
-/// set. Each reading adds the larger of the two steps since the last reading, so the total
-/// never goes back, never runs slower than awake time, and includes sleep whenever the wall
-/// clock moved across it. A wall clock set forward ends a grant early. A wall clock set back
-/// during sleep is the one case that hides that sleep.
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-DATA]
+pub(super) const ENTRY_CHANGED: GrantEndReason = GrantEndReason::EntryChanged;
+
+/// One reading of a clock for grant lifetimes, or `None` when it could not be read.
+pub(super) type ClockSource = Box<dyn FnMut() -> Option<Duration>>;
+
+/// Time on `CLOCK_MONOTONIC_RAW`, which counts time the machine was asleep and does not
+/// follow changes to the wall clock, so a lifetime is measured in elapsed time whatever
+/// the wall clock does. `None` when the clock cannot be read.
+///
+/// `nix` does not name this clock for Apple targets, so the identifier is built from the
+/// C library's constant with the safe [`ClockId::from_raw`].
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-1] [DES-SEC]
+pub(super) fn raw_monotonic() -> Option<Duration> {
+    let now = clock_gettime(ClockId::from_raw(nix::libc::CLOCK_MONOTONIC_RAW)).ok()?;
+    // A negative or out-of-range reading is no reading: it would wrap into a far future.
+    let seconds = u64::try_from(now.tv_sec()).ok()?;
+    let nanos = u32::try_from(now.tv_nsec()).ok().filter(|n| *n < 1_000_000_000)?;
+    Some(Duration::new(seconds, nanos))
+}
+
+/// The clock grant lifetimes are measured on. The source is injected so a test can move it.
+///
+/// A reading is refused when the source fails or goes back: either means the elapsed time
+/// is unknown, and an unknown elapsed time must end a grant rather than extend it.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-1] [DES-SEC] [DES-ERR]
 pub(super) struct Continuous {
-    awake: Instant,
-    dated: SystemTime,
-    total: Duration,
+    source: ClockSource,
+    last: Option<Duration>,
 }
 
 impl Continuous {
-    pub(super) fn new() -> Self {
-        Self {
-            awake: Instant::now(),
-            dated: SystemTime::now(),
-            total: Duration::ZERO,
-        }
+    pub(super) fn new(source: ClockSource) -> Self {
+        Self { source, last: None }
     }
 
-    pub(super) fn now(&mut self) -> Duration {
-        let (awake, dated) = (Instant::now(), SystemTime::now());
-        let step = awake
-            .saturating_duration_since(self.awake)
-            .max(dated.duration_since(self.dated).unwrap_or_default());
-        self.total = self.total.saturating_add(step);
-        (self.awake, self.dated) = (awake, dated);
-        self.total
+    /// The system's raw monotonic clock.
+    pub(super) fn raw() -> Self {
+        Self::new(Box::new(raw_monotonic))
+    }
+
+    /// The time now, or `None` when it cannot be known.
+    pub(super) fn now(&mut self) -> Option<Duration> {
+        let now = (self.source)()?;
+        if self.last.is_some_and(|last| now < last) {
+            return None;
+        }
+        self.last = Some(now);
+        Some(now)
     }
 }
 
@@ -92,6 +118,10 @@ pub(super) struct Terms {
     /// with `salt`. Compared after a vault change, so only a grant whose own field
     /// changed ends. The salt is random per grant and both stay in memory.
     pub marks: BTreeMap<String, [u8; 32]>,
+    /// The revision of every entry the grant covers at approval, under `salt`. Any move,
+    /// recycle, delete or edit of one of them changes its revision and ends the grant.
+    /// Memory only, like the salt: never journalled, recorded or formatted.
+    pub revisions: Vec<(EntryId, AccessRevision)>,
     pub salt: [u8; 32],
     /// Wall-clock end in Unix seconds, for display only.
     pub expires_at: u64,
@@ -284,6 +314,7 @@ mod tests {
             lifetime_secs,
             holder: None,
             marks: BTreeMap::new(),
+            revisions: vec![],
             salt: [0; 32],
             expires_at: 1,
         }
@@ -345,20 +376,40 @@ mod tests {
         assert_eq!(grants.get(id).expect("grant").used, 2);
     }
 
+    /// A clock source the test sets, in seconds. `None` is a failed read.
+    fn scripted(readings: Arc<Mutex<Option<u64>>>) -> Continuous {
+        Continuous::new(Box::new(move || {
+            readings.lock().expect("readings").map(Duration::from_secs)
+        }))
+    }
+
     #[test]
-    fn the_sleep_counting_clock_never_goes_back_and_never_runs_slower_than_awake_time() {
-        let mut clock = Continuous::new();
-        let first = clock.now();
-        // The wall clock was set far back: the reading still follows awake time.
-        clock.dated = SystemTime::now() + Duration::from_secs(86_400);
-        thread::sleep(Duration::from_millis(20));
-        let second = clock.now();
-        assert!(second >= first + Duration::from_millis(20));
-        // The wall clock moved an hour while the awake clock did not: that hour counts.
-        clock.dated = SystemTime::now() - Duration::from_secs(3_600);
-        let third = clock.now();
-        assert!(third >= second + Duration::from_secs(3_600));
-        assert!(clock.now() >= third);
+    fn the_grant_clock_reads_the_raw_monotonic_clock() {
+        // Bracketed by two direct reads of the raw clock. The uptime clock behind the
+        // standard monotonic type stops during sleep, so on a machine that has ever slept
+        // a reading from it would fall below the first bracket.
+        let raw =
+            || Duration::from(clock_gettime(ClockId::from_raw(nix::libc::CLOCK_MONOTONIC_RAW)).expect("raw clock"));
+        let before = raw();
+        let reading = raw_monotonic().expect("the raw clock can be read");
+        let after = raw();
+        assert!(before <= reading && reading <= after);
+        let mut clock = Continuous::raw();
+        let first = clock.now().expect("reading");
+        assert!(clock.now().expect("reading") >= first);
+    }
+
+    #[test]
+    fn a_failed_read_or_a_step_back_gives_no_time() {
+        let readings = Arc::new(Mutex::new(Some(100)));
+        let mut clock = scripted(readings.clone());
+        assert_eq!(clock.now(), Some(Duration::from_secs(100)));
+        *readings.lock().expect("readings") = None;
+        assert_eq!(clock.now(), None, "a failed read");
+        *readings.lock().expect("readings") = Some(99);
+        assert_eq!(clock.now(), None, "a reading earlier than the last one");
+        *readings.lock().expect("readings") = Some(160);
+        assert_eq!(clock.now(), Some(Duration::from_secs(160)));
     }
 
     #[test]
