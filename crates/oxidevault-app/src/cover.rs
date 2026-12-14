@@ -7,13 +7,13 @@
 //!
 //! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AppContext as _, ClickEvent, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, Render, SharedString, Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathPromptOptions, Render, SharedString, Styled as _, Subscription, Task, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{InputEvent, InputState};
@@ -26,6 +26,9 @@ use crate::unlock::{key_file_row, password_row, typed_credentials};
 
 /// The longest wait after a wrong answer.
 const LONGEST_DELAY: Duration = Duration::from_secs(30);
+
+/// How long an answer that nobody submits stays in the fields after the last input.
+const FORGET_AFTER: Duration = Duration::from_secs(30);
 
 /// The wait after the given number of wrong answers in a row: 1, 2, 4, 8, 16, then 30 seconds.
 fn retry_delay(wrong: u32) -> Duration {
@@ -50,6 +53,8 @@ pub struct CoverView {
     session: Entity<Session>,
     password: Entity<InputState>,
     key_file: Option<PathBuf>,
+    /// The key file that was offered when the cover came up.
+    offered: Option<PathBuf>,
     /// The last answer was wrong. Which part was wrong is not known here.
     refused: bool,
     checking: bool,
@@ -60,6 +65,8 @@ pub struct CoverView {
     wrong: u32,
     wait_until: Option<Instant>,
     quitting: Quitting,
+    /// Empties the fields when it is not replaced by newer input first.
+    forget: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -69,11 +76,15 @@ impl CoverView {
     pub(crate) fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let password = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Master password"));
         let subscriptions = vec![
-            cx.subscribe_in(&password, window, |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.submit(window, cx);
-                }
-            }),
+            cx.subscribe_in(
+                &password,
+                window,
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => this.submit(window, cx),
+                    InputEvent::Change => this.forget_later(window, cx),
+                    _ => {}
+                },
+            ),
             cx.subscribe_in(
                 &session,
                 window,
@@ -82,10 +93,11 @@ impl CoverView {
                 },
             ),
         ];
-        let key_file = session.read(cx).expected_key_file();
+        let key_file = session.read(cx).offered_key_file();
         Self {
             session,
             password,
+            offered: key_file.clone(),
             key_file,
             refused: false,
             checking: false,
@@ -93,6 +105,7 @@ impl CoverView {
             wrong: 0,
             wait_until: None,
             quitting: Quitting::No,
+            forget: None,
             _subscriptions: subscriptions,
         }
     }
@@ -118,19 +131,31 @@ impl CoverView {
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.checking || self.wait_left(cx).is_some() {
-            return;
-        }
-        let credentials = typed_credentials(&self.password, self.key_file.clone(), cx);
-        self.checking = self
-            .session
-            .update(cx, |session, cx| session.check_credentials(credentials, cx));
-        self.busy = !self.checking;
-        if self.checking {
-            // Never keep the master password in the text field.
-            self.password.update(cx, |input, cx| input.set_value("", window, cx));
+        let taken = !self.checking && self.wait_left(cx).is_none();
+        let credentials = taken.then(|| typed_credentials(&self.password, self.key_file.clone(), cx));
+        // Never keep the master password in the text field, also when nothing checks it now.
+        self.password.update(cx, |input, cx| input.set_value("", window, cx));
+        if let Some(credentials) = credentials {
+            self.checking = self
+                .session
+                .update(cx, |session, cx| session.check_credentials(credentials, cx));
+            self.busy = !self.checking;
         }
         cx.notify();
+    }
+
+    /// The answer changed. Without more input it is forgotten after a while, so a person who
+    /// walks away from a half finished answer leaves nothing that opens the vault.
+    fn forget_later(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.forget = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(FORGET_AFTER).await;
+            this.update_in(cx, |this, window, cx| {
+                this.password.update(cx, |input, cx| input.set_value("", window, cx));
+                this.key_file.clone_from(&this.offered);
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     fn finish(&mut self, accepted: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -169,16 +194,30 @@ impl CoverView {
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(mut paths))) = paths.await else { return };
             let Some(path) = paths.pop() else { return };
-            this.update(cx, |this, cx| this.set_key_file(Some(path), cx)).ok();
+            this.update_in(cx, |this, window, cx| this.set_key_file(Some(path), window, cx))
+                .ok();
         })
         .detach();
     }
 
     /// Choose a key file, as the file dialog would.
     #[doc(hidden)]
-    pub fn set_key_file(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+    pub fn set_key_file(&mut self, path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         self.key_file = path;
+        self.forget_later(window, cx);
         cx.notify();
+    }
+
+    /// The key file that the cover names now.
+    #[doc(hidden)]
+    pub fn key_file(&self) -> Option<&Path> {
+        self.key_file.as_deref()
+    }
+
+    /// Whether the password field is empty.
+    #[doc(hidden)]
+    pub fn is_blank(&self, cx: &App) -> bool {
+        self.password.read(cx).value().is_empty()
     }
 
     /// The message under the fields, if any.
@@ -211,7 +250,6 @@ impl CoverView {
                 div().debug_selector(|| "cover-discard".into()).child(
                     Button::new("cover-discard")
                         .label("Discard changes and quit…")
-                        .disabled(self.checking)
                         .on_click(cx.listener(|this, _, window, cx| this.set_quitting(Quitting::Confirm, window, cx))),
                 ),
             ),
@@ -222,7 +260,6 @@ impl CoverView {
                         .danger()
                         .icon(icon(Ph::Trash))
                         .label("Discard and quit")
-                        .disabled(self.checking)
                         .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
                             // The second half of a double click on the button before this one
                             // is no confirmation.
@@ -261,7 +298,6 @@ impl Render for CoverView {
         let theme = cx.theme();
         let (border, card, page, danger) = (theme.border, theme.popover, theme.sidebar, theme.danger);
         let waiting = self.wait_left(cx).is_some();
-        let new_key = self.session.read(cx).has_pending_key_change();
         v_flex()
             .debug_selector(|| "cover".into())
             .size_full()
@@ -291,15 +327,15 @@ impl Render for CoverView {
                                     .child("Your unsaved changes are kept"),
                             )
                             .child(hint(
-                                "The vault was idle, so its content is hidden. Enter your master password to continue.",
+                                "The vault was idle, so its content is hidden. Enter your master password, \
+                                 key file or both to continue.",
                                 cx,
                             ))
-                            .when(new_key, |el| {
-                                el.child(hint(
-                                    "You changed the master key and have not saved yet. Enter the new one.",
-                                    cx,
-                                ))
-                            }),
+                            // Always shown, because it must not tell that there was a change.
+                            .child(hint(
+                                "If you changed the master key and have not saved yet, enter the new one.",
+                                cx,
+                            )),
                     )
                     .child(
                         v_flex()
@@ -308,7 +344,7 @@ impl Render for CoverView {
                             .child(key_file_row(
                                 self.key_file.as_ref(),
                                 self.checking,
-                                cx.listener(|this, _, _, cx| this.set_key_file(None, cx)),
+                                cx.listener(|this, _, window, cx| this.set_key_file(None, window, cx)),
                                 cx.listener(|this, _, window, cx| this.pick_key_file(window, cx)),
                                 cx,
                             )),

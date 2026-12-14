@@ -224,6 +224,11 @@ impl Vault {
         }
     }
 
+    /// See [`crate::VaultService::has_password`].
+    pub(crate) fn has_password(&self) -> bool {
+        self.keys.has_password()
+    }
+
     /// A copy of everything a command can change, to undo a failed batch.
     pub(crate) fn snapshot(&self) -> (Database, bool) {
         (self.db.clone(), self.dirty)

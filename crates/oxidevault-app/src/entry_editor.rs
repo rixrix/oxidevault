@@ -448,7 +448,8 @@ impl EntryEditor {
         }
     }
 
-    fn visible_attachment_names(&self) -> Vec<String> {
+    #[doc(hidden)]
+    pub fn visible_attachment_names(&self) -> Vec<String> {
         self.attachments
             .iter()
             .map(|a| a.name.clone())
@@ -772,7 +773,18 @@ impl EntryEditor {
         cx.notify();
     }
 
-    fn add_file(&mut self, cx: &mut Context<Self>) {
+    /// True while the vault is covered. Says then why no file is attached.
+    fn refuse_file_while_covered(&mut self, cx: &Context<Self>) -> bool {
+        let covered = self.session.read(cx).is_covered();
+        if covered {
+            self.error = Some("The vault was idle, so the file was not attached. Attach it again.".into());
+        }
+        covered
+    }
+
+    /// Choose files to attach. Also called by headless tests.
+    #[doc(hidden)]
+    pub fn add_file(&mut self, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -781,6 +793,11 @@ impl EntryEditor {
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = paths.await else { return };
+            // The file picker can outlast the idle time. The draft stays as it was left.
+            let idle = this.update(cx, |this, cx| this.refuse_file_while_covered(cx));
+            if idle.unwrap_or(true) {
+                return;
+            }
             for path in paths {
                 let name = path
                     .file_name()
@@ -791,10 +808,8 @@ impl EntryEditor {
                     .spawn(async move { std::fs::read(&path) })
                     .await;
                 this.update(cx, |this, cx| match read {
-                    // The file picker can outlast the idle time. The draft stays as it was left.
-                    _ if this.session.read(cx).is_covered() => {
-                        this.error = Some("The vault was idle, so the file was not attached. Attach it again.".into());
-                    }
+                    // So can the read.
+                    _ if this.refuse_file_while_covered(cx) => {}
                     Ok(data) => this.add_attachment_bytes(name, data, cx),
                     Err(err) => {
                         this.error = Some(format!("Couldn't read the file: {err}"));

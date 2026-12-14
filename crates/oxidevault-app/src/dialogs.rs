@@ -261,7 +261,8 @@ impl Dialogs {
                 window.focus(&self.focus, cx);
             }
             Some(Prompt::ChangeKey) => {
-                let form = cx.new(|cx| KeyForm::new(window, cx));
+                let session = self.session.clone();
+                let form = cx.new(|cx| KeyForm::for_session(session, window, cx));
                 self._key_form_subscription =
                     Some(cx.subscribe_in(&form, window, |this, _, _: &KeyFormEvent, window, cx| {
                         this.accept(window, cx);
@@ -373,7 +374,15 @@ impl Dialogs {
         let target = cx.prompt_for_new_path(&dir, Some("oxidevault-export.csv"));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(path))) = target.await else { return };
-            this.update(cx, |this, cx| this.export_to(&path, cx)).ok();
+            this.update(cx, |this, cx| {
+                // The file picker can outlast the idle time.
+                if this.session.read(cx).is_covered() {
+                    this.error = Some("The vault was idle, so nothing was exported. Export it again.".into());
+                    return;
+                }
+                this.export_to(&path, cx);
+            })
+            .ok();
         })
         .detach();
     }

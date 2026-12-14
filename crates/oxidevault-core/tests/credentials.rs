@@ -308,3 +308,72 @@ fn an_unsaved_key_change_is_what_an_open_vault_accepts() {
         .expect("the new credentials after a save");
     assert_refused(&service, old(), "the old credentials after a save");
 }
+
+/// Whether a password is part of the credentials, also after a change that is not saved yet.
+#[test]
+fn an_open_vault_says_whether_a_password_protects_it() {
+    let open = |vault: &str, credentials: Credentials| {
+        let (dir, path) = scratch_copy(vault);
+        (dir, VaultService::unlock(&path, credentials).expect(vault))
+    };
+    let (_dir, mut service) = open("keyfile-xml2.kdbx", key_only(key("xml2.keyx")));
+    assert!(!service.has_password(), "a key file alone");
+    service.change_credentials(both(key("hex64.key"))).expect("change");
+    assert!(service.has_password(), "the new credentials count at once");
+    service.change_credentials(key_only(key("hex64.key"))).expect("change");
+    assert!(!service.has_password());
+    let (_dir, service) = open("keyfile-xml2-password.kdbx", both(key("xml2.keyx")));
+    assert!(service.has_password(), "a password and a key file");
+    let (_dir, service) = open("interop-sample.kdbx", Credentials::password(password(FIXTURE_PASSWORD)));
+    assert!(service.has_password(), "a password alone");
+}
+
+/// The largest key file that is read, as `credentials.rs` states it.
+const LARGEST_KEY_FILE: u64 = 64 * 1024 * 1024;
+
+#[test]
+fn a_key_file_over_the_size_limit_is_refused() {
+    let (dir, path) = scratch_copy("keyfile-xml2.kdbx");
+    let large = dir.path().join("large.key");
+    let file = std::fs::File::create(&large).expect("create");
+    file.set_len(LARGEST_KEY_FILE + 1).expect("one byte too many");
+    let err = VaultService::unlock(&path, key_only(large.clone())).expect_err("too large");
+    assert!(matches!(err, UnlockError::KeyFile { .. }), "{err:?}");
+    assert!(err.to_string().ends_with("it is larger than 64 MB"), "{err}");
+
+    // At the limit it is read, and it is not this vault's key.
+    file.set_len(LARGEST_KEY_FILE).expect("the limit");
+    let err = VaultService::unlock(&path, key_only(large)).expect_err("another key");
+    assert!(matches!(err, UnlockError::WrongPassword), "{err:?}");
+}
+
+/// Opening a named pipe waits for a writer, which never comes. The answer must not wait for it.
+#[cfg(unix)]
+#[test]
+fn a_key_file_that_is_not_a_regular_file_is_refused_at_once() {
+    let (dir, path) = scratch_copy("keyfile-xml2.kdbx");
+    let pipe = dir.path().join("pipe.key");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .expect("mkfifo");
+    assert!(made.success());
+    let link = dir.path().join("link.key");
+    std::os::unix::fs::symlink(&pipe, &link).expect("link");
+    let (done, answers) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let open = VaultService::unlock(&path, key_only(key("xml2.keyx"))).expect("unlock");
+        for file in [pipe, link, PathBuf::from("/dev/zero")] {
+            let unlock = VaultService::unlock(&path, key_only(file.clone())).expect_err("not a key file");
+            assert!(matches!(unlock, UnlockError::KeyFile { .. }), "{unlock:?}");
+            assert!(unlock.to_string().ends_with("it is not a regular file"), "{unlock}");
+            // The check of an open vault gives its one answer for this too.
+            assert_refused(&open, key_only(file), "not a regular file");
+        }
+        done.send(()).ok();
+    });
+    answers
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("an answer for each, without waiting for a writer");
+    drop(dir);
+}

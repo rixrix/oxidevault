@@ -136,6 +136,11 @@ impl Panel {
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(folders))) = paths.await else { return };
             this.update_in(cx, |panel, window, cx| {
+                // The folder picker can outlast the idle time.
+                if panel.covered {
+                    panel.fail("The vault was idle, so no folder was added. Choose it again.", cx);
+                    return;
+                }
                 panel
                     .environment
                     .update(cx, |input, cx| input.set_value("", window, cx));

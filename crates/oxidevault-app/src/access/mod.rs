@@ -573,6 +573,11 @@ impl DesktopAccess {
         self.declined.clear();
         self.paused = true;
     }
+    /// The idle time passed while local access was already suspended. Idle time ends every grant
+    /// that is not marked to keep working, whatever suspended it. Returns whether one ended.
+    pub(crate) fn end_unmarked_at_idle(&mut self) -> bool {
+        self.end_grants(GrantEndReason::IdleSuspended, |grant| !grant.held()) > 0
+    }
     pub(crate) fn resume(&mut self) {
         self.paused = false;
         self.frozen = false;
@@ -2515,6 +2520,16 @@ impl DesktopAccess {
     /// Grants that keep working while the vault is locked. The lock screen shows this count.
     pub(crate) fn held_grants(&self) -> usize {
         self.grants.held()
+    }
+
+    /// How many held grants a request is served from while the idle vault `s` is covered. None is
+    /// after a save or another vault action suspended local access, or while one has the vault.
+    pub(crate) fn held_grants_served(&self, s: &Session) -> usize {
+        if self.server.is_none() || self.frozen || Self::vault_unavailable(s) {
+            0
+        } else {
+            self.grants.held()
+        }
     }
 
     /// The vault is locked and the endpoint is open for held grants only.

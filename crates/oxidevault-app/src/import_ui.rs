@@ -353,7 +353,15 @@ impl ImportView {
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(mut paths))) = paths.await else { return };
             let Some(path) = paths.pop() else { return };
-            this.update(cx, |this, cx| this.open_path(path, cx)).ok();
+            this.update(cx, |this, cx| {
+                // The file picker can outlast the idle time. The dialog stays as it was left.
+                if this.session.read(cx).is_covered() {
+                    this.error = Some("The vault was idle, so the file was not opened. Choose it again.".into());
+                    return;
+                }
+                this.open_path(path, cx);
+            })
+            .ok();
         })
         .detach();
     }

@@ -306,6 +306,8 @@ pub(crate) struct Panel {
     checkout_read: Option<ApprovalId>,
     /// The **Not installed** browser group is open.
     absent_open: bool,
+    /// The window is covered, so this screen is hidden and takes no folder from a picker.
+    pub covered: bool,
     /// Folders chosen in the picker and waiting for a confirmation, in order.
     adding: VecDeque<Adding>,
     filter: Option<HistoryOperation>,
@@ -733,6 +735,7 @@ impl Panel {
             checkout: None,
             checkout_read: None,
             absent_open: false,
+            covered: false,
             adding: VecDeque::new(),
             filter: None,
             filter_project: None,

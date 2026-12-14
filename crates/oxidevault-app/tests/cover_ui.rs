@@ -2,18 +2,26 @@
 //! what it hides and refuses, and what the right master key brings back.
 //!
 //! The test platform builds no accessibility tree. An element that is not drawn has no node in
-//! it, so these tests check that no view of the vault is drawn.
+//! it, so these tests check that no view of the vault is drawn. Some run with a text system that
+//! records every line of text the window lays out, and compare all of them with what the cover
+//! may show. Pictures are not recorded.
 //!
 //! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP] [DES-TEST]
 // The clock these tests move can be replaced in debug builds only.
 #![cfg(debug_assertions)]
 
+use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gpui::{AppContext as _, ClipboardItem, Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{
+    AppContext as _, Bounds, ClipboardItem, DevicePixels, Entity, EntityInputHandler as _, FontId, GlyphId, Modifiers,
+    NoopTextSystem, PlatformTextSystem, RenderGlyphParams, Size, TestAppContext, VisualTestContext,
+};
+use gpui_component::input::{InputState, TextareaState};
 use oxidevault_app::app::OxideVault;
 use oxidevault_app::cover::CoverView;
 use oxidevault_app::dialogs::Prompt;
@@ -28,6 +36,7 @@ const FIXTURE_PASSWORD: &str = "ov-fixture-password";
 /// The default idle time.
 const IDLE_SECONDS: u64 = 300;
 const DRAFT: &str = "synthetic-draft-password";
+const READ_ONLY_REASON: &str = "Group[Synthetic group]/EnableAutoType would change";
 
 /// Preferences are process-global in tests (one override file), so tests here run one at a time.
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -64,12 +73,29 @@ impl<'a> Rig<'a> {
     }
 
     fn with_prefs(settings: &str, cx: &'a mut TestAppContext) -> Self {
+        Self::open("interop-sample.kdbx", None, FIXTURE_PASSWORD, settings, cx)
+    }
+
+    /// Unlock a copy of a fixture. A key file is remembered for the vault, as after an earlier
+    /// unlock, so the unlock screen offers both.
+    fn open(
+        fixture: &str,
+        key_file: Option<&Path>,
+        password: &str,
+        settings: &str,
+        cx: &'a mut TestAppContext,
+    ) -> Self {
         let guard = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("vault.kdbx");
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kdbx/interop-sample.kdbx");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/kdbx")
+            .join(fixture);
         std::fs::copy(fixture, &path).expect("copy fixture");
-        std::fs::write(dir.path().join("prefs.conf"), settings).expect("preferences");
+        let remembered = key_file.map_or_else(String::new, |file| {
+            format!("last_vault={}\nlast_key_file={}\n", path.display(), file.display())
+        });
+        std::fs::write(dir.path().join("prefs.conf"), remembered + settings).expect("preferences");
         prefs::set_file_override(dir.path().join("prefs.conf"));
         let original = std::fs::read(&path).expect("vault");
         cx.update(|cx| {
@@ -80,14 +106,15 @@ impl<'a> Rig<'a> {
         });
         let mut opened = None;
         let window = cx.add_window(|window, cx| {
-            let view = cx.new(|cx| OxideVault::new(Some(path.clone()), window, cx));
+            let initial = key_file.is_none().then(|| path.clone());
+            let view = cx.new(|cx| OxideVault::new(initial, window, cx));
             opened = Some(view.clone());
             gpui_component::Root::new(view, window, cx)
         });
         let app = opened.expect("root view");
         let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
         cx.run_until_parked();
-        cx.simulate_input(FIXTURE_PASSWORD);
+        cx.simulate_input(password);
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         let session = app.read_with(cx, |a, _| a.session()).expect("unlocked");
@@ -131,6 +158,62 @@ impl<'a> Rig<'a> {
             .unwrap_or_else(|| panic!("missing {selector}"));
         self.cx.simulate_click(bounds.center(), Modifiers::none());
         self.cx.run_until_parked();
+    }
+
+    /// Click without letting any background work run, before or after.
+    fn click_at_once(&mut self, selector: &'static str) {
+        self.cx.update(|window, cx| window.draw(cx).clear(cx));
+        let position = self
+            .cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("missing {selector}"))
+            .center();
+        self.cx.update(|window, cx| {
+            let down = gpui::MouseDownEvent {
+                position,
+                click_count: 1,
+                ..Default::default()
+            };
+            window.dispatch_event(gpui::PlatformInput::MouseDown(down), cx);
+            let up = gpui::MouseUpEvent {
+                position,
+                click_count: 1,
+                ..Default::default()
+            };
+            window.dispatch_event(gpui::PlatformInput::MouseUp(up), cx);
+        });
+    }
+
+    fn set_prompt(&mut self, prompt: Prompt) -> Entity<oxidevault_app::dialogs::Dialogs> {
+        self.session.update(self.cx, |s, cx| s.set_prompt(Some(prompt), cx));
+        self.cx.run_until_parked();
+        self.shell.read_with(self.cx, |s, _| s.dialogs())
+    }
+
+    /// Open the real Details dialog about a read-only vault, with a reason that names a group.
+    fn open_details(&mut self) {
+        self.session.update(self.cx, |s, cx| {
+            s.read_only_reason = Some(READ_ONLY_REASON.into());
+            cx.notify();
+        });
+        self.click("vault-read-only-details");
+        assert!(self.shown("vault-read-only-diagnostic"));
+    }
+
+    fn offered_key_file(&mut self) -> Option<PathBuf> {
+        let cover = self.cover().expect("cover");
+        cover.read_with(self.cx, |cover, _| cover.key_file().map(Path::to_path_buf))
+    }
+
+    fn choose_key_file(&mut self, file: Option<PathBuf>) {
+        let cover = self.cover().expect("cover");
+        self.cx
+            .update(|window, cx| cover.update(cx, |cover, cx| cover.set_key_file(file, window, cx)));
+    }
+
+    fn blank(&mut self) -> bool {
+        let cover = self.cover().expect("cover");
+        cover.read_with(self.cx, CoverView::is_blank)
     }
 
     fn elapse(&mut self, seconds: u64) {
@@ -495,12 +578,7 @@ fn wrong_answers_keep_the_cover_and_wait_longer_each_time(cx: &mut TestAppContex
         rig.cx.background_executor.advance_clock(Duration::from_millis(1));
         rig.cx.run_until_parked();
         assert_eq!(rig.message().as_deref(), Some("Wrong password or key file."));
-        // Clear what was typed during the wait.
-        rig.cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-            "cmd-a backspace"
-        } else {
-            "ctrl-a backspace"
-        });
+        assert!(rig.blank(), "what was typed during the wait is gone");
     }
     rig.answer(FIXTURE_PASSWORD);
     rig.assert_open();
@@ -519,7 +597,6 @@ fn a_missing_or_extra_key_file_is_a_wrong_answer(cx: &mut TestAppContext) {
         .expect("change");
     rig.elapse(IDLE_SECONDS);
     rig.assert_covered();
-    let cover = rig.cover().expect("cover");
     // The old password with the new key file, then the new password without the key file, then
     // with another one, then with one that cannot be read. The answer is always the same.
     for (password, file) in [
@@ -530,13 +607,13 @@ fn a_missing_or_extra_key_file_is_a_wrong_answer(cx: &mut TestAppContext) {
         ("", Some(key("hex64.key"))),
         ("", None),
     ] {
-        cover.update(rig.cx, |cover, cx| cover.set_key_file(file, cx));
+        rig.choose_key_file(file);
         rig.answer(password);
         rig.assert_covered();
         rig.elapse(30);
         assert_eq!(rig.message().as_deref(), Some("Wrong password or key file."));
     }
-    cover.update(rig.cx, |cover, cx| cover.set_key_file(Some(key("hex64.key")), cx));
+    rig.choose_key_file(Some(key("hex64.key")));
     rig.answer("synthetic-new-master");
     rig.assert_open();
     // The file still has the old master key: nothing was saved.
@@ -715,8 +792,10 @@ fn a_save_running_at_the_idle_time_finishes_behind_the_cover(cx: &mut TestAppCon
             assert!(session.read(cx).is_covered() && session.read(cx).is_saving());
             // An answer during the save is not looked at and does not count as wrong.
             window.draw(cx).clear(cx);
+            window.dispatch_keystroke(gpui::Keystroke::parse("x").expect("key"), cx);
             window.dispatch_keystroke(gpui::Keystroke::parse("enter").expect("key"), cx);
         });
+        assert!(rig.blank(), "the answer does not stay in the field");
         assert_eq!(
             rig.message().as_deref(),
             Some("The vault is still being saved. Try again in a moment.")
@@ -847,4 +926,456 @@ fn the_cover_drops_an_open_palette(cx: &mut TestAppContext) {
     rig.answer(FIXTURE_PASSWORD);
     rig.assert_open();
     assert!(empty(&mut rig), "the right answer does not bring them back");
+}
+
+/// A file picker that was open before the idle time answers under the cover. No hidden form takes
+/// the file, and after the right answer the same steps work.
+#[gpui::test]
+fn no_hidden_form_takes_a_file_from_an_old_picker(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx);
+    rig.rename("Synthetic unsaved title");
+    let pick = |rig: &mut Rig<'_>, file: PathBuf| {
+        assert!(rig.cx.did_prompt_for_paths());
+        rig.cx.simulate_path_prompt_response(move |_| Some(vec![file]));
+        rig.cx.run_until_parked();
+    };
+
+    // The key file of a new master key.
+    let dialogs = rig.set_prompt(Prompt::ChangeKey);
+    let form = dialogs.read_with(rig.cx, |d, _| d.key_form()).expect("key form");
+    let chosen = |rig: &mut Rig<'_>| form.read_with(rig.cx, |form, _| form.key_file().map(Path::to_path_buf));
+    rig.click("key-file-choose");
+    rig.elapse(IDLE_SECONDS);
+    rig.assert_covered();
+    pick(&mut rig, key("hex64.key"));
+    assert_eq!(chosen(&mut rig), None);
+    rig.answer(FIXTURE_PASSWORD);
+    assert_eq!(chosen(&mut rig), None);
+    rig.click("key-file-choose");
+    pick(&mut rig, key("hex64.key"));
+    assert_eq!(chosen(&mut rig), Some(key("hex64.key")));
+
+    // An export to import.
+    let export = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/imports/bitwarden-rich.json");
+    let dialogs = rig.set_prompt(Prompt::Import);
+    let import = dialogs.read_with(rig.cx, |d, _| d.import_view()).expect("import");
+    let choose = |rig: &mut Rig<'_>| {
+        rig.cx
+            .update(|window, cx| import.update(cx, |view, cx| view.proceed(window, cx)));
+    };
+    choose(&mut rig);
+    rig.elapse(IDLE_SECONDS);
+    rig.assert_covered();
+    pick(&mut rig, export.clone());
+    import.read_with(rig.cx, |view, _| {
+        assert!(view.summary().is_none() && !view.is_loading(), "nothing was read");
+        assert!(view.error().is_some_and(|error| error.contains("Choose it again")));
+    });
+    rig.answer(FIXTURE_PASSWORD);
+    choose(&mut rig);
+    pick(&mut rig, export);
+    assert!(import.read_with(rig.cx, |view, _| view.summary().is_some()));
+    rig.session.update(rig.cx, |s, cx| s.set_prompt(None, cx));
+
+    // A file to attach to an entry.
+    let editor = rig.draft();
+    let attached = |rig: &mut Rig<'_>| editor.read_with(rig.cx, |e, _| e.visible_attachment_names().len());
+    let before = attached(&mut rig);
+    editor.update(rig.cx, EntryEditor::add_file);
+    rig.elapse(IDLE_SECONDS);
+    rig.assert_covered();
+    pick(&mut rig, key("hex64.key"));
+    rig.answer(FIXTURE_PASSWORD);
+    assert_eq!(attached(&mut rig), before);
+    editor.update(rig.cx, EntryEditor::add_file);
+    pick(&mut rig, key("hex64.key"));
+    assert_eq!(attached(&mut rig), before + 1);
+}
+
+/// The save dialog for a copy of conflicting edits is open at the idle time. Its answer neither
+/// applies the open draft nor writes a file.
+#[gpui::test]
+fn an_old_picker_saves_no_recovery_copy(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx);
+    rig.rename("Synthetic unsaved title");
+    std::fs::write(&rig.path, b"synthetic replacement").expect("replace");
+    rig.original = b"synthetic replacement".to_vec();
+    rig.session.update(rig.cx, Session::save);
+    rig.cx.run_until_parked();
+    let editor = rig.draft();
+    rig.click("recovery-save-copy");
+    assert!(rig.cx.did_prompt_for_new_path());
+    rig.elapse(IDLE_SECONDS);
+    rig.assert_covered();
+    let copy = rig.dir.path().join("copy.kdbx");
+    let target = copy.clone();
+    rig.cx.simulate_new_path_selection(move |_| Some(target));
+    rig.cx.run_until_parked();
+    assert!(!copy.exists());
+    assert_eq!(
+        rig.session
+            .read_with(rig.cx, |s, _| s.status.clone())
+            .as_ref()
+            .map(AsRef::as_ref),
+        Some("The vault was idle, so no copy was saved. Save the copy again.")
+    );
+    rig.answer(FIXTURE_PASSWORD);
+    rig.assert_open();
+    assert_eq!(editor.read_with(rig.cx, EntryEditor::password_text), DRAFT);
+    assert!(rig.shell.read_with(rig.cx, Shell::has_unsaved));
+}
+
+/// The key file alone opens this vault, so the cover must not offer it: Unlock would then need
+/// nothing from the person in front of it.
+#[gpui::test]
+fn the_cover_offers_no_key_file_that_is_the_whole_key(cx: &mut TestAppContext) {
+    let file = key("xml2.keyx");
+    let mut rig = Rig::open("keyfile-xml2.kdbx", Some(&file), "", "", cx);
+    rig.rename("Synthetic unsaved title");
+    rig.elapse(IDLE_SECONDS);
+    rig.assert_covered();
+    assert_eq!(rig.offered_key_file(), None);
+    rig.click("cover-unlock");
+    rig.assert_covered();
+    rig.elapse(1);
+    rig.answer("");
+    rig.assert_covered();
+    rig.elapse(2);
+    // A file that the person chose and did not use does not stay either.
+    rig.choose_key_file(Some(file.clone()));
+    rig.elapse(29);
+    assert_eq!(rig.offered_key_file(), Some(file.clone()));
+    rig.elapse(1);
+    assert_eq!(rig.offered_key_file(), None);
+    rig.choose_key_file(Some(file));
+    rig.click("cover-unlock");
+    rig.assert_open();
+}
+
+/// With a password in the key the cover offers the file that the unlock screen offers. A file
+/// from a master-key change that is not saved yet would show that there was a change.
+#[gpui::test]
+fn the_cover_offers_the_remembered_key_file_and_not_a_new_one(cx: &mut TestAppContext) {
+    let file = key("xml2.keyx");
+    let mut rig = Rig::open("keyfile-xml2-password.kdbx", Some(&file), FIXTURE_PASSWORD, "", cx);
+    rig.rename("Synthetic unsaved title");
+    rig.elapse(IDLE_SECONDS);
+    rig.assert_covered();
+    assert_eq!(rig.offered_key_file(), Some(file.clone()));
+    rig.answer(FIXTURE_PASSWORD);
+    rig.assert_open();
+
+    let change = |rig: &mut Rig<'_>, password: Option<&str>| {
+        let new = Credentials {
+            password: password.map(|text| SecretString::new(text.into())),
+            key_file: Some(key("hex64.key")),
+        };
+        rig.session
+            .update(rig.cx, |s, cx| s.change_credentials(new, cx))
+            .expect("change");
+        rig.elapse(IDLE_SECONDS);
+        rig.assert_covered();
+    };
+    change(&mut rig, Some("synthetic-new-master"));
+    assert_eq!(rig.offered_key_file(), Some(file), "as before the change");
+    rig.choose_key_file(Some(key("hex64.key")));
+    rig.answer("synthetic-new-master");
+    rig.assert_open();
+
+    // After a change to a key file alone, the open vault's credentials count and not the file's.
+    change(&mut rig, None);
+    assert_eq!(rig.offered_key_file(), None);
+}
+
+#[gpui::test]
+fn an_answer_that_nobody_submits_is_forgotten(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx);
+    rig.draft();
+    rig.elapse(IDLE_SECONDS);
+    rig.draw();
+    rig.cx.simulate_input("ov-fixture");
+    rig.elapse(29);
+    assert!(!rig.blank());
+    // More input starts the time again.
+    rig.cx.simulate_input("-passwor");
+    rig.elapse(29);
+    assert!(!rig.blank());
+    rig.elapse(1);
+    assert!(rig.blank());
+    rig.answer("d");
+    rig.assert_covered();
+    rig.elapse(1);
+    rig.answer(FIXTURE_PASSWORD);
+    rig.assert_open();
+}
+
+/// A check of the answer can hang, for example on a key file on a disk that does not answer. The
+/// person can still leave. The test holds the check by not running any background work.
+#[gpui::test]
+fn the_app_can_quit_while_an_answer_is_checked(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx);
+    rig.rename("Synthetic unsaved title");
+    rig.elapse(IDLE_SECONDS);
+    rig.draw();
+    rig.cx.update(|window, cx| {
+        for name in ["x", "enter"] {
+            window.dispatch_keystroke(gpui::Keystroke::parse(name).expect("key"), cx);
+        }
+    });
+    let checking = |rig: &mut Rig<'_>| rig.session.read_with(rig.cx, |s, _| s.is_covered() && s.is_busy());
+    assert!(checking(&mut rig));
+    rig.cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.dispatch_action(Box::new(actions::Quit), cx);
+    });
+    rig.click_at_once("cover-discard");
+    assert!(checking(&mut rig), "nothing is discarded yet");
+    assert_eq!(rig.quits(), 0);
+    rig.click_at_once("cover-discard-confirm");
+    assert_eq!(rig.quits(), 1);
+    assert!(rig.locked());
+    // The check ends after all. The vault does not come back.
+    rig.cx.run_until_parked();
+    rig.session.read_with(rig.cx, |s, _| {
+        assert!(!s.is_covered() && !s.is_busy() && !s.is_dirty());
+        assert!(s.settings().is_none(), "no vault in the session");
+    });
+    assert_eq!(std::fs::read(&rig.path).expect("vault"), rig.original);
+}
+
+/// The system reports the wake before any timer runs. The test platform has no such report, so
+/// this calls what the report calls. That the report arrives is not tested.
+#[gpui::test]
+fn the_wake_hides_the_vault_before_any_timer(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx);
+    rig.draft();
+    let seconds = rig.sleep_clock();
+    let wake = |rig: &mut Rig<'_>| {
+        let app = rig.app.clone();
+        rig.cx
+            .update(|window, cx| app.update(cx, |app, cx| app.system_woke(window, cx)));
+    };
+    seconds.fetch_add(IDLE_SECONDS - 1, Ordering::AcqRel);
+    wake(&mut rig);
+    assert!(rig.cover().is_none());
+    seconds.fetch_add(1, Ordering::AcqRel);
+    wake(&mut rig);
+    assert!(rig.cover().is_some());
+    rig.assert_covered();
+}
+
+/// Typing is use of the app, also when a shortcut takes the key or an input method writes the
+/// text without one. A held key and a value that the app sets are not.
+#[gpui::test]
+fn every_way_of_typing_counts_and_nothing_automatic_does(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx);
+    let editor = rig.draft();
+    let field = rig.cx.update(|window, cx| cx.new(|cx| InputState::new(window, cx)));
+    let notes = rig.cx.update(|window, cx| cx.new(|cx| TextareaState::new(window, cx)));
+    rig.cx.run_until_parked();
+    let most = IDLE_SECONDS - 1;
+    type Typing<'a> = (&'a str, &'a dyn Fn(&mut Rig<'_>));
+    let typing: [Typing<'_>; 5] = [
+        ("a shortcut", &|rig| rig.cx.simulate_keystrokes("cmd-b")),
+        ("a key that the text field takes as a command", &|rig| {
+            rig.cx.simulate_keystrokes("left");
+        }),
+        ("a plain key", &|rig| rig.cx.simulate_keystrokes("x")),
+        ("an input method", &|rig| {
+            rig.cx.update(|window, cx| {
+                field.update(cx, |field, cx| field.replace_text_in_range(None, "語", window, cx));
+            });
+        }),
+        ("an input method, in a longer text", &|rig| {
+            rig.cx.update(|window, cx| {
+                notes.update(cx, |notes, cx| notes.replace_text_in_range(None, "語", window, cx));
+            });
+        }),
+    ];
+    for (name, input) in &typing {
+        rig.elapse(most);
+        input(&mut rig);
+        rig.elapse(most);
+        assert!(rig.cover().is_none(), "covered after {name}");
+        // Start again for the next one.
+        rig.cx.simulate_keystrokes("f9");
+        rig.cx.simulate_keystrokes("f10");
+    }
+
+    // The app fills in a field: nobody is there.
+    let uncover = |rig: &mut Rig<'_>| {
+        rig.assert_covered();
+        rig.answer(FIXTURE_PASSWORD);
+        rig.assert_open();
+    };
+    for _ in 0..IDLE_SECONDS / 20 {
+        rig.cx
+            .update(|window, cx| editor.update(cx, |e, cx| e.set_password(DRAFT, window, cx)));
+        rig.elapse(20);
+    }
+    uncover(&mut rig);
+
+    // Something lies on a key. It counts once, whether it moves the cursor or types.
+    for held in ["left", "y"] {
+        for _ in 0..IDLE_SECONDS / 20 {
+            rig.cx.simulate_keystrokes(held);
+            rig.elapse(20);
+        }
+        uncover(&mut rig);
+    }
+}
+
+/// Records every line of text that a window lays out.
+#[derive(Default)]
+struct Painted {
+    lines: Mutex<BTreeSet<String>>,
+    frames: AtomicU64,
+}
+
+impl Painted {
+    /// All text in the next frame. Lines of the same size are kept from one frame to the next and
+    /// not laid out again, so this changes the text size first.
+    fn next_frame(&self, rig: &mut Rig<'_>) -> BTreeSet<String> {
+        let frame = self.frames.fetch_add(1, Ordering::AcqRel) + 1;
+        rig.cx.update(|window, cx| {
+            let size = 16. + f32::from(u16::try_from(frame).expect("few frames")) / 64.;
+            gpui_component::Theme::global_mut(cx).font_size = gpui::px(size);
+            self.lines.lock().expect("lines").clear();
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        let lines = self.lines.lock().expect("lines");
+        lines.iter().filter(|line| !line.trim().is_empty()).cloned().collect()
+    }
+}
+
+struct RecordingText(Arc<Painted>);
+
+impl PlatformTextSystem for RecordingText {
+    fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> gpui::Result<()> {
+        NoopTextSystem.add_fonts(fonts)
+    }
+    fn all_font_names(&self) -> Vec<String> {
+        NoopTextSystem.all_font_names()
+    }
+    fn font_id(&self, font: &gpui::Font) -> gpui::Result<FontId> {
+        NoopTextSystem.font_id(font)
+    }
+    fn font_metrics(&self, font: FontId) -> gpui::FontMetrics {
+        NoopTextSystem.font_metrics(font)
+    }
+    fn typographic_bounds(&self, font: FontId, glyph: GlyphId) -> gpui::Result<Bounds<f32>> {
+        NoopTextSystem.typographic_bounds(font, glyph)
+    }
+    fn advance(&self, font: FontId, glyph: GlyphId) -> gpui::Result<Size<f32>> {
+        NoopTextSystem.advance(font, glyph)
+    }
+    fn glyph_for_char(&self, font: FontId, ch: char) -> Option<GlyphId> {
+        NoopTextSystem.glyph_for_char(font, ch)
+    }
+    fn glyph_raster_bounds(&self, params: &RenderGlyphParams) -> gpui::Result<Bounds<DevicePixels>> {
+        NoopTextSystem.glyph_raster_bounds(params)
+    }
+    fn rasterize_glyph(
+        &self,
+        params: &RenderGlyphParams,
+        bounds: Bounds<DevicePixels>,
+    ) -> gpui::Result<(Size<DevicePixels>, Vec<u8>)> {
+        NoopTextSystem.rasterize_glyph(params, bounds)
+    }
+    fn recommended_rendering_mode(&self, font: FontId, size: gpui::Pixels) -> gpui::TextRenderingMode {
+        NoopTextSystem.recommended_rendering_mode(font, size)
+    }
+    fn layout_line(&self, text: &str, font_size: gpui::Pixels, runs: &[gpui::FontRun]) -> gpui::LineLayout {
+        self.0.lines.lock().expect("lines").insert(text.to_owned());
+        NoopTextSystem.layout_line(text, font_size, runs)
+    }
+}
+
+/// Run a test with a window whose text is recorded.
+fn with_painted_text(test: fn(&mut TestAppContext, &Painted)) {
+    gpui::run_test_once(
+        0,
+        Box::new(move |dispatcher| {
+            let painted = Arc::new(Painted::default());
+            let text = Arc::new(RecordingText(painted.clone()));
+            let mut cx = TestAppContext::build_with_text_system(dispatcher, None, text);
+            test(&mut cx, &painted);
+            cx.run_until_parked();
+            cx.update(|cx| {
+                cx.background_executor().forbid_parking();
+                cx.quit();
+            });
+            cx.run_until_parked();
+        }),
+    );
+}
+
+/// Everything the cover says, whatever is behind it. With a dialog of the component library open
+/// above the vault, which the cover has to close.
+#[test]
+fn the_cover_paints_its_own_words_and_nothing_else() {
+    with_painted_text(|cx, painted| {
+        let file = key("xml2.keyx");
+        let mut rig = Rig::open("keyfile-xml2-password.kdbx", Some(&file), FIXTURE_PASSWORD, "", cx);
+        rig.rename("Synthetic unsaved title");
+        rig.draft();
+        let new = Credentials {
+            password: Some(SecretString::new("synthetic-new-master".into())),
+            key_file: Some(key("hex64.key")),
+        };
+        rig.session
+            .update(rig.cx, |s, cx| s.change_credentials(new, cx))
+            .expect("change");
+        rig.open_details();
+        let open = painted.next_frame(&mut rig);
+        for text in ["Synthetic unsaved title", READ_ONLY_REASON] {
+            assert!(
+                open.iter().any(|line| line.contains(text)),
+                "the recorder sees {text:?}"
+            );
+        }
+
+        rig.elapse(IDLE_SECONDS);
+        // The first frame under the cover already has nothing else in it.
+        let covered = painted.next_frame(&mut rig);
+        let words: BTreeSet<String> = [
+            "Your unsaved changes are kept",
+            "The vault was idle, so its content is hidden. Enter your master password, key file or both to continue.",
+            "If you changed the master key and have not saved yet, enter the new one.",
+            "Password",
+            "Master password",
+            "Key file",
+            "xml2.keyx",
+            "Clear",
+            "Choose…",
+            "Unlock",
+        ]
+        .map(String::from)
+        .into();
+        assert_eq!(covered, words);
+        rig.assert_covered();
+    });
+}
+
+/// The Details dialog is drawn above the whole window, the unlock screen included.
+#[test]
+fn a_lock_takes_the_open_details_dialog_with_it() {
+    with_painted_text(|cx, painted| {
+        let mut rig = Rig::new(cx);
+        rig.open_details();
+        let open = painted.next_frame(&mut rig);
+        assert!(open.iter().any(|line| line.contains(READ_ONLY_REASON)));
+        rig.elapse(IDLE_SECONDS);
+        assert!(rig.locked());
+        let locked = painted.next_frame(&mut rig);
+        assert!(locked.iter().any(|line| line == "Unlock your vault"), "{locked:?}");
+        assert!(!locked.iter().any(|line| line.contains(READ_ONLY_REASON)), "{locked:?}");
+        assert!(!rig.shown("vault-read-only-diagnostic"));
+        // The unlock screen has the keyboard.
+        rig.cx.simulate_input(FIXTURE_PASSWORD);
+        rig.cx.simulate_keystrokes("enter");
+        rig.cx.run_until_parked();
+        assert!(!rig.locked());
+    });
 }

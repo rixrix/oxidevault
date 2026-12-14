@@ -20,6 +20,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
+use gpui_component::dialog::DialogEntrance;
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::resizable::{ResizablePanelEvent, ResizableState, h_resizable, resizable_panel};
 use gpui_component::switch::Switch;
@@ -247,6 +248,13 @@ impl Shell {
                 this.choosing_recovery_path = false;
                 cx.notify();
                 let session = this.session.read(cx);
+                // The file picker can outlast the idle time.
+                if session.is_covered() {
+                    this.session.update(cx, |s, cx| {
+                        s.set_status("The vault was idle, so no copy was saved. Save the copy again.", cx);
+                    });
+                    return;
+                }
                 if session.is_busy() || session.recovery.is_none() {
                     return;
                 }
@@ -841,35 +849,48 @@ impl Render for Shell {
                 )
         });
 
-        let read_only_notice =
-            read_only.filter(|_| !can_upgrade && !upgrading).map(|reason| {
-                footer_notice()
+        let read_only_notice = read_only.filter(|_| !can_upgrade && !upgrading).map(|reason| {
+            footer_notice()
                 .debug_selector(|| "vault-read-only-notice".into())
                 .child(
                     v_flex()
                         .flex_1()
                         .min_w_0()
                         .gap_0p5()
-                        .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child("Vault is read-only"))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child("Vault is read-only"),
+                        )
                         .child(div().text_xs().child(
                             "OxideVault couldn’t verify that saving would preserve all vault data. You can still view \
                              your entries. To edit them, use the app that last saved this vault, then reopen it here.",
                         )),
                 )
-                .child(div().flex_none().debug_selector(|| "vault-read-only-details".into()).child(
-                    Button::new("read-only-details")
-                        .small()
-                        .label("Details")
-                        .on_click(move |_, window, cx| {
-                            let reason = reason.clone();
-                            window.open_dialog(cx, move |dialog, _, _| {
-                                dialog.title("Why this vault is read-only").child(
-                                    div().debug_selector(|| "vault-read-only-diagnostic".into()).child(reason.clone()),
-                                )
-                            });
-                        }),
-                ))
-            });
+                .child(
+                    div()
+                        .flex_none()
+                        .debug_selector(|| "vault-read-only-details".into())
+                        .child(Button::new("read-only-details").small().label("Details").on_click(
+                            move |_, window, cx| {
+                                let reason = reason.clone();
+                                window.open_dialog(cx, move |dialog, _, _| {
+                                    // The reason can name a group. Without a transition the dialog is gone
+                                    // at once when the vault locks or is covered, instead of fading out.
+                                    dialog
+                                        .entrance(DialogEntrance::None)
+                                        .title("Why this vault is read-only")
+                                        .child(
+                                            div()
+                                                .debug_selector(|| "vault-read-only-diagnostic".into())
+                                                .child(reason.clone()),
+                                        )
+                                });
+                            },
+                        )),
+                )
+        });
 
         let notice = kdbx40_notice.then(|| {
             footer_notice()

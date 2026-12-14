@@ -5,6 +5,8 @@
 
 use std::time::{Duration, Instant};
 
+use gpui::Keystroke;
+
 /// How often the open vault is checked. A check is one or two clock reads. Its timer stands
 /// still while the machine sleeps, so after a wake this is also the longest the timer alone can
 /// leave the vault on screen. The wake, the window coming to the front, input and every drawn
@@ -62,6 +64,38 @@ impl Activity {
     }
 }
 
+/// Tells a key that a person presses from one that repeats because it is held down. Something that
+/// lies on the keyboard must not keep the vault open, whether its key moves, deletes or types.
+#[derive(Default)]
+pub struct Keys {
+    /// The last key that went down and was not seen to come up again.
+    down: Option<Keystroke>,
+    repeating: bool,
+}
+
+impl Keys {
+    /// A key went down. True if a person pressed it: the same key again, with no release and no
+    /// other key in between, is a repeat.
+    pub fn pressed(&mut self, key: &Keystroke) -> bool {
+        self.repeating = self.down.as_ref() == Some(key);
+        if !self.repeating {
+            self.down = Some(key.clone());
+        }
+        !self.repeating
+    }
+
+    /// Any key or modifier came up.
+    pub fn released(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Whether text that reaches a field now was typed, and not repeated by a held key. Text
+    /// from an input method arrives without any key before it.
+    pub fn types(&self) -> bool {
+        !self.repeating
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -116,6 +150,22 @@ mod tests {
         let activity = Activity::new(now, None);
         assert!(!activity.is_idle(now + TIMEOUT - Duration::from_millis(1), TIMEOUT));
         assert!(activity.is_idle(now + TIMEOUT, TIMEOUT));
+    }
+
+    #[test]
+    fn a_held_key_counts_once() {
+        let key = |name: &'static str| Keystroke::parse(name).expect("key");
+        let mut keys = Keys::default();
+        assert!(keys.types(), "text can arrive without a key");
+        assert!(keys.pressed(&key("a")) && keys.types());
+        for _ in 0..3 {
+            assert!(!keys.pressed(&key("a")) && !keys.types(), "held down");
+        }
+        assert!(keys.pressed(&key("b")) && keys.types(), "another key");
+        assert!(keys.pressed(&key("a")), "and back");
+        keys.released();
+        assert!(keys.pressed(&key("a")) && keys.types(), "pressed again");
+        assert!(keys.pressed(&key("cmd-a")), "with a modifier it is another key");
     }
 
     #[cfg(target_os = "macos")]

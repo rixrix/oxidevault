@@ -7,7 +7,9 @@
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-2] [DES-SEC]
 //! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
 
-use std::path::PathBuf;
+use std::fs::{self, File};
+use std::io::{self, Read as _};
+use std::path::{Path, PathBuf};
 
 use hmac::{Hmac, Mac as _};
 use keepass::DatabaseKey;
@@ -17,6 +19,49 @@ use zeroize::Zeroizing;
 use crate::SecretString;
 use crate::error::UnlockError;
 use crate::model::Credentials;
+
+/// The largest key file that is read. Generated key files have a few hundred bytes at most. Any
+/// other file can serve as one too, such as a photo, so the limit leaves ample room for those and
+/// still bounds the memory that a wrong choice can take.
+pub(crate) const MAX_KEY_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Read a key file of at most [`MAX_KEY_FILE_BYTES`] into memory that is wiped on drop.
+///
+/// The type is checked before the file is opened, because opening a named pipe waits until
+/// something writes to it, and again on the open file, which another program can have replaced in
+/// between. A regular file on a disk that does not answer can still block, so callers read key
+/// files off the UI thread where that matters.
+fn read_key_file(path: &Path) -> io::Result<Zeroizing<Vec<u8>>> {
+    let regular = |metadata: fs::Metadata| {
+        if metadata.is_file() {
+            Ok(metadata.len())
+        } else {
+            Err(io::Error::other("it is not a regular file"))
+        }
+    };
+    regular(fs::metadata(path)?)?;
+    let file = File::open(path)?;
+    let too_large = || {
+        let megabytes = MAX_KEY_FILE_BYTES / (1024 * 1024);
+        io::Error::other(format!("it is larger than {megabytes} MB"))
+    };
+    let size = regular(file.metadata()?)?;
+    if size > MAX_KEY_FILE_BYTES {
+        return Err(too_large());
+    }
+    // Room for the whole file, so that growing leaves no copy behind that is not wiped.
+    let mut bytes = Zeroizing::new(Vec::with_capacity(usize::try_from(size).unwrap_or(0) + 1));
+    // The file can grow while it is read, so the limit holds for what arrives too.
+    file.take(MAX_KEY_FILE_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_KEY_FILE_BYTES {
+        return Err(too_large());
+    }
+    // KeePassXC refuses an empty key file instead of hashing nothing.
+    if bytes.is_empty() {
+        return Err(io::Error::other("the key file is empty"));
+    }
+    Ok(bytes)
+}
 
 pub(crate) struct KeyParts {
     password: Option<SecretString>,
@@ -33,18 +78,10 @@ impl KeyParts {
         let bytes = match &key_file {
             None => None,
             Some(path) => {
-                let read = std::fs::read(path).map_err(|e| UnlockError::KeyFile {
+                let read = read_key_file(path).map_err(|e| UnlockError::KeyFile {
                     path: path.clone(),
                     reason: e.to_string(),
                 })?;
-                let read = Zeroizing::new(read);
-                // KeePassXC refuses an empty key file instead of hashing nothing.
-                if read.is_empty() {
-                    return Err(UnlockError::KeyFile {
-                        path: path.clone(),
-                        reason: "the key file is empty".into(),
-                    });
-                }
                 Some(read)
             }
         };
@@ -66,6 +103,11 @@ impl KeyParts {
             key = key.with_password(password);
         }
         key
+    }
+
+    /// See [`crate::VaultService::has_password`].
+    pub(crate) fn has_password(&self) -> bool {
+        self.password.as_ref().is_some_and(|password| !password.is_empty())
     }
 
     /// Whether `other` holds the same password and the same key file contents, with none missing

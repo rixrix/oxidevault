@@ -347,6 +347,12 @@ impl Session {
         cx.spawn(async move |this, cx| {
             let (service, accepted) = task.await;
             this.update(cx, |this, cx| {
+                // The person quit without waiting for the answer, so there is no session to
+                // give the vault back to.
+                if !matches!(this.cover, Cover::Checking { .. }) {
+                    service.lock();
+                    return;
+                }
                 if accepted {
                     this.cover = Cover::Off;
                     this.service = Some(*service);
@@ -364,11 +370,13 @@ impl Session {
         true
     }
 
-    /// The key file to offer on the cover: the one chosen in an unsaved master-key change, else
-    /// the one remembered for this vault, as on the unlock screen.
-    pub(crate) fn expected_key_file(&self) -> Option<PathBuf> {
-        if let Some(pending) = &self.pending_key_file {
-            return pending.clone();
+    /// The key file to offer on the cover: the one remembered for this vault, as on the unlock
+    /// screen. `None` without a password in the vault's credentials, because the key file alone
+    /// would then open it for anyone. A file from an unsaved master-key change is not offered: it
+    /// would show that the key was changed.
+    pub(crate) fn offered_key_file(&self) -> Option<PathBuf> {
+        if !self.held_service().is_some_and(VaultService::has_password) {
+            return None;
         }
         let prefs = Prefs::load();
         prefs
@@ -852,7 +860,10 @@ impl Session {
     }
 
     pub(crate) fn leave(&mut self, next: SessionEvent, cx: &mut Context<Self>) {
-        if self.is_busy() {
+        // A key file on a disk that does not answer can hold a check for ever. A check writes
+        // nothing, so quitting does not wait for it: the vault ends with the process.
+        let quits_a_check = matches!((&self.cover, &next), (Cover::Checking { .. }, SessionEvent::Quit));
+        if self.is_busy() && !quits_a_check {
             return;
         }
         if let Some(service) = self.take_service() {

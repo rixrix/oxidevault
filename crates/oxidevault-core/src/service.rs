@@ -384,6 +384,15 @@ impl VaultService {
         self.vault.verify_credentials(credentials)
     }
 
+    /// Whether the open vault's current credentials include a password that is not empty. Without
+    /// one the key file alone opens the vault, so a screen that asks for the credentials must not
+    /// offer the key file by itself. It says nothing else about the credentials.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
+    pub fn has_password(&self) -> bool {
+        self.vault.has_password()
+    }
+
     /// Apply an import plan under the group `into`: creates missing groups, then the entries.
     /// All of it applies or none of it. Returns the number of entries created. In memory only.
     ///

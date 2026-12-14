@@ -10,10 +10,12 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AppContext as _, Context, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakFocusHandle, Window, div, px,
+    App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
+    Keystroke, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    WeakFocusHandle, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::input::{InputEvent, InputState, TextareaState};
 use gpui_component::{ActiveTheme as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 
 #[cfg(target_os = "macos")]
@@ -23,7 +25,7 @@ use crate::access::{DesktopAccess, PromptSummary, notify, ui as local_ui};
 use crate::actions::{self, About, guard_quit};
 use crate::cover::{CoverView, DiscardAndQuit};
 use crate::icons::{Ph, icon};
-use crate::idle::{Activity, IDLE_CHECK_EVERY, system_sleep_clock};
+use crate::idle::{Activity, IDLE_CHECK_EVERY, Keys, system_sleep_clock};
 use crate::session::{CredentialsChecked, Session, SessionEvent, Undo};
 use crate::shell::Shell;
 use crate::theme::brand_tile;
@@ -89,6 +91,7 @@ pub struct OxideVault {
     /// Message carried across a screen change, e.g. "Locked."
     notice: Option<SharedString>,
     activity: Activity,
+    keys: Keys,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -127,6 +130,7 @@ impl OxideVault {
             about_focus: cx.focus_handle(),
             notice: None,
             activity: Activity::new(cx.background_executor().now(), system_sleep_clock()),
+            keys: Keys::default(),
             _subscriptions: Vec::new(),
         };
         #[cfg(target_os = "macos")]
@@ -150,6 +154,8 @@ impl OxideVault {
         })
         .detach();
         Self::watch_wake_and_keys(window, cx);
+        Self::watch_text::<InputState>(cx);
+        Self::watch_text::<TextareaState>(cx);
         let app = cx.weak_entity();
         guard_quit(window, cx, move |cx| app.update(cx, Self::may_quit).unwrap_or(true));
         this.watch_screen(window, cx);
@@ -272,6 +278,8 @@ impl OxideVault {
                         this.unlock_report.clear();
                     }
                     this.covered = None;
+                    // Before the unlock screen takes the keyboard focus, which they give back.
+                    Self::close_layers(window, cx);
                     this.screen = Screen::Locked(cx.new(|cx| UnlockView::new(path, window, cx)));
                     this.about_open = false;
                     this.notice.get_or_insert("Locked.".into());
@@ -314,20 +322,71 @@ impl OxideVault {
             let app = app.clone();
             handle
                 .update(cx, |_, window, cx| {
-                    app.update(cx, |app, cx| app.check_idle(window, cx)).ok();
+                    app.update(cx, |app, cx| app.system_woke(window, cx)).ok();
                 })
                 .ok();
         })
         .detach();
         let app = cx.weak_entity();
-        cx.intercept_keystrokes(move |_, window, cx| {
+        cx.intercept_keystrokes(move |event, window, cx| {
             if window.window_handle() == handle
-                && app.update(cx, |app, cx| app.enforce_idle(window, cx)).unwrap_or(false)
+                && app
+                    .update(cx, |app, cx| app.key_pressed(&event.keystroke, window, cx))
+                    .unwrap_or(false)
             {
                 cx.stop_propagation();
             }
         })
         .detach();
+    }
+
+    /// What runs when the system reports a wake. The test platform reports none, so tests call it.
+    #[doc(hidden)]
+    pub fn system_woke(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.check_idle(window, cx);
+    }
+
+    /// Count text that reaches a text field as use of the app. An input method, dictation or the
+    /// emoji picker commits text without any key event. A field reports no change when the app
+    /// itself sets its value, so only a person's text counts.
+    fn watch_text<T: EventEmitter<InputEvent>>(cx: &Context<Self>) {
+        let app = cx.weak_entity();
+        cx.observe_new::<T>(move |_, _, cx| {
+            let app = app.clone();
+            let field = cx.entity();
+            App::subscribe(cx, &field, move |_, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    app.update(cx, Self::text_typed).ok();
+                }
+            })
+            .detach();
+        })
+        .detach();
+    }
+
+    /// Text after the idle time does not count: the check that follows hides the vault.
+    fn text_typed(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.session() else { return };
+        if self.covered.is_none() && self.keys.types() && !self.is_idle(session.read(cx), cx) {
+            self.activity.touch(cx.background_executor().now());
+        }
+    }
+
+    /// A key went down anywhere in the window. This runs before the key's shortcut and before any
+    /// view sees it. True if the idle time had passed: the key goes no further then.
+    fn key_pressed(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let counts = self.keys.pressed(key);
+        // The cover takes the keys then.
+        if self.covered.is_some() {
+            return false;
+        }
+        if self.enforce_idle(window, cx) {
+            return true;
+        }
+        if counts {
+            self.count_input(cx);
+        }
+        false
     }
 
     fn is_idle(&self, session: &Session, cx: &Context<Self>) -> bool {
@@ -379,11 +438,8 @@ impl OxideVault {
     fn cover(&mut self, session: &Entity<Session>, window: &mut Window, cx: &mut Context<Self>) {
         session.update(cx, Session::cover);
         self.about_open = false;
-        // These are drawn above the window's content, so they have to go.
-        cx.stop_active_drag(window);
-        window.close_all_dialogs(cx);
-        window.close_sheet(cx);
-        window.clear_notifications(cx);
+        Self::close_layers(window, cx);
+        self.tell_panel_covered(true, cx);
         let focus = window.focused(cx).map(|handle| handle.downgrade());
         let view = cx.new(|cx| CoverView::new(session.clone(), window, cx));
         view.update(cx, |view, cx| view.focus_password(window, cx));
@@ -411,9 +467,28 @@ impl OxideVault {
         cx.notify();
     }
 
+    /// Close what is drawn above the window's content: no lock and no cover hides it.
+    fn close_layers(window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_active_drag(window);
+        window.close_all_dialogs(cx);
+        window.close_sheet(cx);
+        window.clear_notifications(cx);
+    }
+
+    /// The local access screen can have a folder picker open.
+    fn tell_panel_covered(&self, covered: bool, cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        if let Some(panel) = &self.access_panel {
+            panel.update(cx, |panel, _| panel.covered = covered);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (covered, cx);
+    }
+
     /// The session accepted the master key. Show the vault as it was left.
     fn uncover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(covered) = self.covered.take() else { return };
+        self.tell_panel_covered(false, cx);
         self.activity.touch(cx.background_executor().now());
         let focus = covered
             .focus
@@ -456,13 +531,18 @@ impl OxideVault {
             .unwrap_or_else(|| "OxideVault".into())
     }
 
-    /// The person used the keyboard or the mouse. Input after the idle time does not count: it
-    /// locks or covers the vault and goes no further.
-    fn touch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// A mouse button went down. Input after the idle time does not count: it locks or covers the
+    /// vault and goes no further.
+    fn clicked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.covered.is_some() || self.enforce_idle(window, cx) {
             cx.stop_propagation();
             return;
         }
+        self.count_input(cx);
+    }
+
+    /// The person used the keyboard or the mouse within the idle time.
+    fn count_input(&mut self, cx: &mut Context<Self>) {
         #[cfg(target_os = "macos")]
         self.guard_access(cx);
         self.activity.touch(cx.background_executor().now());
@@ -596,14 +676,13 @@ impl Render for OxideVault {
             }
             // What keeps working behind the cover can be stopped here, as on the lock screen.
             #[cfg(target_os = "macos")]
-            let page = if self.access.held_grants() > 0 {
-                page.child(local_ui::lock::strip(
-                    local_ui::lock::covered_lines(self.access.held_grants()),
+            let page = match self.session().map(|s| self.access.held_grants_served(s.read(cx))) {
+                Some(served) if served > 0 => page.child(local_ui::lock::strip(
+                    local_ui::lock::covered_lines(served),
                     cx,
                     cx.listener(|this, _, _, cx| this.stop_all_from_lock(cx)),
-                ))
-            } else {
-                page
+                )),
+                _ => page,
             };
             return page.child(covered.view.clone());
         }
@@ -618,8 +697,9 @@ impl Render for OxideVault {
         }
         let page = page
             .on_action(cx.listener(|this, _: &About, window, cx| this.open_about(window, cx)))
-            .capture_key_down(cx.listener(|this, _, window, cx| this.touch(window, cx)))
-            .capture_any_mouse_down(cx.listener(|this, _, window, cx| this.touch(window, cx)));
+            .capture_key_up(cx.listener(|this, _, _, _| this.keys.released()))
+            .on_modifiers_changed(cx.listener(|this, _, _, _| this.keys.released()))
+            .capture_any_mouse_down(cx.listener(|this, _, window, cx| this.clicked(window, cx)));
         let page = Self::guard_action::<About>(page, cx);
         let page = Self::guard_action::<actions::OpenVault>(page, cx);
         let page = Self::guard_action::<actions::Save>(page, cx);
@@ -1104,7 +1184,18 @@ impl OxideVault {
     }
 
     fn guard_access(&mut self, cx: &mut Context<Self>) {
-        if !self.access.enabled() || self.access.suspended() {
+        if !self.access.enabled() {
+            return;
+        }
+        if self.access.suspended() {
+            // A save suspends local access and ends no approval. The idle time still does.
+            let idle = self
+                .session()
+                .is_some_and(|s| self.covered.is_some() || self.is_idle(s.read(cx), cx));
+            if idle && self.access.end_unmarked_at_idle() {
+                self.refresh_access_panel(cx);
+                cx.notify();
+            }
             return;
         }
         let Some(entity) = self.session() else {
@@ -1120,6 +1211,9 @@ impl OxideVault {
         let suspended = idle || vault_action;
         if vault_action {
             self.access.suspend();
+            if idle {
+                self.access.end_unmarked_at_idle();
+            }
         } else if idle {
             // Idle suspension spares a timed approval marked to keep working.
             self.access.suspend_idle();
