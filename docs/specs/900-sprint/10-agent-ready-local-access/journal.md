@@ -1025,3 +1025,30 @@ A script on the page must not be able to start a fill. Task 3.1 should add a tes
 
 **Related Files**: docs/adr/ADR-0002-cover-an-idle-vault-with-unsaved-changes.md, docs/security/threat-model.md, crates/oxidevault-app/src/cover.rs, crates/oxidevault-app/tests/cover_ui.rs
 **Participants**: @rixrix
+
+### ARL-D026 - Phase 2 tried in the real app
+
+`status:done` `2026-12-14T09:47:52.000Z` `[phase-2, acceptance, interface, evidence]`
+
+**Context**: The parts of Phase 2 were joined and the full check had passed. The coordinator then used the development bundle through its real window, with the synthetic vault. The maintainer typed the master password twice.
+
+**Summary**: Every built part that a person can reach was used and behaved as designed. Five flaws in how things look were found, four of them fixed with tests where a test can see them.
+
+**Progress**:
+
+- [x] Command-K finds an entry and a command, Enter opens the entry, and the generator opens from it.
+- [x] The arrow keys move the selection from the search field. A new entry has the cursor in its title. File and Entry menu commands work right after a save.
+- [x] A pane was dragged wider and the width was in the preferences file afterwards.
+- [x] Pairing card with **Pair**, its lifetime and **Deny** focused. The confirm button of a timed approval beside the durations.
+- [x] Idle vault: with a draft open, the vault was hidden after five minutes. The approval marked to keep working was served, and another command got `suspended`. **Stop all** ended it without a password. Command-K, Command-N and Command-F did nothing. Quit offered to keep or discard the changes. The master password brought the same draft back.
+- [x] Quit with unsaved changes asked first.
+- [x] Leak scan of the run: 19 files, no hits.
+- [ ] A real sleep with the new idle clock.
+
+**Notes**:
+
+- **[ARL-D026.N1]** **[2026-12-14T09:47:52.000Z]** Fixed: the password field shrank to a few pixels in a narrow detail pane; wide side panes pushed the detail out of a smaller window; table headings were too faint in dark mode, because the tables kept the toolkit's own colours; the palette had no search icon. The table colours joined the contrast test.
+- **[ARL-D026.N2]** **[2026-12-14T09:47:52.000Z]** Not fixed: with the confirm button beside the durations, **Keep working after the vault locks** sits at the lower edge of a window of the default height and is easy to miss. It belongs to the rest of group 2.10.
+
+**Related Files**: crates/oxidevault-app/src/shell.rs, crates/oxidevault-app/src/entry_editor.rs, crates/oxidevault-app/src/theme.rs, crates/oxidevault-app/src/icons.rs, crates/oxidevault-app/tests/desktop_ui.rs
+**Participants**: @rixrix
