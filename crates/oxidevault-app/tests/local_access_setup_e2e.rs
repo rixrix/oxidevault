@@ -773,13 +773,13 @@ fn two_labelled_sessions_run_setup_at_once_and_neither_waits_on_the_other(cx: &m
         // The desktop holds both requests at once. The first to arrive has its card.
         wait_for("project-request-0", desk.cx);
         for _ in 0..200 {
-            if desk.app.read_with(desk.cx, |app, _| app.access_pending_approvals()) == index + 1 {
+            if desk.app.read_with(desk.cx, OxideVault::access_pending_approvals) == index + 1 {
                 break;
             }
             pump(desk.cx);
         }
         assert_eq!(
-            desk.app.read_with(desk.cx, |app, _| app.access_pending_approvals()),
+            desk.app.read_with(desk.cx, OxideVault::access_pending_approvals),
             index + 1,
             "each session's request waits beside the other's"
         );
