@@ -444,7 +444,7 @@ fn no_frame_from_a_client_creates_extends_lists_or_marks_a_grant(cx: &mut TestAp
     let before = rig.app.update(rig.cx, |app, _| app.access_grants());
     send_forged_grant_frames(&mut rig);
     assert_eq!(rig.app.update(rig.cx, |app, _| app.access_grants()), before);
-    assert_eq!(rig.app.read_with(rig.cx, |app, _| app.access_pending_approvals()), 0);
+    assert_eq!(rig.app.read_with(rig.cx, OxideVault::access_pending_approvals), 0);
     // The grant is unchanged: its plan is still covered, as use 2.
     assert_eq!(rig.ask(KEPT).map(|(used, _)| used), Ok(2));
     drop(rig.temp);
@@ -475,7 +475,7 @@ fn no_frame_from_a_client_creates_extends_lists_or_marks_a_grant_while_locked(cx
         rig.app.read_with(rig.cx, |app, _| app.access_secret_inventory()),
         (held, false)
     );
-    assert_eq!(rig.app.read_with(rig.cx, |app, _| app.access_pending_approvals()), 0);
+    assert_eq!(rig.app.read_with(rig.cx, OxideVault::access_pending_approvals), 0);
     assert_eq!(rig.journal(), journal, "no frame wrote a record");
     assert!(rig.app.read_with(rig.cx, |app, _| app.access_serving_locked()));
     // The grant that existed serves its own plan only. A plan with a marker or a lifetime

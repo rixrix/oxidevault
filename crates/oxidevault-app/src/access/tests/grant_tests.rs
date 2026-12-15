@@ -425,7 +425,7 @@ fn ends(event: Ending, keep: bool, cx: &mut TestAppContext) {
         Ending::Stopped => bench.desk.access.stop_grant(id).expect("stop"),
         Ending::Locked => bench.desk.access.vault_left(false).expect("lock"),
         Ending::IdleSuspended => bench.desk.access.suspend_idle(),
-        Ending::ProjectPaused => bench.desk.access.pause_project(&key),
+        Ending::ProjectPaused => bench.desk.access.pause_project(&key, Instant::now()),
         Ending::AllPaused => bench.desk.access.pause_all(),
         Ending::TurnedOff => bench.desk.access.disable().expect("turn off"),
         Ending::VaultSwitched => bench.desk.access.vault_left(true).expect("switch"),
@@ -1104,6 +1104,29 @@ fn pairing_adding_a_project_a_fill_and_a_workflow_lookup_still_ask(cx: &mut Test
 }
 
 #[gpui::test]
+fn pausing_a_project_uses_the_desktop_clock(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let op = bench.op(&[ARGUMENT]);
+    let key = bench.desk.key(None);
+    let (route, _peer, replies) = Route::for_test(1, "r1");
+    // The test desktop can lag the host clock while waiting for another test.
+    let now = Instant::now() - policy::TIMEOUT;
+    let access = &mut bench.desk.access;
+    let result = bench
+        .desk
+        .session
+        .read_with(cx, |s, _| access.request(Some(s), &Arc::new(route), op, now));
+    assert!(matches!(result, Ok(None)));
+    assert_eq!(access.pending_approvals(now), 1);
+    access.pause_project(&key, now);
+    assert!(matches!(
+        replies.try_recv().expect("pause reply").1.into_outcome(),
+        Answer::Failure(Code::Suspended)
+    ));
+    assert_eq!(access.pending_approvals(now), 0);
+}
+
+#[gpui::test]
 fn a_paused_project_is_refused_and_the_others_are_served(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);
     bench.desk.template(Some("staging"), "SAMPLE={{sample}}\n");
@@ -1116,7 +1139,7 @@ fn a_paused_project_is_refused_and_the_others_are_served(cx: &mut TestAppContext
         environment: environment.map(str::to_owned),
     };
     bench.grant(&[ARGUMENT], 900, true, cx);
-    bench.desk.access.pause_project(&default);
+    bench.desk.access.pause_project(&default, Instant::now());
     bench.attach();
     assert!(bench.desk.access.project_paused(&default) && !bench.desk.access.project_paused(&staging));
     assert!(bench.desk.access.grants().is_empty());
@@ -2171,7 +2194,7 @@ fn untouched(bench: &mut Bench) -> (Vec<Vec<u8>>, Vec<HistoryOperation>, usize, 
         access.tickets.len() + access.receipts.len(),
         access.queue.live(now).count(),
         access.grants.matching(|_| true).len(),
-        access.pending_approvals(),
+        access.pending_approvals(now),
     )
 }
 

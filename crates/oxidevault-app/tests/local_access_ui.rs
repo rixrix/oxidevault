@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use gpui::{TestAppContext, VisualTestContext};
 use oxidevault_access::protocol::{self, Bearer, Code, Operation, Outcome, Request, ResultBody, Role};
 use oxidevault_access::transport;
+use oxidevault_app::app::OxideVault;
 use oxidevault_app::{actions, prefs};
 
 #[path = "support/access_flow.rs"]
@@ -727,7 +728,7 @@ fn one_pair_holds_one_pending_approval_across_its_connections_over_the_real_sock
     let counts = |cx: &mut VisualTestContext| {
         settle(cx);
         (
-            app.read_with(cx, |app, _| app.access_pending_approvals()),
+            app.read_with(cx, OxideVault::access_pending_approvals),
             recorded_runs(&profile).len(),
             cx.shown_system_notifications().len() - announced,
         )
