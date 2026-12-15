@@ -358,12 +358,13 @@ impl Panel {
                 .text_sm(),
             );
         } else {
-            body = body.children(
-                request
-                    .details
-                    .iter()
-                    .map(|text| div().text_sm().child(display_text(text))),
-            );
+            body = body.children(request.details.iter().enumerate().map(|(index, text)| {
+                let shown = display_text(text);
+                if !request.choices.is_empty() && (index == 3 || (index == 1 && !text.starts_with("Form action:"))) {
+                    self.note(format!("approval-detail-{index}"), shown.clone());
+                }
+                div().text_sm().child(shown)
+            }));
             if let Some(role) = request.pairing {
                 body = body.child(
                     self.said("approval-pair-lasts", pairing_lasts(role))

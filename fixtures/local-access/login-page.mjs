@@ -57,6 +57,12 @@ const page = `<!doctype html>
   <p><button>Sign in</button></p>
 </form>`;
 
+const steps = new Map([
+  ["/username", page.replace(/  <p><label>Password.*\n/, "")],
+  ["/password", page.replace(/  <p><label>User name.*\n/, "")],
+  ["/formless", page.replace(/<form[^>]*>|<\/form>|  <p><button>.*\n/g, "")],
+]);
+
 const server = https.createServer(
   { key: fs.readFileSync(key), cert: fs.readFileSync(cert) },
   (request, response) => {
@@ -69,7 +75,7 @@ const server = https.createServer(
       return;
     }
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    response.end(page);
+    response.end(steps.get(request.url) ?? page);
   },
 );
 

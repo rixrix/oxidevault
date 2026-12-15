@@ -73,7 +73,24 @@ fn unsupported_or_missing_desktop_and_terminal_roles_return_stable_failures() {
 }
 
 #[test]
-fn a_browser_pair_request_with_a_label_is_refused() {
+fn only_fixed_browser_labels_are_relayed() {
+    let root = tempfile::tempdir().unwrap();
+    for label in ["chromium", "firefox"] {
+        let mut child = host(root.path(), ORIGIN);
+        send(
+            &mut child,
+            &json!({"v":4,"id":"r1","op":"pair_begin","role":"browser","label":label}),
+        );
+        assert_eq!(
+            response(&mut child),
+            json!({"v":4,"id":"r1","ok":false,"code":"unavailable"})
+        );
+        assert!(child.wait_with_output().unwrap().stderr.is_empty());
+    }
+}
+
+#[test]
+fn an_arbitrary_browser_label_is_refused() {
     let root = tempfile::tempdir().unwrap();
     for label in [json!("synthetic"), json!("other-client")] {
         let mut child = host(root.path(), ORIGIN);

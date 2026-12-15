@@ -56,6 +56,8 @@ await withBrowser(
       });
     });
     await click("fill");
+    await waitState("desktop_approval");
+    process.stdout.write("requested login\n");
     await waitState("filled");
     assert.equal(
       await page.evaluate(
@@ -94,6 +96,31 @@ await withBrowser(
     }
     await verifyStorage();
     process.stdout.write("filled\n");
+    await wait("login steps");
+    for (const shape of ["username", "password", "formless"]) {
+      await page.goto(url);
+      await page.evaluate((shape) => {
+        const form = document.forms[0];
+        if (shape === "formless") form.replaceWith(...form.childNodes);
+        else form.querySelector(shape === "username" ? "[type=password]" : "[autocomplete=username]").remove();
+      }, shape);
+      await triggerAction();
+      await command("fill");
+      // Navigation and toolbar activation can take longer than a desktop draw.
+      // Start the card check only when this step has reached the approval phase.
+      await waitState("desktop_approval");
+      process.stdout.write("requested " + shape + "\n");
+      await waitState("filled");
+      assert.equal(await page.evaluate((shape) => {
+        const user = document.querySelector("[autocomplete=username]");
+        const password = document.querySelector("[type=password]");
+        return (shape === "password" ? !user : user?.value === "synthetic-user") &&
+          (shape === "username" ? !password : password?.value === "synthetic-password");
+      }, shape), true, shape);
+      await verifyStorage();
+      process.stdout.write(shape + "\n");
+      await wait("next step");
+    }
     await wait("second fill");
     // A stopped MV3 worker has no process-local state. Let a real extension message wake a new
     // worker. Chrome can reuse the target ID, so verify its in-memory filled state resets to idle

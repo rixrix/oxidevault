@@ -2198,14 +2198,14 @@ fn untouched(bench: &mut Bench) -> (Vec<Vec<u8>>, Vec<HistoryOperation>, usize, 
     )
 }
 
-/// [NFR-2] [DES-API] [DES-SEC] The six requests of protocol version 4, and a page step that asks
-/// for one field, are refused in this phase with no side effect: no card, ticket, notification,
+/// [NFR-2] [DES-API] [DES-SEC] Unsupported requests and single-field fills while locked or
+/// idle-suspended are refused with no side effect: no card, ticket, notification,
 /// grant or history row, and not one byte written. The code says why, in each state of the
 /// vault. An unauthenticated peer is told it is not paired, and learns nothing else.
 ///
 /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-API] [DES-SEC]
 #[gpui::test]
-fn the_version_4_requests_and_a_one_field_fill_are_refused_with_no_side_effect(cx: &mut TestAppContext) {
+fn unsupported_requests_and_unavailable_fills_have_no_side_effect(cx: &mut TestAppContext) {
     let project = |bench: &Bench| bench.desk.project.to_str().expect("test path").to_owned();
     // The code each state answers with: the vault is open, locked, or idle-suspended.
     for (state, code) in [
@@ -2274,12 +2274,15 @@ fn the_version_4_requests_and_a_one_field_fill_are_refused_with_no_side_effect(c
         for (name, op) in terminal {
             sends.push((format!("{name} ({state})"), 2, op));
         }
-        sends.push((
-            format!("fill of the user name ({state})"),
-            5,
-            fill(FillFields::Username),
-        ));
-        sends.push((format!("fill of the password ({state})"), 5, fill(FillFields::Password)));
+        // Unlocked single-field approvals are covered through the desktop in broker_negative.
+        if state != "unlocked" {
+            sends.push((
+                format!("fill of the user name ({state})"),
+                5,
+                fill(FillFields::Username),
+            ));
+            sends.push((format!("fill of the password ({state})"), 5, fill(FillFields::Password)));
+        }
         // A peer that never authenticated is not paired. The probe is the one request it may
         // send, and it learns nothing from a refusal.
         sends.push((format!("doctor_probe, unauthenticated ({state})"), 9, probe()));

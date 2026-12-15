@@ -1176,3 +1176,15 @@ The vault dialogs, command palette, password generator and Local Access removal 
 On Apple silicon, the desktop tests reproduced focus leaving the change-key dialog, palette and removal confirmation. The corrected tests pass with synthetic fixtures. The icon-button test covers 16 kinds of control, including controls inside the editor and history. It checks the labels passed to the toolkit. It cannot find controls built outside the shared helper.
 
 The final removal change has headless coverage. A native recheck, the complete reading order and the attended screen-reader pass remain open.
+
+### ARL-D036 - Browser gestures and single-field approvals
+
+The popup subscribes to the background and reports an outcome as seen after drawing it. The fill command and context menu carry the original tab into the same fill path. The popup uses the tab and origin it displayed. A later active-tab lookup can cancel the request, never redirect it. The only new permission is `contextMenus`. A shortcut or menu result survives a background restart as one state word in session storage.
+
+The desktop card names the requested fields. The approved set belongs to the single-use ticket and determines what the desktop returns. The extension checks for the exact set before writing. For a login without a form, the action is the bare canonical HTTPS origin. A serialized form action always has a path. The card explains that scripts on the page handle the login.
+
+On Apple silicon, the two built extensions passed 73 tests. A temporary Chromium 156 profile exercised first install, options, popup states and Enter. A temporary Firefox 162 profile exercised its registered command through the browser key element. Both smoke tests used a synthetic helper. The separate desktop-window integration exercised all three new login shapes in Chromium through the compiled helper. The broker test verified the card, exact answer, replay refusal and browser label. The Chromium and Firefox leak checks passed for approval, denial and navigation with synthetic markers.
+
+The independent agent source review identified a missed one-time-code refusal, a popup tab race and an incompatible browser label check in the native helper. It also flagged unnecessary retention of confirmation text in test instrumentation. The follow-up review found no remaining blocker after correction. It did not cover attended behaviour.
+
+Physical shortcuts in text fields, the Chromium command and real context-menu clicks on both browsers remain open. No attended check was marked.

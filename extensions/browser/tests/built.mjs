@@ -93,6 +93,8 @@ export function loadBackground(target) {
   const api = {
     runtime: {
       id,
+      onConnect: { addListener: (fn) => (control.connect = fn) },
+      onInstalled: { addListener: (fn) => (control.install = fn) },
       lastError: undefined,
       getManifest: () => ({ version: "0.1.0" }),
       getURL: (file) => base + (file.startsWith("/") ? file : "/" + file),
@@ -114,9 +116,16 @@ export function loadBackground(target) {
     },
     storage: { local: local.api, session: session.api },
     tabs: {
+      async create({ url }) { control.opened = url; },
       query: async () => [control.tab],
       onUpdated: { addListener: (fn) => (control.tabUpdated = fn) },
       onRemoved: { addListener: (fn) => (control.tabRemoved = fn) },
+    },
+    commands: { onCommand: { addListener: (fn) => (control.command = fn) } },
+    action: { async setBadgeText({ text }) { control.badge = text; } },
+    contextMenus: {
+      create(options) { control.menu = options; },
+      onClicked: { addListener: (fn) => (control.click = fn) },
     },
     scripting: {
       async executeScript(details) {
@@ -144,7 +153,7 @@ export function loadBackground(target) {
       if (listener(message, sender, resolve) !== true) resolve(undefined);
     });
   control.send = (op) =>
-    control.deliver({ op }, { id, url: control.popupUrl });
+    control.deliver({ op, tab: control.tab }, { id, url: control.popupUrl });
   control.settle = async () => {
     for (let n = 0; n < 20; n++) await new Promise((r) => setImmediate(r));
   };

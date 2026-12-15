@@ -23,7 +23,28 @@ await withBrowser(
     triggerAction,
     until,
   }) => {
+    const welcome = "chrome-extension://" + CHROMIUM_ID + "/welcome.html";
+    await until(() => context.pages().some(tab => tab.url() === welcome));
+    const guide = context.pages().filter(tab => tab.url() === welcome);
+    await guide[0].waitForSelector("ol li");
+    assert.equal(guide.length, 1);
+    assert.equal(await guide[0].locator("ol li").count(), 3);
+    await guide[0].goto("chrome-extension://" + CHROMIUM_ID + "/options.html");
+    await guide[0].waitForSelector("#commands li");
+    const shortcuts = await guide[0].locator("#commands").innerText();
+    assert.match(shortcuts, /Fill this login/);
+    const guidance = await guide[0].locator("#states").textContent();
+    for (const entry of Object.values(ENTRIES)) {
+      assert.ok(guidance.includes(entry.heading) && guidance.includes(entry.hint));
+    }
+    await guide[0].close();
+    await page.bringToFront();
     await triggerAction();
+    await page.evaluate(() => document.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "F", altKey: true, shiftKey: true, bubbles: true,
+    })));
+    await delay(200);
+    assert.equal((await command("state")).phase, "idle");
     await command("pair");
     await waitState("compare");
     assert.equal((await command("state")).code, "123456");
@@ -239,6 +260,10 @@ await withBrowser(
     await stub.addInitScript(() => {
       window.__sent = [];
       window.__report = { paired: true, phase: "idle" };
+      chrome.runtime.connect = () => ({
+        onMessage: { addListener(fn) { window.pushReport = fn; fn(window.__report); } },
+        onDisconnect: { addListener() {} },
+      });
       const real = chrome.runtime.sendMessage.bind(chrome.runtime);
       chrome.runtime.sendMessage = (message) => {
         window.__sent.push(message.op);
@@ -246,7 +271,7 @@ await withBrowser(
           ? Promise.resolve(window.__report)
           : real(message);
       };
-      chrome.tabs.query = async () => [{ url: "https://login.example.test/start" }];
+      chrome.tabs.query = async () => [{ id: 7, url: "https://login.example.test/start" }];
     });
     await stub.goto(popupUrl);
     const states = [
@@ -265,11 +290,13 @@ await withBrowser(
         elapsed: 0,
         session: false,
       });
-      await stub.evaluate((r) => (window.__report = r), report);
+      await stub.evaluate((r) => window.pushReport(window.__report = r), report);
       await stub.waitForFunction(
         (heading) => document.querySelector("h1")?.textContent === heading,
         expected.heading,
       );
+      assert.equal(await stub.locator("#origin").textContent(), "https://login.example.test");
+      if (expected.id === "not_paired") assert.equal(await stub.locator("ol li").count(), 3);
       const label = phase + "/" + expected.id;
       const audit = await stub.evaluate(() => {
         const visible = (el) => !el.hidden && el.getClientRects().length > 0;
@@ -297,7 +324,7 @@ await withBrowser(
       await stub.evaluate(() => document.getElementById("primary")?.focus());
     }
     // Enter on the primary action sends its operation.
-    await stub.evaluate(() => (window.__report = { paired: true, phase: "idle" }));
+    await stub.evaluate(() => window.pushReport(window.__report = { paired: true, phase: "idle" }));
     await stub.waitForFunction(() => document.querySelector("h1")?.textContent === "Ready to fill");
     await stub.evaluate(() => {
       window.__sent.length = 0;

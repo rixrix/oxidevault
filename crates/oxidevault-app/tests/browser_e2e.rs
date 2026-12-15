@@ -176,11 +176,21 @@ fn browser_fills_once_through_the_desktop(cx: &mut TestAppContext) {
     writeln!(input, "confirm").expect("confirm browser comparison");
     access_ui::wait_for("access-allow", cx);
     access_ui::click("access-allow", cx);
+    assert_eq!(next(&rx, cx), "requested login");
     access_ui::wait_for("access-login-0", cx);
     access_ui::click("access-login-0", cx);
     access_ui::click("access-allow", cx);
     assert_eq!(next(&rx, cx), "filled");
     wait_history(&root, "delivered", Some("filled"), cx);
+    writeln!(input, "login steps").expect("begin login steps");
+    for shape in ["username", "password", "formless"] {
+        assert_eq!(next(&rx, cx), format!("requested {shape}"));
+        access_ui::wait_for("access-login-0", cx);
+        access_ui::click("access-login-0", cx);
+        access_ui::click("access-allow", cx);
+        assert_eq!(next(&rx, cx), shape);
+        writeln!(input, "next step").expect("continue");
+    }
     writeln!(input, "second fill").expect("begin cancellation scenario");
     assert_eq!(next(&rx, cx), "cold worker requested fill");
     access_ui::wait_for("access-login-0", cx);

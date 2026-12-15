@@ -189,7 +189,10 @@ export async function withBrowser({ nativeHost, accessRoot, site }, test) {
     const ui = await context.newPage();
     await ui.goto("chrome-extension://" + extensionId + "/popup.html");
     const command = (op) =>
-      ui.evaluate((op) => chrome.runtime.sendMessage({ op }), op);
+      ui.evaluate(async (op) => {
+        const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+        return chrome.runtime.sendMessage({ op, tab: { id: tab?.id, url: tab?.url } });
+      }, op);
     const waitState = (phase) =>
       until(async () => (await command("state")).phase === phase);
     const page = await context.newPage();

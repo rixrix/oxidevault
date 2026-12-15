@@ -4,6 +4,7 @@ import { CREDENTIAL_AREA } from "../../lib/platform";
 import { type PopupOp, type PopupState } from "../../lib/protocol";
 import { describe, type PageInfo, type View } from "../../lib/state.ts";
 
+// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-22] [DES-EXT]
 // All text goes in with textContent. Nothing here builds markup from a string.
 
 const element = (id: string): HTMLElement => {
@@ -23,6 +24,7 @@ function node<K extends keyof HTMLElementTagNameMap>(
   return made;
 }
 
+let target: { id?: number; url: string } | undefined;
 async function pageInfo(): Promise<PageInfo | null> {
   try {
     const [tab] = await browser.tabs.query({
@@ -31,6 +33,8 @@ async function pageInfo(): Promise<PageInfo | null> {
     });
     if (!tab?.url || !URL.canParse(tab.url)) return null;
     const address = new URL(tab.url);
+    if (["https:", "http:"].includes(address.protocol))
+      target = { id: tab.id, url: address.origin };
     return { secure: address.protocol === "https:", host: address.host };
   } catch {
     return null;
@@ -54,6 +58,7 @@ function button(action: Action): HTMLButtonElement {
 }
 
 function build(next: View): void {
+  element("origin").textContent = target?.url ?? "No site selected";
   const badge = element("badge");
   badge.textContent = next.badge;
   badge.dataset["tone"] = next.tone;
@@ -69,16 +74,17 @@ function build(next: View): void {
     node("p", next.alert ? "alert" : "explanation", next.explanation),
   );
   content.append(body);
+  if (["not_paired", "compare", "pair_waiting"].includes(next.id)) {
+    const steps = node("ol");
+    steps.append(node("li", "", "In Local access, choose Pair browser."),
+      node("li", "", "Choose Pair with desktop here."),
+      node("li", "", "Compare both codes and confirm in the desktop."));
+    content.append(steps);
+  }
   if (next.code !== null) {
     const code = node("output", "code", next.code);
     code.setAttribute("aria-label", "Pairing code");
     content.append(code);
-  }
-  if (next.rows.length > 0) {
-    const list = node("dl", "rows");
-    for (const [label, value] of next.rows)
-      list.append(node("dt", undefined, label), node("dd", undefined, value));
-    content.append(list);
   }
   if (next.countdown) {
     const row = node("div", "progress-row");
@@ -116,7 +122,7 @@ function draw(): void {
     now: Date.now(),
     session: CREDENTIAL_AREA === "session",
   });
-  // Rebuild only when the state changes, so a poll never steals the keyboard focus.
+  // Rebuild only when the state changes, so a repeated report never steals the keyboard focus.
   const changed = JSON.stringify({ ...next, countdown: null });
   if (changed !== signature) {
     signature = changed;
@@ -136,8 +142,7 @@ function draw(): void {
 
 async function send(op: PopupOp): Promise<void> {
   try {
-    const answer: PopupState = await browser.runtime.sendMessage({ op });
-    report = answer;
+    await browser.runtime.sendMessage(op === "fill" ? { op, tab: target } : { op });
   } catch {
     report = null;
   }
@@ -162,5 +167,21 @@ async function act(action: Action): Promise<void> {
 // person must switch to the desktop to approve. The background owns the request.
 
 page = await pageInfo();
-await send("open");
-setInterval(() => void send("state"), 400);
+function subscribe(): void {
+  const port = browser.runtime.connect({ name: "popup" });
+  port.onMessage.addListener((next: PopupState) => {
+    report = next;
+    draw();
+  });
+  port.onDisconnect.addListener(() => {
+    void browser.runtime.lastError;
+    report = null;
+    draw();
+    setTimeout(subscribe, 500);
+  });
+}
+subscribe();
+// The meter runs locally. Only the background can change the request state.
+setInterval(() => {
+  if (view?.countdown) draw();
+}, 1000);

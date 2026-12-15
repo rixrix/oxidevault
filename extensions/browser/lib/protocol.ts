@@ -17,14 +17,14 @@ export function buildIdentifier(manifestVersion: unknown): string {
   return BUILD_PATTERN.test(build) ? build : "extension-unknown";
 }
 
-/** Which login fields a fill step shows. This extension asks for both. */
+/** Which login fields a fill step shows. */
 export type FillFields = "both" | "username" | "password";
 
 export type FillOutcome = "filled" | "cancelled_before_write" | "unknown";
 
 /** Fields of each request, without the envelope. */
 export interface Operations {
-  pair_begin: { role: "browser" };
+  pair_begin: { role: "browser"; label: "firefox" | "chromium" };
   pair_confirm: { code: string };
   authenticate: { role: "browser"; bearer: string; build: string };
   prepare_fill: {

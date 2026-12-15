@@ -10,6 +10,8 @@
 // offered to content-script contexts. The cost is a new pairing after each browser restart.
 import { browser } from "wxt/browser";
 
+export const CLIENT_LABEL = import.meta.env.FIREFOX ? "firefox" : "chromium";
+
 export const BACKGROUND: "service_worker" | "event_page" = import.meta.env
   .FIREFOX
   ? "event_page"
