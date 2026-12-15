@@ -432,7 +432,7 @@ fn a_covered_vault_serves_only_the_marked_grant_until_local_access_is_resumed(cx
             peer.exchange(check, rig.cx),
             Outcome::Failure(Code::Suspended)
         ));
-        assert_eq!(rig.app.read_with(rig.cx, |app, _| app.access_pending_approvals()), 0);
+        assert_eq!(rig.app.read_with(rig.cx, OxideVault::access_pending_approvals), 0);
         assert!(rig.cx.debug_bounds("access-pending").is_none());
     };
     let covered = |rig: &mut Rig<'_>| rig.app.read_with(rig.cx, |app, _| app.cover_view().is_some());
@@ -513,7 +513,7 @@ fn no_frame_from_a_client_creates_extends_lists_or_marks_a_grant(cx: &mut TestAp
     let before = rig.app.update(rig.cx, |app, _| app.access_grants());
     send_forged_grant_frames(&mut rig);
     assert_eq!(rig.app.update(rig.cx, |app, _| app.access_grants()), before);
-    assert_eq!(rig.app.read_with(rig.cx, |app, _| app.access_pending_approvals()), 0);
+    assert_eq!(rig.app.read_with(rig.cx, OxideVault::access_pending_approvals), 0);
     // The grant is unchanged: its plan is still covered, as use 2.
     assert_eq!(rig.ask(KEPT).map(|(used, _)| used), Ok(2));
     drop(rig.temp);
@@ -544,7 +544,7 @@ fn no_frame_from_a_client_creates_extends_lists_or_marks_a_grant_while_locked(cx
         rig.app.read_with(rig.cx, |app, _| app.access_secret_inventory()),
         (held, false)
     );
-    assert_eq!(rig.app.read_with(rig.cx, |app, _| app.access_pending_approvals()), 0);
+    assert_eq!(rig.app.read_with(rig.cx, OxideVault::access_pending_approvals), 0);
     assert_eq!(rig.journal(), journal, "no frame wrote a record");
     assert!(rig.app.read_with(rig.cx, |app, _| app.access_serving_locked()));
     // The grant that existed serves its own plan only. A plan with a marker or a lifetime
@@ -639,7 +639,7 @@ fn the_idle_time_ends_the_unmarked_grant_also_after_a_save(cx: &mut TestAppConte
     let peer = rig.peer();
     peer.send(rig.run(PLAIN));
     access_ui::wait_for("access-allow", rig.cx);
-    assert_eq!(rig.app.read_with(rig.cx, |app, _| app.access_pending_approvals()), 1);
+    assert_eq!(rig.app.read_with(rig.cx, OxideVault::access_pending_approvals), 1);
     drop(rig.temp);
 }
 

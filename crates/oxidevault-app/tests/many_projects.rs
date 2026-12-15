@@ -443,7 +443,7 @@ impl<'a> Rig<'a> {
     }
 
     fn pending(&self) -> usize {
-        self.app.read_with(self.cx, |app, _| app.access_pending_approvals())
+        self.app.read_with(self.cx, OxideVault::access_pending_approvals)
     }
 
     /// Wait until the desktop holds this many requests.
