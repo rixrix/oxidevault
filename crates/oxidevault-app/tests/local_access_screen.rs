@@ -1739,6 +1739,52 @@ fn pair_labelled(ipc: &Path, role: Role, label: &str, cx: &mut VisualTestContext
     bearer.expose().to_owned()
 }
 
+#[gpui::test]
+fn turning_local_access_back_on_requires_an_explicit_choice(cx: &mut TestAppContext) {
+    let Desk {
+        _temp,
+        _guard,
+        profile,
+        app,
+        cx,
+        ..
+    } = desk(None, cx);
+    let ipc = profile.join("ipc");
+    assert!(!ipc.exists());
+    click("access-enable", cx);
+    let bearer = pair_labelled(&ipc, Role::Terminal, "synthetic-terminal", cx);
+    click("access-disable", cx);
+    click("access-back", cx);
+    cx.dispatch_action(actions::Lock);
+    cx.run_until_parked();
+    assert!(app.read_with(cx, |app, _| app.session().is_none()));
+    cx.simulate_input("ov-fixture-password");
+    cx.simulate_keystrokes("enter");
+    wait_for("enable-paired-local-access", cx);
+    assert!(shown("enable-paired-local-access", cx));
+    cx.background_executor.advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(
+        transport::connect(&ipc).is_err(),
+        "the prompt has no listening endpoint"
+    );
+    click("enable-paired-local-access", cx);
+    let peer = Peer::open(&ipc);
+    assert!(matches!(
+        peer.exchange(
+            Operation::Authenticate {
+                role: Role::Terminal,
+                bearer: Bearer::new(bearer).expect("synthetic bearer"),
+                build: "synthetic-build".into(),
+            },
+            cx
+        ),
+        Outcome::Success(ResultBody::Session { .. })
+    ));
+    assert!(!shown("enable-paired-local-access", cx));
+    drop(app);
+}
+
 /// [FR-14] [FR-17] [DES-SCREENS]: the home screen with a real grant, the client's own label
 /// and the three grant kinds in the activity filter.
 #[gpui::test]
@@ -1749,6 +1795,7 @@ fn the_home_screen_lists_a_real_grant_the_clients_own_label_and_the_grant_histor
         root,
         profile,
         app,
+        session,
         cx,
         ..
     } = desk(None, cx);
@@ -1841,8 +1888,34 @@ fn the_home_screen_lists_a_real_grant_the_clients_own_label_and_the_grant_histor
     assert!(shown("activity-empty", cx), "the grant has not ended");
     click("activity-filter-all", cx);
 
-    // Stopping the grant empties the area, which says what to do next.
-    assert_eq!(app.update(cx, |app, _| app.access_stop_grants()), 1);
+    let entry = |title: &str, cx: &mut VisualTestContext| {
+        session.read_with(cx, |session, _| {
+            session
+                .results
+                .iter()
+                .find(|entry| entry.title == title)
+                .expect("synthetic entry")
+                .id
+        })
+    };
+    let other = entry("Synthetic service", cx);
+    edit(&session, other, |edit| edit.title = "Different service".into(), cx);
+    assert_eq!(text(&app, "access-count-grants", cx).as_deref(), Some("1 grant"));
+    let covered = entry("Synthetic database", cx);
+    edit(&session, covered, |edit| edit.title = "Renamed database".into(), cx);
+    assert_eq!(text(&app, "access-count-grants", cx).as_deref(), Some("0 grants"));
+    let (message, _) = app
+        .read_with(cx, OxideVault::access_notice)
+        .expect("approval ended notice");
+    assert!(
+        message.contains("grant-project") && message.contains("was changed"),
+        "{message}"
+    );
+    assert!(!message.contains(MARKER));
+    assert!(
+        shown("access-notice-failed", cx),
+        "the notice is visible without another request"
+    );
     click("access-tab-projects", cx);
     assert!(shown("access-grants-empty", cx));
     assert_eq!(
@@ -1906,12 +1979,12 @@ fn the_terminal_track_marks_each_step_from_pairs_projects_and_bindings(cx: &mut 
         steps(&[
             ("Turn on", "done"),
             ("Pair a terminal", "now"),
-            ("Add a project", "done"),
-            ("Bind an alias", "done"),
+            ("Add a project", "todo"),
+            ("Bind an alias", "todo"),
             ("Try it", "todo"),
         ])
     );
-    assert!(!shown("guide-step-2-todo", cx) && shown("guide-step-2-now", cx) && shown("guide-step-4-done", cx));
+    assert!(!shown("guide-step-2-todo", cx) && shown("guide-step-2-now", cx) && shown("guide-step-4-todo", cx));
 
     // Pairing is recorded: the step is done and Try it is next, with its command.
     pair_labelled(&profile.join("ipc"), Role::Terminal, "track-terminal", cx);

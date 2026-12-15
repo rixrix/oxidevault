@@ -866,9 +866,12 @@ fn the_clipboard_is_cleared_on_its_own_timer_behind_the_cover(cx: &mut TestAppCo
     rig.draft();
     rig.session
         .update(rig.cx, |s, cx| s.copy_secret("synthetic-copy".into(), "Password", cx));
+    assert!(rig.shown("copy-clear-now"));
     seconds.fetch_add(IDLE_SECONDS, Ordering::AcqRel);
     rig.elapse(1);
     rig.assert_covered();
+    assert!(!rig.shown("copy-clear-now"));
+    assert!(rig.app.read_with(rig.cx, |app, _| app.last_announcement().is_none()));
     assert_eq!(rig.clipboard(), "synthetic-copy");
     rig.elapse(28);
     assert_eq!(rig.clipboard(), "synthetic-copy");

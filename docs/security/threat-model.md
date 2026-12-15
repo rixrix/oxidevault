@@ -12,8 +12,10 @@ OxideVault has yet to undergo an independent security audit. The controls below 
 | Data the app can't write back faithfully | Before a vault is editable, OxideVault re-writes it in memory and compares. A detected mismatch makes the vault read-only. Coverage depends on the fields the check compares. |
 | Another app changed the vault while it was open | The app checks for external changes before saving and refuses a detected conflict. The user can save local edits to a new, verified encrypted KDBX with the session’s current credentials. Recovery preserves the source file and its backup. A concurrent write after the ordinary save check can still race with replacement. |
 | A hostile import file (CSV, JSON, 1PUX) | Importers apply limits such as size, item count and nesting depth. Archive processing checks the bytes read. An import can be discarded before saving. |
-| A secret left on the clipboard | The app attempts to clear its copied value after the interval selected at copy time (default 30 seconds) and on lock. Other software may already have copied it. |
+| A secret left on the clipboard | The app attempts to clear its copied value after the interval selected at copy time (default 30 seconds) on lock, or when you choose **Clear now**. It leaves clipboard contents alone if they differ from the copy. Other software may already have copied it. |
 | An unattended, unlocked app | A vault without unsaved changes locks after the configured idle interval (default five minutes). With unsaved changes the window is covered instead: no vault content is drawn and no command reaches the vault until the master password, and the key file if there is one, is given again. On macOS the interval includes time asleep. **The decrypted vault, the draft and the master credentials stay in memory while the window is covered.** After a lock, copies may remain in memory. |
+
+Copy notices are shown only inside the app. They can show the field name and entry title, and are removed when the vault is locked or covered. They never include the copied field value.
 
 ## What is not protected
 

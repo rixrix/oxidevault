@@ -193,7 +193,13 @@ fn a_finished_browser_track_hides_the_guide_and_a_browser_only_guide_has_no_proj
         !shown("access-guide", cx),
         "the finished browser track hides the stepper"
     );
-    assert!(shown("access-guide-show", cx));
+    let mut revoked = browser_only(true);
+    revoked.clients.clear();
+    panel.update(cx, |panel, cx| panel.set_state(revoked, cx));
+    assert!(!shown("access-guide", cx));
+    click("access-guide-show", cx);
+    let (_, steps) = panel.read_with(cx, |panel, _| panel.guide_steps()).expect("guide");
+    assert_eq!(steps[2..], [("Pair the browser", "now"), ("Try it", "todo")]);
 }
 
 /// Every disabled control states its reason beside it, and an enabled one states none.
@@ -852,4 +858,28 @@ fn a_client_is_unused_only_when_the_record_can_show_it() {
         .unwrap()
         .to_string();
     assert_eq!(upkeep(&recent, Some(&shown), now), Upkeep::Active);
+}
+
+#[gpui::test]
+fn removal_keeps_tab_inside_and_escape_cancels(cx: &mut TestAppContext) {
+    let (panel, cx) = open(finished_terminal(), cx);
+    click("access-tab-clients", cx);
+    click("access-revoke-0", cx);
+    assert!(shown("access-confirm", cx));
+    let cancel = cx.update(|window, cx| window.focused(cx).expect("initial focus"));
+    assert!(cx.update(|window, cx| panel.read(cx).cancel_focus.is_focused(window)));
+    for key in ["tab", "shift-tab"] {
+        cx.simulate_keystrokes(key);
+        draw(cx);
+        assert!(!cx.update(|window, _| cancel.is_focused(window)));
+        cx.simulate_keystrokes(key);
+        draw(cx);
+        assert!(
+            cx.update(|window, _| cancel.is_focused(window)),
+            "{key} left the confirmation"
+        );
+    }
+    cx.simulate_keystrokes("escape");
+    assert!(!shown("access-confirm", cx));
+    assert!(cx.update(|window, cx| panel.read(cx).focus.contains_focused(window, cx)));
 }

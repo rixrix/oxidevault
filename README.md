@@ -162,7 +162,7 @@ Raspberry Pi 4 and 5 with 64-bit Raspberry Pi OS Desktop (Trixie) are the initia
 | **Credentials** | Generate passwords and passphrases, and display time-based one-time passwords (TOTP). |
 | **Vault health** | Find weak or reused passwords and expired entries. Review affected entries and exclude individual entries from checks. |
 | **Migration** | Preview imports from Bitwarden JSON, 1Password 1PUX, LastPass CSV, KeePassXC CSV or generic CSV. Export entries to plaintext CSV. |
-| **Session controls** | Choose **Vault → Security timers** to set the idle lock (default 5 minutes) and clipboard clearing (default 30 seconds). When you leave unsaved changes, the window is covered at the idle time and asks for your master password. Your changes are kept in memory and the file is not written. |
+| **Session controls** | Open **Preferences** to set appearance, auto-save, encrypted backups, idle lock (default 5 minutes) and clipboard clearing (default 30 seconds). A copy notice shows how long remains and offers **Clear now**. When you leave unsaved changes, the window is covered at the idle time and asks for your master password. Your changes are kept in memory and the file is not written. |
 | **Local access (preview)** | Let a terminal command, a coding agent or a browser use a credential after you approve the request on the desktop. See the next section. |
 
 ## Use it from a terminal, a coding agent or a browser

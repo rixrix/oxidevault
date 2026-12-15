@@ -479,7 +479,10 @@ async fn change_master_key_is_refused_on_a_read_only_vault(cx: &mut TestAppConte
     shell.update(cx, Shell::change_master_key);
     cx.run_until_parked();
     assert!(session.read_with(cx, |s, _| s.prompt.is_none()), "no dialog");
-    assert!(session.read_with(cx, |s, _| s.status.is_some()), "the user is told why");
+    assert!(
+        app.read_with(cx, |app, _| app.last_announcement().is_some()),
+        "the user is told why"
+    );
 }
 
 #[gpui::test]

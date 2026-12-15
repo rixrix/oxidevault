@@ -22,7 +22,6 @@ use gpui_component::{ActiveTheme as _, Disableable as _, Selectable as _, Sizabl
 use oxidevault_core::{KdfSettings, VaultSettings, VaultWarning, kdf_warnings};
 
 use crate::icons::{Ph, icon};
-use crate::prefs::Prefs;
 use crate::theme::{hint, icon_sm};
 
 const LABEL_WIDTH: f32 = 120.;
@@ -154,7 +153,6 @@ pub struct SettingsForm {
     parallelism: Entity<InputState>,
     estimate: Estimate,
     /// App preference (not stored in the vault): keep the previous file as a backup on save.
-    backup_before_save: bool,
     /// Bumped on every change to the key derivation, so a late measurement is dropped.
     estimate_generation: u64,
     _subscriptions: Vec<gpui::Subscription>,
@@ -222,7 +220,6 @@ impl SettingsForm {
             memory,
             parallelism,
             estimate: Estimate::None,
-            backup_before_save: Prefs::load().backup_before_save,
             estimate_generation: 0,
             _subscriptions: subscriptions,
         }
@@ -444,21 +441,6 @@ impl SettingsForm {
         self.kdf(cx).map(|kdf| kdf_warnings(&kdf)).unwrap_or_default()
     }
 
-    pub fn backup_before_save(&self) -> bool {
-        self.backup_before_save
-    }
-
-    /// Turn the backup before saving on or off. It is an app preference, remembered at once.
-    pub fn set_backup_before_save(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.backup_before_save = on;
-        Prefs {
-            backup_before_save: on,
-            ..Prefs::load()
-        }
-        .save();
-        cx.notify();
-    }
-
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.name.update(cx, |input, cx| input.focus(window, cx));
     }
@@ -651,29 +633,5 @@ impl Render for SettingsForm {
                  It applies when you save; other apps need Argon2 support to open the file.",
                 cx,
             ))
-            .child(
-                v_flex()
-                    .gap_2()
-                    .pt_2()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("App preferences (not stored in the vault)"),
-                    )
-                    .child(
-                        Switch::new("settings-backup")
-                            .checked(self.backup_before_save)
-                            .label("Keep a backup when saving")
-                            .on_click(cx.listener(|this, on: &bool, _, cx| this.set_backup_before_save(*on, cx))),
-                    )
-                    .child(hint(
-                        "Before a save replaces the vault, the old file is kept beside it as <name>.old.kdbx. \
-                         It is still encrypted.",
-                        cx,
-                    )),
-            )
     }
 }
