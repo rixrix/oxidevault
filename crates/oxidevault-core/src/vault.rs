@@ -215,6 +215,20 @@ impl Vault {
         Ok(())
     }
 
+    /// See [`crate::VaultService::verify_credentials`].
+    pub(crate) fn verify_credentials(&self, given: Credentials) -> Result<(), UnlockError> {
+        // One error for every reason, an unreadable key file included.
+        match KeyParts::load(given) {
+            Ok(given) if self.keys.matches(&given) => Ok(()),
+            _ => Err(UnlockError::WrongPassword),
+        }
+    }
+
+    /// See [`crate::VaultService::has_password`].
+    pub(crate) fn has_password(&self) -> bool {
+        self.keys.has_password()
+    }
+
     /// A copy of everything a command can change, to undo a failed batch.
     pub(crate) fn snapshot(&self) -> (Database, bool) {
         (self.db.clone(), self.dirty)

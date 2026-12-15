@@ -6,7 +6,8 @@
 //! the browser track has no project step, so a browser-only setup never shows a project as
 //! to do.
 //!
-//! The guide is not drawn once a track is complete. **Show setup guide** brings it back and
+//! The guide is not drawn once setup has been completed, even after the last client is
+//! revoked. **Show setup guide** brings it back and
 //! **Hide setup guide** closes it again.
 
 use gpui::prelude::FluentBuilder as _;
@@ -162,6 +163,16 @@ pub(crate) fn complete(state: &ViewState, track: Track) -> bool {
     kinds(track).iter().all(|kind| recorded(state, *kind))
 }
 
+/// Whether setup was completed at some point: a track is complete, or a run or a fill was
+/// delivered, which needs every step before it. Revoking the last client undoes a step but
+/// not this.
+pub(crate) fn ever_completed(state: &ViewState) -> bool {
+    complete(state, Track::Terminal)
+        || complete(state, Track::Browser)
+        || recorded(state, Kind::TryRun)
+        || recorded(state, Kind::TryFill)
+}
+
 /// The track the person has started. A browser pair or registration with no terminal pair and
 /// no project means the browser track. Everything else, including nothing at all, is the
 /// terminal track.
@@ -180,9 +191,7 @@ impl Panel {
     /// person asked for the guide.
     pub(super) fn guide_visible(&self) -> bool {
         let state = &self.state;
-        state.enabled
-            && !state.suspended
-            && (self.guide_shown || !(complete(state, Track::Terminal) || complete(state, Track::Browser)))
+        state.enabled && !state.suspended && (self.guide_shown || !(self.setup_done || ever_completed(state)))
     }
 
     pub(super) fn guide_track(&self) -> Option<Track> {
@@ -453,6 +462,8 @@ mod tests {
             label: "Synthetic".into(),
             created: None,
             client_label: None,
+            last_request: None,
+            record_from: None,
         }
     }
 

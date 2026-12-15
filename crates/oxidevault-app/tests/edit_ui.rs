@@ -13,7 +13,7 @@ use oxidevault_app::dialogs::{LockChoice, Prompt, SwitchChoice};
 use oxidevault_app::entry_detail::browser_url;
 use oxidevault_app::entry_editor::{EntryEditor, GeneratorMode, Target, iso_date, parse_iso_date};
 use oxidevault_app::generator::{self, GeneratorOptions, PassphraseOptions, Strength};
-use oxidevault_app::session::Session;
+use oxidevault_app::session::{Session, SessionEvent};
 use oxidevault_app::shell::Shell;
 use oxidevault_app::{actions, prefs};
 use oxidevault_core::{
@@ -41,6 +41,8 @@ fn open_app(path: PathBuf, cx: &mut TestAppContext) -> (Entity<OxideVault>, &mut
     cx.update(|cx| {
         gpui_component::init(cx);
         actions::init(cx);
+        // Stands in for the handler above, which ends the process and does nothing in tests.
+        cx.on_action(|_: &actions::Quit, cx| cx.default_global::<Quits>().0 += 1);
     });
     let mut app = None;
     let window = cx.add_window(|window, cx| {
@@ -1626,16 +1628,17 @@ async fn idle_preserves_the_editor_and_applied_changes_until_explicit_save(cx: &
     let editor = edit_editor(&session, &shell, cx);
     let id = session.read_with(cx, |s, _| s.selected).unwrap();
     cx.update(|window, cx| editor.update(cx, |e, cx| e.set_password("synthetic-new-password", window, cx)));
-    let verify_deferred = |cx: &mut VisualTestContext| {
-        assert!(app.read_with(cx, |a, _| a.session().is_some()));
-        assert_eq!(
-            session.read_with(cx, |s, _| s.status.clone()).as_deref(),
-            Some("Vault still unlocked. Save your changes or lock the vault.")
-        );
+    // The cover comes up instead of the lock. The tests in `cover_ui.rs` look at the cover itself.
+    let verify_kept = |cx: &mut VisualTestContext| {
+        assert!(app.read_with(cx, |a, _| a.session().is_some() && a.cover_view().is_some()));
         assert_eq!(std::fs::read(&path).unwrap(), original);
+        cx.simulate_input(FIXTURE_PASSWORD);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(app.read_with(cx, |a, _| a.cover_view().is_none()));
     };
     elapse(300, cx);
-    verify_deferred(cx);
+    verify_kept(cx);
     assert_eq!(
         editor.read_with(cx, EntryEditor::password_text),
         "synthetic-new-password"
@@ -1644,8 +1647,8 @@ async fn idle_preserves_the_editor_and_applied_changes_until_explicit_save(cx: &
     editor.update(cx, EntryEditor::done).expect("apply editor");
     cx.run_until_parked();
     assert!(session.read_with(cx, |s, _| s.is_dirty()));
-    elapse(10, cx);
-    verify_deferred(cx);
+    elapse(300, cx);
+    verify_kept(cx);
     cx.dispatch_action(actions::Lock);
     cx.run_until_parked();
     assert_eq!(
@@ -1657,4 +1660,268 @@ async fn idle_preserves_the_editor_and_applied_changes_until_explicit_save(cx: &
     assert!(app.read_with(cx, |a, _| a.session().is_none()));
     let (session, _) = unlock(&app, cx);
     assert_eq!(&*entry_detail(&session, id, cx).password, "synthetic-new-password");
+}
+
+/// How often Quit got past the unsaved-changes check, or the session left in order to quit.
+#[derive(Default)]
+struct Quits(usize);
+
+impl gpui::Global for Quits {}
+
+fn open_quit_app(
+    path: PathBuf,
+    cx: &mut TestAppContext,
+) -> (
+    Entity<OxideVault>,
+    Entity<Session>,
+    Entity<Shell>,
+    &mut VisualTestContext,
+) {
+    let (app, cx) = open_app(path, cx);
+    let (session, shell) = unlock(&app, cx);
+    count_quits(&session, cx);
+    (app, session, shell, cx)
+}
+
+fn count_quits(session: &Entity<Session>, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        cx.default_global::<Quits>();
+        cx.subscribe(session, |_, event: &SessionEvent, cx| {
+            if matches!(event, SessionEvent::Quit) {
+                cx.default_global::<Quits>().0 += 1;
+            }
+        })
+        .detach();
+    });
+}
+
+fn quits(cx: &mut VisualTestContext) -> usize {
+    cx.update(|_, cx| cx.default_global::<Quits>().0)
+}
+
+fn rename_first(title: &str, session: &Entity<Session>, cx: &mut VisualTestContext) -> EntryId {
+    let id = session.read_with(cx, |s, _| s.results[0].id);
+    session.update(cx, |s, cx| {
+        s.select(Some(id), cx);
+        let mut edit = EntryEdit::from(s.detail.as_ref().expect("detail"));
+        edit.title = title.into();
+        s.execute(Command::UpdateEntry { id, edit }, cx).expect("update");
+    });
+    id
+}
+
+fn quit_prompt_open(session: &Entity<Session>, cx: &mut VisualTestContext) -> bool {
+    session.read_with(cx, |s, _| s.prompt == Some(Prompt::UnsavedOnQuit))
+}
+
+fn answer_quit(shell: &Entity<Shell>, choice: LockChoice, cx: &mut VisualTestContext) {
+    let dialogs = shell.read_with(cx, |s, _| s.dialogs());
+    dialogs.update(cx, |d, cx| d.lock_choice(choice, cx));
+    cx.run_until_parked();
+}
+
+fn title_on_disk(path: &Path, id: EntryId) -> String {
+    let vault = Vault::unlock(path, SecretString::new(FIXTURE_PASSWORD.into())).expect("reopen");
+    vault.entry(id).expect("entry").summary.title
+}
+
+#[gpui::test]
+async fn quit_and_close_go_ahead_without_unsaved_changes(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let original = std::fs::read(&path).expect("vault");
+    let (app, cx) = open_app(path.clone(), cx);
+    cx.dispatch_action(actions::Quit);
+    assert_eq!(quits(cx), 1, "the lock screen doesn't hold Quit back");
+    assert!(cx.simulate_close(), "nor the close button");
+
+    let (session, _shell) = unlock(&app, cx);
+    cx.dispatch_action(actions::Quit);
+    assert_eq!(quits(cx), 2, "an unchanged vault quits at once");
+    assert!(cx.simulate_close());
+    assert!(session.read_with(cx, |s, _| s.prompt.is_none()));
+    assert_eq!(std::fs::read(&path).expect("vault"), original);
+}
+
+#[gpui::test]
+async fn quit_with_unsaved_changes_waits_for_the_answer(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let original = std::fs::read(&path).expect("vault");
+    let (app, session, shell, cx) = open_quit_app(path.clone(), cx);
+    let id = rename_first("Saved on quit", &session, cx);
+
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-q" } else { "ctrl-q" });
+    cx.run_until_parked();
+    assert!(quit_prompt_open(&session, cx));
+    assert_eq!(quits(cx), 0);
+
+    // Escape cancels like the Cancel button, and the close button asks the same question.
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(session.read_with(cx, |s, _| s.prompt.is_none()));
+    assert!(!cx.simulate_close(), "the window stays open");
+    cx.run_until_parked();
+    assert!(quit_prompt_open(&session, cx));
+    answer_quit(&shell, LockChoice::Cancel, cx);
+    assert_eq!(quits(cx), 0);
+    assert!(session.read_with(cx, |s, _| s.is_dirty()), "Cancel keeps the changes");
+    assert_eq!(std::fs::read(&path).expect("vault"), original);
+
+    cx.dispatch_action(actions::Quit);
+    answer_quit(&shell, LockChoice::SaveAndLock, cx);
+    assert_eq!(quits(cx), 1);
+    assert_eq!(title_on_disk(&path, id), "Saved on quit");
+
+    let saved = std::fs::read(&path).expect("vault");
+    let (session, shell) = unlock(&app, cx);
+    count_quits(&session, cx);
+    rename_first("Discarded on quit", &session, cx);
+    cx.dispatch_action(actions::Quit);
+    answer_quit(&shell, LockChoice::DiscardAndLock, cx);
+    assert_eq!(quits(cx), 2);
+    assert_eq!(std::fs::read(&path).expect("vault"), saved);
+}
+
+#[gpui::test]
+async fn quit_asks_while_no_window_is_active(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (_app, session, _shell, cx) = open_quit_app(path, cx);
+    rename_first("Edited before minimizing", &session, cx);
+    cx.deactivate_window();
+    cx.update(|_, cx| {
+        assert!(cx.active_window().is_none());
+        cx.dispatch_action(&actions::Quit);
+    });
+    cx.run_until_parked();
+    assert_eq!(quits(cx), 0);
+    assert!(quit_prompt_open(&session, cx));
+    assert!(
+        cx.update(|_, cx| cx.active_window().is_some()),
+        "the window comes forward with the question"
+    );
+}
+
+#[gpui::test]
+async fn quit_asks_about_an_open_editor_and_saves_its_draft(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (_app, session, shell, cx) = open_quit_app(path.clone(), cx);
+    let editor = edit_editor(&session, &shell, cx);
+    let id = session.read_with(cx, |s, _| s.selected).expect("selected");
+    cx.update(|window, cx| editor.update(cx, |e, cx| e.set_title("Draft on quit", window, cx)));
+
+    // About covers the vault, so it has to make way for the question.
+    cx.dispatch_action(actions::About);
+    cx.dispatch_action(actions::Quit);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("about-content").is_none());
+    assert!(quit_prompt_open(&session, cx));
+    answer_quit(&shell, LockChoice::Cancel, cx);
+    assert!(shell.read_with(cx, Shell::has_unsaved), "Cancel keeps the draft");
+
+    cx.dispatch_action(actions::Quit);
+    answer_quit(&shell, LockChoice::SaveAndLock, cx);
+    assert_eq!(quits(cx), 1);
+    assert_eq!(title_on_disk(&path, id), "Draft on quit");
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
+#[gpui::test]
+async fn quit_closes_the_local_access_screen_to_ask(cx: &mut TestAppContext) {
+    let (dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        actions::init(cx);
+    });
+    let mut app = None;
+    let window = cx.add_window(|window, cx| {
+        let root = dir.path().join("access");
+        let view = cx.new(|cx| OxideVault::with_access_root(Some(path), root, window, cx));
+        app = Some(view.clone());
+        gpui_component::Root::new(view, window, cx)
+    });
+    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
+    cx.run_until_parked();
+    let (session, _shell) = unlock(&app.expect("root view"), cx);
+    rename_first("Edited before local access", &session, cx);
+    cx.dispatch_action(actions::LocalAccess);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        cx.debug_bounds("footer-health").is_none(),
+        "local access covers the vault"
+    );
+
+    cx.dispatch_action(actions::Quit);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(quit_prompt_open(&session, cx));
+    assert!(cx.debug_bounds("footer-health").is_some(), "the vault is back");
+}
+
+#[gpui::test]
+async fn quit_is_called_off_when_the_save_conflicts(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (app, session, shell, cx) = open_quit_app(path.clone(), cx);
+    let id = rename_first("Conflicting edit", &session, cx);
+    external_recovery_edit(&path, id);
+
+    cx.dispatch_action(actions::Quit);
+    answer_quit(&shell, LockChoice::SaveAndLock, cx);
+    assert_eq!(quits(cx), 0);
+    assert!(app.read_with(cx, |a, _| a.session()).is_some(), "still unlocked");
+    assert!(session.read_with(cx, |s, _| s.is_dirty()), "the edit is kept");
+    assert_eq!(title_on_disk(&path, id), "External edit");
+}
+
+#[cfg(unix)]
+#[gpui::test]
+async fn quit_is_called_off_when_the_save_fails(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let (_prefs, _, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("vault.kdbx");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kdbx/interop-sample.kdbx"),
+        &path,
+    )
+    .expect("copy fixture");
+    let (app, session, shell, cx) = open_quit_app(path, cx);
+    rename_first("Edit in a read-only folder", &session, cx);
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o500)).expect("read-only folder");
+
+    cx.dispatch_action(actions::Quit);
+    answer_quit(&shell, LockChoice::SaveAndLock, cx);
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).expect("restore folder");
+    assert_eq!(quits(cx), 0);
+    assert!(app.read_with(cx, |a, _| a.session()).is_some(), "still unlocked");
+    assert!(session.read_with(cx, |s, _| s.is_dirty()), "the edit is kept");
+    let status = session.read_with(cx, |s, _| s.status.clone()).expect("status");
+    assert!(status.starts_with("Not saved"), "{status}");
+}
+
+#[gpui::test]
+async fn quit_during_a_save_waits_for_its_result(cx: &mut TestAppContext) {
+    let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
+    let (app, session, _shell, cx) = open_quit_app(path.clone(), cx);
+    let save_and_quit = |session: &Entity<Session>, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            session.update(cx, Session::save);
+            assert!(session.read(cx).is_saving());
+            window.dispatch_action(Box::new(actions::Quit), cx);
+        });
+        assert_eq!(quits(cx), 0, "not while the vault is being written");
+        cx.run_until_parked();
+    };
+    let id = rename_first("Saving already", &session, cx);
+    external_recovery_edit(&path, id);
+    save_and_quit(&session, cx);
+    assert_eq!(quits(cx), 0, "the save failed, so the edit is still only in memory");
+    assert!(session.read_with(cx, |s, _| s.is_dirty()));
+
+    session.update(cx, Session::lock);
+    cx.run_until_parked();
+    let (session, _shell) = unlock(&app, cx);
+    count_quits(&session, cx);
+    let id = rename_first("Saved before quitting", &session, cx);
+    save_and_quit(&session, cx);
+    assert_eq!(quits(cx), 1);
+    assert_eq!(title_on_disk(&path, id), "Saved before quitting");
 }

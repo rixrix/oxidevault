@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, PathPromptOptions, Render,
-    Styled as _, Subscription, Window, div, px,
+    AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
+    PathPromptOptions, Render, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -19,6 +19,7 @@ use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use oxidevault_core::{Credentials, SecretString};
 
 use crate::icons::{Ph, icon};
+use crate::session::Session;
 use crate::theme::{hint, icon_button, icon_sm};
 
 const LABEL_WIDTH: f32 = 88.;
@@ -53,6 +54,8 @@ pub struct KeyForm {
     confirm: Entity<InputState>,
     reveal: bool,
     key_file: Option<PathBuf>,
+    /// The open vault this form changes. `None` on the new-vault screen.
+    session: Option<Entity<Session>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -85,7 +88,16 @@ impl KeyForm {
             confirm,
             reveal: false,
             key_file: None,
+            session: None,
             _subscriptions: subscriptions,
+        }
+    }
+
+    /// A form that changes the master key of an open vault.
+    pub(crate) fn for_session(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self {
+            session: Some(session),
+            ..Self::new(window, cx)
         }
     }
 
@@ -129,6 +141,12 @@ impl KeyForm {
         cx.notify();
     }
 
+    /// The chosen key file. Used by headless tests.
+    #[doc(hidden)]
+    pub fn key_file(&self) -> Option<&Path> {
+        self.key_file.as_deref()
+    }
+
     /// True while both password fields are empty and no key file is chosen.
     pub fn is_blank(&self, cx: &gpui::App) -> bool {
         self.password.read(cx).value().is_empty() && self.confirm.read(cx).value().is_empty() && self.key_file.is_none()
@@ -145,6 +163,10 @@ impl KeyForm {
             let Ok(Ok(Some(mut paths))) = paths.await else { return };
             let Some(path) = paths.pop() else { return };
             this.update(cx, |this, cx| {
+                // The file picker can outlast the idle time. The form stays as it was left.
+                if this.session.as_ref().is_some_and(|s| s.read(cx).is_covered()) {
+                    return;
+                }
                 this.key_file = Some(path);
                 cx.notify();
             })
@@ -245,11 +267,13 @@ impl Render for KeyForm {
                         )
                     })
                     .child(
-                        Button::new("key-file-choose")
-                            .small()
-                            .icon(icon(Ph::File))
-                            .label("Choose…")
-                            .on_click(cx.listener(|this, _, window, cx| this.pick_key_file(window, cx))),
+                        div().debug_selector(|| "key-file-choose".into()).child(
+                            Button::new("key-file-choose")
+                                .small()
+                                .icon(icon(Ph::File))
+                                .label("Choose…")
+                                .on_click(cx.listener(|this, _, window, cx| this.pick_key_file(window, cx))),
+                        ),
                     ),
             )
             .child(hint(

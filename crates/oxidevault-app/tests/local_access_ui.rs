@@ -482,6 +482,15 @@ fn idle_suspends_external_access_while_unsaved_work_survives(cx: &mut TestAppCon
     click("access-enable", cx);
     cx.background_executor.advance_clock(Duration::from_secs(60));
     draw(cx);
+    // The cover hides this screen with the vault. The master password brings it back, and
+    // local access stays suspended until it is resumed there.
+    assert!(cx.debug_bounds("cover").is_some());
+    assert!(cx.debug_bounds("access-resume").is_none());
+    assert!(session.read_with(cx, |s, _| s.is_dirty()));
+    cx.simulate_input("ov-fixture-password");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert!(cx.debug_bounds("cover").is_none());
     assert!(cx.debug_bounds("access-resume").is_some());
     assert!(app.read_with(cx, |app, _| app.session().is_some()));
     assert!(session.read_with(cx, |s, _| s.is_dirty()));

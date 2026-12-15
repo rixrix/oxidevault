@@ -806,7 +806,8 @@ fn revoke_unbind_and_remove_name_their_target_and_cancel_leaves_the_journal_unto
     }
     assert!(!body.contains(MARKER));
     click("access-confirm-cancel", cx);
-    assert!(!shown("access-confirm", cx) && shown("alias-state-db_password-ready", cx));
+    assert!(!shown("access-confirm", cx), "dialog still open");
+    assert!(shown("alias-state-db_password-ready", cx), "alias state missing");
     assert_eq!(journal_bytes(&profile), before, "cancel wrote nothing");
     // Escape closes the dialog without acting and stays on the alias list.
     click("alias-unbind-db_password", cx);
@@ -2207,7 +2208,10 @@ fn every_empty_area_names_its_next_step_and_every_disabled_control_states_its_re
     assert!(shown("copy-clients-pair", cx));
     click("access-tab-browser", cx);
     let said = text(&app, "browsers-next", cx).expect("browsers next step");
-    assert!(said.contains("Install one, then register it here."), "{said}");
+    assert!(
+        said.contains("Install one") && said.contains("open one once") && said.contains("Not installed"),
+        "{said}"
+    );
     click("access-tab-activity", cx);
     // Under a filter that matches nothing the next step is to choose All.
     click("activity-filter-fill", cx);

@@ -3,7 +3,10 @@
 //! Clicking a row sets the session scope; the selected scope is highlighted. When the core has
 //! no group tree yet (`session.tree` is `None`) only "All entries" and the tags are shown.
 //!
+//! The tags section can be folded away; the choice is kept in the preferences file. [FR-15]
+//!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-3] [FR-10] [FR-11] [DES-UI]
+//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-15] [DES-DESKTOP]
 
 use std::collections::HashSet;
 
@@ -19,6 +22,7 @@ use oxidevault_core::{Command, GroupId, GroupNode, SearchScope};
 
 use crate::dialogs::Prompt;
 use crate::icons::Ph;
+use crate::prefs::Prefs;
 use crate::session::Session;
 use crate::theme::icon_sm;
 
@@ -29,6 +33,8 @@ pub struct Sidebar {
     /// Entry count for "All entries" when the group tree can't provide it.
     fallback_total: usize,
     fallback_revision: Option<u64>,
+    /// The tags section is folded away. Stored when it changes, never per frame.
+    tags_collapsed: bool,
 }
 
 /// One visible row of the flattened group tree.
@@ -108,6 +114,7 @@ impl Sidebar {
             collapsed: HashSet::new(),
             fallback_total: 0,
             fallback_revision: None,
+            tags_collapsed: Prefs::load().tags_collapsed,
         };
         this.refresh_total(cx);
         this
@@ -142,6 +149,18 @@ impl Sidebar {
         if let Ok(oxidevault_core::Outcome::Entries(entries)) = self.session.update(cx, |s, cx| s.execute(list, cx)) {
             self.fallback_total = entries.len();
         }
+    }
+
+    /// Whether the tags section is folded away.
+    pub fn tags_collapsed(&self) -> bool {
+        self.tags_collapsed
+    }
+
+    /// Fold or unfold the tags section and remember the choice. [FR-15]
+    pub fn toggle_tags(&mut self, cx: &mut Context<Self>) {
+        self.tags_collapsed = !self.tags_collapsed;
+        Prefs::store_tags_collapsed(self.tags_collapsed);
+        cx.notify();
     }
 
     fn set_scope(&mut self, scope: SearchScope, cx: &mut Context<Self>) {
@@ -301,8 +320,27 @@ impl Render for Sidebar {
         }
 
         if !tags.is_empty() {
-            rows.push(heading("TAGS").into_any_element());
-            for (i, tag) in tags.into_iter().enumerate() {
+            let collapsed = self.tags_collapsed;
+            rows.push(
+                h_flex()
+                    .id("tags-heading")
+                    .debug_selector(|| "tags-heading".into())
+                    .gap_1()
+                    .items_center()
+                    .pl_1()
+                    .pr_2()
+                    .pt_4()
+                    .pb_1()
+                    .cursor_pointer()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(muted)
+                    .child(icon_sm(if collapsed { Ph::CaretRight } else { Ph::CaretDown }, muted).size(px(12.)))
+                    .child("TAGS")
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_tags(cx)))
+                    .into_any_element(),
+            );
+            for (i, tag) in tags.into_iter().enumerate().filter(|_| !collapsed) {
                 let selected = scope == SearchScope::Tag(tag.clone());
                 let target = tag.clone();
                 rows.push(

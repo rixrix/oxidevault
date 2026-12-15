@@ -34,7 +34,7 @@ mod vault;
 
 pub use error::{SaveError, UnlockError, VaultError};
 pub use guard::{Preservation, PreservationIssue, PreservationIssueKind};
-pub use health::{HealthEntry, HealthReport, HealthScan, VaultStatistics};
+pub use health::{HealthEntry, HealthReport, HealthScan, VaultStatistics, is_weak_password};
 pub use import::{
     CsvMapping, ImportEntry, ImportError, ImportFormat, ImportPlan, csv_headers, detect_format, read_export,
 };

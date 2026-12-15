@@ -1,12 +1,13 @@
-//! App preferences: the last opened vault and key-file *paths*, the session timers, auto-save and backup toggles, and
-//! the vault whose KDBX 4.1 notice was dismissed. Never passwords, key material
-//! or entry data.
+//! App preferences: the last opened vault and key-file *paths*, the session timers, auto-save and backup toggles, the
+//! vault whose KDBX 4.1 notice was dismissed, and the window layout (two pane widths and whether the tags section is
+//! collapsed). Never passwords, key material or entry data.
 //!
 //! Stored as `key=value` lines in the platform configuration directory.
 //! Override the file with `OV_PREFS`, used by tests.
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-1] [DES-SEC]
 //! @see docs/specs/900-sprint/08-security-timers/08-security-timers.md [FR-1] [DES-TIMERS]
+//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-15] [DES-DESKTOP] [DES-DATA] [DES-ERR]
 
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -15,6 +16,13 @@ use tempfile::NamedTempFile;
 
 pub(crate) const IDLE_MINUTES: [u64; 4] = [1, 5, 10, 15];
 pub(crate) const CLIPBOARD_SECONDS: [u64; 4] = [10, 15, 30, 60];
+
+/// Allowed widths of the sidebar and the entry list, in logical pixels. A stored value outside its range is
+/// ignored and the default is used, so a damaged file can never make a pane unusable. [FR-15] [DES-ERR]
+pub const SIDEBAR_WIDTHS: std::ops::RangeInclusive<u32> = 160..=400;
+pub const LIST_WIDTHS: std::ops::RangeInclusive<u32> = 240..=560;
+pub const DEFAULT_SIDEBAR_WIDTH: u32 = 220;
+pub const DEFAULT_LIST_WIDTH: u32 = 320;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prefs {
@@ -29,6 +37,12 @@ pub struct Prefs {
     /// The one vault whose "saving will write KDBX 4.1" notice was dismissed: a path, like
     /// `last_vault`.
     pub kdbx40_notice_dismissed: Option<PathBuf>,
+    /// Width of the sidebar pane, within [`SIDEBAR_WIDTHS`].
+    pub sidebar_width: u32,
+    /// Width of the entry list pane, within [`LIST_WIDTHS`].
+    pub list_width: u32,
+    /// The sidebar's tags section is folded away.
+    pub tags_collapsed: bool,
 }
 
 impl Default for Prefs {
@@ -41,6 +55,9 @@ impl Default for Prefs {
             clipboard_seconds: 30,
             backup_before_save: true,
             kdbx40_notice_dismissed: None,
+            sidebar_width: DEFAULT_SIDEBAR_WIDTH,
+            list_width: DEFAULT_LIST_WIDTH,
+            tags_collapsed: false,
         }
     }
 }
@@ -102,10 +119,49 @@ impl Prefs {
                 Some(("kdbx40_notice_dismissed", v)) if !v.is_empty() => {
                     prefs.kdbx40_notice_dismissed = Some(PathBuf::from(v));
                 }
+                Some(("sidebar_width", v)) => {
+                    if let Ok(width) = v.parse()
+                        && SIDEBAR_WIDTHS.contains(&width)
+                    {
+                        prefs.sidebar_width = width;
+                    }
+                }
+                Some(("list_width", v)) => {
+                    if let Ok(width) = v.parse()
+                        && LIST_WIDTHS.contains(&width)
+                    {
+                        prefs.list_width = width;
+                    }
+                }
+                Some(("tags_collapsed", v)) => prefs.tags_collapsed = v == "1",
                 _ => {}
             }
         }
         prefs
+    }
+
+    /// Remember the two pane widths (best effort), keeping every other stored value. A width outside its
+    /// range is clamped, so the file only ever holds a usable number. [FR-15]
+    pub fn store_pane_widths(sidebar: f32, list: f32) {
+        let clamp = |value: f32, range: &std::ops::RangeInclusive<u32>| {
+            // A NaN or negative width saturates to 0 and lands on the range's lower end.
+            (value.round() as u32).clamp(*range.start(), *range.end())
+        };
+        Self {
+            sidebar_width: clamp(sidebar, &SIDEBAR_WIDTHS),
+            list_width: clamp(list, &LIST_WIDTHS),
+            ..Self::load()
+        }
+        .save();
+    }
+
+    /// Remember whether the tags section is collapsed (best effort), keeping every other stored value.
+    pub fn store_tags_collapsed(collapsed: bool) {
+        Self {
+            tags_collapsed: collapsed,
+            ..Self::load()
+        }
+        .save();
     }
 
     /// Best effort: a failure to remember a path must never block using the vault.
@@ -137,6 +193,12 @@ impl Prefs {
             + &format!(
                 "idle_minutes={}\nclipboard_seconds={}\n",
                 self.idle_minutes, self.clipboard_seconds
+            )
+            + &format!(
+                "sidebar_width={}\nlist_width={}\ntags_collapsed={}\n",
+                self.sidebar_width,
+                self.list_width,
+                u8::from(self.tags_collapsed)
             );
         // A short write must leave the previous timers and other preferences usable.
         let mut pending = NamedTempFile::new_in(dir)?;

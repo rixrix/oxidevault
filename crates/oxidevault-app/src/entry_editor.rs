@@ -220,6 +220,11 @@ impl EntryEditor {
         )
     }
 
+    /// Put the cursor in the title.
+    pub(crate) fn focus_title(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.title.update(cx, |title, cx| title.focus(window, cx));
+    }
+
     /// An editor for an existing entry, filled from `detail`.
     pub fn edit_entry(
         session: Entity<Session>,
@@ -443,7 +448,8 @@ impl EntryEditor {
         }
     }
 
-    fn visible_attachment_names(&self) -> Vec<String> {
+    #[doc(hidden)]
+    pub fn visible_attachment_names(&self) -> Vec<String> {
         self.attachments
             .iter()
             .map(|a| a.name.clone())
@@ -767,7 +773,18 @@ impl EntryEditor {
         cx.notify();
     }
 
-    fn add_file(&mut self, cx: &mut Context<Self>) {
+    /// True while the vault is covered. Says then why no file is attached.
+    fn refuse_file_while_covered(&mut self, cx: &Context<Self>) -> bool {
+        let covered = self.session.read(cx).is_covered();
+        if covered {
+            self.error = Some("The vault was idle, so the file was not attached. Attach it again.".into());
+        }
+        covered
+    }
+
+    /// Choose files to attach. Also called by headless tests.
+    #[doc(hidden)]
+    pub fn add_file(&mut self, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -776,6 +793,11 @@ impl EntryEditor {
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = paths.await else { return };
+            // The file picker can outlast the idle time. The draft stays as it was left.
+            let idle = this.update(cx, |this, cx| this.refuse_file_while_covered(cx));
+            if idle.unwrap_or(true) {
+                return;
+            }
             for path in paths {
                 let name = path
                     .file_name()
@@ -786,6 +808,8 @@ impl EntryEditor {
                     .spawn(async move { std::fs::read(&path) })
                     .await;
                 this.update(cx, |this, cx| match read {
+                    // So can the read.
+                    _ if this.refuse_file_while_covered(cx) => {}
                     Ok(data) => this.add_attachment_bytes(name, data, cx),
                     Err(err) => {
                         this.error = Some(format!("Couldn't read the file: {err}"));
@@ -1196,9 +1220,18 @@ impl Render for EntryEditor {
         let password_row = v_flex()
             .gap_2()
             .child(
+                // In a narrow pane the buttons move below the field. The field itself always has
+                // room to type and to see that something is in it.
                 h_flex()
+                    .flex_wrap()
                     .gap_2()
-                    .child(div().flex_1().child(Input::new(&self.password)))
+                    .child(
+                        div()
+                            .debug_selector(|| "password-field".into())
+                            .flex_1()
+                            .min_w(px(160.))
+                            .child(Input::new(&self.password)),
+                    )
                     .child(
                         icon_button(
                             "reveal",

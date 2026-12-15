@@ -12,7 +12,8 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, ClickEvent, Context, Div, IntoElement, ParentElement as _, Styled as _, Window, canvas, div, point, px,
+    App, ClickEvent, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, Window,
+    canvas, div, point, px,
 };
 use gpui_component::alert::Alert;
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -179,9 +180,21 @@ impl Panel {
         let guarded = self.state.allow_guarded;
         let chosen = self.chosen_lifetime(cx);
         let custom = timed.lifetime == Some(Lifetime::Custom);
+        let confirm_disabled = !matches!(chosen, Some(Ok(_))) || guarded;
+        let confirm_label = match chosen.as_ref().and_then(|chosen| chosen.as_ref().ok()) {
+            Some(seconds) => format!("Allow for {}", lifetime_text(*seconds)),
+            None => "Allow for…".to_owned(),
+        };
+        // The confirming action sits in the row of the choices, so choosing and confirming
+        // are one place to look at and the pointer does not travel past the card's other
+        // controls. It is never focused by default: **Deny** holds the focus.
+        // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-32] [DES-DESKTOP]
         let options = h_flex()
+            .relative()
             .gap_2()
+            .items_center()
             .flex_wrap()
+            .debug_selector(|| "access-lifetime-row".into())
             .children(PRESETS.iter().enumerate().map(|(index, (key, label))| {
                 choice(
                     format!("access-lifetime-{key}"),
@@ -205,7 +218,23 @@ impl Panel {
                         panel.pick_lifetime(Lifetime::Custom, event, cx);
                     })),
                 custom,
-            ));
+            ))
+            .child(tagged(
+                "access-allow-for-confirm",
+                Button::new("access-allow-for-confirm")
+                    .primary()
+                    .small()
+                    .label(confirm_label)
+                    .disabled(confirm_disabled)
+                    .on_click(cx.listener(|panel, event: &ClickEvent, _, cx| {
+                        // The click that brought the window forward is not an answer.
+                        if !event.first_focus() {
+                            panel.confirm_timed(cx);
+                        }
+                    })),
+            ))
+            .when(guarded, |el| el.child(tagged("access-allow-for-guarded", div())))
+            .child(self.reveal_marker());
         let custom_row = custom.then(|| {
             h_flex()
                 .gap_2()
@@ -256,11 +285,6 @@ impl Panel {
             Some(Ok(_)) if guarded => "Available in a moment, so a stray click cannot approve this request.".to_owned(),
             Some(Ok(_)) => String::new(),
         };
-        let confirm_disabled = !matches!(chosen, Some(Ok(_))) || guarded;
-        let confirm_label = match seconds {
-            Some(seconds) => format!("Allow for {}", lifetime_text(seconds)),
-            None => "Allow for…".to_owned(),
-        };
         Some(
             tagged(
                 "access-allow-for-panel",
@@ -281,6 +305,7 @@ impl Panel {
                         .text_color(muted),
                     )
                     .child(options)
+                    .children(self.gate_text("access-allow-for-confirm", confirm_disabled, confirm_reason, cx))
                     .children(custom_row)
                     .children(summary.map(|text| {
                         self.said("access-allow-for-chosen", text)
@@ -340,29 +365,7 @@ impl Panel {
                             Alert::warning("approval-ends-at-lock-alert", text).small(),
                         ))
                         .child(tagged("approval-idle-lock", div()))
-                    })
-                    .child(
-                        h_flex()
-                            .relative()
-                            .gap_2()
-                            .child(tagged(
-                                "access-allow-for-confirm",
-                                Button::new("access-allow-for-confirm")
-                                    .primary()
-                                    .small()
-                                    .label(confirm_label)
-                                    .disabled(confirm_disabled)
-                                    .on_click(cx.listener(|panel, event: &ClickEvent, _, cx| {
-                                        // The click that brought the window forward is not an answer.
-                                        if !event.first_focus() {
-                                            panel.confirm_timed(cx);
-                                        }
-                                    })),
-                            ))
-                            .when(guarded, |el| el.child(tagged("access-allow-for-guarded", div())))
-                            .child(self.reveal_marker()),
-                    )
-                    .children(self.gate_text("access-allow-for-confirm", confirm_disabled, confirm_reason, cx)),
+                    }),
             )
             .p_2()
             .border_1()

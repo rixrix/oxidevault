@@ -24,7 +24,7 @@ npm run build
 
 ## Load and pair
 
-Register the native host first: in OxideVault, open **File → Local Access…** in the menu bar (or **Vault → Local access…** in the window), then the **Browser** tab, and choose **Register** for the browser.
+Register the native host first: in OxideVault, open **File → Local Access…** in the menu bar (or **Vault → Local access…** in the window), then the **Browsers** tab, and choose **Register** for the browser.
 
 - **Chrome, Chromium or Edge.** Open the Extensions page, enable **Developer mode**, choose **Load unpacked** and select `.output/chrome-mv3`.
 - **Firefox.** Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on…** and select `.output/firefox-mv3/manifest.json`. A temporary add-on lasts until Firefox quits.

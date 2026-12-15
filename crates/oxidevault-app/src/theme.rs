@@ -195,6 +195,17 @@ impl Palette {
         c.list_active = hsla(self.accent);
         c.list_active_border = hsla(self.primary);
         c.list_hover = hsla(self.muted);
+        // Without these a table keeps the toolkit's own colours, which are near black on dark.
+        c.table = hsla(self.background);
+        c.table_head = hsla(self.muted);
+        c.table_head_foreground = hsla(self.muted_foreground);
+        c.table_foot = hsla(self.muted);
+        c.table_foot_foreground = hsla(self.muted_foreground);
+        c.table_even = hsla(self.background);
+        c.table_hover = hsla(self.muted);
+        c.table_active = hsla(self.accent);
+        c.table_active_border = hsla(self.primary);
+        c.table_row_border = hsla(self.border);
         c.drop_target = hsla(self.accent);
         c.drag_border = hsla(self.primary);
 
@@ -362,6 +373,9 @@ pub fn required_pairs(c: &ThemeColor) -> Vec<Pair> {
         text("quiet text on sidebar", c.muted_foreground, c.sidebar),
         text("quiet text on selected row", c.muted_foreground, c.accent),
         text("text on selected row", c.accent_foreground, c.accent),
+        text("table heading", c.table_head_foreground, c.table_head),
+        text("text in a table", c.foreground, c.table),
+        text("quiet text in a table", c.muted_foreground, c.table),
         text("primary button", c.primary_foreground, c.primary),
         text("primary button hover", c.primary_foreground, c.primary_hover),
         text("primary button pressed", c.primary_foreground, c.primary_active),

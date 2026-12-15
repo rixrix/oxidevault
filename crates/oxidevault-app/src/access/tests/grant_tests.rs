@@ -2640,3 +2640,69 @@ fn the_console_owner_can_be_read() {
     // now, which need not be this user.
     assert!(console_owner().is_some());
 }
+
+/// Compare every approval with the open vault now, as the desktop does after a change it made.
+fn compare_now(bench: &mut Bench, cx: &mut TestAppContext) -> bool {
+    let access = &mut bench.desk.access;
+    bench
+        .desk
+        .session
+        .read_with(cx, |s, _| access.compare_after_change(s, Instant::now()))
+}
+
+/// [FR-32]: after an edit or a delete the app made, an approval whose entry changed ends at
+/// once, with no tick and no request, and the notice names the project and the reason and
+/// holds no value.
+#[gpui::test]
+fn a_change_the_app_made_ends_the_covering_approval_at_once_and_says_why(cx: &mut TestAppContext) {
+    for keep in [false, true] {
+        for delete in [false, true] {
+            let mut bench = Bench::new(cx);
+            bench.grant(&[ARGUMENT], 900, keep, cx);
+            assert_eq!(bench.desk.access.grants().len(), 1);
+            let project = bench.desk.project.display().to_string();
+            if delete {
+                let id = bench.desk.entries[0];
+                bench.desk.session.update(cx, |s, cx| {
+                    s.execute(Command::DeleteEntry(id), cx)
+                        .expect("delete the covered entry");
+                });
+            } else {
+                bench.desk.edit(
+                    0,
+                    |edit| edit.password = "synthetic-changed-value-33".to_owned().into(),
+                    cx,
+                );
+            }
+            assert!(compare_now(&mut bench, cx), "kept {keep}, delete {delete}");
+            assert!(bench.desk.access.grants().is_empty(), "gone at once");
+            assert_eq!(bench.ended(), [grants::ENTRY_CHANGED.as_str()]);
+            let notice = bench.desk.access.take_ended_notice().expect("a notice");
+            assert!(notice.contains(&project) && notice.contains("changed"), "{notice}");
+            for value in ["synthetic-changed-value-33", ARGUMENT] {
+                assert!(!notice.contains(value), "no value in the notice");
+            }
+            assert!(bench.desk.access.take_ended_notice().is_none(), "read once");
+        }
+    }
+}
+
+/// [FR-32]: a change to another entry ends nothing and says nothing, and the approval still
+/// covers the next request.
+#[gpui::test]
+fn a_change_to_an_entry_no_approval_covers_keeps_the_approval_and_makes_no_notice(cx: &mut TestAppContext) {
+    for keep in [false, true] {
+        let mut bench = Bench::new(cx);
+        bench.grant(&[ARGUMENT], 900, keep, cx);
+        bench
+            .desk
+            .edit(1, |edit| edit.title = "Synthetic renamed entry".into(), cx);
+        assert!(!compare_now(&mut bench, cx), "kept {keep}");
+        assert_eq!(bench.desk.access.grants().len(), 1);
+        assert!(bench.ended().is_empty());
+        assert!(bench.desk.access.take_ended_notice().is_none());
+        bench.attach();
+        let sent = bench.run(2, &[ARGUMENT], cx);
+        assert_eq!(granted(covered(&sent)), 2, "still covered with no prompt");
+    }
+}

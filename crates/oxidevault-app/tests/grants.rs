@@ -399,6 +399,75 @@ fn the_idle_lock_runs_on_its_timer_with_grants_present_and_ends_the_unmarked_one
     drop(rig.temp);
 }
 
+/// A vault with an unsaved change is covered instead of locked. Requests get what idle suspension
+/// gives them: the marked grant is served, everything else is refused, and no card opens. The
+/// right master key does not turn local access back on.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
+#[gpui::test]
+fn a_covered_vault_serves_only_the_marked_grant_until_local_access_is_resumed(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx);
+    rig.grant(KEPT, true);
+    rig.grant(PLAIN, false);
+    rig.session.update(rig.cx, |s, cx| {
+        let parent = s.tree.as_ref().expect("group tree").id;
+        let name = "Synthetic unsaved group".into();
+        s.execute(VaultCommand::CreateGroup { parent, name }, cx)
+            .expect("unsaved edit");
+    });
+    // The compare after the edit finds both grants unchanged.
+    pump(rig.cx);
+    rig.cx.background_executor.advance_clock(Duration::from_secs(300));
+    access_ui::draw(rig.cx);
+    let refuse_all_but_the_marked_grant = |rig: &mut Rig<'_>, uses: u32| {
+        assert_eq!(rig.ask(KEPT), Ok((uses, digest(VALUES[1]))));
+        assert_eq!(rig.ask(PLAIN), Err(Code::Suspended));
+        assert_eq!(rig.ask("synthetic-other-argument"), Err(Code::Suspended));
+        let peer = rig.peer();
+        let check = Operation::CheckBindings {
+            project: rig.project.to_str().expect("test path").into(),
+            environment: None,
+        };
+        assert!(matches!(
+            peer.exchange(check, rig.cx),
+            Outcome::Failure(Code::Suspended)
+        ));
+        assert_eq!(rig.app.read_with(rig.cx, OxideVault::access_pending_approvals), 0);
+        assert!(rig.cx.debug_bounds("access-pending").is_none());
+    };
+    let covered = |rig: &mut Rig<'_>| rig.app.read_with(rig.cx, |app, _| app.cover_view().is_some());
+    assert!(covered(&mut rig) && rig.cx.debug_bounds("cover").is_some());
+    refuse_all_but_the_marked_grant(&mut rig, 2);
+    assert!(
+        rig.journal()
+            .lines()
+            .last()
+            .expect("state")
+            .contains("\"reason\":\"idle_suspended\"")
+    );
+    // A wrong answer takes the vault to a background thread and back. No grant ends for it.
+    rig.cx.simulate_input("synthetic-wrong");
+    rig.cx.simulate_keystrokes("enter");
+    pump(rig.cx);
+    assert!(covered(&mut rig));
+    refuse_all_but_the_marked_grant(&mut rig, 3);
+    assert!(
+        rig.cx.debug_bounds("lock-stop-all").is_some(),
+        "the cover offers Stop all while a grant keeps working"
+    );
+
+    rig.cx.background_executor.advance_clock(Duration::from_secs(1));
+    access_ui::draw(rig.cx);
+    rig.cx.simulate_input("ov-fixture-password");
+    rig.cx.simulate_keystrokes("enter");
+    access_ui::draw(rig.cx);
+    assert!(!covered(&mut rig));
+    refuse_all_but_the_marked_grant(&mut rig, 4);
+    access_ui::click("access-resume", rig.cx);
+    assert!(rig.session.read_with(rig.cx, |session, _| session.is_dirty()));
+    drop(rig.temp);
+}
+
 /// Frames that ask for what only the desktop's own action may do: a lifetime, a marker, a
 /// created, listed or extended grant. Each is refused where it is read, so the connection
 /// ends with no answer.
@@ -483,5 +552,129 @@ fn no_frame_from_a_client_creates_extends_lists_or_marks_a_grant_while_locked(cx
     assert_eq!(rig.ask(KEPT), Ok((2, digest(VALUES[1]))));
     assert_eq!(rig.ask(PLAIN), Err(Code::Locked));
     rig.assert_files_hold_no_grant_state();
+    drop(rig.temp);
+}
+
+/// **Stop all** on the cover needs no password, ends the marked grant and leaves the vault hidden.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
+#[gpui::test]
+fn stop_all_on_the_cover_ends_the_marked_grant(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx);
+    rig.grant(KEPT, true);
+    rig.session.update(rig.cx, |s, cx| {
+        let parent = s.tree.as_ref().expect("group tree").id;
+        let name = "Synthetic unsaved group".into();
+        s.execute(VaultCommand::CreateGroup { parent, name }, cx)
+            .expect("unsaved edit");
+    });
+    pump(rig.cx);
+    rig.cx.background_executor.advance_clock(Duration::from_secs(300));
+    access_ui::draw(rig.cx);
+    assert_eq!(rig.ask(KEPT), Ok((2, digest(VALUES[1]))));
+    access_ui::click("lock-stop-all", rig.cx);
+    assert!(rig.app.read_with(rig.cx, |app, _| app.cover_view().is_some()));
+    assert_eq!(rig.ask(KEPT), Err(Code::Suspended));
+    assert!(rig.cx.debug_bounds("lock-stop-all").is_none());
+    drop(rig.temp);
+}
+
+/// A save suspends local access until **Resume** and ends no approval. When the idle time passes
+/// in that state, an approval that is not marked to keep working ends all the same. The marked one
+/// stays but is refused, so the cover does not say that it works.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
+#[gpui::test]
+fn the_idle_time_ends_the_unmarked_grant_also_after_a_save(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx);
+    rig.grant(KEPT, true);
+    rig.grant(PLAIN, false);
+    let add_group = |rig: &mut Rig<'_>, name: &str| {
+        rig.session.update(rig.cx, |s, cx| {
+            let parent = s.tree.as_ref().expect("group tree").id;
+            let name = name.into();
+            s.execute(VaultCommand::CreateGroup { parent, name }, cx).expect("edit");
+        });
+    };
+    add_group(&mut rig, "Synthetic saved group");
+    rig.session.update(rig.cx, Session::save);
+    pump(rig.cx);
+    assert!(!rig.session.read_with(rig.cx, |s, _| s.is_dirty() || s.is_saving()));
+    add_group(&mut rig, "Synthetic unsaved group");
+    pump(rig.cx);
+    for argument in [KEPT, PLAIN] {
+        assert_eq!(rig.ask(argument), Err(Code::Suspended), "the save suspended it");
+    }
+    let active = |rig: &mut Rig<'_>| -> Vec<bool> {
+        let grants = rig.app.update(rig.cx, |app, _| app.access_grants());
+        grants.iter().map(|(_, _, _, held)| *held).collect()
+    };
+    assert_eq!(active(&mut rig), [true, false], "and ended neither");
+
+    rig.cx.background_executor.advance_clock(Duration::from_secs(300));
+    access_ui::draw(rig.cx);
+    assert!(rig.app.read_with(rig.cx, |app, _| app.cover_view().is_some()));
+    assert_eq!(active(&mut rig), [true], "only the marked one is left");
+    assert!(
+        rig.journal()
+            .lines()
+            .last()
+            .expect("state")
+            .contains("\"reason\":\"idle_suspended\"")
+    );
+    assert_eq!(rig.ask(KEPT), Err(Code::Suspended));
+    access_ui::draw(rig.cx);
+    assert!(
+        rig.cx.debug_bounds("lock-grants").is_none(),
+        "the cover does not say that a refused approval works"
+    );
+
+    rig.cx.simulate_input("ov-fixture-password");
+    rig.cx.simulate_keystrokes("enter");
+    access_ui::draw(rig.cx);
+    assert!(rig.app.read_with(rig.cx, |app, _| app.cover_view().is_none()));
+    access_ui::click("access-resume", rig.cx);
+    assert_eq!(rig.ask(KEPT), Ok((2, digest(VALUES[1]))));
+    // The other command asks again.
+    let peer = rig.peer();
+    peer.send(rig.run(PLAIN));
+    access_ui::wait_for("access-allow", rig.cx);
+    assert_eq!(rig.app.read_with(rig.cx, OxideVault::access_pending_approvals), 1);
+    drop(rig.temp);
+}
+
+/// The folder picker of the local access screen was open before the idle time. A folder chosen
+/// under the cover does not wait for **Add** after the right answer.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
+#[gpui::test]
+fn a_folder_chosen_under_the_cover_is_dropped(cx: &mut TestAppContext) {
+    let rig = Rig::new(cx);
+    rig.session.update(rig.cx, |s, cx| {
+        let parent = s.tree.as_ref().expect("group tree").id;
+        let name = "Synthetic unsaved group".into();
+        s.execute(VaultCommand::CreateGroup { parent, name }, cx)
+            .expect("unsaved edit");
+    });
+    // From the open project back to the list, which has the control.
+    access_ui::click("project-back", rig.cx);
+    access_ui::click("access-add-project", rig.cx);
+    rig.cx.background_executor.advance_clock(Duration::from_secs(300));
+    access_ui::draw(rig.cx);
+    assert!(rig.app.read_with(rig.cx, |app, _| app.cover_view().is_some()));
+    let folder = rig.temp.path().join("other");
+    fs::create_dir(&folder).expect("folder");
+    let chosen = folder.clone();
+    rig.cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+    access_ui::draw(rig.cx);
+    rig.cx.simulate_input("ov-fixture-password");
+    rig.cx.simulate_keystrokes("enter");
+    access_ui::draw(rig.cx);
+    assert!(rig.app.read_with(rig.cx, |app, _| app.cover_view().is_none()));
+    assert!(!access_flow::shown("access-add-card", rig.cx));
+    access_ui::click("access-resume", rig.cx);
+    // The same steps work without the cover in between.
+    access_flow::pick_folders(&[&folder], None, rig.cx);
+    assert!(access_flow::shown("access-add-card", rig.cx));
     drop(rig.temp);
 }

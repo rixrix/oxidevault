@@ -983,6 +983,76 @@ A script on the page must not be able to start a fill. Task 3.1 should add a tes
 **Related Files**: docs/security/threat-model.md, fixtures/local-access/README.md, extensions/browser/entrypoints/background.ts, extensions/browser/entrypoints/popup/main.ts, 10-agent-ready-local-access.md
 **Participants**: @rixrix
 
+### ARL-D024 - Phase 2 started on a stacked pull request
+
+`status:done` `2026-12-14T09:23:19.000Z` `[phase-2, scope, decision]`
+
+**Context**: The first pull request was open with its hosted checks running. The maintainer asked to start Phase 2 at once and allowed stacked pull requests. Gate G1 is otherwise unchanged: the first pull request still needs the `chromium` attended run before it is merged.
+
+**Summary**: Phase 2 is built on `feat/sprint-10-desktop`, stacked on the first pull request. Groups 2.1, 2.2, 2.4, 2.5, 2.7, 2.9 and 2.11 are built, and most of 2.10. Groups 2.3, 2.6 and 2.8 and the rest of 2.10 follow in a third pull request, so that this one stays readable.
+
+**Decisions**:
+
+- The fix that asks before quitting with unsaved changes is the first commit of the stack, as the maintainer decided. It was reviewed by the coordinator first.
+- The palette searches the whole vault and not only what the list shows, as `[FR-12]` asks. A new entry starts with the cursor in its title.
+- The cover offers **Stop all** for approvals that keep working, as the lock screen does.
+- The window has a minimum size of 960 by 720, so that an approval card and its confirm button always fit.
+- The worktree and branch row gives up after 80 ms and then shows nothing, so that it never moves a button after the card is drawn.
+
+**Related Files**: 10-agent-ready-local-access.md, crates/oxidevault-app/src/palette.rs, crates/oxidevault-app/src/cover.rs, crates/oxidevault-app/src/generator_ui.rs, crates/oxidevault-app/src/access/checkout.rs
+**Participants**: @rixrix
+
+### ARL-D025 - Review of the idle cover
+
+`status:done` `2026-12-14T09:23:19.000Z` `[phase-2, security, review, evidence]`
+
+**Context**: Group 2.11 needs an independent review before it is integrated. A reviewer who did not write the code read the change and looked for ways to see, copy, change or release vault content while the vault is hidden.
+
+**Summary**: No critical or high finding, and no way was found to see, copy or save a vault field while the vault is covered. Eleven smaller points were confirmed. Nine are fixed with tests and two are stated as limits.
+
+**Progress**:
+
+- [x] Fixed: a file picker opened before the cover could change the hidden draft; an approval not marked to keep working could survive the idle time after a save; the cover offered the key file of a vault that has no password, which was the whole key; a typed password could stay in the field; a key file was read without a limit; some typing did not count as activity; the threat model contradicted the code; a dialog could stay above the unlock screen.
+- [x] Found by the coordinator when the parts were joined: the three new menu actions were not held back at the idle time. They are now, and a test walks the whole action table, so that a new action cannot be forgotten.
+- [x] Limits stated in `ADR-0002` and the threat model: quitting from the Dock, a logout and a shutdown end the app without a question; a system file panel that is already open stays on screen.
+- [x] Mutation checks: 22 of 22 changes to the fixed code made a test fail.
+- [ ] An attended sleep with the new idle clock. The test platform sends no wake report.
+
+**Notes**:
+
+- **[ARL-D025.N1]** **[2026-12-14T09:23:19.000Z]** The decrypted vault stays in memory while it is covered. Only a lock removes it.
+- **[ARL-D025.N2]** **[2026-12-14T09:23:19.000Z]** Local access tests that run many clients failed at times while three builds shared the machine. The same tests failed in two checkouts without a common change, and passed one at a time.
+
+**Related Files**: docs/adr/ADR-0002-cover-an-idle-vault-with-unsaved-changes.md, docs/security/threat-model.md, crates/oxidevault-app/src/cover.rs, crates/oxidevault-app/tests/cover_ui.rs
+**Participants**: @rixrix
+
+### ARL-D026 - Phase 2 tried in the real app
+
+`status:done` `2026-12-14T09:47:52.000Z` `[phase-2, acceptance, interface, evidence]`
+
+**Context**: The parts of Phase 2 were joined and the full check had passed. The coordinator then used the development bundle through its real window, with the synthetic vault. The maintainer typed the master password twice.
+
+**Summary**: Every built part that a person can reach was used and behaved as designed. Five flaws in how things look were found, four of them fixed with tests where a test can see them.
+
+**Progress**:
+
+- [x] Command-K finds an entry and a command, Enter opens the entry, and the generator opens from it.
+- [x] The arrow keys move the selection from the search field. A new entry has the cursor in its title. File and Entry menu commands work right after a save.
+- [x] A pane was dragged wider and the width was in the preferences file afterwards.
+- [x] Pairing card with **Pair**, its lifetime and **Deny** focused. The confirm button of a timed approval beside the durations.
+- [x] Idle vault: with a draft open, the vault was hidden after five minutes. The approval marked to keep working was served, and another command got `suspended`. **Stop all** ended it without a password. Command-K, Command-N and Command-F did nothing. Quit offered to keep or discard the changes. The master password brought the same draft back.
+- [x] Quit with unsaved changes asked first.
+- [x] Leak scan of the run: 19 files, no hits.
+- [ ] A real sleep with the new idle clock.
+
+**Notes**:
+
+- **[ARL-D026.N1]** **[2026-12-14T09:47:52.000Z]** Fixed: the password field shrank to a few pixels in a narrow detail pane; wide side panes pushed the detail out of a smaller window; table headings were too faint in dark mode, because the tables kept the toolkit's own colours; the palette had no search icon. The table colours joined the contrast test.
+- **[ARL-D026.N2]** **[2026-12-14T09:47:52.000Z]** Not fixed: with the confirm button beside the durations, **Keep working after the vault locks** sits at the lower edge of a window of the default height and is easy to miss. It belongs to the rest of group 2.10.
+
+**Related Files**: crates/oxidevault-app/src/shell.rs, crates/oxidevault-app/src/entry_editor.rs, crates/oxidevault-app/src/theme.rs, crates/oxidevault-app/src/icons.rs, crates/oxidevault-app/tests/desktop_ui.rs
+**Participants**: @rixrix
+
 ### ARL-D027 - Agent-led acceptance run for Phase 1, Chromium
 
 `status:done` `2026-12-14T10:28:22.000Z` `[phase-1, acceptance, evidence]`
@@ -1017,6 +1087,71 @@ A script on the page must not be able to start a fill. Task 3.1 should add a tes
 **Context**: Only the maintainer marks an attended criterion. ARL-D023 and ARL-D027 left two open: the user switch of task 1.3 and the three attended modes of task 1.6.
 
 **Summary**: The maintainer accepted both and asked for the first pull request to be marked ready for review. The limit of ARL-D023 stays: the switch was made to the login window and not into a second account's own desktop.
+
+**Related Files**: 10-agent-ready-local-access.md
+**Participants**: @rixrix
+
+### ARL-D029 - A real sleep hides or locks an idle vault
+
+`status:done` `2026-12-14T11:19:35.000Z` `[phase-2, acceptance, security, evidence]`
+
+**Context**: Task 2.11 asks for an attended sleep. The idle clock that counts sleep had only been tested with a simulated clock.
+
+**Summary**: Both cases gave the expected result on macOS 26.6.1 on Apple silicon with the default idle time of five minutes. The maintainer put the Mac to sleep, woke it and typed the password. An agent operated the rest, with a synthetic vault and the bundle of this branch.
+
+**Progress**:
+
+- [x] With an unsaved new entry: last input 23:55:32, sleep 23:56:31, full wake 00:08:04. The Mac was awake for less than three of those minutes. The window was covered and showed no vault content. After the master password the draft was back with its title and user name. The vault file was byte-identical.
+- [x] With nothing unsaved: last input 00:08:52, sleep 00:09:23, full wake 00:19:04. The Mac was awake for less than two of those minutes. The vault was locked, with **Locked after inactivity**.
+- [x] Leak scan of the run: no hits.
+
+**Notes**:
+
+- **[ARL-D029.N1]** **[2026-12-14T11:19:35.000Z]** The time awake was below the idle time in both cases, so only the counted sleep can have ended them. Before this change the vault stayed open in the same case (ARL-D023.N1).
+- **[ARL-D029.N2]** **[2026-12-14T11:19:35.000Z]** Limit: macOS woke for a short maintenance period during each sleep, after the idle time had passed, and the app may have hidden or locked the vault then. The first frame after a full wake without such a period was not recorded.
+
+**Related Files**: docs/security/threat-model.md, 10-agent-ready-local-access.md
+**Participants**: @rixrix
+
+### ARL-D030 - The maintainer accepted the sleep check of task 2.11
+
+`status:done` `2026-12-14T11:20:33.000Z` `[phase-2, acceptance, decision]`
+
+**Context**: Only the maintainer marks an attended criterion. ARL-D029 recorded the result.
+
+**Summary**: The maintainer accepted the sleep check, with the limit in ARL-D029.N2. Every criterion of task 2.11 is now met.
+
+**Related Files**: 10-agent-ready-local-access.md
+**Participants**: @rixrix
+
+### ARL-D031 - First pull request merged, and the rest of the desktop work planned
+
+`status:done` `2026-12-14T11:30:59.000Z` `[phase-2, scope, docs]`
+
+**Context**: The maintainer merged #10 and asked for the documents and their references to be brought up to date. #11 is ready for review with its hosted checks running.
+
+**Summary**: The third pull request finishes the desktop part of Phase 2: groups 2.3, 2.6 and 2.8, and the open criteria of 2.10. The README, the blueprint and the gate table now match what is merged and what is in review. The maintainer asked for these edits to go into #11.
+
+**Notes**:
+
+- **[ARL-D031.N1]** **[2026-12-14T11:30:59.000Z]** Group 2.3 comes first. Notices on the local access screen and the stated consequence in group 2.10 use its notification component.
+- **[ARL-D031.N2]** **[2026-12-14T11:30:59.000Z]** Open Question 18 had to be decided before group 2.8. It is decided in ARL-D032.
+- **[ARL-D031.N3]** **[2026-12-14T11:30:59.000Z]** One part of client upkeep in group 2.10, the browser's own label, needs the extension change of task 3.2 and stays open until Phase 3.
+
+**Related Files**: README.md, docs/specs/00-blueprint/blueprint.md, 10-agent-ready-local-access.md
+**Participants**: @rixrix
+
+### ARL-D032 - Accessible names without a new dependency
+
+`status:done` `2026-12-14T11:33:35.000Z` `[phase-2, accessibility, decision]`
+
+**Context**: Open Question 18 asked how to prove that no control lacks an accessible name. A test that lists the accessibility nodes needs the toolkit's base crate and adds four lock-file entries.
+
+**Summary**: The maintainer chose no new dependency. The icon-button helper takes a required name, so an icon button made with it cannot be built without one. The attended screen-reader pass covers the rest.
+
+**Notes**:
+
+- **[ARL-D032.N1]** **[2026-12-14T11:33:35.000Z]** Limit: a control made without the helper is found only by the test of group 2.8 that lists icon-only controls, by review or by the screen-reader pass.
 
 **Related Files**: 10-agent-ready-local-access.md
 **Participants**: @rixrix

@@ -158,10 +158,11 @@ Raspberry Pi 4 and 5 with 64-bit Raspberry Pi OS Desktop (Trixie) are the initia
 | --- | --- |
 | **Vaults** | Create and switch vaults, change credentials and tune key derivation. Unlock with a password, a key file or both. |
 | **Entries** | Search by text, group or tag. Manage custom fields, attachments, history and deleted entries. |
+| **Finding and arranging** | Press ⌘K on macOS to find an entry or run a command from the keyboard. Resize the panes, and their sizes are kept. |
 | **Credentials** | Generate passwords and passphrases, and display time-based one-time passwords (TOTP). |
 | **Vault health** | Find weak or reused passwords and expired entries. Review affected entries and exclude individual entries from checks. |
 | **Migration** | Preview imports from Bitwarden JSON, 1Password 1PUX, LastPass CSV, KeePassXC CSV or generic CSV. Export entries to plaintext CSV. |
-| **Session controls** | Choose **Vault → Security timers** to set the idle lock (default 5 minutes) and clipboard clearing (default 30 seconds). Unsaved changes keep the vault unlocked. |
+| **Session controls** | Choose **Vault → Security timers** to set the idle lock (default 5 minutes) and clipboard clearing (default 30 seconds). When you leave unsaved changes, the window is covered at the idle time and asks for your master password. Your changes are kept in memory and the file is not written. |
 | **Local access (preview)** | Let a terminal command, a coding agent or a browser use a credential after you approve the request on the desktop. See the next section. |
 
 ## Use it from a terminal, a coding agent or a browser
@@ -216,8 +217,8 @@ Follow the [terminal walkthrough](fixtures/local-access/README.md) with the incl
 
 | Area | Status |
 | --- | --- |
-| macOS on Apple silicon, development build | Preview. Automated pairing and fill checks passed on Chromium 151 and Firefox 153.0.4 and 162.0. |
-| Timed approval, several projects and the rebuilt screens | On the sprint branch. An attended run covered the desktop, the terminal and both browsers. The Dock badge, the notification and stable-browser toolbar clicks still need an attended check. |
+| macOS on Apple silicon, development build | Preview. Automated pairing and fill checks passed on Chromium 151 and 156 and Firefox 153.0.4 and 162.0. |
+| Timed approval, several projects and the rebuilt screens | Merged. An attended run covered the desktop, the terminal and both browsers. The Dock badge, the notification and stable-browser toolbar clicks still need an attended check. |
 | Production builds | The local broker stays disabled during qualification. |
 | macOS on Intel, Windows and Linux | Not available. |
 | Safari | Not available. |

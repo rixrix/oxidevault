@@ -35,7 +35,7 @@ pub(super) type ClockSource = Box<dyn FnMut() -> Option<Duration>>;
 /// C library's constant with the safe [`ClockId::from_raw`].
 ///
 /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-1] [DES-SEC]
-pub(super) fn raw_monotonic() -> Option<Duration> {
+pub(crate) fn raw_monotonic() -> Option<Duration> {
     let now = clock_gettime(ClockId::from_raw(nix::libc::CLOCK_MONOTONIC_RAW)).ok()?;
     // A negative or out-of-range reading is no reading: it would wrap into a far future.
     let seconds = u64::try_from(now.tv_sec()).ok()?;

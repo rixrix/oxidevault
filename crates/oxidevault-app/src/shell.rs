@@ -15,27 +15,38 @@ use std::path::PathBuf;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    PathPromptOptions, Render, Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, PathPromptOptions, Render, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
+use gpui_component::dialog::DialogEntrance;
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_component::resizable::{ResizablePanelEvent, ResizableState, h_resizable, resizable_panel};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use oxidevault_core::EntryId;
 
 use crate::actions::{
     ChangeMasterKey, CopyPassword, CopyTotp, CopyUsername, DeleteEntry, EditEntry, ExportCsv, Find, ImportVault, Lock,
-    NewEntry, OpenVault, Save, SecurityTimers, UpgradeFormat, VaultHealth, VaultSettings,
+    MoveToGroup, NewEntry, OpenGenerator, OpenPalette, OpenUrl, OpenVault, Save, SecurityTimers, UpgradeFormat,
+    VaultHealth, VaultSettings,
 };
 use crate::dialogs::{DialogEvent, Dialogs, LockChoice, Prompt, SwitchChoice};
 use crate::entry_detail::EntryDetailView;
-use crate::entry_list::EntryList;
+use crate::entry_list::{EntryList, EntryListEvent, typed_text};
+use crate::generator_ui::GeneratorPanel;
 use crate::icons::{Ph, icon};
+use crate::palette::{Palette, PaletteEvent};
+use crate::prefs::{LIST_WIDTHS, Prefs, SIDEBAR_WIDTHS};
 use crate::session::{Recovery, Session, SessionEvent};
 use crate::sidebar::Sidebar;
 use crate::theme::{WARNING_TINT, brand_tile, icon_sm, tint};
+
+/// The narrowest the detail pane may get, so a field row and its copy button stay usable. With the
+/// sidebar and list at their narrowest (160 + 240) the window needs 760 px; `main.rs` keeps it wider.
+/// [FR-15]
+pub const DETAIL_MIN_WIDTH: f32 = 360.;
 
 pub struct Shell {
     session: Entity<Session>,
@@ -43,6 +54,16 @@ pub struct Shell {
     list: Entity<EntryList>,
     detail: Entity<EntryDetailView>,
     dialogs: Entity<Dialogs>,
+    palette: Entity<Palette>,
+    generator: Entity<GeneratorPanel>,
+    /// The three panes' sizes. Written to the preferences when a drag ends. [FR-15]
+    panes: Entity<ResizableState>,
+    /// The size each side pane starts with: the chosen widths, fitted to the window. Later sizes
+    /// live in `panes`.
+    first_widths: (f32, f32),
+    /// The sidebar and list widths the person chose, also while a small window shows less.
+    wanted_widths: (f32, f32),
+    _panes_subscription: Subscription,
     /// Keeps keyboard focus inside the shell so menu items and shortcuts always have a target.
     focus_handle: FocusHandle,
     /// The banner's "Also switch to Argon2" checkbox (on by default).
@@ -51,25 +72,61 @@ pub struct Shell {
     _subscriptions: Vec<Subscription>,
 }
 
+/// The sidebar and list widths that leave the detail pane its smallest width in a window this wide.
+/// The list gives way first, then the sidebar, and neither goes below its own smallest width.
+fn fitted_widths((sidebar, list): (f32, f32), window: f32) -> (f32, f32) {
+    let room = window - DETAIL_MIN_WIDTH;
+    let list = list.min((room - sidebar).max(*LIST_WIDTHS.start() as f32));
+    let sidebar = sidebar.min((room - list).max(*SIDEBAR_WIDTHS.start() as f32));
+    (sidebar, list)
+}
+
 impl Shell {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let sidebar = cx.new(|cx| Sidebar::new(session.clone(), window, cx));
         let list = cx.new(|cx| EntryList::new(session.clone(), window, cx));
         let detail = cx.new(|cx| EntryDetailView::new(session.clone(), window, cx));
         let focus_handle = cx.focus_handle();
+        let palette = cx.new(|cx| Palette::new(session.clone(), window, cx));
+        let generator = cx.new(|cx| GeneratorPanel::new(session.clone(), window, cx));
+        let panes = cx.new(|_| ResizableState::default());
         let dialogs = cx.new(|cx| Dialogs::new(session.clone(), focus_handle.clone(), window, cx));
         let subscriptions = vec![
             cx.observe(&session, |_, _, cx| cx.notify()),
+            // Focus is taken back in this one place. Closing the editor, a dialog or the local
+            // access screen removes the focused element; with nothing focused the shell's actions
+            // have no dispatch path, so the menus would stay disabled until a click. [FR-13]
+            cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus_handle, cx)),
+            cx.subscribe_in(
+                &list,
+                window,
+                |this, _, event: &EntryListEvent, window, cx| match event {
+                    EntryListEvent::OpenDetail => this.focus_detail(window, cx),
+                },
+            ),
+            cx.subscribe_in(
+                &palette,
+                window,
+                |this, _, event: &PaletteEvent, window, cx| match event {
+                    PaletteEvent::ShowEntry => this.focus_detail(window, cx),
+                },
+            ),
+            cx.observe_window_bounds(window, |this, window, cx| this.fit_panes(window, cx)),
             cx.subscribe(&dialogs, |this, _, event: &DialogEvent, cx| match event {
                 DialogEvent::VaultSwitch(choice, path) => {
                     this.answer_leave(*choice, SessionEvent::SwitchTo(path.clone()), cx);
                 }
                 DialogEvent::Lock(choice) => this.answer_lock_prompt(*choice, cx),
+                DialogEvent::Quit(choice) => this.answer_leave(*choice, SessionEvent::Quit, cx),
                 DialogEvent::Switch { choice, to } => this.answer_switch_prompt(*choice, *to, cx),
                 DialogEvent::Duplicate { choice, id } => this.answer_duplicate_prompt(*choice, *id, cx),
             }),
         ];
         list.update(cx, |list, cx| list.focus_search(window, cx));
+        // A missing, malformed or out of range value was already replaced by the default.
+        let prefs = Prefs::load();
+        let wanted_widths = (prefs.sidebar_width as f32, prefs.list_width as f32);
+        let first_widths = fitted_widths(wanted_widths, f32::from(window.viewport_size().width));
         Self {
             focus_handle,
             session,
@@ -77,6 +134,12 @@ impl Shell {
             list,
             detail,
             dialogs,
+            palette,
+            generator,
+            _panes_subscription: Self::watch_panes(&panes, cx),
+            panes,
+            first_widths,
+            wanted_widths,
             upgrade_argon2: true,
             choosing_recovery_path: false,
             _subscriptions: subscriptions,
@@ -86,6 +149,112 @@ impl Shell {
     /// The shell's own focus target, used when no field has keyboard focus.
     pub fn focus_handle(&self) -> &FocusHandle {
         &self.focus_handle
+    }
+
+    /// Move focus to the selected entry's detail, unless a question about the editor is open.
+    fn focus_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.read(cx).prompt.is_none() {
+            self.detail.update(cx, |detail, cx| detail.focus(window, cx));
+        }
+    }
+
+    /// The palette. Used by tests.
+    pub fn palette(&self) -> Entity<Palette> {
+        self.palette.clone()
+    }
+
+    /// The standalone generator. Used by tests.
+    pub fn generator(&self) -> Entity<GeneratorPanel> {
+        self.generator.clone()
+    }
+
+    /// The sidebar. Used by tests.
+    pub fn sidebar(&self) -> Entity<Sidebar> {
+        self.sidebar.clone()
+    }
+
+    /// The pane sizes, for tests that drag a divider.
+    #[doc(hidden)]
+    pub fn pane_state(&self) -> Entity<ResizableState> {
+        self.panes.clone()
+    }
+
+    /// Store the sidebar and list widths once a drag has ended. Nothing but the two numbers goes to
+    /// the file. [FR-15] [DES-DATA]
+    fn remember_panes(&mut self, panes: &Entity<ResizableState>, cx: &mut Context<Self>) {
+        let sizes = panes.read(cx).sizes();
+        if let [sidebar, list, ..] = sizes.as_slice() {
+            self.wanted_widths = (f32::from(*sidebar), f32::from(*list));
+            Prefs::store_pane_widths(self.wanted_widths.0, self.wanted_widths.1);
+        }
+    }
+
+    /// Keep room for the detail pane when the window changes size. The toolkit leaves the two side
+    /// panes as they are, so in a smaller window they would push the detail out of it. The chosen
+    /// widths are kept and come back when there is room again. Nothing is written. [FR-15]
+    fn fit_panes(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let fitted = fitted_widths(self.wanted_widths, f32::from(window.viewport_size().width));
+        let shown = match self.panes.read(cx).sizes().as_slice() {
+            [sidebar, list, ..] => (f32::from(*sidebar), f32::from(*list)),
+            _ => self.first_widths,
+        };
+        if (shown.0 - fitted.0).abs() < 1. && (shown.1 - fitted.1).abs() < 1. {
+            return;
+        }
+        // A new state takes its sizes from the panels below. Its resize call works from the last
+        // layout, so two calls in a row would undo each other.
+        self.first_widths = fitted;
+        self.panes = cx.new(|_| ResizableState::default());
+        self._panes_subscription = Self::watch_panes(&self.panes, cx);
+        cx.notify();
+    }
+
+    /// One event per finished drag, never one per frame: the file is written once. [FR-15]
+    fn watch_panes(panes: &Entity<ResizableState>, cx: &mut Context<Self>) -> Subscription {
+        cx.subscribe(panes, |this, panes, _: &ResizablePanelEvent, cx| {
+            this.remember_panes(&panes, cx);
+        })
+    }
+
+    /// The entry list. Used by tests.
+    pub fn list(&self) -> Entity<EntryList> {
+        self.list.clone()
+    }
+
+    /// Keys typed while nothing that takes text has focus: the shell itself or the detail view.
+    /// A printable character starts a search; navigation keys drive the list. [FR-13]
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(focused) = window.focused(cx) else { return };
+        let on_shell = focused == self.focus_handle;
+        if !on_shell && focused != *self.detail.read(cx).focus_target() {
+            return;
+        }
+        if on_shell
+            && self
+                .list
+                .update(cx, |list, cx| list.navigate(event.keystroke.key.as_str(), window, cx))
+        {
+            cx.stop_propagation();
+        } else if let Some(text) = typed_text(event) {
+            self.list.update(cx, |list, cx| list.start_search(&text, window, cx));
+            cx.stop_propagation();
+        }
+    }
+
+    /// Ask where to move the selected entry. A bound entry is warned about first, through the same
+    /// session call as the list's context menu. [FR-12] [DES-DESKTOP]
+    pub fn move_selected(&mut self, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        let allowed = session.is_writable()
+            && !session.is_busy()
+            && session.prompt.is_none()
+            && session.scope != oxidevault_core::SearchScope::RecycleBin;
+        if self.detail.read(cx).is_editing() || !allowed {
+            return;
+        }
+        if let Some(id) = session.selected {
+            self.session.update(cx, |s, cx| s.move_entry_prompt(id, cx));
+        }
     }
 
     /// True if the vault or any pane has changes that aren't saved to disk.
@@ -119,6 +288,13 @@ impl Shell {
                 this.choosing_recovery_path = false;
                 cx.notify();
                 let session = this.session.read(cx);
+                // The file picker can outlast the idle time.
+                if session.is_covered() {
+                    this.session.update(cx, |s, cx| {
+                        s.set_status("The vault was idle, so no copy was saved. Save the copy again.", cx);
+                    });
+                    return;
+                }
                 if session.is_busy() || session.recovery.is_none() {
                     return;
                 }
@@ -167,7 +343,8 @@ impl Shell {
     /// Lock, unless there are unsaved changes: then ask (Save and lock / Discard and lock /
     /// Cancel). Nothing is locked until the prompt is answered.
     pub fn lock(&mut self, cx: &mut Context<Self>) {
-        if self.session.read(cx).prompt == Some(Prompt::UnsavedOnLock) {
+        let session = self.session.read(cx);
+        if session.is_covered() || session.prompt == Some(Prompt::UnsavedOnLock) {
             return;
         }
         if self.has_unsaved(cx) {
@@ -176,6 +353,24 @@ impl Shell {
             return;
         }
         self.session.update(cx, super::session::Session::lock);
+    }
+
+    /// True if the app can quit now. Otherwise ask about the unsaved changes, or let the running
+    /// save finish first. The session then emits [`SessionEvent::Quit`], unless the answer was
+    /// Cancel or the save failed.
+    pub(crate) fn may_quit(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.has_unsaved(cx) {
+            self.session
+                .update(cx, |s, cx| s.set_prompt(Some(Prompt::UnsavedOnQuit), cx));
+            return false;
+        }
+        // A running save holds the vault, so its changes don't count as unsaved until it fails.
+        if self.session.read(cx).is_saving() {
+            self.session
+                .update(cx, |s, cx| s.save_then_leave(SessionEvent::Quit, cx));
+            return false;
+        }
+        true
     }
 
     pub(crate) fn choose_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -202,6 +397,7 @@ impl Shell {
     pub fn switch_vault(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
         if session.is_busy()
+            || session.is_covered()
             || session.prompt.is_some()
             || session.current_path().is_some_and(|current| {
                 current == path
@@ -226,9 +422,19 @@ impl Shell {
         self.answer_leave(choice, SessionEvent::Locked, cx);
     }
 
+    /// Quit without saving, from the cover of an idle vault. A save that was already running
+    /// still finishes first.
+    pub(crate) fn discard_and_quit(&mut self, cx: &mut Context<Self>) {
+        self.answer_leave(LockChoice::DiscardAndLock, SessionEvent::Quit, cx);
+    }
+
     fn answer_leave(&mut self, choice: LockChoice, next: SessionEvent, cx: &mut Context<Self>) {
         match choice {
             LockChoice::Cancel => {}
+            // Discarding a draft must not cut off a running save of earlier changes.
+            LockChoice::DiscardAndLock if self.session.read(cx).is_saving() => {
+                self.session.update(cx, |s, cx| s.save_then_leave(next, cx));
+            }
             LockChoice::DiscardAndLock => self.session.update(cx, |s, cx| s.leave(next, cx)),
             LockChoice::SaveAndLock => {
                 if let Err(message) = self.detail.update(cx, super::entry_detail::EntryDetailView::commit) {
@@ -489,6 +695,7 @@ impl Render for Shell {
         let save = Button::new("save")
             .icon(icon(Ph::FloppyDisk))
             .label(if saving { "Saving…" } else { "Save" })
+            .tooltip(crate::actions::tooltip::<Save>("Save"))
             .disabled(saving || !writable)
             .on_click(cx.listener(|this, _, _, cx| this.save(cx)));
         let save = if dirty && !editing && !can_upgrade {
@@ -534,26 +741,44 @@ impl Render for Shell {
                         )
                     }),
             )
-            .child({
-                let session = self.session.clone();
-                div().text_color(muted).child(
-                    Switch::new("auto-save")
-                        .checked(auto_save)
-                        .label("Auto-save")
-                        .disabled(!writable)
-                        .on_click(move |on, _, cx| {
-                            let on = *on;
-                            session.update(cx, |s, cx| s.set_auto_save(on, cx));
-                        }),
-                )
-            })
-            .child(save)
+            // Grouped by how often they are used: the set-once switch first, then the two things
+            // done all day, Save and Lock. The ids and behaviour are unchanged. [FR-15]
             .child(
-                Button::new("lock")
-                    .icon(icon(Ph::Lock))
-                    .label("Lock")
-                    .disabled(busy)
-                    .on_click(cx.listener(|this, _, _, cx| this.lock(cx))),
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child({
+                        let session = self.session.clone();
+                        div()
+                            .debug_selector(|| "header-settings".into())
+                            .text_color(muted)
+                            .child(
+                                Switch::new("auto-save")
+                                    .checked(auto_save)
+                                    .label("Auto-save")
+                                    .disabled(!writable)
+                                    .on_click(move |on, _, cx| {
+                                        let on = *on;
+                                        session.update(cx, |s, cx| s.set_auto_save(on, cx));
+                                    }),
+                            )
+                    })
+                    .child(div().h(px(20.)).w_px().bg(border))
+                    .child(
+                        h_flex()
+                            .debug_selector(|| "header-actions".into())
+                            .gap_2()
+                            .items_center()
+                            .child(save)
+                            .child(
+                                Button::new("lock")
+                                    .icon(icon(Ph::Lock))
+                                    .label("Lock")
+                                    .tooltip(crate::actions::tooltip::<Lock>("Lock"))
+                                    .disabled(busy)
+                                    .on_click(cx.listener(|this, _, _, cx| this.lock(cx))),
+                            ),
+                    ),
             );
 
         let footer_notice = || {
@@ -664,35 +889,48 @@ impl Render for Shell {
                 )
         });
 
-        let read_only_notice =
-            read_only.filter(|_| !can_upgrade && !upgrading).map(|reason| {
-                footer_notice()
+        let read_only_notice = read_only.filter(|_| !can_upgrade && !upgrading).map(|reason| {
+            footer_notice()
                 .debug_selector(|| "vault-read-only-notice".into())
                 .child(
                     v_flex()
                         .flex_1()
                         .min_w_0()
                         .gap_0p5()
-                        .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child("Vault is read-only"))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child("Vault is read-only"),
+                        )
                         .child(div().text_xs().child(
                             "OxideVault couldn’t verify that saving would preserve all vault data. You can still view \
                              your entries. To edit them, use the app that last saved this vault, then reopen it here.",
                         )),
                 )
-                .child(div().flex_none().debug_selector(|| "vault-read-only-details".into()).child(
-                    Button::new("read-only-details")
-                        .small()
-                        .label("Details")
-                        .on_click(move |_, window, cx| {
-                            let reason = reason.clone();
-                            window.open_dialog(cx, move |dialog, _, _| {
-                                dialog.title("Why this vault is read-only").child(
-                                    div().debug_selector(|| "vault-read-only-diagnostic".into()).child(reason.clone()),
-                                )
-                            });
-                        }),
-                ))
-            });
+                .child(
+                    div()
+                        .flex_none()
+                        .debug_selector(|| "vault-read-only-details".into())
+                        .child(Button::new("read-only-details").small().label("Details").on_click(
+                            move |_, window, cx| {
+                                let reason = reason.clone();
+                                window.open_dialog(cx, move |dialog, _, _| {
+                                    // The reason can name a group. Without a transition the dialog is gone
+                                    // at once when the vault locks or is covered, instead of fading out.
+                                    dialog
+                                        .entrance(DialogEntrance::None)
+                                        .title("Why this vault is read-only")
+                                        .child(
+                                            div()
+                                                .debug_selector(|| "vault-read-only-diagnostic".into())
+                                                .child(reason.clone()),
+                                        )
+                                });
+                            },
+                        )),
+                )
+        });
 
         let notice = kdbx40_notice.then(|| {
             footer_notice()
@@ -708,6 +946,7 @@ impl Render for Shell {
         });
 
         v_flex()
+            .debug_selector(|| "vault-shell".into())
             .size_full()
             .relative()
             .track_focus(&self.focus_handle)
@@ -727,6 +966,17 @@ impl Render for Shell {
             // Entry shortcuts work wherever focus is (usually the search field).
             .on_action(cx.listener(|this, _: &NewEntry, _, cx| this.new_entry(cx)))
             .on_action(cx.listener(|this, _: &DeleteEntry, _, cx| this.delete_selected(cx)))
+            .on_action(cx.listener(|this, _: &MoveToGroup, _, cx| this.move_selected(cx)))
+            .on_action(cx.listener(|this, _: &OpenUrl, _, cx| {
+                this.detail.update(cx, super::entry_detail::EntryDetailView::open_url);
+            }))
+            .on_action(cx.listener(|this, _: &OpenPalette, window, cx| {
+                this.palette.update(cx, |palette, cx| palette.toggle(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &OpenGenerator, window, cx| {
+                this.generator.update(cx, |generator, cx| generator.toggle(window, cx));
+            }))
+            .on_key_down(cx.listener(Self::on_key_down))
             .on_action(cx.listener(|this, _: &EditEntry, _, cx| {
                 this.detail
                     .update(cx, super::entry_detail::EntryDetailView::toggle_edit);
@@ -738,43 +988,67 @@ impl Render for Shell {
             }))
             .child(top)
             .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        div()
-                            .w(px(220.))
-                            .h_full()
-                            .border_r_1()
-                            .border_color(cx.theme().border)
-                            .bg(cx.theme().sidebar)
-                            .flex()
-                            .flex_col()
-                            .child(div().flex_1().min_h_0().child(self.sidebar.clone()))
-                            .child(
-                                h_flex()
-                                    .flex_shrink_0()
-                                    .px_2()
-                                    .py_1p5()
-                                    .border_t_1()
-                                    .border_color(cx.theme().border)
-                                    .child(vault_menu),
+                div().flex_1().min_h_0().child(
+                    h_resizable("panes")
+                        .with_state(&self.panes)
+                        .child(
+                            resizable_panel()
+                                .size(px(self.first_widths.0))
+                                .size_range(px(*SIDEBAR_WIDTHS.start() as f32)..px(*SIDEBAR_WIDTHS.end() as f32))
+                                .fixed()
+                                .child(
+                                    div()
+                                        .debug_selector(|| "pane-sidebar".into())
+                                        .size_full()
+                                        .border_r_1()
+                                        .border_color(cx.theme().border)
+                                        .bg(cx.theme().sidebar)
+                                        .flex()
+                                        .flex_col()
+                                        .child(div().flex_1().min_h_0().child(self.sidebar.clone()))
+                                        .child(
+                                            h_flex()
+                                                .flex_shrink_0()
+                                                .px_2()
+                                                .py_1p5()
+                                                .border_t_1()
+                                                .border_color(cx.theme().border)
+                                                .child(vault_menu),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            resizable_panel()
+                                .size(px(self.first_widths.1))
+                                .size_range(px(*LIST_WIDTHS.start() as f32)..px(*LIST_WIDTHS.end() as f32))
+                                .fixed()
+                                .child(
+                                    div()
+                                        .debug_selector(|| "pane-list".into())
+                                        .size_full()
+                                        .border_r_1()
+                                        .border_color(cx.theme().border)
+                                        .child(self.list.clone()),
+                                ),
+                        )
+                        .child(
+                            // The detail keeps room for its fields and the approval-free copy buttons.
+                            resizable_panel().size_range(px(DETAIL_MIN_WIDTH)..px(f32::MAX)).child(
+                                div()
+                                    .debug_selector(|| "pane-detail".into())
+                                    .size_full()
+                                    .min_w_0()
+                                    .child(self.detail.clone()),
                             ),
-                    )
-                    .child(
-                        div()
-                            .w(px(320.))
-                            .h_full()
-                            .border_r_1()
-                            .border_color(cx.theme().border)
-                            .child(self.list.clone()),
-                    )
-                    .child(div().flex_1().h_full().min_w_0().child(self.detail.clone())),
+                        ),
+                ),
             )
             .children(recovery_notice)
             .children(upgrade_notice)
             .children(read_only_notice)
             .children(notice)
+            .child(self.palette.clone())
+            .child(self.generator.clone())
             .child(self.dialogs.clone())
     }
 }

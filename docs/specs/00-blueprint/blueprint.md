@@ -6,6 +6,8 @@ OxideVault is an open-source desktop password manager for local KDBX vaults on m
 
 - **Vault management.** Create, unlock, switch, and back up local vaults. Recover conflicting edits into a separate encrypted file.
 - **Credentials.** Search and organise entries, generate passwords and passphrases, and display time-based one-time passwords. Manage attachments and entry history.
+- **Keyboard and layout.** Find entries and run commands from a palette, move through the app by keyboard and resize its panes.
+- **Local access.** Let a terminal command, a coding agent or a browser use a credential after approval on the desktop. This is a preview on macOS.
 - **Migration.** Preview imported entries before saving and export entries to CSV.
 - **Security.** Review weak, reused, or expired credentials. Limit exposure with idle locking and timed clipboard clearing.
 
@@ -13,7 +15,7 @@ OxideVault is an open-source desktop password manager for local KDBX vaults on m
 
 The GPUI desktop app accesses local vaults through `VaultService`. The UI-independent Rust core owns KDBX parsing, encryption, and verified writes.
 
-![The desktop app reads and writes encrypted KDBX files through the Rust core. Browser and CLI clients are planned. Mobile and agent access are under consideration.](../../assets/architecture.svg)
+![The desktop app reads and writes encrypted KDBX files through the Rust core. A browser extension and a CLI for terminals and coding agents are in preview and reach the vault only through the desktop app. A mobile app is under consideration.](../../assets/architecture.svg)
 
 ## Delivery phases
 
@@ -21,7 +23,9 @@ The GPUI desktop app accesses local vaults through `VaultService`. The UI-indepe
 | --- | --- | --- |
 | Desktop vault management | Implemented | Support local KDBX vaults, entry editing, migration, and vault health. [Desktop features](../../../README.md#features) |
 | Desktop safeguards | Implemented | Preserve conflicting edits and give users control over session timeouts. [Save conflict recovery](../900-sprint/07-save-conflict-recovery/07-save-conflict-recovery.md) is merged. [Security timers](../900-sprint/08-security-timers/08-security-timers.md) are merged. |
-| Additional clients | In development on macOS | Pair local terminals and a browser with the unlocked desktop for approved environment release, workflow status and login fill. Revision 1.9 restructures all three interfaces and adds several projects per vault and time-limited approval of one exact command, which can opt to keep working after the vault locks. These await attended qualification. [Sprint 09](../900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md) |
+| Additional clients | In development on macOS | Pair local terminals and a browser with the unlocked desktop for approved environment release, workflow status and login fill. Support several projects per vault and time-limited approval of one exact command, which can opt to keep working after the vault locks. [Sprint 09](../900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md) |
+| Interface overhaul | In development | Make the desktop, the browser extension and the command line quicker to use: keyboard control, a command palette, clearer approvals and more kinds of login page. [Sprint 10](../900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md) |
+| Agent readiness | Planned | Help coding agents find the approved path, explain refused requests, reduce leaks around approved commands and answer Git credential requests. [Sprint 10](../900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md) |
 
 Mobile vault access and cloud-hosted agents remain exploratory. [Product roadmap](../../../README.md#architecture)
 
@@ -29,6 +33,6 @@ Mobile vault access and cloud-hosted agents remain exploratory. [Product roadmap
 
 - **Data preservation.** Open a vault read-only when the application cannot safely preserve its contents.
 - **Interoperability.** Preserve compatibility with other KDBX applications. The behavioural reference is [KeePassXC at revision 2bc4c18](https://github.com/keepassxreboot/keepassxc/tree/2bc4c186808a877226d3ec5bc1ed247d0dccc70e).
-- **Session security.** Limit exposure of decrypted credentials and preserve unfinished edits during inactivity. [Idle-lock policy](../../adr/ADR-0001-idle-lock-with-unsaved-edits.md)
+- **Session security.** Limit exposure of decrypted credentials and preserve unfinished edits during inactivity. [Idle-lock policy](../../adr/ADR-0002-cover-an-idle-vault-with-unsaved-changes.md)
 - **Plain, guided interfaces.** Use the platform's standard controls, group related facts, label them, and show the next step on every surface: desktop, command line and browser extension. Add hints where a person needs them. [Interface principles](../900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md#des-ux-interface-principles-for-every-surface)
 - **Visual identity.** Use the rust/copper accent defined in the [desktop theme](../../../crates/oxidevault-app/src/theme.rs).

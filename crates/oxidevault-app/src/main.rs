@@ -3,6 +3,7 @@
 //! Usage: `oxidevault [path/to/vault.kdbx]`
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [DES-UI]
+//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-15] [DES-DESKTOP]
 
 #![cfg_attr(not(test), deny(clippy::expect_used, clippy::panic))]
 #![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
@@ -29,6 +30,10 @@ fn main() {
             let bounds = Bounds::centered(None, size(px(1120.), px(720.)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                // Wide enough for the three panes at their narrowest (160 + 240 + 360 = 760 px) with room
+                // for the header; tall enough for the local access approval card, which needs 656 px,
+                // plus the window's own title bar and the header above it. [FR-15] [DES-DESKTOP]
+                window_min_size: Some(size(px(960.), px(720.))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("OxideVault".into()),
                     ..Default::default()

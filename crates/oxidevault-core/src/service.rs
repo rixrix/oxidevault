@@ -364,6 +364,35 @@ impl VaultService {
         self.vault.change_credentials(new)
     }
 
+    /// Check that the person at the keyboard knows this open vault's master key, in constant
+    /// time and without key derivation.
+    ///
+    /// The vault's current credentials count. After [`VaultService::change_credentials`] those
+    /// are the new ones, also before a `Save`, because the next `Save` encrypts with them. The
+    /// old ones are refused then, although the file on disk still opens with them.
+    ///
+    /// Reads the given key file and nothing else. The vault file is not read, so a change to it
+    /// by another program cannot refuse the right credentials. Nothing is written and the vault
+    /// does not change. Call off the UI thread, because the key file can be on a slow disk.
+    ///
+    /// # Errors
+    /// Always [`UnlockError::WrongPassword`]: for a wrong, missing or extra password or key
+    /// file, and for a key file that cannot be read. It does not say which part was wrong.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
+    pub fn verify_credentials(&self, credentials: Credentials) -> Result<(), UnlockError> {
+        self.vault.verify_credentials(credentials)
+    }
+
+    /// Whether the open vault's current credentials include a password that is not empty. Without
+    /// one the key file alone opens the vault, so a screen that asks for the credentials must not
+    /// offer the key file by itself. It says nothing else about the credentials.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
+    pub fn has_password(&self) -> bool {
+        self.vault.has_password()
+    }
+
     /// Apply an import plan under the group `into`: creates missing groups, then the entries.
     /// All of it applies or none of it. Returns the number of entries created. In memory only.
     ///

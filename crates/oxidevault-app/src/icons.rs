@@ -163,6 +163,11 @@ static FILES: &[(&str, &[u8])] = &[
     ("icons/key.svg", include_bytes!("../assets/icons/key.svg")),
     ("icons/lock.svg", include_bytes!("../assets/icons/lock.svg")),
     ("icons/lock-open.svg", include_bytes!("../assets/icons/lock-open.svg")),
+    // The toolkit's own name for the search icon, which its command palette draws.
+    (
+        "icons/search.svg",
+        include_bytes!("../assets/icons/magnifying-glass.svg"),
+    ),
     (
         "icons/magnifying-glass.svg",
         include_bytes!("../assets/icons/magnifying-glass.svg"),
