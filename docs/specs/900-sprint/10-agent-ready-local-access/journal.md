@@ -1168,3 +1168,11 @@ A script on the page must not be able to start a fill. Task 3.1 should add a tes
 **Evidence and limits.** Headless tests on Apple silicon macOS 26.6.1 use synthetic vaults and profiles. The initial clipboard test failed because **Clear now** was missing, and the browser guide test failed because **Try it** was still marked Done after revocation. App-wide verification of icon-only names, focus traversal on every screen, and the live screen-reader pass remain open. The client browser name still depends on task 3.2. No attended criterion was marked.
 
 **Checks.** The workspace check passed formatting, linting, API documentation, and the 45 extension tests. The test of the Local Access offer passed after changing it to try connecting to the socket; the directory is expected to persist after shutdown. The app suites passed across split runs, including all eight multi-client cases in the serial rerun after three timed out in the earlier run. The remaining workspace crates also passed their tests in a separate run. No dependencies changed.
+
+### ARL-D035 - Keyboard focus and accessible names
+
+The vault dialogs, command palette, password generator and Local Access removal confirmation keep keyboard focus within the open layer. Removal starts on **Cancel**. Escape cancels without revoking a client.
+
+On Apple silicon, the desktop tests reproduced focus leaving the change-key dialog, palette and removal confirmation. The corrected tests pass with synthetic fixtures. The icon-button test covers 16 kinds of control, including controls inside the editor and history. It checks the labels passed to the toolkit. It cannot find controls built outside the shared helper.
+
+The final removal change has headless coverage. A native recheck, the complete reading order and the attended screen-reader pass remain open.

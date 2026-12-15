@@ -21,7 +21,9 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::{ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_component::{
+    ActiveTheme as _, Disableable as _, FocusTrapElement as _, Selectable as _, Sizable as _, h_flex, v_flex,
+};
 use oxidevault_core::{Command, EntryDetail, EntryId, GroupId, GroupNode, HistoryItem, Outcome, SearchScope};
 
 use crate::entry_detail::format_date;
@@ -1127,7 +1129,6 @@ impl Render for Dialogs {
 
         let card = v_flex()
             .id("dialog")
-            .track_focus(&self.focus)
             .w(px(
                 if matches!(
                     prompt,
@@ -1189,7 +1190,8 @@ impl Render for Dialogs {
                         .child(div().flex_1().min_w_0().child(error)),
                 )
             })
-            .child(buttons);
+            .child(buttons)
+            .focus_trap("vault-dialog", &self.focus);
 
         // Full-window scrim; it swallows mouse input so the panes behind stay inert.
         div()
@@ -1236,3 +1238,6 @@ pub fn new_group_parent(session: &Session) -> Option<GroupId> {
         _ => session.tree.as_ref().map(|t| t.id),
     }
 }
+
+#[cfg(test)]
+mod accessibility_tests;

@@ -428,9 +428,24 @@ pub fn icon_sm(name: Ph, color: Hsla) -> Icon {
     icon(name).size_4().text_color(color)
 }
 
+#[cfg(test)]
+thread_local! {
+    // Keep only control kinds, never dynamic labels or field contents.
+    pub(crate) static ICON_CONTROLS: std::cell::RefCell<std::collections::BTreeSet<String>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+}
+
 /// A quiet icon-only button with a tooltip, for actions that sit next to a value.
 pub fn icon_button(id: impl Into<ElementId>, icon_name: Ph, label: impl Into<SharedString>) -> Button {
     let label = label.into();
+    let id = id.into();
+    #[cfg(test)]
+    {
+        let (ElementId::Name(kind) | ElementId::NamedInteger(kind, _)) = &id else {
+            panic!("icon control needs a named ID");
+        };
+        assert!(!label.trim().is_empty(), "missing accessible name for {kind}");
+        ICON_CONTROLS.with_borrow_mut(|controls| controls.insert(kind.to_string()));
+    }
     Button::new(id)
         .ghost()
         .small()

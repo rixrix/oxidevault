@@ -47,7 +47,7 @@ use gpui_component::group_box::{GroupBox, GroupBoxVariants as _};
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::table::{Table, TableBody, TableHeader, TableRow};
 use gpui_component::tag::Tag;
-use gpui_component::{ActiveTheme as _, Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, FocusTrapElement as _, Selectable as _, Sizable as _, h_flex, v_flex};
 use oxidevault_access::protocol::Role;
 use oxidevault_core::EntryId;
 
@@ -283,6 +283,8 @@ pub(crate) struct Panel {
     opened: Option<ProjectKey>,
     picker: Option<Picker>,
     removal: Option<Removal>,
+    removal_focus: FocusHandle,
+    cancel_focus: FocusHandle,
     /// Names of the copy controls in the frame being drawn, so they can be enumerated.
     copy_controls: RefCell<Vec<String>>,
     /// Text of the labelled facts in the frame being drawn, by selector.
@@ -727,6 +729,8 @@ impl Panel {
             opened: None,
             picker: None,
             removal: None,
+            removal_focus: cx.focus_handle(),
+            cancel_focus: cx.focus_handle(),
             copy_controls: RefCell::default(),
             texts: RefCell::default(),
             gates: RefCell::default(),
@@ -1046,6 +1050,7 @@ impl Panel {
                         .child(tagged(
                             "access-confirm-cancel",
                             Button::new("access-confirm-cancel")
+                                .track_focus(&self.cancel_focus)
                                 .icon(icon(Ph::X))
                                 .label("Cancel")
                                 .on_click(cx.listener(|panel, _, _, cx| panel.cancel_removal(cx))),
@@ -1075,7 +1080,7 @@ impl Panel {
             .flex()
             .items_center()
             .justify_center()
-            .child(dialog)
+            .child(dialog.focus_trap("removal-dialog", &self.removal_focus))
     }
 
     /// Whether the person is typing in one of the screen's text fields.
@@ -1146,10 +1151,16 @@ impl Render for Panel {
         // A field that is no longer drawn can still be the window's focus. Only a field inside
         // the screen counts as typing, so a stale one never leaves the screen without focus.
         let inside = self.focus.contains_focused(window, cx);
-        if self.refocus || !inside {
+        // The confirmation is a sibling of the screen. Keep focus on its controls
+        // even when a request arrives, then restore Deny when it closes. [FR-19]
+        if self.removal.is_some() {
+            if !self.removal_focus.contains_focused(window, cx) {
+                window.focus(&self.cancel_focus, cx);
+            }
+        } else if self.refocus || !inside {
             self.refocus = false;
             if !(inside && self.typing(window, cx)) {
-                let target = if self.state.pending.is_some() && self.removal.is_none() {
+                let target = if self.state.pending.is_some() {
                     &self.deny
                 } else {
                     &self.focus
@@ -1210,12 +1221,6 @@ impl Render for Panel {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|panel, event: &gpui::KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    panel.escape(cx);
-                    cx.stop_propagation();
-                }
-            }))
             .child(
                 h_flex()
                     .items_start()
@@ -1239,6 +1244,12 @@ impl Render for Panel {
         div()
             .relative()
             .size_full()
+            .on_key_down(cx.listener(|panel, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    panel.escape(cx);
+                    cx.stop_propagation();
+                }
+            }))
             .child(screen)
             .child(gpui::deferred(self.notifications.layers().into_any_element()))
             .child(crate::notify_ui::announcement(

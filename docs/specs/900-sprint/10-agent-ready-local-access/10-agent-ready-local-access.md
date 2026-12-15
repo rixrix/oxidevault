@@ -973,7 +973,7 @@ After G1, Phases 2, 3 and 4 touch separate files and run as three lanes. Within 
 <!-- files: crates/oxidevault-app/src/, crates/oxidevault-app/tests/ -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-19] [DES-DESKTOP] [DES-TEST] -->
 
-- [ ] A test enumerates icon-only controls and finds a label on each.
+- [x] A test enumerates icon-only controls and finds a label on each.
 - [ ] Notifications and status changes are announced through the live region.
 
 #### 2.9 Request card refinements

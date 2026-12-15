@@ -859,3 +859,27 @@ fn a_client_is_unused_only_when_the_record_can_show_it() {
         .to_string();
     assert_eq!(upkeep(&recent, Some(&shown), now), Upkeep::Active);
 }
+
+#[gpui::test]
+fn removal_keeps_tab_inside_and_escape_cancels(cx: &mut TestAppContext) {
+    let (panel, cx) = open(finished_terminal(), cx);
+    click("access-tab-clients", cx);
+    click("access-revoke-0", cx);
+    assert!(shown("access-confirm", cx));
+    let cancel = cx.update(|window, cx| window.focused(cx).expect("initial focus"));
+    assert!(cx.update(|window, cx| panel.read(cx).cancel_focus.is_focused(window)));
+    for key in ["tab", "shift-tab"] {
+        cx.simulate_keystrokes(key);
+        draw(cx);
+        assert!(!cx.update(|window, _| cancel.is_focused(window)));
+        cx.simulate_keystrokes(key);
+        draw(cx);
+        assert!(
+            cx.update(|window, _| cancel.is_focused(window)),
+            "{key} left the confirmation"
+        );
+    }
+    cx.simulate_keystrokes("escape");
+    assert!(!shown("access-confirm", cx));
+    assert!(cx.update(|window, cx| panel.read(cx).focus.contains_focused(window, cx)));
+}
