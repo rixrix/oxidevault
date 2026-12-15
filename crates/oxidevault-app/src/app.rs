@@ -982,8 +982,10 @@ impl OxideVault {
     /// How many approvals wait for a decision: the visible card and those queued behind it.
     #[cfg(debug_assertions)]
     #[doc(hidden)]
-    pub fn access_pending_approvals(&self) -> usize {
-        self.access.pending_approvals()
+    pub fn access_pending_approvals(&self, cx: &gpui::App) -> usize {
+        // GPUI's test clock can stand still while another test holds the preferences lock.
+        // Count with the same clock that enqueues, displays and expires the cards.
+        self.access.pending_approvals(cx.background_executor().now())
     }
 
     /// The project folder and environment of the run request whose card is shown.
@@ -1009,7 +1011,7 @@ impl OxideVault {
             environment: environment.map(str::to_owned),
         };
         if paused {
-            self.access.pause_project(&key);
+            self.access.pause_project(&key, cx.background_executor().now());
         } else {
             self.access.resume_project(&key);
         }
@@ -1668,7 +1670,7 @@ impl OxideVault {
                 Ok("Paused local access. Every request is refused and every timed approval has ended.".to_owned())
             }
             Action::PauseProject(key) => {
-                self.access.pause_project(key);
+                self.access.pause_project(key, now);
                 Ok(format!(
                     "Paused {}. Its requests are refused and its timed approvals have ended.",
                     local_ui::project_label(key)

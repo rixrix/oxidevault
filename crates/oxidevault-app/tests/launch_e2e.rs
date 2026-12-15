@@ -473,7 +473,7 @@ fn a_timed_approval_covers_the_same_command_and_a_changed_argument_asks_again(cx
         done = second.try_wait().expect("poll the caller").is_some();
         done
     });
-    assert_eq!(desk.app.read_with(desk.cx, |app, _| app.access_pending_approvals()), 0);
+    assert_eq!(desk.app.read_with(desk.cx, OxideVault::access_pending_approvals), 0);
     let ended = finish(second, desk.cx);
     assert_eq!(ended.code, Some(0), "{}", ended.stderr);
     assert_eq!(ended.stdout, "synthetic-fixed synthetic-argument-71\n");
@@ -487,7 +487,7 @@ fn a_timed_approval_covers_the_same_command_and_a_changed_argument_asks_again(cx
     // One changed argument is another plan: it asks, and a denial starts nothing.
     let third = run(&desk, "synthetic-argument-72");
     wait_for("access-allow", desk.cx);
-    assert_eq!(desk.app.read_with(desk.cx, |app, _| app.access_pending_approvals()), 1);
+    assert_eq!(desk.app.read_with(desk.cx, OxideVault::access_pending_approvals), 1);
     click("access-deny", desk.cx);
     let ended = finish(third, desk.cx);
     assert_ne!(ended.code, Some(0));

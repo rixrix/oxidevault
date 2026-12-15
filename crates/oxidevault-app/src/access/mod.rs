@@ -728,8 +728,8 @@ impl DesktopAccess {
     }
     /// How many approvals wait for a decision, the visible one and those queued behind it.
     #[cfg(debug_assertions)]
-    pub(crate) fn pending_approvals(&self) -> usize {
-        self.queue.live(Instant::now()).count()
+    pub(crate) fn pending_approvals(&self, now: Instant) -> usize {
+        self.queue.live(now).count()
     }
     /// Every request that waits for an answer, so each can be announced once. Reading
     /// this does not start a request's answer window.
@@ -2573,7 +2573,7 @@ impl DesktopAccess {
 
     /// Pause one project and environment: its requests are answered `suspended` and its
     /// grants end, held or not. Kept in memory until **Resume**, turn-off or lock.
-    pub(crate) fn pause_project(&mut self, key: &ProjectKey) {
+    pub(crate) fn pause_project(&mut self, key: &ProjectKey, now: Instant) {
         self.end_grants(GrantEndReason::Paused, |grant| {
             grant.terms.scope.project == key.path && grant.terms.scope.environment == key.environment
         });
@@ -2585,7 +2585,7 @@ impl DesktopAccess {
             |project: &Path, environment: &Option<String>| project == key.path && *environment == key.environment;
         let ended: Vec<ApprovalId> = self
             .queue
-            .live(Instant::now())
+            .live(now)
             .filter_map(|(id, decision)| match decision {
                 Decision::Release(plan) => match &plan.action {
                     Action::Launch { scope, .. } if asked(&scope.project, &scope.environment) => Some(id),
@@ -3398,6 +3398,20 @@ mod tests {
     use oxidevault_core::{Command, Credentials, CustomField, EntryEdit};
 
     use super::*;
+
+    #[test]
+    fn pending_count_uses_the_same_deadline_as_the_desktop() {
+        let mut access = DesktopAccess::at(PathBuf::new());
+        let (route, _client, _replies) = Route::for_test(1, "r1");
+        let start = Instant::now();
+        access
+            .show_project(&Arc::new(route), "synthetic", "/synthetic/project", None, start)
+            .expect("queue a project request");
+        // Advance only the desktop clock. The queue still holds the request for expiry auditing.
+        let deadline = start + policy::TIMEOUT;
+        assert_eq!(access.pending_approvals(deadline - Duration::from_millis(1)), 1);
+        assert_eq!(access.pending_approvals(deadline), 0);
+    }
 
     struct Desk {
         setup_connections: Vec<UnixStream>,
