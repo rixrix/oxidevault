@@ -107,7 +107,7 @@ fn role_ticket_and_revocation_survive_a_new_listener(cx: &mut TestAppContext) {
     let original = fs::read(source).expect("read synthetic vault");
     fs::write(&vault, &original).expect("write fixture");
     prefs::set_file_override(temp.path().join("prefs"));
-    let (_app, cx) = access_ui::open(vault.clone(), root, cx);
+    let (app, cx) = access_ui::open(vault.clone(), root, cx);
     cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(1200.)));
     cx.dispatch_action(actions::LocalAccess);
     access_ui::click("access-enable", cx);
@@ -116,7 +116,7 @@ fn role_ticket_and_revocation_survive_a_new_listener(cx: &mut TestAppContext) {
     let Outcome::Success(ResultBody::PairCode { code }) = first.exchange(
         Operation::PairBegin {
             role: Role::Browser,
-            label: None,
+            label: Some("firefox".into()),
         },
         cx,
     ) else {
@@ -158,6 +158,45 @@ fn role_ticket_and_revocation_survive_a_new_listener(cx: &mut TestAppContext) {
         ),
         Outcome::Failure(Code::WrongCapability)
     ));
+    // [FR-23] Use the desktop controls for each request, then check the decoded
+    // answer without printing any field contents. A new connection owns each ticket.
+    for fields in [FillFields::Username, FillFields::Password, FillFields::Both] {
+        let client = Peer::open(&ipc);
+        assert!(matches!(
+            authenticate(&client, &bearer, Role::Browser, cx),
+            Outcome::Success(_)
+        ));
+        client.send(Operation::PrepareFill {
+            tab_id: 3,
+            document_id: "step".into(),
+            origin: "https://login.example.com".into(),
+            action: "https://login.example.com".into(),
+            nonce: "step".into(),
+            fields,
+        });
+        access_ui::wait_for("access-login-0", cx);
+        let expected = match fields {
+            FillFields::Both => "Fields: username and password",
+            FillFields::Username => "Field: username only",
+            FillFields::Password => "Field: password only",
+        };
+        let detail = |index| app.read_with(cx, |app, cx| app.access_text(&format!("approval-detail-{index}"), cx));
+        assert_eq!(detail(3).as_deref(), Some(expected));
+        assert_eq!(detail(1).as_deref(), Some("The page’s own scripts handle this login."));
+        access_ui::click("access-login-0", cx);
+        access_ui::click("access-allow", cx);
+        let Outcome::Success(ResultBody::Ticket { ticket }) = client.next(cx) else {
+            panic!("expected approved step")
+        };
+        let Outcome::Success(body) = client.exchange(Operation::RedeemFill { ticket: ticket.clone() }, cx) else {
+            panic!("expected login step")
+        };
+        assert!(matches!(
+            client.exchange(Operation::RedeemFill { ticket }, cx),
+            Outcome::Failure(Code::Replay)
+        ));
+        assert!(fields.admits(&body), "only the approved fields may leave the desktop");
+    }
     browser.send(Operation::PrepareFill {
         tab_id: 1,
         document_id: "d1".into(),
@@ -214,6 +253,11 @@ fn role_ticket_and_revocation_survive_a_new_listener(cx: &mut TestAppContext) {
     drop(other);
     drop(browser);
     access_ui::click("access-tab-clients", cx);
+    assert_eq!(
+        app.read_with(cx, |app, cx| app.access_text("client-label-0", cx))
+            .as_deref(),
+        Some("firefox")
+    );
     access_flow::confirm("access-revoke-0", cx);
     access_ui::click("access-disable", cx);
     assert!(transport::connect(&ipc).is_err());

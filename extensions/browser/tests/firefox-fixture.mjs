@@ -284,7 +284,7 @@ export async function withFirefox(
             "const node = document.getElementById(" + JSON.stringify(widget) + ")?.querySelector('.unified-extensions-item-action-button');" +
             "if (!node) return JSON.stringify(false);" +
             "node.click();" +
-            // The grant is made by the click. Close the panel so it does not keep polling.
+            // Close the panel after the browser has granted access to the active tab.
             "await new Promise((r) => setTimeout(r, 300));" +
             "node.closest('panel')?.hidePopup?.();" +
             "document.querySelectorAll('panel[viewId], .webextension-popup-browser').forEach((p) => p.closest('panel')?.hidePopup?.());" +
@@ -314,7 +314,9 @@ export async function withFirefox(
     const command = (op) =>
       evaluate(
         ui,
-        "browser.runtime.sendMessage({ op: " + JSON.stringify(op) + " }).then(JSON.stringify)",
+        "browser.tabs.query({active:true,lastFocusedWindow:true}).then(([tab]) => " +
+        "browser.runtime.sendMessage({ op: " + JSON.stringify(op) +
+        ", tab: {id:tab?.id,url:tab?.url} })).then(JSON.stringify)",
       );
     const waitState = (phase) =>
       until(async () => (await command("state")).phase === phase, "phase " + phase);

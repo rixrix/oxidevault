@@ -63,6 +63,16 @@ const changed: Omit<Entry, "explanation"> = {
   alert: true,
 };
 
+const disconnected: Entry = {
+  badge: "Not connected",
+  tone: "danger",
+  heading: "Not connected",
+  explanation: "OxideVault is not running, its vault is locked, or local access is off.",
+  primary: "retry",
+  hint: "Open OxideVault, unlock the vault and turn on Local access, then try again.",
+  alert: true,
+};
+
 /** Named states, keyed by the phase the background reports. */
 export const ENTRIES: Readonly<Record<string, Entry>> = {
   // Normal flow.
@@ -140,7 +150,7 @@ export const ENTRIES: Readonly<Record<string, Entry>> = {
     badge: "Filled",
     tone: "success",
     heading: "Filled",
-    explanation: "User name and password were filled. Nothing was sent.",
+    explanation: "The approved fields were filled. Nothing was submitted.",
     primary: close,
     hint: "Check the page, then submit the form yourself.",
   },
@@ -150,7 +160,7 @@ export const ENTRIES: Readonly<Record<string, Entry>> = {
     tone: "warning",
     heading: "No login form on this page",
     explanation:
-      "This page needs one visible login form with a user name and a password.",
+      "This page needs one unambiguous login step with visible, writable fields.",
     primary: "retry",
     hint: "Open the login page, then choose Fill this login.",
     alert: true,
@@ -254,24 +264,8 @@ export const ENTRIES: Readonly<Record<string, Entry>> = {
     primary: "retry",
     hint: "Answer or cancel it in OxideVault, then try again.",
   },
-  locked: {
-    badge: "Locked",
-    tone: "warning",
-    heading: "Desktop locked",
-    explanation: "The vault in OxideVault is locked.",
-    primary: "retry",
-    hint: "Unlock the vault in OxideVault, then try again.",
-    alert: true,
-  },
-  disabled: {
-    badge: "Off",
-    tone: "warning",
-    heading: "Local access is off",
-    explanation: "OxideVault is not accepting requests from this browser.",
-    primary: "retry",
-    hint: "Turn on Local access in OxideVault › Local access, then try again.",
-    alert: true,
-  },
+  locked: disconnected,
+  disabled: disconnected,
   suspended: {
     badge: "Paused",
     tone: "warning",
@@ -281,15 +275,7 @@ export const ENTRIES: Readonly<Record<string, Entry>> = {
     hint: "Resume Local access in OxideVault, then try again.",
     alert: true,
   },
-  unavailable: {
-    badge: "Not connected",
-    tone: "danger",
-    heading: "Not connected",
-    explanation: "OxideVault is not running, its vault is locked, or local access is off.",
-    primary: "retry",
-    hint: "Open OxideVault, unlock the vault and turn on Local access, then try again.",
-    alert: true,
-  },
+  unavailable: disconnected,
   native_unavailable: {
     badge: "Not connected",
     tone: "danger",

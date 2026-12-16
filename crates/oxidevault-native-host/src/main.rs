@@ -116,11 +116,11 @@ fn admits(kind: Expected, outcome: &protocol::Outcome) -> bool {
 
 fn expected(operation: &Operation) -> Option<Expected> {
     match operation {
-        // A browser names no client label: the desktop names the pair.
+        // The label is a display hint only. Older clients omit it.
         Operation::PairBegin {
             role: Role::Browser,
-            label: None,
-        } => Some(Expected::Code),
+            label,
+        } if matches!(label.as_deref(), None | Some("firefox" | "chromium")) => Some(Expected::Code),
         Operation::PairConfirm { .. } => Some(Expected::Bearer),
         Operation::Authenticate {
             role: Role::Browser, ..

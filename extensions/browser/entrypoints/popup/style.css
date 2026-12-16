@@ -141,22 +141,6 @@ p {
   background: var(--accent);
   color: var(--on-accent);
 }
-.rows {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 4px 12px;
-  margin: 0;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-}
-.rows dt {
-  color: var(--muted-foreground);
-}
-.rows dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-  font-family: ui-monospace, monospace;
-}
 .code {
   display: block;
   padding: 8px;
@@ -236,3 +220,11 @@ button:focus-visible {
     outline-color: Highlight;
   }
 }
+
+#origin {
+  padding: 10px 14px;
+  background: var(--muted);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+ol { padding-inline-start: 20px; }

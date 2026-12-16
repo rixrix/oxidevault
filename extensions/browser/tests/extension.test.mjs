@@ -132,7 +132,8 @@ function fakeDocument({ shadowed = false } = {}) {
     get forms() {
       return forms;
     }
-    querySelectorAll() {
+    querySelectorAll(selector) {
+      if (selector === "input") return forms.length ? [] : inner.controls;
       return claimed;
     }
   }
@@ -177,10 +178,98 @@ function fakeDocument({ shadowed = false } = {}) {
 for (const target of targets) {
   const manifest = readManifest(target);
 
+  test(target + ": popup subscribes only from the packaged page and receives changes", async () => {
+    const bg = loadBackground(target);
+    const reports = [];
+    const port = {
+      name: "popup", sender: { id: bg.id, url: "https://example.test/popup.html" },
+      postMessage: (report) => reports.push(report.phase),
+      onDisconnect: { addListener(fn) { this.close = fn; } },
+      disconnect() { this.closed = true; },
+    };
+    bg.connect(port);
+    assert.equal(port.closed, true);
+    bg.connect({ ...port, sender: { id: bg.id, url: bg.popupUrl } });
+    await bg.settle();
+    assert.deepEqual(reports, ["idle"]);
+    await bg.send("pair");
+    await bg.answer({ ok: true, result: { code: "123456" } });
+    assert.ok(reports.includes("pair_waiting"));
+    assert.equal(reports.at(-1), "compare");
+    port.onDisconnect.close();
+    await bg.send("cancel");
+    await bg.settle();
+    assert.equal(reports.at(-1), "compare");
+  });
+
+  test(target + ": only install opens the packaged guide", async () => {
+    const bg = loadBackground(target);
+    bg.install({ reason: "update" });
+    assert.equal(bg.opened, undefined);
+    assert.deepEqual(bg.menu.contexts.slice().sort().join(","), "editable,page");
+    bg.install({ reason: "install" });
+    assert.equal(bg.opened, bg.popupUrl.replace("popup.html", "welcome.html"));
+    assert.equal(manifest.options_ui.page, "options.html");
+    assert.deepEqual(Object.keys(manifest.commands).sort(), ["_execute_action", "fill"]);
+    for (const name of ["welcome", "options"]) {
+      const html = fs.readFileSync(path.join(outputDirectory(target), name + ".html"), "utf8");
+      assert.doesNotMatch(html, /https?:|<style|<script(?![^>]*\bsrc=)/);
+    }
+  });
+
+  test(target + ": popup clicks cannot retarget an open popup", async () => {
+    const bg = loadBackground(target);
+    bg[target === "firefox" ? "session" : "local"].pairBearer = BEARER;
+    const sender = { id: bg.id, url: bg.popupUrl };
+    for (const tab of [undefined, { id: 30, url: ORIGIN }, { id: 7, url: "https://other.example.test" }]) {
+      await bg.deliver({ op: "fill", tab }, sender);
+      await bg.settle();
+      assert.equal(bg.injections.length, 0);
+    }
+  });
+
+  for (const gesture of ["command", "menu"]) {
+    test(target + ": " + gesture + " uses the same approval path", async () => {
+      const bg = loadBackground(target);
+      bg[target === "firefox" ? "session" : "local"].pairBearer = BEARER;
+      bg.inject = () => [{ frameId: 0, documentId: "doc", result: { fields: "username", action: ORIGIN } }];
+      if (gesture === "command") bg.command("fill", bg.tab);
+      else bg.click({ menuItemId: "fill" }, bg.tab);
+      await bg.answer({ ok: true, result: { build: DESKTOP_BUILD } });
+      assert.equal((await bg.send("state")).phase, "desktop_approval");
+      const ask = await bg.answer({ ok: false, code: "denied" });
+      assert.equal(ask.fields, "username");
+      assert.equal(ask.tab_id, bg.tab.id);
+      assert.equal(bg.session.fillOutcome, "denied");
+      assert.equal(bg.badge, "!");
+      assert.equal(bg.injections.length, 1);
+    });
+    test(target + ": " + gesture + " cannot follow a tab switch", async () => {
+      const bg = loadBackground(target);
+      bg[target === "firefox" ? "session" : "local"].pairBearer = BEARER;
+      bg.install({ reason: "update" });
+      const original = bg.tab;
+      bg.tab = { ...original, id: 99 };
+      if (gesture === "command") bg.command("fill", original);
+      else bg.click({ menuItemId: bg.menu.id }, original);
+      await bg.settle();
+      assert.ok(bg.injections.every(call => call.target.tabId === original.id));
+      assert.ok(["no_form", "document_changed"].includes(bg.session.fillOutcome));
+      assert.equal(bg.badge, "!");
+      const restarted = loadBackground(target);
+      restarted.session.fillOutcome = bg.session.fillOutcome;
+      assert.equal((await restarted.send("open")).phase, bg.session.fillOutcome);
+      await restarted.deliver({ op: "seen", phase: bg.session.fillOutcome },
+        { id: restarted.id, url: restarted.popupUrl });
+      assert.equal((await restarted.send("open")).phase, "idle");
+    });
+  }
+
   test(target + ": ordinary pages cannot call or monitor the extension", () => {
     assert.equal(manifest.manifest_version, 3);
     assert.deepEqual(manifest.permissions.toSorted(), [
       "activeTab",
+      "contextMenus",
       "nativeMessaging",
       "scripting",
       "storage",
@@ -237,7 +326,7 @@ for (const target of targets) {
     assert.equal(background.port().name, "dev.oxidevault.browser");
     assert.deepEqual(
       { ...begin, id: null },
-      { v: 4, id: null, op: "pair_begin", role: "browser" },
+      { v: 4, id: null, op: "pair_begin", role: "browser", label: target },
     );
     assert.deepEqual(
       { ...(await background.send("state")) },
@@ -372,7 +461,7 @@ for (const target of targets) {
         documentId: "document-1",
         result:
           details.args[0] === "prepare"
-            ? { action: ORIGIN + "/session" }
+            ? { action: ORIGIN + "/session", fields: "both" }
             : details.args[0] === "check"
               ? "ready"
               : "filled",
@@ -456,7 +545,7 @@ for (const target of targets) {
       const background = loadBackground(target);
       background[target === "firefox" ? "session" : "local"].pairBearer = BEARER;
       background.inject = (details) => [
-        { frameId: 0, documentId: "d", result: details.args[0] === "prepare" ? { action: ORIGIN + "/session" } : "ready" },
+        { frameId: 0, documentId: "d", result: details.args[0] === "prepare" ? { action: ORIGIN + "/session", fields: "both" } : "ready" },
       ];
       await background.send("fill");
       await background.answer({ ok: true, result: { build: DESKTOP_BUILD } });
@@ -470,7 +559,7 @@ for (const target of targets) {
   });
 
   test(target + ": a fill is refused when a guarantee cannot be met", async () => {
-    const prepared = { action: ORIGIN + "/session" };
+    const prepared = { action: ORIGIN + "/session", fields: "both" };
     for (const [setup, phase, requests] of [
       [(b) => (b.tab = { id: 7, url: "http://login.example.test/" }), "not_https", 0],
       [(b) => (b.tab = { id: 7 }), "not_https", 0],
@@ -513,7 +602,7 @@ for (const target of targets) {
   });
 
   test(target + ": a tab event ends a fill that waits for the desktop, and the popup closing does not", async () => {
-    const prepared = { action: ORIGIN + "/session" };
+    const prepared = { action: ORIGIN + "/session", fields: "both" };
     const events = [
       ["the tab navigates", (b) => b.tabUpdated(7, { status: "loading" })],
       ["the tab address changes", (b) => b.tabUpdated(7, { url: "https://other.example.test/" })],
@@ -547,6 +636,76 @@ for (const target of targets) {
     assert.equal((await idle.send("state")).phase, "idle");
   });
 
+  for (const fields of ["username", "password", "both"]) {
+    test(target + ": exact fields and refusal checks for " + fields, async () => {
+      const source = await pageFunctionSource(target);
+      const setup = () => {
+        const page = fakeDocument();
+        if (fields === "both") page.forms.length = 0;
+        else page.inner.controls = [page[fields]];
+        const visit = vm.runInContext("(" + source + ")", page.context);
+        return { page, visit };
+      };
+      const login = {};
+      if (fields !== "username") login.password = "synthetic-password";
+      if (fields !== "password") login.username = "synthetic-user";
+      const { page, visit } = setup();
+      assert.deepEqual({ ...visit("prepare", "n", ORIGIN, null) },
+        { fields, action: fields === "both" ? ORIGIN : page.inner.action });
+      assert.equal(visit("fill", "n", ORIGIN, login), "filled");
+      for (const key of ["username", "password"]) assert.equal(page[key].value, login[key] ?? "");
+      for (const change of [
+        p => (p.context.top = {}),
+        p => (p.context.location.protocol = "http:"),
+        p => (p.inner.controls[0].getClientRects = () => []),
+        p => (p.inner.controls[0].matches = () => true),
+        p => (p.inner.controls[0].autocomplete = "new-password"),
+        p => (p.inner.controls[0].autocomplete = "one-time-code"),
+        p => (p.inner.controls[0].hasAttribute = () => true),
+        p => (p.inner.controls[0] = new p.HTMLInputElement(p.inner.controls[0].type, "")),
+      ]) {
+        const { page, visit } = setup();
+        assert.equal(visit("prepare", "n", ORIGIN, null).fields, fields);
+        change(page);
+        assert.equal(visit("check", "n", ORIGIN, null), "cancelled_before_write");
+        assert.equal(visit("fill", "n", ORIGIN, login), "cancelled_before_write");
+        assert.equal(page.username.value + page.password.value, "");
+      }
+    });
+
+    test(target + ": the native answer must match " + fields, async () => {
+      const bg = loadBackground(target);
+      bg[target === "firefox" ? "session" : "local"].pairBearer = BEARER;
+      bg.inject = ({ args }) => [{ frameId: 0, documentId: "doc", result:
+        args[0] === "prepare" ? { fields, action: ORIGIN } : "ready" }];
+      await bg.send("fill");
+      await bg.answer({ ok: true, result: { build: DESKTOP_BUILD } });
+      const request = await bg.answer({ ok: true, result: { ticket: "synthetic-ticket" } });
+      assert.equal(request.fields, fields);
+      const result = fields === "both" ? { username: "sample" } : { username: "sample", password: "sample" };
+      await bg.answer({ ok: true, result });
+      assert.equal((await bg.send("state")).phase, "delivery_unknown");
+      assert.ok(bg.injections.every(call => call.args[3] === null));
+    });
+  }
+
+  test(target + ": an additional one-time code control blocks every step", async () => {
+    const source = await pageFunctionSource(target);
+    for (const loose of [true, false]) {
+      for (const type of ["tel", "number"]) {
+        const page = fakeDocument();
+        if (loose) page.forms.length = 0;
+        const extra = new page.HTMLInputElement(type, "");
+        page.inner.controls.push(extra);
+        const visit = vm.runInContext("(" + source + ")", page.context);
+        assert.equal(visit("prepare", "n", ORIGIN, null).fields, "both");
+        extra.autocomplete = "section-login one-time-code";
+        assert.equal(visit("check", "n", ORIGIN, null), "cancelled_before_write");
+        assert.equal(visit("prepare", "next", ORIGIN, null), "cancelled_before_write");
+      }
+    }
+  });
+
   test(target + ": the bundled page function is self-contained and reads shadowed form properties through the prototype", async () => {
     const source = await pageFunctionSource(target);
     // Firefox rejects method syntax, and both browsers run only this text in the page.
@@ -558,7 +717,7 @@ for (const target of targets) {
       assert.equal(visit("check", "n1", ORIGIN, null), "cancelled_before_write");
       assert.deepEqual(
         { ...visit("prepare", "n1", ORIGIN, null) },
-        { action: ORIGIN + "/session" },
+        { action: ORIGIN + "/session", fields: "both" },
       );
       assert.equal(visit("check", "other", ORIGIN, null), "cancelled_before_write");
       assert.equal(visit("check", "n1", ORIGIN, null), "ready");
@@ -614,7 +773,7 @@ for (const target of targets) {
       const page = fakeDocument();
       place(page, own);
       const visit = vm.runInContext("(" + source + ")", page.context);
-      assert.deepEqual({ ...visit("prepare", "n2", ORIGIN, null) }, { action: own }, name);
+      assert.deepEqual({ ...visit("prepare", "n2", ORIGIN, null) }, { action: own, fields: "both" }, name);
     }
     // A control that names another form does not count against this one.
     const page = fakeDocument();
@@ -637,7 +796,7 @@ for (const target of targets) {
       const visit = vm.runInContext("(" + source + ")", page.context);
       assert.deepEqual(
         { ...visit("prepare", "n1", ORIGIN, null) },
-        { action: ORIGIN + "/session" },
+        { action: ORIGIN + "/session", fields: "both" },
       );
       assert.equal(visit("fill", "n1", ORIGIN, login), "filled");
       assert.equal(page.username.value, "synthetic-user");
@@ -666,7 +825,7 @@ for (const target of targets) {
       const visit = vm.runInContext("(" + source + ")", page.context);
       assert.deepEqual(
         { ...visit("prepare", "n4", ORIGIN, null) },
-        { action: ORIGIN + "/session" },
+        { action: ORIGIN + "/session", fields: "both" },
         JSON.stringify(unparseable),
       );
       assert.equal(visit("check", "n4", ORIGIN, null), "ready");
@@ -877,7 +1036,7 @@ for (const target of targets) {
     const background = loadBackground(target);
     background[target === "firefox" ? "session" : "local"].pairBearer = BEARER;
     background.inject = (details) => [
-      { frameId: 0, documentId: "d", result: details.args[0] === "prepare" ? { action: ORIGIN + "/session" } : "ready" },
+      { frameId: 0, documentId: "d", result: details.args[0] === "prepare" ? { action: ORIGIN + "/session", fields: "both" } : "ready" },
     ];
     await background.send("fill");
     await background.answer({ ok: true, result: { build: DESKTOP_BUILD } });
@@ -906,13 +1065,13 @@ test("every state of the design has the stated heading, explanation, primary act
     ["compare", { code: "482917" }, "Compare the code", "Is it the same in OxideVault?", "Codes match", "Confirm only if both codes are identical."],
     ["ready", {}, "Ready to fill", "Ask OxideVault for the login this page needs.", "Fill this login", "You choose the login and approve in OxideVault."],
     ["desktop_approval", {}, "Waiting for approval", "Choose the login in OxideVault.", "Cancel", "Keep this page visible. You can close this window; the request stays open."],
-    ["filled", {}, "Filled", "User name and password were filled. Nothing was sent.", "Close", "Check the page, then submit the form yourself."],
-    ["no_form", {}, "No login form on this page", "This page needs one visible login form with a user name and a password.", "Try again", "Open the login page, then choose Fill this login."],
+    ["filled", {}, "Filled", "The approved fields were filled. Nothing was submitted.", "Close", "Check the page, then submit the form yourself."],
+    ["no_form", {}, "No login form on this page", "This page needs one unambiguous login step with visible, writable fields.", "Try again", "Open the login page, then choose Fill this login."],
     ["not_https", {}, "This page is not HTTPS", "OxideVault fills logins on HTTPS pages only.", "Close", "Open the HTTPS login page, then open this popup again."],
     ["denied", {}, "Denied", "OxideVault declined the request. Nothing was shared with this browser.", "Try again", "Ask again if you want to try once more."],
     ["expired", {}, "Expired", "The request was not approved in time.", "Try again", "Approve in OxideVault within 60 seconds."],
     ["document_changed", {}, "The page changed, so nothing was filled", "The login form changed while you were approving.", "Try again", "Check that you are on the right page, then choose Fill this login again."],
-    ["locked", {}, "Desktop locked", "The vault in OxideVault is locked.", "Try again", "Unlock the vault in OxideVault, then try again."],
+    ["locked", {}, "Not connected", "OxideVault is not running, its vault is locked, or local access is off.", "Try again", "Open OxideVault, unlock the vault and turn on Local access, then try again."],
   ];
   for (const [phase, options, heading, explanation, primary, hint] of expected) {
     const shown = phase === "not_paired" ? view("idle", options) : view(phase, options);
@@ -1013,8 +1172,7 @@ test("no state can carry a user name, a password or an entry title", () => {
     const shown = view(id, { code: "123456" });
     const text = JSON.stringify(shown);
     for (const marker of markers) assert.equal(text.includes(marker), false, id);
-    // The only variable text is the page host and the pairing code.
-    assert.ok(shown.rows.every(([label]) => label === "Page"), id);
+    assert.equal(shown.code, id === "compare" ? "123456" : null);
   }
   // The input type has no member that could carry a login.
   const input = fs

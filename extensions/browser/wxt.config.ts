@@ -31,7 +31,11 @@ export default defineConfig({
   manifest: ({ browser }) => ({
     name: "OxideVault",
     description: "Fill a login from your desktop vault after approval.",
-    permissions: ["activeTab", "scripting", "nativeMessaging", "storage"],
+    permissions: ["activeTab", "scripting", "nativeMessaging", "storage", "contextMenus"],
+    commands: {
+      _execute_action: { suggested_key: { default: "Alt+Shift+O" } },
+      fill: { suggested_key: { default: "Alt+Shift+F" }, description: "Fill this login with OxideVault" },
+    },
     icons: ICONS,
     action: { default_title: "OxideVault", default_icon: ICONS },
     content_security_policy: { extension_pages: PAGE_POLICY },

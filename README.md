@@ -179,7 +179,7 @@ The vault file and the master password stay with the desktop app. A tool only ev
 - **Approval names what runs.** The card shows the program, its arguments, the project folder, the environment and which vault field each key receives. A change to any of them asks again.
 - **Timed approval for long runs.** **Allow for…** approves that exact command for 15 minutes to 12 hours, so a coding agent can repeat it without a prompt each time. You can let it keep working after the vault locks. It then holds only the values of its own keys, and **Stop all** on the lock screen ends it without a password.
 - **One vault, many projects.** Each project folder declares the keys it needs in a `.env.oxidevault` file, with one file per environment. You bind each key to a vault field once, and a binding never applies outside its folder and environment.
-- **Browser fill.** The extension for Chromium and Firefox asks the desktop to fill a login. You choose the login and approve it on the desktop.
+- **Browser fill.** Use the popup, a shortcut or the page context menu to request a fill. Choose a login and check the fields on the desktop. A separate user name or password step needs its own approval.
 - **A record of every request.** Pairings, approvals, denials and each use of a timed approval are listed under **Activity**.
 
 ### How a request works

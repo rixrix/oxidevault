@@ -147,6 +147,7 @@ enum Action {
         keys: Vec<PromptKey>,
     },
     Fill {
+        fields: FillFields,
         origin: String,
         action: String,
         tab: u32,
@@ -193,6 +194,7 @@ struct Waiting {
     event: String,
 }
 struct Ticket {
+    fields: FillFields,
     connection: u64,
     peer: String,
     entry: EntryId,
@@ -835,6 +837,7 @@ impl DesktopAccess {
                 vec![],
             ),
             Action::Fill {
+                fields,
                 origin,
                 action,
                 choices,
@@ -843,9 +846,20 @@ impl DesktopAccess {
                 "Choose a login to fill once".into(),
                 vec![
                     origin.clone(),
-                    format!("Form action: {action}"),
+                    // A serialized HTTPS form URL has a path, even at the root.
+                    // A bare origin represents a login handled by scripts on the page.
+                    if action == origin {
+                        "The page’s own scripts handle this login.".into()
+                    } else {
+                        format!("Form action: {action}")
+                    },
                     format!("Browser: {caller}"),
-                    "Fields: username and password".into(),
+                    match fields {
+                        FillFields::Both => "Fields: username and password",
+                        FillFields::Username => "Field: username only",
+                        FillFields::Password => "Field: password only",
+                    }
+                    .into(),
                 ],
                 choices.clone(),
             ),
@@ -1134,6 +1148,7 @@ impl DesktopAccess {
                 Ok(Some(body))
             }
             Action::Fill {
+                fields,
                 origin,
                 action,
                 tab,
@@ -1151,6 +1166,7 @@ impl DesktopAccess {
                 self.tickets.insert(
                     ticket.clone(),
                     Ticket {
+                        fields,
                         connection: conn,
                         peer: plan.peer,
                         entry,
@@ -1457,11 +1473,6 @@ impl DesktopAccess {
                         nonce,
                         fields,
                     } if role == Role::Browser => {
-                        // Least release for one page step is not served yet, so a step that
-                        // asks for one field is refused rather than given both.
-                        if fields != FillFields::Both {
-                            return Err(Code::WrongCapability.into());
-                        }
                         self.admit(conn, Some(&peer))?;
                         if origin(&site)? != site || origin(&action)? != site {
                             return Err(Code::InvalidRequest.into());
@@ -1475,6 +1486,7 @@ impl DesktopAccess {
                             peer,
                             s.revision,
                             Action::Fill {
+                                fields,
                                 origin: site,
                                 action,
                                 tab: tab_id,
@@ -1506,8 +1518,10 @@ impl DesktopAccess {
                         let body = bounded(
                             &route.id,
                             ResultBody::Login {
-                                username: Some(read("UserName")?),
-                                password: Some(read("Password")?),
+                                // Only the approved ticket chooses what is read for release.
+                                // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-23] [DES-SEC]
+                                username: t.fields.username().then(|| read("UserName")).transpose()?,
+                                password: t.fields.password().then(|| read("Password")).transpose()?,
                             },
                         )?;
                         let event = t.event.clone();

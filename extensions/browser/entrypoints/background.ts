@@ -7,7 +7,8 @@ import {
   type FormStep,
 } from "../lib/form";
 import { openHost, type Host } from "../lib/native";
-import { credentialStore } from "../lib/platform";
+import { isMapped } from "../lib/state";
+import { CLIENT_LABEL, credentialStore } from "../lib/platform";
 import {
   POPUP_OPS,
   buildIdentifier,
@@ -17,6 +18,7 @@ import {
 } from "../lib/protocol";
 
 interface Operation {
+  gesture?: boolean;
   phase: string;
   host: Host;
   code?: string;
@@ -48,7 +50,7 @@ let shown = false;
 const validBearer = (value: unknown): value is string =>
   typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const reason = (error: unknown): string =>
-  error instanceof Error ? error.message : "unknown";
+  error instanceof Error && isMapped(error.message) ? error.message : "unknown";
 const isPopupOp = (value: unknown): value is PopupOp =>
   typeof value === "string" && (POPUP_OPS as readonly string[]).includes(value);
 
@@ -67,18 +69,50 @@ async function bearer(): Promise<string | null> {
   return validBearer(pairBearer) ? pairBearer : null;
 }
 
-function begin(phase: string): Operation {
+// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-21] [FR-22] [DES-EXT]
+const subscribers = new Set<(report: PopupState) => void>();
+function publish(): void {
+  if (!subscribers.size) return;
+  void state().catch(() => ({ paired: false, phase: "storage_unavailable" }))
+    .then(report => subscribers.forEach(send => send(report)));
+}
+
+// Only fixed outcome words survive a background restart. Never store native error text.
+function badge(text: string): void {
+  void browser.action.setBadgeText({ text }).catch(() => {});
+}
+function outcome(status: string): void {
+  last = isMapped(status) ? status : "unknown";
+  shown = false;
+  badge(last === "filled" ? "OK" : "!");
+  void browser.storage.session.set({ fillOutcome: last }).catch(() => {});
+}
+async function restore(): Promise<void> {
+  const { fillOutcome } = await browser.storage.session.get("fillOutcome");
+  if (!operation && last === "idle" && typeof fillOutcome === "string" && isMapped(fillOutcome))
+    last = fillOutcome;
+}
+
+function begin(phase: string, gesture = false): Operation {
   if (operation) throw new Error("busy");
   let host: Host;
   try {
     host = openHost();
   } catch {
     last = "native_unavailable";
+    shown = false;
+    if (gesture) outcome(last);
+    publish();
     throw new Error(last);
   }
-  const ctx: Operation = { phase, host };
+  const ctx: Operation = { phase, host, gesture };
   operation = ctx;
   last = "idle";
+  shown = false;
+  // A new gesture supersedes an earlier unread result even if the worker stops.
+  if (gesture) void browser.storage.session.remove("fillOutcome").catch(() => {});
+  if (gesture) badge("…");
+  publish();
   return ctx;
 }
 
@@ -89,6 +123,8 @@ function end(ctx: Operation, status: string): void {
   last = status;
   shown = false;
   ctx.host.close();
+  if (ctx.gesture) outcome(status);
+  publish();
 }
 
 async function state(): Promise<PopupState> {
@@ -106,11 +142,12 @@ async function pair(): Promise<void> {
   const ctx = begin("pair_waiting");
   try {
     if (await bearer()) throw new Error("already_paired");
-    const { code } = await ctx.host.request("pair_begin", { role: "browser" });
+    const { code } = await ctx.host.request("pair_begin", { role: "browser", label: CLIENT_LABEL });
     if (typeof code !== "string" || !/^\d{6}$/.test(code))
       throw new Error("invalid_response");
     ctx.code = code;
     ctx.phase = "compare";
+    publish();
     ctx.timer = setTimeout(() => end(ctx, "expired"), 120_000);
   } catch (error) {
     end(ctx, reason(error));
@@ -121,6 +158,7 @@ async function confirm(): Promise<void> {
   const ctx = operation;
   if (ctx?.phase !== "compare" || ctx.code === undefined) return;
   ctx.phase = "pair_waiting";
+  publish();
   try {
     const auth = await ctx.host.request("pair_confirm", { code: ctx.code });
     if (operation !== ctx) return;
@@ -153,17 +191,22 @@ async function inject(
   return first;
 }
 
-async function fill(): Promise<void> {
-  const ctx = begin("checking");
+type GestureTab = { id?: number; windowId?: number; url?: string };
+async function fill(tab: GestureTab, gesture = false): Promise<void> {
+  const ctx = begin("checking", gesture);
   let redeemSent = false;
   try {
     const credential = await bearer();
     if (!credential) throw new Error("unpaired");
-    const tab = await activeTab();
     const tabId = tab?.id;
     const address = secureAddress(tab?.url);
-    if (tabId === undefined || !address) throw new Error("not_https");
+    if (typeof tabId !== "number" || !address) throw new Error("not_https");
     const origin = address.origin;
+    // The tab query only vetoes a stale target. It can never select a replacement.
+    const active = await activeTab();
+    if (active?.id !== tabId || secureAddress(active.url)?.origin !== origin)
+      throw new Error("document_changed");
+    if (operation !== ctx) return;
     ctx.tabId = tabId;
     ctx.windowId = tab?.windowId;
     const nonce = crypto.randomUUID();
@@ -176,8 +219,8 @@ async function fill(): Promise<void> {
     const prepared = probe?.result;
     if (
       probe?.frameId !== 0 ||
-      typeof prepared !== "object" ||
-      !prepared.action
+      !prepared || typeof prepared !== "object" ||
+      !prepared.action || !["both", "username", "password"].includes(prepared.fields)
     )
       throw new Error("no_form");
     // Every later step targets this one document. A browser that cannot name the document
@@ -212,13 +255,14 @@ async function fill(): Promise<void> {
     });
     ctx.phase = "desktop_approval";
     ctx.approvalSince = Date.now();
+    publish();
     const { ticket } = await ctx.host.request("prepare_fill", {
       tab_id: tabId,
       document_id: documentId,
       origin,
       action: prepared.action,
       nonce,
-      fields: "both",
+      fields: prepared.fields,
     });
     if (
       typeof ticket !== "string" ||
@@ -229,20 +273,21 @@ async function fill(): Promise<void> {
     if (!(await isCurrent())) throw new Error("document_changed");
     if (operation !== ctx) return;
     ctx.phase = "finishing";
+    publish();
     redeemSent = true;
     const login = await ctx.host.request("redeem_fill", { ticket });
     let outcome: FillOutcome = "cancelled_before_write";
     if (
-      typeof login.username !== "string" ||
-      typeof login.password !== "string"
+      (prepared.fields === "password" ? "username" in login : typeof login.username !== "string") ||
+      (prepared.fields === "username" ? "password" in login : typeof login.password !== "string")
     ) {
       throw new Error("invalid_response");
     }
     if (operation === ctx && (await isCurrent()) && operation === ctx) {
       try {
         const reply = await inject(target, "fill", nonce, origin, {
-          username: login.username,
-          password: login.password,
+          ...(typeof login.username === "string" ? { username: login.username } : {}),
+          ...(typeof login.password === "string" ? { password: login.password } : {}),
         });
         outcome =
           reply?.result === "filled" ||
@@ -271,17 +316,25 @@ async function fill(): Promise<void> {
   }
 }
 
-async function handle(op: PopupOp, phase: unknown): Promise<PopupState> {
+async function handle(op: PopupOp, phase: unknown, tab?: GestureTab): Promise<PopupState> {
   switch (op) {
     case "open":
       // The browser closes the popup while the person answers on the desktop, so a popup
       // that opens next shows the outcome. Once shown, the outcome is over: without this a
       // paired or filled popup would offer no fill until the browser stops the background.
-      if (!operation && shown) last = "idle";
+      if (!operation && shown) {
+        last = "idle";
+        shown = false;
+        badge("");
+      } else if (!operation && last === "idle") await restore();
       break;
     case "seen":
       // A late message about an earlier outcome says nothing about this one.
-      if (!operation && phase === last) shown = true;
+      if (!operation && phase === last && last !== "idle") {
+        shown = true;
+        badge("");
+        await browser.storage.session.remove("fillOutcome");
+      }
       break;
     case "pair":
       void pair().catch(() => {});
@@ -290,7 +343,7 @@ async function handle(op: PopupOp, phase: unknown): Promise<PopupState> {
       void confirm().catch(() => {});
       break;
     case "fill":
-      void fill().catch(() => {});
+      void fill(tab ?? {}).catch(() => {});
       break;
     case "cancel":
       if (operation && !["finishing", "pair_waiting"].includes(operation.phase))
@@ -300,6 +353,7 @@ async function handle(op: PopupOp, phase: unknown): Promise<PopupState> {
       if (!operation) {
         await (await credentialStore()).remove("pairBearer");
         last = "forgotten";
+        publish();
         shown = false;
       }
       break;
@@ -317,6 +371,35 @@ function leaveApproval(changed: (ctx: Operation) => boolean): void {
 }
 
 export default defineBackground(() => {
+  browser.runtime.onInstalled.addListener(({ reason }) => {
+    browser.contextMenus.create({
+      id: "fill", title: "Fill this login with OxideVault", contexts: ["page", "editable"],
+    });
+    if (reason === "install")
+      void browser.tabs.create({ url: browser.runtime.getURL("/welcome.html") });
+  });
+  // Missing gesture metadata must never fall back to a later active tab query.
+  browser.commands.onCommand.addListener((name, tab) => {
+    if (name === "fill" && tab?.id !== undefined) void fill(tab, true).catch(() => {});
+  });
+  browser.contextMenus.onClicked.addListener((info, tab) => {
+    if (info.menuItemId === "fill" && !info.frameId && tab?.id !== undefined)
+      void fill(tab, true).catch(() => {});
+  });
+  browser.runtime.onConnect.addListener(port => {
+    if (port.name !== "popup" || port.sender?.id !== browser.runtime.id ||
+        port.sender?.url !== browser.runtime.getURL("/popup.html")) {
+      port.disconnect();
+      return;
+    }
+    const send = (report: PopupState) => {
+      if (!subscribers.has(send)) return;
+      try { port.postMessage(report); } catch { subscribers.delete(send); }
+    };
+    subscribers.add(send);
+    port.onDisconnect.addListener(() => subscribers.delete(send));
+    void handle("open", undefined).then(send, () => send({ paired: false, phase: "storage_unavailable" }));
+  });
   // Neither needs a permission beyond the manifest's: a navigation shows as a loading
   // status and removal carries no tab details. Switching to another tab ends nothing: the
   // write is still refused unless the document that was read is the one in the tab. Closing
@@ -337,7 +420,7 @@ export default defineBackground(() => {
       sender: { id?: string; url?: string },
       respond: (state: PopupState) => void,
     ) => {
-      const { op, phase } = (message ?? {}) as { op?: unknown; phase?: unknown };
+      const { op, phase, tab } = (message ?? {}) as { op?: unknown; phase?: unknown; tab?: GestureTab };
       // Compare against this installation's own popup address. One browser assigns a random
       // internal address per profile, so no fixed origin would be correct.
       if (
@@ -346,7 +429,7 @@ export default defineBackground(() => {
         !isPopupOp(op)
       )
         return false;
-      handle(op, phase).then(respond, () =>
+      handle(op, phase, tab).then(respond, () =>
         respond({ paired: false, phase: "storage_unavailable" }),
       );
       return true;

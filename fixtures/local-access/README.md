@@ -170,6 +170,8 @@ The project has two template files, `.env.oxidevault` and `.env.oxidevault.stagi
 
 ## Part 8: Fill a login in the browser
 
+The loopback fixture also serves `/username`, `/password` and `/formless` on the same HTTPS origin. For each page, request a fresh fill. Check the fields listed on the desktop before approving. The last page must say that scripts handle the login. Verify only the visible fields change and the page stays open. Test the shortcut and context menu separately and check that the shortcut types no character into a focused field.
+
 You need a Chromium-family browser in Applications and OpenSSL. The helper never downloads one. It finds Chromium, Google Chrome for Testing, Google Chrome or Microsoft Edge, or the executable in `OXIDEVAULT_BROWSER`.
 
 1. **Desktop.** Create an entry with **New entry** (Command-N): any title, a made-up user name and password, and the URL `https://127.0.0.1:8443/login`. Save the entry and the vault.

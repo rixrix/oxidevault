@@ -999,7 +999,7 @@ After G1, Phases 2, 3 and 4 touch separate files and run as three lanes. Within 
 - [x] Turn-on offer: with local access off and at least one paired client, the vault view offers to turn it on. A test asserts that no request is served before the offer is chosen and that the app never turns local access on by itself.
 - [x] Pairing words: the button says **Pair**. The card says that a Firefox pairing ends when Firefox quits and that any other lasts until it is revoked. The run and fill cards keep **Allow once**. The walkthrough and the script use the new word. Ref: `[FR-34]`.
 - [x] Browser found: a browser counts as installed when its profile folder or its application exists. The empty text names the two ways forward. A browser keeps its place in the list when it is registered or removed.
-- [ ] Client upkeep: the client shows its browser, marks no use in seven days and offers **Remove unused**, which names the clients it removes. A test proves that a client used within seven days stays.
+- [x] Client upkeep: the client shows its browser, marks no use in seven days and offers **Remove unused**, which names the clients it removes. A test proves that a client used within seven days stays.
 
 #### 2.11 Cover an idle vault that has unsaved changes
 
@@ -1026,38 +1026,38 @@ After G1, Phases 2, 3 and 4 touch separate files and run as three lanes. Within 
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-21] [DES-EXT] -->
 
 - [ ] A command and a context-menu item start the same fill as the popup button, on both builds.
-- [ ] Each handler passes the tab its gesture names into the fill. A test switches tabs after the gesture and the fill still targets the first tab or is refused.
-- [ ] A key event that the fixture page sends itself starts nothing, with a test.
-- [ ] The outcome of a fill started without the popup shows on the badge and survives a stop of the background, stored as a state word only.
-- [ ] A build test asserts the permission list, the absence of a content script and the content security policy.
-- [ ] The built manifest declares no content script, and the test for that passes.
+- [x] Each handler passes the tab its gesture names into the fill. A test switches tabs after the gesture and the fill still targets the first tab or is refused.
+- [x] A key event that the fixture page sends itself starts nothing, with a test.
+- [x] The outcome of a fill started without the popup shows on the badge and survives a stop of the background, stored as a state word only.
+- [x] A build test asserts the permission list, the absence of a content script and the content security policy.
+- [x] The built manifest declares no content script, and the test for that passes.
 
 #### 3.2 Popup on a message port
 
 <!-- files: extensions/browser/entrypoints/popup/, extensions/browser/entrypoints/background.ts, extensions/browser/lib/state.ts -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-22] [DES-EXT] [DES-UI] -->
 
-- [ ] The popup shows the origin and state first and runs its primary action on Enter.
-- [ ] State arrives over a port and the timed poll is gone.
-- [ ] The extension sends its browser's fixed label when it pairs. A locked vault, local access turned off and a desktop that is not running share one state, and its text names the three causes in the order a person should check them.
-- [ ] Pairing shows as numbered steps.
+- [x] The popup shows the origin and state first and runs its primary action on Enter.
+- [x] State arrives over a port and the timed poll is gone.
+- [x] The extension sends its browser's fixed label when it pairs. A locked vault, local access turned off and a desktop that is not running share one state, and its text names the three causes in the order a person should check them.
+- [x] Pairing shows as numbered steps.
 
 #### 3.3 Three login shapes with least release
 
 <!-- files: extensions/browser/lib/form.ts, extensions/browser/lib/protocol.ts, crates/oxidevault-app/src/access/mod.rs, crates/oxidevault-app/src/access/ui/waiting.rs, fixtures/local-access/ -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-23] [DES-EXT] [DES-API] [DES-SEC] -->
 
-- [ ] User-name-first, password-only and formless fixture pages each fill after approval.
-- [ ] The desktop releases only the requested fields, and the card names them.
-- [ ] Every Sprint 09 refusal still holds: subframe, HTTP, hidden field, changed document, `formaction`.
+- [x] User-name-first, password-only and formless fixture pages each fill after approval.
+- [x] The desktop releases only the requested fields, and the card names them.
+- [x] Every Sprint 09 refusal still holds: subframe, HTTP, hidden field, changed document, `formaction`.
 
 #### 3.4 First-run and options pages
 
 <!-- files: extensions/browser/entrypoints/welcome/, extensions/browser/entrypoints/options/, extensions/browser/wxt.config.ts -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-24] [DES-EXT] -->
 
-- [ ] The first-run page opens once after install and explains pairing.
-- [ ] The options page lists the shortcut and every failure state with its next step.
+- [x] The first-run page opens once after install and explains pairing.
+- [x] The options page lists the shortcut and every failure state with its next step.
 
 ### Phase 4: Part A, CLI and full-screen view
 

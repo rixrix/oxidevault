@@ -22,6 +22,7 @@ await withFirefox(
     version,
     call,
     evaluate,
+    chrome,
     ui,
     page,
     temporary,
@@ -41,12 +42,15 @@ await withFirefox(
 
     await open();
     await triggerAction();
+    await inPage("document.dispatchEvent(new KeyboardEvent('keydown', {key:'F', altKey:true, shiftKey:true, bubbles:true})); return true;");
+    assert.equal((await command("state")).phase, "idle");
     await command("pair");
     await waitState("compare");
     assert.equal((await command("state")).code, "123456");
     await command("confirm");
     await waitState("paired");
     const scenarios = [
+      "shortcut",
       "fill",
       "shadowed form properties",
       "same-origin reload",
@@ -56,7 +60,7 @@ await withFirefox(
     ];
     for (const scenario of scenarios) {
       await open();
-      await triggerAction();
+      if (scenario !== "shortcut") await triggerAction();
       await inPage(
         "window.submits = 0; document.addEventListener('submit', (e) => { e.preventDefault(); window.submits++; }); return true;",
       );
@@ -70,7 +74,15 @@ await withFirefox(
         await inPage(
           "for (const name of ['action', 'elements']) { const input = document.createElement('input'); input.type = 'hidden'; input.name = name; input.value = 'https://different.invalid/'; document.forms[0].append(input); } return true;",
         );
-      await command("fill");
+      if (scenario === "shortcut") {
+        // Fire the registered browser command without claiming a physical keypress.
+        assert.equal(await evaluate(chrome, `JSON.stringify((() => {
+          const key = document.querySelector('#ext-keyset-id-browser_oxidevault_dev key[key="F" i][modifiers="alt,shift"]');
+          if (!key) return false;
+          key.doCommand();
+          return true;
+        })())`), true);
+      } else await command("fill");
       await until(() => exists(prepared), "the fill request");
       if (scenario === "same-origin reload")
         await call("browsingContext.reload", { context: page, wait: "complete" });
@@ -79,7 +91,7 @@ await withFirefox(
       if (scenario === "replaced field")
         await inPage("const f = document.querySelector('input'); f.replaceWith(f.cloneNode()); return true;");
       await fs.writeFile(permit, "go");
-      const delivered = ["fill", "shadowed form properties", "lost acknowledgement"].includes(scenario);
+      const delivered = ["shortcut", "fill", "shadowed form properties", "lost acknowledgement"].includes(scenario);
       await waitState(
         scenario === "lost acknowledgement"
           ? "delivery_unknown"

@@ -1,14 +1,17 @@
 // The browser serialises this function and runs it in the extension's isolated world of one
 // document. It must stay self-contained: no imports, and every helper declared inside it.
-// Only node references and a nonce survive between the probe and the fill.
+// Keep identity and field metadata between the probe and fill. Never retain values.
+// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-23] [DES-EXT] [DES-SEC]
+
+import type { FillFields } from "./protocol";
 
 export type FormStep = "prepare" | "check" | "fill";
 export interface FormLogin {
-  username: string;
-  password: string;
+  username?: string;
+  password?: string;
 }
 export type FormReply =
-  | { action: string }
+  | { action: string; fields: FillFields }
   | "ready"
   | "filled"
   | "cancelled_before_write"
@@ -21,9 +24,10 @@ export function visitLoginForm(
   login: FormLogin | null,
 ): FormReply {
   interface Candidate {
-    form: HTMLFormElement;
-    username: HTMLInputElement;
-    password: HTMLInputElement;
+    form: HTMLFormElement | null;
+    fields: FillFields;
+    username?: HTMLInputElement;
+    password?: HTMLInputElement;
     action: string;
   }
   type Saved = Candidate & { nonce: string };
@@ -108,27 +112,25 @@ export function visitLoginForm(
     // Alternate submit destinations, including same-origin overrides, are ambiguous in v1.
     if (controls.some((node) => node.hasAttribute("formaction"))) return null;
     if (overridden(form, action)) return null;
-    const inputs = controls.filter(
-      (node): node is HTMLInputElement =>
-        node instanceof HTMLInputElement && writable(node),
-    );
-    const passwords = inputs.filter((node) => node.type === "password");
-    if (
-      passwords.length !== 1 ||
-      inputs.some((node) =>
-        node.autocomplete
-          .split(/\s+/)
-          .some((token) => ["new-password", "one-time-code"].includes(token)),
-      )
-    )
-      return null;
-    const usernames = inputs.filter((node) =>
-      ["email", "text"].includes(node.type),
-    );
+    return classify(form, controls, action.href);
+  }
+
+  function classify(form: HTMLFormElement | null, controls: Element[], action: string): Candidate | null {
+    const allInputs = controls.filter((node): node is HTMLInputElement => node instanceof HTMLInputElement);
+    // Include other input types such as numeric codes before narrowing to login fields.
+    if (allInputs.some(node => node.hasAttribute("formaction") ||
+      node.autocomplete.toLowerCase().split(/\s+/).some(token =>
+        ["new-password", "one-time-code"].includes(token)))) return null;
+    const inputs = allInputs.filter(node => ["email", "text", "password"].includes(node.type));
+    // A hidden or disabled half of a login must not become a new single-field login.
+    if (inputs.some(node => !writable(node))) return null;
+    const passwords = inputs.filter(node => node.type === "password");
+    const usernames = inputs.filter(node => node.type !== "password");
+    if (passwords.length > 1 || usernames.length > 1 || !inputs.length) return null;
     const username = usernames[0];
     const password = passwords[0];
-    if (usernames.length !== 1 || !username || !password) return null;
-    return { form, username, password, action: action.href };
+    const fields = username && password ? "both" : username ? "username" : "password";
+    return { form, username, password, fields, action };
   }
 
   // An element named "forms" shadows document.forms, so read the list through the
@@ -140,6 +142,20 @@ export function visitLoginForm(
   const forms = Array.from(listed, candidate).filter(
     (found): found is Candidate => found !== null,
   );
+  // URL.href always includes the slash after a host. The bare canonical origin
+  // signals a script-handled login to the desktop without inventing a destination.
+  const all = Array.from(Document.prototype.querySelectorAll.call(document, "input"));
+  const loose = all.filter(node => node instanceof HTMLInputElement && !node.form &&
+    ["email", "text", "password"].includes(node.type));
+  if (loose.length) {
+    const competing = all.some(node => node instanceof HTMLInputElement && node.form &&
+      ["email", "text", "password"].includes(node.type));
+    if (competing || Document.prototype.querySelectorAll.call(document, "[formaction]").length)
+      return cancelled;
+    const single = classify(null, all, expectedOrigin);
+    if (!single) return cancelled;
+    forms.push(single);
+  }
   const current = forms.length === 1 ? forms[0] : undefined;
   if (step === "prepare") {
     delete store[key];
@@ -148,7 +164,7 @@ export function visitLoginForm(
     setTimeout(() => {
       if (store[key]?.nonce === nonce) delete store[key];
     }, 125_000);
-    return { action: current.action };
+    return { action: current.action, fields: current.fields };
   }
   const saved = store[key];
   if (!saved || saved.nonce !== nonce) return cancelled;
@@ -162,19 +178,22 @@ export function visitLoginForm(
   )
     return cancelled;
   if (step === "check") return "ready";
-  if (
-    step !== "fill" ||
-    typeof login?.username !== "string" ||
-    typeof login.password !== "string"
-  )
-    return cancelled;
-
-  // Set both fields before notifying the page. A page can read filled fields and handle
-  // input events. It has custody at the first write, even if a later step fails.
+  if (step !== "fill" || !login) return cancelled;
+  const writes: [HTMLInputElement, string][] = [];
+  for (const key of ["username", "password"] as const) {
+    const field = current[key];
+    const value = login[key];
+    if (!field) {
+      if (value !== undefined) return cancelled;
+    } else {
+      if (typeof value !== "string") return cancelled;
+      writes.push([field, value]);
+    }
+  }
+  // Set every approved field before notifying the page. Custody begins at the first write.
   try {
-    current.username.value = login.username;
-    current.password.value = login.password;
-    for (const node of [current.username, current.password]) {
+    for (const [node, value] of writes) node.value = value;
+    for (const [node] of writes) {
       node.dispatchEvent(new Event("input", { bubbles: true }));
       node.dispatchEvent(new Event("change", { bubbles: true }));
     }

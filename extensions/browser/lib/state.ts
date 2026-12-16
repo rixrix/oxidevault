@@ -52,8 +52,6 @@ export interface View {
   secondary: Action | null;
   hint: string;
   alert: boolean;
-  /** Label and value rows. Only the page host. */
-  rows: ReadonlyArray<readonly [string, string]>;
   /** The pairing code, only while comparing. */
   code: string | null;
   countdown: Countdown | null;
@@ -96,10 +94,6 @@ export function describe(input: StateInput): View {
   const since = input.report?.since;
   const elapsed = since === undefined ? 0 : Math.max(0, (input.now - since) / 1000);
   const remaining = Math.max(0, APPROVAL_SECONDS - elapsed);
-  const rows: Array<readonly [string, string]> = [];
-  // The host is shown only where the request is about this page.
-  if (input.page?.host && ["ready", "checking", "desktop_approval"].includes(id))
-    rows.push(["Page", input.page.host]);
   return {
     id,
     badge: entry.badge,
@@ -110,7 +104,6 @@ export function describe(input: StateInput): View {
     secondary: entry.secondary ?? null,
     hint: entry.hint,
     alert: entry.alert === true,
-    rows,
     code: id === "compare" ? (input.report?.code ?? null) : null,
     countdown: waiting
       ? {
