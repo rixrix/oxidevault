@@ -23,13 +23,12 @@ use gpui_component::checkbox::Checkbox;
 use gpui_component::dialog::DialogEntrance;
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::resizable::{ResizablePanelEvent, ResizableState, h_resizable, resizable_panel};
-use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use oxidevault_core::EntryId;
 
 use crate::actions::{
     ChangeMasterKey, CopyPassword, CopyTotp, CopyUsername, DeleteEntry, EditEntry, ExportCsv, Find, ImportVault, Lock,
-    MoveToGroup, NewEntry, OpenGenerator, OpenPalette, OpenUrl, OpenVault, Save, SecurityTimers, UpgradeFormat,
+    MoveToGroup, NewEntry, OpenGenerator, OpenPalette, OpenUrl, OpenVault, Preferences, Save, UpgradeFormat,
     VaultHealth, VaultSettings,
 };
 use crate::dialogs::{DialogEvent, Dialogs, LockChoice, Prompt, SwitchChoice};
@@ -264,7 +263,7 @@ impl Shell {
 
     pub fn save(&mut self, cx: &mut Context<Self>) {
         if let Err(message) = self.detail.update(cx, super::entry_detail::EntryDetailView::commit) {
-            self.session.update(cx, |s, cx| s.set_status(message, cx));
+            self.session.update(cx, |s, cx| s.notify_result(message, true, cx));
             return;
         }
         self.session.update(cx, super::session::Session::save);
@@ -306,7 +305,7 @@ impl Shell {
                             .is_err()
                         {
                             this.session.update(cx, |s, cx| {
-                                s.set_status("Resolve the entry editor’s error before saving a copy.", cx);
+                                s.notify_result("Resolve the entry editor’s error before saving a copy.", true, cx);
                             });
                             return;
                         }
@@ -314,7 +313,7 @@ impl Shell {
                     }
                     Ok(Ok(None)) => {}
                     _ => this.session.update(cx, |s, cx| {
-                        s.set_status("Couldn’t open the file picker. Try again.", cx);
+                        s.notify_result("Couldn’t open the file picker. Try again.", true, cx);
                     }),
                 }
             })
@@ -438,7 +437,7 @@ impl Shell {
             LockChoice::DiscardAndLock => self.session.update(cx, |s, cx| s.leave(next, cx)),
             LockChoice::SaveAndLock => {
                 if let Err(message) = self.detail.update(cx, super::entry_detail::EntryDetailView::commit) {
-                    self.session.update(cx, |s, cx| s.set_status(message, cx));
+                    self.session.update(cx, |s, cx| s.notify_result(message, true, cx));
                     return;
                 }
                 self.session.update(cx, |s, cx| s.save_then_leave(next, cx));
@@ -459,7 +458,7 @@ impl Shell {
             }
             SwitchChoice::Apply => {
                 if let Err(message) = self.detail.update(cx, super::entry_detail::EntryDetailView::commit) {
-                    self.session.update(cx, |s, cx| s.set_status(message, cx));
+                    self.session.update(cx, |s, cx| s.notify_result(message, true, cx));
                     return;
                 }
                 self.detail
@@ -477,7 +476,7 @@ impl Shell {
             SwitchChoice::Discard => {}
             SwitchChoice::Apply => {
                 if let Err(message) = self.detail.update(cx, super::entry_detail::EntryDetailView::commit) {
-                    self.session.update(cx, |s, cx| s.set_status(message, cx));
+                    self.session.update(cx, |s, cx| s.notify_result(message, true, cx));
                     return;
                 }
             }
@@ -495,7 +494,7 @@ impl Shell {
         };
         if !writable || busy {
             let message = format!("{what} after the vault is writable.");
-            self.session.update(cx, |s, cx| s.set_status(message, cx));
+            self.session.update(cx, |s, cx| s.notify_result(message, true, cx));
             return;
         }
         self.session.update(cx, |s, cx| s.set_prompt(Some(prompt), cx));
@@ -511,10 +510,10 @@ impl Shell {
         self.open_editing_prompt(Prompt::VaultSettings, "Change the settings", cx);
     }
 
-    fn security_timers(&mut self, cx: &mut Context<Self>) {
+    fn preferences(&mut self, cx: &mut Context<Self>) {
         if !self.session.read(cx).is_busy() {
             self.session
-                .update(cx, |s, cx| s.set_prompt(Some(Prompt::SecurityTimers), cx));
+                .update(cx, |s, cx| s.set_prompt(Some(Prompt::Preferences), cx));
         }
     }
 
@@ -559,7 +558,7 @@ impl Shell {
         };
         if !writable || busy {
             self.session.update(cx, |s, cx| {
-                s.set_status("Change the master key after the vault is writable.", cx);
+                s.notify_result("Change the master key after the vault is writable.", true, cx);
             });
             return;
         }
@@ -610,18 +609,12 @@ impl Render for Shell {
         let kdbx40_notice = writable && session.kdbx40_notice();
         let name = session.name.clone();
         let read_only = session.read_only_reason.clone();
-        let auto_save = session.auto_save;
         let editing = self.detail.read(cx).is_editing();
         let dirty = self.has_unsaved(cx);
 
         let theme = cx.theme();
-        let (border, warning, muted, background, foreground) = (
-            theme.border,
-            theme.warning,
-            theme.muted_foreground,
-            theme.background,
-            theme.foreground,
-        );
+        let (border, warning, background, foreground) =
+            (theme.border, theme.warning, theme.background, theme.foreground);
         let me = cx.entity();
         // One primary button per screen: Done while the editor is open, otherwise Save once
         // there is something to save.
@@ -657,9 +650,9 @@ impl Render for Shell {
                             .on_click(move |_, _, cx| settings.update(cx, Shell::vault_settings)),
                     )
                     .item(
-                        PopupMenuItem::new("Security timers…")
+                        PopupMenuItem::new("Preferences…")
                             .disabled(busy)
-                            .on_click(move |_, _, cx| timers.update(cx, Shell::security_timers)),
+                            .on_click(move |_, _, cx| timers.update(cx, Shell::preferences)),
                     )
                     .item(
                         PopupMenuItem::new("Vault Health…")
@@ -741,28 +734,19 @@ impl Render for Shell {
                         )
                     }),
             )
-            // Grouped by how often they are used: the set-once switch first, then the two things
-            // done all day, Save and Lock. The ids and behaviour are unchanged. [FR-15]
             .child(
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child({
-                        let session = self.session.clone();
-                        div()
-                            .debug_selector(|| "header-settings".into())
-                            .text_color(muted)
-                            .child(
-                                Switch::new("auto-save")
-                                    .checked(auto_save)
-                                    .label("Auto-save")
-                                    .disabled(!writable)
-                                    .on_click(move |on, _, cx| {
-                                        let on = *on;
-                                        session.update(cx, |s, cx| s.set_auto_save(on, cx));
-                                    }),
-                            )
-                    })
+                    .child(
+                        div().debug_selector(|| "header-settings".into()).child(
+                            Button::new("open-preferences")
+                                .ghost()
+                                .small()
+                                .label("Preferences")
+                                .on_click(cx.listener(|shell, _, _, cx| shell.preferences(cx))),
+                        ),
+                    )
                     .child(div().h(px(20.)).w_px().bg(border))
                     .child(
                         h_flex()
@@ -958,7 +942,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &ImportVault, _, cx| this.import(cx)))
             .on_action(cx.listener(|this, _: &ExportCsv, _, cx| this.export_csv(cx)))
             .on_action(cx.listener(|this, _: &VaultSettings, _, cx| this.vault_settings(cx)))
-            .on_action(cx.listener(|this, _: &SecurityTimers, _, cx| this.security_timers(cx)))
+            .on_action(cx.listener(|this, _: &Preferences, _, cx| this.preferences(cx)))
             .on_action(cx.listener(|this, _: &VaultHealth, _, cx| this.vault_health(cx)))
             .on_action(cx.listener(|this, _: &Find, window, cx| {
                 this.list.update(cx, |list, cx| list.focus_search(window, cx));

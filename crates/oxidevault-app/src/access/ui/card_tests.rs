@@ -1050,7 +1050,7 @@ fn the_single_match_is_allowed_only_by_allow_once(cx: &mut TestAppContext) {
 /// the window at the smallest sizes, and it is not the focused control.
 #[gpui::test]
 fn the_confirm_button_is_beside_the_choices_and_inside_the_smallest_window(cx: &mut TestAppContext) {
-    for (width, height) in [(620., 1100.), (830., 656.), (1120., 656.)] {
+    for (width, height) in [(620., 1100.), (830., 656.), (960., 720.), (1120., 656.)] {
         let mut card = run_card("/usr/bin/printenv", &["APP_MODE"], "/synthetic/home/work/shop-api");
         if let Some(run) = card.run.as_mut() {
             run.values.push(value("DB_HOST", "db_host", "Shop database", "URL"));
@@ -1083,6 +1083,13 @@ fn the_confirm_button_is_beside_the_choices_and_inside_the_smallest_window(cx: &
             window.contains(&confirm.origin) && window.contains(&confirm.bottom_right()),
             "{width}x{height}: inside the window: {confirm:?}"
         );
+        if height >= 720. {
+            let keep = cx.debug_bounds("access-keep").expect("keep-after-lock control");
+            assert!(
+                window.contains(&keep.origin) && window.contains(&keep.bottom_right()),
+                "{width}x{height}: {keep:?}"
+            );
+        }
         // The label states the time and the card's expiry text is unchanged.
         assert!(said(&panel, "approval-remaining", cx).is_some_and(|text| text == "Expires in 51 s"));
         // Choosing a time and showing the confirm button leave the focus on Deny.

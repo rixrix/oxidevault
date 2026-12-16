@@ -23,7 +23,9 @@ use gpui::{
     KeyDownEvent, MouseButton, ParentElement as _, Render, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::command::{Command, CommandGroup, CommandItem, CommandState};
-use gpui_component::{ActiveTheme as _, Disableable as _, IndexPath, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_component::{
+    ActiveTheme as _, Disableable as _, FocusTrapElement as _, IndexPath, Sizable as _, WindowExt as _, h_flex, v_flex,
+};
 use oxidevault_core::{EntryId, EntrySummary};
 
 use crate::actions::{
@@ -122,6 +124,7 @@ pub struct Palette {
     open: bool,
     index: Vec<Indexed>,
     query: String,
+    focus: FocusHandle,
     /// Where keyboard focus was when the palette opened, so that Escape puts it back.
     return_focus: Option<FocusHandle>,
     shown: Rc<Sections>,
@@ -152,6 +155,7 @@ impl Palette {
             open: false,
             index: Vec::new(),
             query: String::new(),
+            focus: cx.focus_handle(),
             return_focus: None,
             shown: Rc::new(Vec::new()),
             _subscriptions: subscriptions,
@@ -549,6 +553,7 @@ impl Render for Palette {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(command),
             )
+            .focus_trap("palette-overlay", &self.focus)
             .into_any_element()
     }
 }

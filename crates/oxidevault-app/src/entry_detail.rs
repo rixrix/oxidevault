@@ -389,7 +389,7 @@ impl EntryDetailView {
     pub fn toggle_edit(&mut self, cx: &mut Context<Self>) {
         if let Some(editor) = self.editor.clone() {
             if let Err(message) = editor.update(cx, super::entry_editor::EntryEditor::done) {
-                self.session.update(cx, |s, cx| s.set_status(message, cx));
+                self.session.update(cx, |s, cx| s.notify_result(message, true, cx));
             }
             return;
         }
@@ -400,7 +400,9 @@ impl EntryDetailView {
     }
 
     fn copy_value(&mut self, value: String, label: &str, cx: &mut Context<Self>) {
-        self.session.update(cx, |s, cx| s.copy_secret(value, label, cx));
+        let title = self.detail.as_ref().map(|detail| detail.summary.title.as_str());
+        self.session
+            .update(cx, |s, cx| s.copy_entry_value(value, label, title, cx));
     }
 
     pub fn copy_totp(&mut self, cx: &mut Context<Self>) {
@@ -451,9 +453,9 @@ impl EntryDetailView {
         };
         match browser_url(&url) {
             Some(url) => cx.open_url(&url),
-            None => self
-                .session
-                .update(cx, |s, cx| s.set_status("Only http and https links can be opened.", cx)),
+            None => self.session.update(cx, |s, cx| {
+                s.notify_result("Only http and https links can be opened.", true, cx);
+            }),
         }
     }
 
@@ -471,7 +473,8 @@ impl EntryDetailView {
             Ok(Outcome::Bytes(bytes)) => bytes,
             Ok(_) => return,
             Err(err) => {
-                self.session.update(cx, |s, cx| s.set_status(err.to_string(), cx));
+                self.session
+                    .update(cx, |s, cx| s.notify_result(err.to_string(), true, cx));
                 return;
             }
         };
@@ -503,11 +506,12 @@ impl EntryDetailView {
                 .spawn(async move { std::fs::write(path, bytes) })
                 .await;
             this.update(cx, |this, cx| {
+                let failed = result.is_err();
                 let message = match result {
                     Ok(()) => "Attachment saved.".to_string(),
                     Err(err) => format!("Couldn't save the attachment: {err}"),
                 };
-                this.session.update(cx, |s, cx| s.set_status(message, cx));
+                this.session.update(cx, |s, cx| s.notify_result(message, failed, cx));
             })
             .ok();
         })
@@ -577,7 +581,7 @@ impl EntryDetailView {
         let drawn = std::cell::RefCell::new(Vec::<(String, String)>::new());
         let tool = |id: ElementId, ph: Ph, name: &str, tip: gpui::SharedString| {
             drawn.borrow_mut().push((name.to_string(), tip.to_string()));
-            icon_button(id, ph, tip).accessibility_label(name.to_string())
+            icon_button(id, ph, name.to_owned()).tooltip(tip)
         };
         let badges = self.compute_badges(&d, cx);
         self.badges.clone_from(&badges);

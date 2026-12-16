@@ -20,6 +20,7 @@ use oxidevault_core::{
 };
 
 use crate::dialogs::Prompt;
+use crate::notify_ui::{Countdown, Notice};
 use crate::prefs::Prefs;
 use crate::settings_ui::STANDARD_ARGON2;
 
@@ -203,6 +204,7 @@ pub struct Session {
 }
 
 impl EventEmitter<SessionEvent> for Session {}
+impl EventEmitter<Notice> for Session {}
 impl EventEmitter<CredentialsChecked> for Session {}
 
 impl Session {
@@ -443,12 +445,12 @@ impl Session {
         Ok(outcome)
     }
 
-    /// Like [`Session::execute`], but reports a failure in the status line.
+    /// Like [`Session::execute`], but shows a notification on failure.
     pub fn run(&mut self, command: Command, cx: &mut Context<Self>) -> Option<Outcome> {
         match self.execute(command, cx) {
             Ok(outcome) => Some(outcome),
             Err(err) => {
-                self.set_status(err.to_string(), cx);
+                self.notify_result(err.to_string(), true, cx);
                 None
             }
         }
@@ -552,7 +554,7 @@ impl Session {
             return;
         }
         if !self.is_dirty() {
-            self.set_status("Nothing to save.", cx);
+            self.notify_result("Nothing to save.", false, cx);
             return;
         }
         let Some(mut service) = self.take_service() else { return };
@@ -583,7 +585,9 @@ impl Session {
                     // Saved: the import is part of the file now and can't be discarded.
                     this.undo = None;
                 }
-                this.set_status(
+                let failed = result.is_err();
+                this.status = None;
+                this.notify_result(
                     match result {
                         Ok(_) if key_changed => "Saved. The new master key is active.".to_string(),
                         Ok(_) => "Saved.".to_string(),
@@ -592,6 +596,7 @@ impl Session {
                         }
                         Err(err) => format!("Not saved: {err}"),
                     },
+                    failed,
                     cx,
                 );
                 if let Some(next) = next {
@@ -632,11 +637,13 @@ impl Session {
                             revision: this.revision,
                             new_credentials: this.has_pending_key_change(),
                         });
-                        this.set_status("Encrypted copy saved. The original vault is still open.", cx);
+                        this.status = None;
+                        this.notify_result("Encrypted copy saved. The original vault is still open.", false, cx);
                     }
                     Err(err) => {
                         this.recovery = Some(Recovery::Needed);
-                        this.set_status(err.to_string(), cx);
+                        this.status = None;
+                        this.notify_result(err.to_string(), true, cx);
                     }
                 }
             })
@@ -695,7 +702,10 @@ impl Session {
                             cx,
                         );
                     }
-                    Err(err) => this.set_status(format!("Not upgraded: {err}"), cx),
+                    Err(err) => {
+                        this.status = None;
+                        this.notify_result(format!("Not upgraded: {err}"), true, cx);
+                    }
                 }
             })
             .ok();
@@ -752,8 +762,9 @@ impl Session {
         } else {
             format!("Imported {count} entries")
         };
-        self.set_status(
+        self.notify_result(
             format!("{imported}. Not saved yet: save to keep them, or discard the import."),
+            false,
             cx,
         );
         if self.auto_save {
@@ -780,9 +791,9 @@ impl Session {
                     self.scope = SearchScope::All;
                     self.reload();
                 }
-                self.set_status("Import discarded.", cx);
+                self.notify_result("Import discarded.", false, cx);
             }
-            Err(err) => self.set_status(err.to_string(), cx),
+            Err(err) => self.notify_result(err.to_string(), true, cx),
         }
         cx.notify();
     }
@@ -848,6 +859,17 @@ impl Session {
         }
         .save();
         if on && self.is_dirty() {
+            self.schedule_auto_save(cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn apply_preferences(&mut self, prefs: &Prefs, cx: &mut Context<Self>) {
+        self.idle_minutes = prefs.idle_minutes;
+        self.clipboard_seconds = prefs.clipboard_seconds;
+        let enable_auto_save = prefs.auto_save && !self.auto_save;
+        self.auto_save = prefs.auto_save;
+        if enable_auto_save && self.is_dirty() {
             self.schedule_auto_save(cx);
         }
         cx.notify();
@@ -972,9 +994,9 @@ impl Session {
         let recycled = matches!(self.execute_read(Command::Entry(id)), Some(Outcome::Entry(_)));
         if recycled {
             self.undo = Some(Undo::RestoreEntry(id));
-            self.set_status("Moved to the recycle bin.", cx);
+            self.notify_result("Moved to the recycle bin.", false, cx);
         } else {
-            self.set_status("Deleted permanently.", cx);
+            self.notify_result("Deleted permanently.", false, cx);
         }
     }
 
@@ -984,7 +1006,7 @@ impl Session {
 
     pub fn restore_entry(&mut self, id: EntryId, cx: &mut Context<Self>) {
         if self.run(Command::RestoreEntry(id), cx).is_some() {
-            self.set_status("Restored.", cx);
+            self.notify_result("Restored.", false, cx);
         }
     }
 
@@ -1007,25 +1029,25 @@ impl Session {
     pub fn duplicate_entry(&mut self, id: EntryId, cx: &mut Context<Self>) {
         if let Some(Outcome::Created(new_id)) = self.run(Command::DuplicateEntry(id), cx) {
             self.select(Some(new_id), cx);
-            self.set_status("Duplicated.", cx);
+            self.notify_result("Duplicated.", false, cx);
         }
     }
 
     pub fn move_entry(&mut self, id: EntryId, to: GroupId, cx: &mut Context<Self>) {
         if self.run(Command::MoveEntry { id, to }, cx).is_some() {
-            self.set_status("Moved.", cx);
+            self.notify_result("Moved.", false, cx);
         }
     }
 
     pub fn move_group(&mut self, id: GroupId, to: GroupId, cx: &mut Context<Self>) {
         if self.run(Command::MoveGroup { id, to }, cx).is_some() {
-            self.set_status("Group moved.", cx);
+            self.notify_result("Group moved.", false, cx);
         }
     }
 
     pub fn empty_recycle_bin(&mut self, cx: &mut Context<Self>) {
         if self.run(Command::EmptyRecycleBin, cx).is_some() {
-            self.set_status("Recycle bin emptied.", cx);
+            self.notify_result("Recycle bin emptied.", false, cx);
         }
     }
 
@@ -1035,7 +1057,7 @@ impl Session {
             if was_scope {
                 self.set_scope(SearchScope::All, cx);
             }
-            self.set_status("Group deleted.", cx);
+            self.notify_result("Group deleted.", false, cx);
         }
     }
 
@@ -1044,12 +1066,15 @@ impl Session {
     /// Copy a value and clear it from the clipboard after the timeout selected at copy time if it is
     /// still there.
     pub fn copy_secret(&mut self, value: String, label: &str, cx: &mut Context<Self>) {
-        // The panes keep what they showed, so this needs its own check.
+        self.copy_entry_value(value, label, None, cx);
+    }
+
+    pub(crate) fn copy_entry_value(&mut self, value: String, label: &str, title: Option<&str>, cx: &mut Context<Self>) {
         if self.is_covered() {
             return;
         }
         if value.is_empty() {
-            self.set_status(format!("{label} is empty."), cx);
+            self.notify_result(format!("{label} is empty."), true, cx);
             return;
         }
         cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
@@ -1057,17 +1082,62 @@ impl Session {
         let generation = self.clipboard_generation;
         self.last_copied = Some(SecretString::new(value));
         let seconds = self.clipboard_seconds;
-        self.set_status(format!("{label} copied. Clipboard clears in {seconds}s."), cx);
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(seconds)).await;
-            this.update(cx, |this, cx| {
-                if this.clipboard_generation == generation && this.clear_clipboard_now(cx) {
-                    this.set_status("Clipboard cleared.", cx);
+        let countdown = cx.new(|_| Countdown(seconds));
+        let message = match title.filter(|title| !title.is_empty()) {
+            Some(title) => format!("{label} copied from {title}."),
+            None => format!("{label} copied."),
+        };
+        cx.emit(Notice::Copy {
+            message: message.into(),
+            generation,
+            countdown: countdown.clone(),
+        });
+        let deadline = cx.background_executor().now() + Duration::from_secs(seconds);
+        cx.spawn(async move |session, cx| {
+            loop {
+                let clock = cx.background_executor();
+                let remaining = deadline.saturating_duration_since(clock.now());
+                clock.timer(remaining.min(Duration::from_secs(1))).await;
+                let remaining = deadline.saturating_duration_since(cx.background_executor().now());
+                let active = session
+                    .update(cx, |session, cx| {
+                        if session.clipboard_generation != generation {
+                            return false;
+                        }
+                        if remaining.is_zero() {
+                            session.finish_copy(generation, cx);
+                            return false;
+                        }
+                        let seconds = remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0);
+                        countdown.update(cx, |countdown, cx| {
+                            countdown.0 = seconds;
+                            cx.notify();
+                        });
+                        true
+                    })
+                    .unwrap_or(false);
+                if !active {
+                    break;
                 }
-            })
-            .ok();
+            }
         })
         .detach();
+    }
+
+    pub(crate) fn finish_copy(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if self.clipboard_generation == generation && self.last_copied.is_some() {
+            self.clipboard_generation += 1;
+            self.clear_clipboard_now(cx);
+            cx.emit(Notice::CopyEnded);
+        }
+    }
+
+    pub(crate) fn notify_result(&mut self, message: impl Into<SharedString>, failed: bool, cx: &mut Context<Self>) {
+        cx.emit(Notice::Result {
+            message: message.into(),
+            failed,
+        });
+        cx.notify();
     }
 
     /// Clear the clipboard if it still holds the last value we copied. Returns true if cleared.

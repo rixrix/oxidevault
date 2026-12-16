@@ -234,6 +234,62 @@ fn open_log(path: &Path, create: bool) -> io::Result<File> {
 }
 
 impl Store {
+    /// Read the last committed policy under a shared lock. A busy or damaged store cannot
+    /// provide a hint. Opening the vault for ordinary use must not create or recover policy.
+    pub(super) fn has_paired_clients(root: &Path) -> io::Result<bool> {
+        let open = |name: &str, max: u64| {
+            let file = OpenOptions::new()
+                .read(true)
+                .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+                .open(root.join(name))?;
+            let meta = file.metadata()?;
+            if !meta.is_file()
+                || meta.nlink() != 1
+                || meta.uid() != nix::unistd::geteuid().as_raw()
+                || meta.permissions().mode() & 0o777 != 0o600
+                || meta.len() > max
+            {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            Ok::<_, io::Error>(file)
+        };
+        let lock = open("policy.lock", 8)?;
+        lock.try_lock_shared().map_err(io::Error::from)?;
+        let file = open("policy.log", ROTATE_BYTES + MAX_LINE as u64 + 1)?;
+        let size = file.metadata()?.len();
+        let committed = match lock.metadata()?.len() {
+            0 => size,
+            8 => {
+                let mut bytes = [0; 8];
+                lock.read_exact_at(&mut bytes, 0)?;
+                u64::from_le_bytes(bytes)
+            }
+            _ => return Err(io::ErrorKind::InvalidData.into()),
+        };
+        if committed > size {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let mut reader = BufReader::new(std::io::Read::take(file, committed));
+        let mut line = Vec::new();
+        let mut paired = false;
+        loop {
+            line.clear();
+            let n = reader.read_until(b'\n', &mut line)?;
+            if n == 0 {
+                break;
+            }
+            if line.last() != Some(&b'\n') || n > MAX_LINE + 1 {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            let state: State = serde_json::from_slice(&line).map_err(|_| io::ErrorKind::InvalidData)?;
+            if state.version != 1 {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            paired = !state.pairs.is_empty();
+        }
+        Ok(paired)
+    }
+
     pub(super) fn open(root: &Path) -> io::Result<Self> {
         let path = root.join("policy.log");
         let lock = OpenOptions::new()

@@ -47,7 +47,7 @@ use gpui_component::group_box::{GroupBox, GroupBoxVariants as _};
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::table::{Table, TableBody, TableHeader, TableRow};
 use gpui_component::tag::Tag;
-use gpui_component::{ActiveTheme as _, Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, FocusTrapElement as _, Selectable as _, Sizable as _, h_flex, v_flex};
 use oxidevault_access::protocol::Role;
 use oxidevault_core::EntryId;
 
@@ -277,10 +277,14 @@ pub(crate) struct Panel {
     pub focus: FocusHandle,
     state: ViewState,
     notice: Option<Notice>,
+    notice_pending: bool,
+    notifications: crate::notify_ui::Notifications,
     tab: Tab,
     opened: Option<ProjectKey>,
     picker: Option<Picker>,
     removal: Option<Removal>,
+    removal_focus: FocusHandle,
+    cancel_focus: FocusHandle,
     /// Names of the copy controls in the frame being drawn, so they can be enumerated.
     copy_controls: RefCell<Vec<String>>,
     /// Text of the labelled facts in the frame being drawn, by selector.
@@ -719,10 +723,14 @@ impl Panel {
             focus: cx.focus_handle(),
             state,
             notice: None,
+            notice_pending: false,
+            notifications: Default::default(),
             tab: Tab::Projects,
             opened: None,
             picker: None,
             removal: None,
+            removal_focus: cx.focus_handle(),
+            cancel_focus: cx.focus_handle(),
             copy_controls: RefCell::default(),
             texts: RefCell::default(),
             gates: RefCell::default(),
@@ -848,6 +856,10 @@ impl Panel {
     /// The one place where the result of an action becomes visible.
     pub(crate) fn set_notice(&mut self, notice: Option<Notice>, cx: &mut Context<Self>) {
         self.notice = notice;
+        self.notice_pending = self.notice.is_some();
+        if self.notice.is_none() {
+            self.notifications = Default::default();
+        }
         cx.notify();
     }
 
@@ -1038,6 +1050,7 @@ impl Panel {
                         .child(tagged(
                             "access-confirm-cancel",
                             Button::new("access-confirm-cancel")
+                                .track_focus(&self.cancel_focus)
                                 .icon(icon(Ph::X))
                                 .label("Cancel")
                                 .on_click(cx.listener(|panel, _, _, cx| panel.cancel_removal(cx))),
@@ -1067,7 +1080,7 @@ impl Panel {
             .flex()
             .items_center()
             .justify_center()
-            .child(dialog)
+            .child(dialog.focus_trap("removal-dialog", &self.removal_focus))
     }
 
     /// Whether the person is typing in one of the screen's text fields.
@@ -1138,10 +1151,16 @@ impl Render for Panel {
         // A field that is no longer drawn can still be the window's focus. Only a field inside
         // the screen counts as typing, so a stale one never leaves the screen without focus.
         let inside = self.focus.contains_focused(window, cx);
-        if self.refocus || !inside {
+        // The confirmation is a sibling of the screen. Keep focus on its controls
+        // even when a request arrives, then restore Deny when it closes. [FR-19]
+        if self.removal.is_some() {
+            if !self.removal_focus.contains_focused(window, cx) {
+                window.focus(&self.cancel_focus, cx);
+            }
+        } else if self.refocus || !inside {
             self.refocus = false;
             if !(inside && self.typing(window, cx)) {
-                let target = if self.state.pending.is_some() && self.removal.is_none() {
+                let target = if self.state.pending.is_some() {
                     &self.deny
                 } else {
                     &self.focus
@@ -1153,7 +1172,7 @@ impl Render for Panel {
         self.texts.borrow_mut().clear();
         self.gates.borrow_mut().clear();
         let theme = cx.theme();
-        let (border, danger) = (theme.border, theme.danger);
+        let border = theme.border;
         let heading = h_flex()
             .justify_between()
             .items_center()
@@ -1180,19 +1199,10 @@ impl Render for Panel {
             .child(self.status_header(cx));
         // Requests and grants stay above the tabs, so they can be answered from every tab.
         // Nothing that comes and goes sits above the cards: a notice, a grant or the guide
-        // appearing never moves a button of a card. The notice is directly below them.
+        // appearing never moves a button of a card. Notices are drawn on a separate layer.
         // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-32] [DES-DESKTOP]
         content = content
             .children(self.waiting_area(cx))
-            .when_some(self.notice.as_ref(), |el, notice| {
-                el.child(
-                    tagged("access-notice", notice.text.clone())
-                        .text_sm()
-                        .when(notice.failed, |el| {
-                            el.text_color(danger).child(tagged("access-notice-failed", div()))
-                        }),
-                )
-            })
             .children(self.grants_area(cx))
             // Choosing an entry for a binding is the task in hand: the guide steps aside, and
             // the request cards above stay. It returns when the picker closes.
@@ -1211,12 +1221,6 @@ impl Render for Panel {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|panel, event: &gpui::KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    panel.escape(cx);
-                    cx.stop_propagation();
-                }
-            }))
             .child(
                 h_flex()
                     .items_start()
@@ -1225,11 +1229,36 @@ impl Render for Panel {
                     .border_color(border)
                     .child(content),
             );
+        if std::mem::take(&mut self.notice_pending)
+            && let Some(notice) = &self.notice
+        {
+            let selector = if notice.failed {
+                "access-notice-failed"
+            } else {
+                "access-notice"
+            };
+            self.notifications
+                .result(notice.text.clone().into(), notice.failed, Some(selector), window, cx);
+        }
         // The confirmation sits outside the scrolling screen, so it stays in view.
         div()
             .relative()
             .size_full()
+            .on_key_down(cx.listener(|panel, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    panel.escape(cx);
+                    cx.stop_propagation();
+                }
+            }))
             .child(screen)
+            .child(gpui::deferred(self.notifications.layers().into_any_element()))
+            .child(crate::notify_ui::announcement(
+                "access-announcement",
+                self.notice
+                    .as_ref()
+                    .map(|notice| notice.text.clone().into())
+                    .unwrap_or_default(),
+            ))
             .when_some(self.removal.as_ref(), |el, removal| {
                 el.child(self.removal_dialog(removal, cx))
             })

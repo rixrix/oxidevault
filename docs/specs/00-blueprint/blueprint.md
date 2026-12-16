@@ -9,7 +9,7 @@ OxideVault is an open-source desktop password manager for local KDBX vaults on m
 - **Keyboard and layout.** Find entries and run commands from a palette, move through the app by keyboard and resize its panes.
 - **Local access.** Let a terminal command, a coding agent or a browser use a credential after approval on the desktop. This is a preview on macOS.
 - **Migration.** Preview imported entries before saving and export entries to CSV.
-- **Security.** Review weak, reused, or expired credentials. Limit exposure with idle locking and timed clipboard clearing.
+- **Security.** Review weak, reused, or expired credentials. Limit exposure with idle locking and timed clipboard clearing. Set appearance and session safeguards in Preferences.
 
 ## Architecture
 

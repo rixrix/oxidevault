@@ -1500,7 +1500,8 @@ async fn recovery_auto_save_while_editing_refuses_invalid_draft_and_retains_the_
     assert!(session.read_with(cx, |s, _| s.is_dirty()));
     assert!(app.read_with(cx, |a, _| a.session()).is_some());
     assert_eq!(
-        session.read_with(cx, |s, _| s.status.clone()).as_deref(),
+        app.read_with(cx, |app, _| app.last_announcement().map(str::to_owned))
+            .as_deref(),
         Some("Resolve the entry editor’s error before saving a copy.")
     );
 }
@@ -1559,7 +1560,7 @@ async fn security_timers_persist_and_drive_idle_lock_and_clipboard(cx: &mut Test
     let (app, cx) = open_app(path.clone(), cx);
     let (session, _) = unlock(&app, cx);
     assert!(!session.read_with(cx, |s, _| s.is_writable()), "read-only vault");
-    cx.dispatch_action(actions::SecurityTimers);
+    cx.dispatch_action(actions::Preferences);
     cx.run_until_parked();
     // A failed write leaves the previous preferences intact and the control available for retry.
     prefs::set_file_override(dir.path().join("prefs.conf").join("unwritable"));
@@ -1893,7 +1894,7 @@ async fn quit_is_called_off_when_the_save_fails(cx: &mut TestAppContext) {
     assert_eq!(quits(cx), 0);
     assert!(app.read_with(cx, |a, _| a.session()).is_some(), "still unlocked");
     assert!(session.read_with(cx, |s, _| s.is_dirty()), "the edit is kept");
-    let status = session.read_with(cx, |s, _| s.status.clone()).expect("status");
+    let status = app.read_with(cx, |a, _| a.last_announcement().expect("save error").to_owned());
     assert!(status.starts_with("Not saved"), "{status}");
 }
 

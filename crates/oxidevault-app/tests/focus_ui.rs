@@ -10,6 +10,8 @@ use oxidevault_app::app::OxideVault;
 use oxidevault_app::session::Session;
 use oxidevault_app::{actions, prefs};
 
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 const FIXTURE_PASSWORD: &str = "ov-fixture-password";
 
 fn scratch_vault() -> (tempfile::TempDir, PathBuf) {
@@ -49,6 +51,7 @@ fn unlock(app: &Entity<OxideVault>, password: &str, cx: &mut VisualTestContext) 
 /// the shell.
 #[gpui::test]
 async fn shortcuts_work_when_nothing_is_focused(cx: &mut TestAppContext) {
+    let _guard = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (_dir, path) = scratch_vault();
     let (app, cx) = open_app(path, cx);
     unlock(&app, FIXTURE_PASSWORD, cx).expect("unlocked");
@@ -61,4 +64,103 @@ async fn shortcuts_work_when_nothing_is_focused(cx: &mut TestAppContext) {
         app.read_with(cx, |app, _| app.session()).is_none(),
         "cmd-l locked the vault"
     );
+}
+
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-19] [DES-TEST]
+#[gpui::test]
+async fn tab_traverses_unlock_and_new_vault_in_both_directions(cx: &mut TestAppContext) {
+    let _guard = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_dir, path) = scratch_vault();
+    let (app, cx) = open_app(path, cx);
+    let view = app.read_with(cx, |app, _| app.unlock_view().expect("locked"));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    // Password -> choose key file -> Unlock -> New vault.
+    traverse(cx, 3);
+    activate(cx);
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.is_new_vault()));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    // File, chooser, name, password, reveal, confirmation, key file, create, back.
+    traverse(cx, 8);
+    activate(cx);
+    cx.run_until_parked();
+    assert!(!view.read_with(cx, |view, _| view.is_new_vault()));
+    unlock(&app, FIXTURE_PASSWORD, cx).expect("password regained focus");
+}
+
+fn traverse(cx: &mut VisualTestContext, count: usize) {
+    let mut stops = Vec::new();
+    for _ in 0..count {
+        let current = cx.update(|window, cx| window.focused(cx).expect("focused control"));
+        assert!(!stops.contains(&current), "focus cycled early");
+        stops.push(current);
+        cx.simulate_keystrokes("tab");
+    }
+    for previous in stops.iter().rev() {
+        cx.simulate_keystrokes("shift-tab");
+        assert!(cx.update(|window, _| previous.is_focused(window)), "reverse order");
+    }
+    for _ in stops {
+        cx.simulate_keystrokes("tab");
+    }
+}
+
+// Buttons activate on release. The keystroke helper alone omits key-up.
+fn activate(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let keystroke = gpui::Keystroke::parse("enter").expect("enter");
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+}
+
+#[gpui::test]
+async fn tab_stays_inside_the_change_key_dialog(cx: &mut TestAppContext) {
+    use oxidevault_app::dialogs::Prompt;
+    let _guard = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_dir, path) = scratch_vault();
+    let (app, cx) = open_app(path, cx);
+    let session = unlock(&app, FIXTURE_PASSWORD, cx).expect("unlocked");
+    let dialogs = app.read_with(cx, |app, cx| app.shell().expect("shell").read(cx).dialogs());
+    session.update(cx, |s, cx| s.set_prompt(Some(Prompt::ChangeKey), cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let scope = dialogs.read_with(cx, gpui::Focusable::focus_handle);
+    for key in ["tab", "shift-tab"] {
+        for step in 1..=8 {
+            cx.simulate_keystrokes(key);
+            assert!(
+                cx.update(|window, cx| scope.contains_focused(window, cx)),
+                "{key} escaped the dialog at step {step}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
+async fn tab_keeps_escape_working_in_the_palette_and_generator(cx: &mut TestAppContext) {
+    let _guard = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_dir, path) = scratch_vault();
+    let (app, cx) = open_app(path, cx);
+    unlock(&app, FIXTURE_PASSWORD, cx).expect("unlocked");
+    let shell = app.read_with(cx, |app, _| app.shell().expect("shell"));
+    let palette = shell.read_with(cx, |s, _| s.palette());
+    let generator = shell.read_with(cx, |s, _| s.generator());
+    for key in ["shift-tab", "tab"] {
+        cx.dispatch_action(actions::OpenPalette);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(palette.read_with(cx, |p, _| p.is_open()));
+        cx.simulate_keystrokes(key);
+        cx.simulate_keystrokes("escape");
+        assert!(!palette.read_with(cx, |p, _| p.is_open()), "{key} left the palette");
+        cx.dispatch_action(actions::OpenGenerator);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(generator.read_with(cx, |g, _| g.is_open()));
+        cx.simulate_keystrokes(key);
+        cx.simulate_keystrokes("escape");
+        assert!(!generator.read_with(cx, |g, _| g.is_open()), "{key} left the generator");
+    }
 }

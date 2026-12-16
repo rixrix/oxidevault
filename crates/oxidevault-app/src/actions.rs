@@ -32,7 +32,7 @@ actions!(
         ExportCsv,
         VaultSettings,
         LocalAccess,
-        SecurityTimers,
+        Preferences,
         VaultHealth,
         OpenPalette,
         OpenGenerator,
@@ -117,13 +117,13 @@ macro_rules! def {
 /// Every action with a menu item, in menu order. [FR-12] [DES-DESKTOP]
 static TABLE: [ActionDef; 24] = [
     def!("About OxideVault", App, 0, None, false, false, About),
+    def!("Preferences…", App, 0, Some(","), false, false, Preferences),
     def!("Quit OxideVault", App, 1, Some("q"), false, false, Quit),
     def!("Open Vault…", File, 0, Some("o"), false, false, OpenVault),
     def!("New Entry", File, 1, Some("n"), false, false, NewEntry),
     def!("Save", File, 1, Some("s"), false, false, Save),
     def!("Change Master Key…", File, 2, None, false, false, ChangeMasterKey),
     def!("Vault Settings…", File, 2, None, false, false, VaultSettings),
-    def!("Security Timers…", File, 2, None, false, false, SecurityTimers),
     def!("Local Access…", File, 2, None, false, true, LocalAccess),
     def!("Vault Health…", File, 2, None, false, false, VaultHealth),
     def!("Password Generator…", File, 2, None, false, false, OpenGenerator),

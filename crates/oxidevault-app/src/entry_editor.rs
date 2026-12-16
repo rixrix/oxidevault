@@ -1042,9 +1042,9 @@ impl EntryEditor {
                                 ElementId::NamedInteger("field-protected".into(), i as u64),
                                 if protected { Ph::Lock } else { Ph::LockOpen },
                                 if protected {
-                                    "Protected: hidden until revealed"
+                                    "Show custom field without protection"
                                 } else {
-                                    "Not protected: shown in clear"
+                                    "Protect custom field"
                                 },
                             )
                             .selected(protected)
@@ -1107,6 +1107,7 @@ impl EntryEditor {
                         .ghost()
                         .xsmall()
                         .icon(icon(Ph::X))
+                        .accessibility_label("Remove tag")
                         .tooltip("Remove tag")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if i < this.tags.len() {

@@ -22,7 +22,8 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, FocusTrapElement as _, Selectable as _, Sizable as _, WindowExt as _, h_flex,
+    v_flex,
 };
 use oxidevault_core::SecretString;
 
@@ -382,7 +383,6 @@ impl Render for GeneratorPanel {
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.close(true, window, cx)),
             )
-            .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     this.close(true, window, cx);
@@ -452,6 +452,7 @@ impl Render for GeneratorPanel {
                             ),
                     ),
             )
+            .focus_trap("generator-overlay", &self.focus)
             .into_any_element()
     }
 }

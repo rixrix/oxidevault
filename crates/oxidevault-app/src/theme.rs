@@ -16,6 +16,7 @@ use gpui_component::{ActiveTheme as _, Icon, Sizable as _, Theme, ThemeColor, h_
 
 use crate::generator::Strength;
 use crate::icons::{Ph, icon};
+use crate::prefs::{Appearance, Prefs};
 
 /// Every colour the app overrides, as 0xRRGGBB. One set per mode; the accent hue is a copper
 /// (`primary`, `accent`, `link`, `ring`), the greys are warm, and red, amber and green only
@@ -275,8 +276,13 @@ pub fn init(window: &mut Window, cx: &mut App) {
         .detach();
 }
 
-fn follow_system(window: Option<&mut Window>, cx: &mut App) {
-    Theme::sync_system_appearance(window, cx);
+pub(crate) fn follow_system(window: Option<&mut Window>, cx: &mut App) {
+    use gpui_component::ThemeMode;
+    match Prefs::load().appearance {
+        Appearance::System => Theme::sync_system_appearance(window, cx),
+        Appearance::Light => Theme::change(ThemeMode::Light, window, cx),
+        Appearance::Dark => Theme::change(ThemeMode::Dark, window, cx),
+    }
     apply_palette(cx);
 }
 
@@ -422,9 +428,30 @@ pub fn icon_sm(name: Ph, color: Hsla) -> Icon {
     icon(name).size_4().text_color(color)
 }
 
+#[cfg(test)]
+thread_local! {
+    // Keep only control kinds, never dynamic labels or field contents.
+    pub(crate) static ICON_CONTROLS: std::cell::RefCell<std::collections::BTreeSet<String>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+}
+
 /// A quiet icon-only button with a tooltip, for actions that sit next to a value.
-pub fn icon_button(id: impl Into<ElementId>, name: Ph, tooltip: impl Into<SharedString>) -> Button {
-    Button::new(id).ghost().small().icon(icon(name)).tooltip(tooltip)
+pub fn icon_button(id: impl Into<ElementId>, icon_name: Ph, label: impl Into<SharedString>) -> Button {
+    let label = label.into();
+    let id = id.into();
+    #[cfg(test)]
+    {
+        let (ElementId::Name(kind) | ElementId::NamedInteger(kind, _)) = &id else {
+            panic!("icon control needs a named ID");
+        };
+        assert!(!label.trim().is_empty(), "missing accessible name for {kind}");
+        ICON_CONTROLS.with_borrow_mut(|controls| controls.insert(kind.to_string()));
+    }
+    Button::new(id)
+        .ghost()
+        .small()
+        .icon(icon(icon_name))
+        .accessibility_label(label.clone())
+        .tooltip(label)
 }
 
 /// A rounded card with a subtle border; rows go inside, separated with [`divided`].

@@ -24,6 +24,34 @@ pub const LIST_WIDTHS: std::ops::RangeInclusive<u32> = 240..=560;
 pub const DEFAULT_SIDEBAR_WIDTH: u32 = 220;
 pub const DEFAULT_LIST_WIDTH: u32 = 320;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Appearance {
+    pub(crate) const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+
+    pub(crate) const fn key(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prefs {
     pub last_vault: Option<PathBuf>,
@@ -34,6 +62,7 @@ pub struct Prefs {
     pub clipboard_seconds: u64,
     /// Keep the previous file as `<name>.old.kdbx` beside the vault when saving (on by default).
     pub backup_before_save: bool,
+    pub appearance: Appearance,
     /// The one vault whose "saving will write KDBX 4.1" notice was dismissed: a path, like
     /// `last_vault`.
     pub kdbx40_notice_dismissed: Option<PathBuf>,
@@ -54,6 +83,7 @@ impl Default for Prefs {
             idle_minutes: 5,
             clipboard_seconds: 30,
             backup_before_save: true,
+            appearance: Appearance::System,
             kdbx40_notice_dismissed: None,
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
             list_width: DEFAULT_LIST_WIDTH,
@@ -116,6 +146,12 @@ impl Prefs {
                 }
                 Some(("auto_save", v)) => prefs.auto_save = v == "true",
                 Some(("backup_before_save", v)) => prefs.backup_before_save = v != "false",
+                Some(("appearance", value)) => {
+                    prefs.appearance = Appearance::ALL
+                        .into_iter()
+                        .find(|mode| mode.key() == value)
+                        .unwrap_or_default();
+                }
                 Some(("kdbx40_notice_dismissed", v)) if !v.is_empty() => {
                     prefs.kdbx40_notice_dismissed = Some(PathBuf::from(v));
                 }
@@ -188,7 +224,11 @@ impl Prefs {
         let text = line("last_vault", &self.last_vault)
             + &line("last_key_file", &self.last_key_file)
             + &format!("auto_save={}\n", self.auto_save)
-            + &format!("backup_before_save={}\n", self.backup_before_save)
+            + &format!(
+                "backup_before_save={}\nappearance={}\n",
+                self.backup_before_save,
+                self.appearance.key()
+            )
             + &line("kdbx40_notice_dismissed", &self.kdbx40_notice_dismissed)
             + &format!(
                 "idle_minutes={}\nclipboard_seconds={}\n",
