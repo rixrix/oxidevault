@@ -883,3 +883,58 @@ fn removal_keeps_tab_inside_and_escape_cancels(cx: &mut TestAppContext) {
     assert!(!shown("access-confirm", cx));
     assert!(cx.update(|window, cx| panel.read(cx).focus.contains_focused(window, cx)));
 }
+
+#[gpui::test]
+fn onboarding_another_terminal_opens_the_existing_pair_flow(cx: &mut TestAppContext) {
+    let mut initial = finished_terminal();
+    initial.clients[0].client_label = Some("terminal2".into());
+    let (panel, cx) = open(initial, cx);
+    let pairs = Rc::new(RefCell::new(0));
+    let sink = pairs.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&panel, move |_, event: &Action, _| {
+            if matches!(event, Action::Pair(Role::Terminal, _)) {
+                *sink.borrow_mut() += 1;
+            }
+        })
+        .detach();
+    });
+    click("access-pair-another", cx);
+    assert_eq!(*pairs.borrow(), 1);
+    assert!(shown("access-tab-selected-clients", cx));
+    assert!(!shown("access-pair-another", cx));
+    assert!(
+        said(&panel, "pair-command-line", cx)
+            .unwrap()
+            .contains("OXIDEVAULT_CLIENT=terminal3 oxidevault-cli pair")
+    );
+    let mut state = finished_terminal();
+    state.history.clear();
+    let (_panel, cx) = open(state, cx);
+    assert!(shown("access-pair-another", cx));
+    let mut state = finished_terminal();
+    state.suspended = true;
+    let (_panel, cx) = open(state, cx);
+    assert!(!shown("access-pair-another", cx));
+}
+
+#[gpui::test]
+fn onboarding_first_terminal_explains_command_discovery(cx: &mut TestAppContext) {
+    let (panel, cx) = open(
+        ViewState {
+            enabled: true,
+            ..Default::default()
+        },
+        cx,
+    );
+    assert!(!shown("access-pair-another", cx));
+    assert!(
+        said(&panel, "cli-discovery", cx)
+            .unwrap()
+            .contains("command -v oxidevault-cli")
+    );
+    assert_eq!(
+        said(&panel, "pair-command-line", cx).as_deref(),
+        Some("oxidevault-cli pair")
+    );
+}

@@ -1207,6 +1207,7 @@ impl Render for Panel {
             // Choosing an entry for a binding is the task in hand: the guide steps aside, and
             // the request cards above stay. It returns when the picker closes.
             .children(self.picker.is_none().then(|| self.guide(cx)).flatten())
+            .children(self.pair_another(cx))
             .child(self.tab_bar(cx))
             .child(match self.tab {
                 Tab::Projects => self.projects_tab(cx),

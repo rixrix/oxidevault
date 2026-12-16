@@ -208,6 +208,13 @@ impl Model {
                 ));
             }
         }
+        if !self.filter.is_empty() {
+            let needle = self.filter.to_lowercase();
+            rows.retain(|row| row.to_lowercase().contains(&needle));
+            if rows.is_empty() {
+                rows.push("No matching results. Press Esc to clear the filter.".into());
+            }
+        }
         ("Vault unlocked", rows)
     }
     fn limit(&self) -> usize {
@@ -247,12 +254,7 @@ impl Model {
                 "q            Quit watch".into(),
             ];
         }
-        let needle = self.filter.to_lowercase();
-        let lines: Vec<_> = rows
-            .into_iter()
-            .map(|s| plain(s).painted(false))
-            .filter(|s| self.help || self.data.is_err() || s.to_lowercase().contains(&needle))
-            .collect();
+        let lines: Vec<_> = rows.into_iter().map(|s| plain(s).painted(false)).collect();
         self.scroll = self.scroll.min(
             u16::try_from(lines.len())
                 .unwrap_or(u16::MAX)

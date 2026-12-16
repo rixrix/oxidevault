@@ -1080,6 +1080,8 @@ fn allowed_copy(text: &str) -> bool {
     template_line
         || [
             "oxidevault-cli pair",
+            "command -v oxidevault-cli || echo 'CLI missing'",
+            "OXIDEVAULT_CLIENT=terminal2 oxidevault-cli pair",
             "oxidevault-cli setup",
             "oxidevault-cli setup --env staging",
             "oxidevault-cli run -- /bin/pwd",
@@ -1172,6 +1174,7 @@ fn every_copy_action_yields_a_command_or_template_line_and_never_a_value_code_or
         [
             "copy-waiting",
             "copy-grants",
+            "copy-cli-check",
             "copy-pair",
             "copy-setup-guide",
             "copy-setup"
@@ -1201,6 +1204,7 @@ fn every_copy_action_yields_a_command_or_template_line_and_never_a_value_code_or
         [
             "copy-waiting",
             "copy-grants",
+            "copy-cli-check",
             "copy-pair",
             "copy-setup-guide",
             "copy-setup"
@@ -1323,7 +1327,18 @@ fn every_copy_action_yields_a_command_or_template_line_and_never_a_value_code_or
     // With every step but the last recorded, the guide offers the run command to try.
     assert_eq!(
         controls(&copied),
-        ["copy-waiting", "copy-grants", "copy-guide-run", "copy-pair"]
+        [
+            "copy-waiting",
+            "copy-grants",
+            "copy-guide-run",
+            "copy-cli-check",
+            "copy-pair"
+        ]
+    );
+    assert!(
+        copied
+            .iter()
+            .any(|(_, text)| text == "OXIDEVAULT_CLIENT=terminal2 oxidevault-cli pair")
     );
     all.extend(copied);
     click("access-tab-browser", cx);
@@ -1471,14 +1486,14 @@ fn allow_once_ignores_input_for_half_a_second_after_a_card_appears(cx: &mut Test
     assert!(!shown("access-pending", cx) && shown("guide-step-2-done", cx));
     assert!(journal(&profile).contains("approved"));
 
-    // A new card starts its own guard. Deny answers at once.
-    click("access-tab-clients", cx);
-    click("access-pair-terminal", cx);
+    // The shortcut opens the ordinary pairing flow. The new card has its own guard.
+    click("access-pair-another", cx);
+    assert!(shown("access-tab-selected-clients", cx));
     let second = Peer::open(&ipc);
     let Outcome::Success(ResultBody::PairCode { code }) = second.exchange(
         Operation::PairBegin {
             role: Role::Terminal,
-            label: None,
+            label: Some("terminal2".into()),
         },
         cx,
     ) else {

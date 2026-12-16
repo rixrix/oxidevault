@@ -83,3 +83,23 @@ fn lost_or_stale_connections_clear_rows_and_paste_is_inert() {
     m.update(&Event::Paste("q\x1b[2J4".into()));
     assert_eq!(m.filter, "q4");
 }
+
+#[test]
+fn onboarding_empty_filter_explains_escape_and_preserves_lock_messages() {
+    let mut m = sample();
+    for tab in 0..4 {
+        m.tab = tab;
+        m.update(&Event::Key(KeyCode::Char('/').into()));
+        m.update(&Event::Paste("absent".into()));
+        assert!(screen(&mut m).contains("No matching results"));
+        m.update(&Event::Key(KeyCode::Enter.into()));
+        assert!(screen(&mut m).contains("Press Esc to clear the filter"));
+        m.update(&Event::Key(KeyCode::Esc.into()));
+        assert!(screen(&mut m).contains("storefront"));
+    }
+    m.filter = "absent".into();
+    m.replace(Instant::now(), Err(Code::Locked));
+    let locked = screen(&mut m);
+    assert!(locked.contains("Vault locked."));
+    assert!(!locked.contains("No matching results"));
+}

@@ -4,7 +4,14 @@ This package includes the desktop app, the terminal command and the browser exte
 
 ## Terminal
 
-Run the packaged CLI directly.
+In Terminal, run `command -v oxidevault-cli`. If it prints nothing, use the following in that window. This changes only the current shell and its children.
+
+```sh
+export PATH="/Applications/OxideVault.app/Contents/MacOS:$PATH"
+oxidevault-cli --help
+```
+
+You can also run the packaged CLI directly.
 
 ```sh
 "/Applications/OxideVault.app/Contents/MacOS/oxidevault-cli" --help
@@ -21,7 +28,9 @@ If your shell does not already search that directory, add `export PATH="$HOME/.l
 
 In a project containing `.env.oxidevault`, unlock the vault, enable **Local access**, choose **Pair terminal** for a new terminal, then run `oxidevault-cli setup` in the project folder. It pairs the terminal if needed, asks the desktop to show the project and reports each alias as you bind it. Compare the pairing codes in both places. `oxidevault-cli status` reports what is ready, and `oxidevault-cli check --offline` checks the template without the desktop. Add `--env <name>` to use `.env.oxidevault.<name>`. `oxidevault-cli status --all` reports every environment of the folder, and `oxidevault-cli projects` lists the projects bound in the open vault. Set `OXIDEVAULT_CLIENT=<label>` to pair a terminal under its own label, so coding sessions do not wait on each other. **Allow for…** on a run request approves that exact command for 5 minutes to 12 hours without asking again, and **Keep working after the vault locks** lets it continue while the vault is locked. **Stop** and **Stop all** end timed approvals, and the lock screen offers **Stop all** without a password.
 
-Run `oxidevault-cli watch` in a second terminal with the same label to follow that pairing’s project readiness, pending launch, timed approvals and recent activity. Keep the bundled `oxidevault-tui` beside the CLI. Press **1–4** to switch views or **q** to quit. Only the desktop can approve requests. The screen clears its rows when the vault locks or is covered.
+For a separate pairing, choose **Pair another terminal** or open **Clients** and choose **Pair terminal**. The same Terminal window works. Use an unused label and repeat it on later commands for that pairing. For example, run `OXIDEVAULT_CLIENT=terminal2 oxidevault-cli pair`, compare codes and approve in the desktop, then run `OXIDEVAULT_CLIENT=terminal2 oxidevault-cli status`. Omitting the prefix uses the shell’s existing selection, which defaults to the original pairing.
+
+Run `oxidevault-cli watch` in a second terminal with the same label to follow that pairing’s project readiness, pending launch, timed approvals and recent activity. Keep the bundled `oxidevault-tui` beside the CLI. Press **1–4** to switch views or **q** to quit. Press **/** to filter and **Esc** to clear the filter. Only the desktop can approve requests. The screen clears its rows when the vault locks or is covered.
 
 A command started by `run` receives a fixed `PATH` of `/usr/bin:/bin:/usr/sbin:/sbin`, your `HOME`, `TMPDIR`, `TERM`, `LANG`, `LC_ALL` and `LC_CTYPE`, and the template's keys. A tool that starts helpers from another folder needs a wrapper script that names them by full path. Each paired client can have one request waiting for approval, including a request to add a project. Another request requiring approval from the same client is answered `busy` until the first is answered.
 
