@@ -10,6 +10,7 @@
 //! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-1] [FR-2] [FR-4] [FR-5] [FR-9] [FR-10] [FR-15] [FR-17] [DES-OUTPUT]
 //! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-4] [NFR-2] [DES-ERR] [DES-API]
 
+mod args;
 #[cfg(target_os = "macos")]
 mod client;
 mod guide;
@@ -18,6 +19,7 @@ mod render;
 mod run;
 #[cfg(target_os = "macos")]
 mod status;
+mod watch;
 
 use std::env;
 use std::ffi::OsString;
@@ -175,6 +177,8 @@ struct Scope {
 enum Command {
     Help(Topic),
     Version,
+    Watch,
+    Completions(clap_complete::Shell),
     Check { offline: bool, scope: Scope },
     Status { json: bool, all: bool, scope: Scope },
     Projects { json: bool },
@@ -186,176 +190,20 @@ enum Command {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    match parse(&args).and_then(dispatch) {
+    match args::parse(&args).and_then(dispatch) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             let mut stderr = io::stderr().lock();
-            let _ = writeln!(stderr, "oxidevault-cli: {}", err.message);
+            let _ = writeln!(
+                stderr,
+                "{}",
+                guide::fit_error(&format!("oxidevault-cli: {}", err.message))
+            );
             if let Some(next) = &err.next {
                 let _ = write!(stderr, "{}", next.lines());
             }
             ExitCode::from(err.status)
         }
-    }
-}
-
-fn is_help(arg: &OsString) -> bool {
-    arg == "--help" || arg == "-h"
-}
-
-/// Build the scope from an optional `--env` name. The name is checked here, while the
-/// arguments are parsed, so an invalid one never reaches a path, a file or a socket.
-fn scope(environment: Option<&OsString>) -> Result<Scope, Failure> {
-    let invalid = || Failure::input("invalid environment name").with_next(guide::environment_rule());
-    let environment = match environment {
-        None => None,
-        Some(name) => Some(name.to_str().ok_or_else(invalid)?.to_owned()),
-    };
-    let file = template::file_name(environment.as_deref()).ok_or_else(invalid)?;
-    Ok(Scope { environment, file })
-}
-
-/// The options a command took.
-struct Flags {
-    offline: bool,
-    json: bool,
-    all: bool,
-    scope: Scope,
-}
-
-/// Read the options a command has, in any order. An option the command does not have is an
-/// error, and so is a repeated one. `--all` reads every environment, so `--env` cannot join it.
-fn options(topic: Topic, args: &[OsString], allowed: &[&str]) -> Result<Flags, Failure> {
-    let (mut offline, mut json, mut all, mut environment) = (false, false, false, None);
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        let name = arg.to_str().filter(|name| allowed.contains(name));
-        match name {
-            Some("--offline") if !offline => offline = true,
-            Some("--json") if !json => json = true,
-            Some("--all") if !all => all = true,
-            Some("--env") if environment.is_none() => {
-                environment = Some(
-                    rest.next()
-                        .ok_or_else(|| Failure::usage(topic, "--env requires a name"))?,
-                );
-            }
-            _ => return Err(Failure::usage(topic, "unknown or repeated option")),
-        }
-    }
-    if all && environment.is_some() {
-        return Err(Failure::usage(
-            topic,
-            "--all reads every environment and takes no --env",
-        ));
-    }
-    Ok(Flags {
-        offline,
-        json,
-        all,
-        scope: scope(environment)?,
-    })
-}
-
-fn parse(args: &[OsString]) -> Result<Command, Failure> {
-    let Some((command, rest)) = args.split_first() else {
-        return Err(Failure::usage(Topic::Top, "a command is required"));
-    };
-    let topic = match command.to_str() {
-        Some("--help" | "-h") if rest.is_empty() => return Ok(Command::Help(Topic::Top)),
-        Some("--version") if rest.is_empty() => return Ok(Command::Version),
-        Some("check") => Topic::Check,
-        Some("status") => Topic::Status,
-        Some("projects") => Topic::Projects,
-        Some("setup") => Topic::Setup,
-        Some("pair") => Topic::Pair,
-        Some("run") => Topic::Run,
-        Some("agent") => Topic::Agent,
-        _ => return Err(Failure::usage(Topic::Top, "unknown command or option")),
-    };
-    match topic {
-        Topic::Run => {
-            // Everything after the separator belongs to the child, including `--help`.
-            let split = rest.iter().position(|arg| arg == "--");
-            let own = &rest[..split.unwrap_or(rest.len())];
-            if own.iter().any(is_help) {
-                return Ok(Command::Help(topic));
-            }
-            let child = split.map(|at| &rest[at + 1..]).unwrap_or_default();
-            if child.is_empty() {
-                return Err(Failure::usage(topic, "run requires -- and a command"));
-            }
-            let flags = options(topic, own, &["--env"])?;
-            Ok(Command::Run {
-                scope: flags.scope,
-                child: child.to_vec(),
-            })
-        }
-        Topic::Agent => match rest {
-            [] => Err(Failure::usage(topic, "agent requires an operation")),
-            [operation, rest @ ..] if operation == "workflow-status" => {
-                if rest.iter().any(is_help) {
-                    return Ok(Command::Help(Topic::WorkflowStatus));
-                }
-                let [opt_binding, binding, opt_ref, revision] = rest else {
-                    return Err(Failure::usage(
-                        Topic::WorkflowStatus,
-                        "expected --binding <alias> --ref <40-hex-sha>",
-                    ));
-                };
-                if opt_binding != "--binding" || opt_ref != "--ref" {
-                    return Err(Failure::usage(
-                        Topic::WorkflowStatus,
-                        "expected --binding <alias> --ref <40-hex-sha>",
-                    ));
-                }
-                let binding = binding.to_str().ok_or_else(|| Failure::input("invalid binding"))?;
-                let revision = revision.to_str().ok_or_else(|| Failure::input("invalid commit"))?;
-                if binding.is_empty()
-                    || !binding.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric())
-                    || binding.as_bytes()[0].is_ascii_digit()
-                    || revision.len() != 40
-                    || !revision.bytes().all(|b| b.is_ascii_hexdigit())
-                {
-                    return Err(Failure::usage(
-                        Topic::WorkflowStatus,
-                        "expected a binding alias and 40-hex commit",
-                    ));
-                }
-                Ok(Command::WorkflowStatus {
-                    binding: binding.to_owned(),
-                    revision: revision.to_ascii_lowercase(),
-                })
-            }
-            _ if rest.iter().any(is_help) => Ok(Command::Help(topic)),
-            _ => Err(Failure::usage(topic, "unknown agent operation")),
-        },
-        _ if rest.iter().any(is_help) => Ok(Command::Help(topic)),
-        Topic::Check => {
-            let flags = options(topic, rest, &["--offline", "--env"])?;
-            Ok(Command::Check {
-                offline: flags.offline,
-                scope: flags.scope,
-            })
-        }
-        Topic::Status => {
-            let flags = options(topic, rest, &["--json", "--all", "--env"])?;
-            Ok(Command::Status {
-                json: flags.json,
-                all: flags.all,
-                scope: flags.scope,
-            })
-        }
-        Topic::Projects => {
-            let flags = options(topic, rest, &["--json"])?;
-            Ok(Command::Projects { json: flags.json })
-        }
-        Topic::Setup => {
-            let flags = options(topic, rest, &["--env"])?;
-            Ok(Command::Setup { scope: flags.scope })
-        }
-        _ if rest.is_empty() => Ok(Command::Pair),
-        _ => Err(Failure::usage(topic, "pair takes no option")),
     }
 }
 
@@ -365,7 +213,11 @@ fn dispatch(command: Command) -> Result<(), Failure> {
     #[cfg(target_os = "macos")]
     if !matches!(
         command,
-        Command::Help(_) | Command::Version | Command::Check { offline: true, .. }
+        Command::Help(_)
+            | Command::Version
+            | Command::Watch
+            | Command::Completions(_)
+            | Command::Check { offline: true, .. }
     ) && let Err(failure) = client::select_label()
     {
         // `--json` still prints its one document, so a parser never reads an empty stdout.
@@ -378,7 +230,11 @@ fn dispatch(command: Command) -> Result<(), Failure> {
     }
     let output = &mut io::stdout().lock();
     match command {
-        Command::Help(topic) => write!(output, "{}", guide::help(topic)).map_err(|_| Failure::transport()),
+        Command::Watch => watch::launch(),
+        Command::Completions(shell) => args::completions(shell, output),
+        Command::Help(topic) => {
+            write!(output, "{}", render::fit(guide::help(topic).to_owned())).map_err(|_| Failure::transport())
+        }
         Command::Version => {
             writeln!(output, "oxidevault-cli {}", env!("CARGO_PKG_VERSION")).map_err(|_| Failure::transport())
         }

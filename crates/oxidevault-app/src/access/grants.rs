@@ -64,6 +64,11 @@ impl Continuous {
         Self::new(Box::new(raw_monotonic))
     }
 
+    /// Sample from the grant checks at the start of the broker tick.
+    pub(super) fn sampled(&self) -> Option<Duration> {
+        self.last
+    }
+
     /// The time now, or `None` when it cannot be known.
     pub(super) fn now(&mut self) -> Option<Duration> {
         let now = (self.source)()?;

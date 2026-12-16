@@ -14,9 +14,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const PROGRAMS: [(&str, &str); 3] = [
+const PROGRAMS: [(&str, &str); 4] = [
     ("oxidevault", "OxideVault"),
     ("oxidevault-cli", "oxidevault-cli"),
+    ("oxidevault-tui", "oxidevault-tui"),
     ("oxidevault-native-host", "oxidevault-native-host"),
 ];
 const EXTENSION: &str = "extensions/browser";
@@ -57,6 +58,8 @@ fn build(work: &Path, dev: bool) -> Result<()> {
             "oxidevault-app",
             "-p",
             "oxidevault-cli",
+            "-p",
+            "oxidevault-tui",
             "-p",
             "oxidevault-native-host",
         ])

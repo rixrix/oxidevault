@@ -1,0 +1,28 @@
+---
+source: crates/oxidevault-tui/src/view/tests.rs
+expression: rendered
+---
+ OxideVault  ·  Vault unlocked  ·  build-agent
+ 1 Overview │ 2 Projects │ 3 Approvals │ 4 Activity
+
+Waiting     41 s · decide on desktop · make · /work/storefront · default
+Approvals   1 active
+  71 s left · 3 uses left · /work/storefront · default
+Projects    1 listed
+  Ready · /work/storefront · default
+Activity    1 recent
+  10:42 UTC · Launch Approved · /work/storefront · default
+
+
+
+
+
+
+
+
+
+
+
+
+
+ Read-only  ·  / filter  ·  ? help  ·  q quit

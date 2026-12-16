@@ -5,7 +5,7 @@ status: Approved
 owner: "@rixrix"
 version: "2.13"
 created_at: "2026-12-12T13:19:37.000Z"
-updated_at: "2026-12-14T11:33:35.000Z"
+updated_at: "2026-12-16T08:37:00.000Z"
 tags: ["10-agent-ready-local-access", "sprint"]
 approval:
   spec: Approved # Draft | Approved
@@ -217,9 +217,9 @@ Part A:
 - [ ] `[FR-22]` Each of the twelve popup states shows the origin, one primary action and a hint. Enter triggers the primary action. The popup makes no timed poll.
 - [ ] `[FR-23]` Fixture pages for the three login shapes each fill after approval. On the user-name step the desktop's answer holds no password. A subframe, an HTTP page, a hidden field and a changed document are still refused.
 - [ ] `[FR-24]` The first-run page opens once after install. The options page lists the shortcut and every failure state with its next step.
-- [ ] `[FR-25]` `--env=staging` and `--env staging` behave alike. A misspelt option is named with a suggestion and exit 2. `completions zsh` prints a script. The existing golden files for results and JSON pass unchanged.
-- [ ] `[FR-26]` A project path with wide characters stays aligned. Output at 60 columns does not overflow. An empty `NO_COLOR` leaves colour on. An escape sequence in a client label is not written to the terminal.
-- [ ] `[FR-27]` `watch` shows a new request within two seconds and the approval that follows. With standard output piped it exits 2 with guidance and draws nothing. After a panic or a termination signal the terminal is restored. An approval row carries no program and no argument. Its snapshots contain no synthetic secret marker.
+- [x] `[FR-25]` `--env=staging` and `--env staging` behave alike. A misspelt option is named with a suggestion and exit 2. `completions zsh` prints a script. The existing golden files for results and JSON pass unchanged.
+- [x] `[FR-26]` A project path with wide characters stays aligned. Output at 60 columns does not overflow. An empty `NO_COLOR` leaves colour on. An escape sequence in a client label is not written to the terminal.
+- [x] `[FR-27]` `watch` shows a new request within two seconds and the approval that follows. With standard output piped it exits 2 with guidance and draws nothing. After a panic or a termination signal the terminal is restored. An approval row carries no program and no argument. Its snapshots contain no synthetic secret marker.
 
 Part B:
 
@@ -1068,47 +1068,47 @@ After G1, Phases 2, 3 and 4 touch separate files and run as three lanes. Within 
 <!-- files: crates/oxidevault-cli/src/args.rs, crates/oxidevault-cli/src/main.rs, crates/oxidevault-cli/src/guide.rs, crates/oxidevault-cli/Cargo.toml -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-25] [NFR-5] [NFR-6] [DES-CLI] [DES-DEPS] -->
 
-- [ ] `--flag=value`, named errors and suggestions work, and usage errors exit 2.
-- [ ] `completions` prints a script for bash, zsh and fish.
-- [ ] Existing golden files for results and JSON pass unchanged, and arguments after `--` pass through byte for byte.
+- [x] `--flag=value`, named errors and suggestions work, and usage errors exit 2.
+- [x] `completions` prints a script for bash, zsh and fish.
+- [x] Existing golden files for results and JSON pass unchanged, and arguments after `--` pass through byte for byte.
 
 #### 4.2 Width-aware rendering and sanitising
 
 <!-- files: crates/oxidevault-access/src/view.rs, crates/oxidevault-access/src/sanitize.rs, crates/oxidevault-cli/src/render.rs -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-26] [DES-CLI] -->
 
-- [ ] Columns align by display width and fit the terminal's width.
-- [ ] Colour follows `NO_COLOR`, `CLICOLOR` and `CLICOLOR_FORCE`.
-- [ ] Control characters in desktop-supplied strings never reach the terminal, and the waiting line counts down on a terminal only.
+- [x] Columns align by display width and fit the terminal's width.
+- [x] Colour follows `NO_COLOR`, `CLICOLOR` and `CLICOLOR_FORCE`.
+- [x] Control characters in desktop-supplied strings never reach the terminal, and the waiting line counts down on a terminal only.
 
 #### 4.3 Client overview in the broker
 
 <!-- files: crates/oxidevault-app/src/access/overview.rs, crates/oxidevault-app/src/access/mod.rs -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-27] [NFR-1] [DES-TUI] [DES-API] -->
 
-- [ ] `client_overview` returns state, the waiting request, approvals, projects and recent activity for the asking pair only.
-- [ ] An approval row and an activity row carry no program and no argument, with a test.
-- [ ] A poll does not reset the idle timer, and while the vault is locked the answer carries no row, with a test for each.
-- [ ] A test with two pairs shows that neither sees the other's rows.
-- [ ] The answer holds no value, no entry title and no approval identifier, and stays within its bounds.
+- [x] `client_overview` returns state, the waiting request, approvals, projects and recent activity for the asking pair only.
+- [x] An approval row and an activity row carry no program and no argument, with a test.
+- [x] A poll does not reset the idle timer, and while the vault is locked the answer carries no row, with a test for each.
+- [x] A test with two pairs shows that neither sees the other's rows.
+- [x] The answer holds no value, no entry title and no approval identifier, and stays within its bounds.
 
 #### 4.4 Full-screen view
 
 <!-- files: crates/oxidevault-tui/, crates/oxidevault-cli/src/watch.rs, Cargo.toml -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-27] [NFR-5] [NFR-6] [DES-TUI] [DES-UI] [DES-FILES] -->
 
-- [ ] The four tabs draw from the overview and refresh about once a second.
-- [ ] `watch` starts the program beside the CLI and never searches `PATH`.
-- [ ] No key changes anything on the desktop.
+- [x] The four tabs draw from the overview and refresh about once a second.
+- [x] `watch` starts the program beside the CLI and never searches `PATH`.
+- [x] No key changes anything on the desktop.
 
 #### 4.5 Terminal safety and tests
 
 <!-- files: crates/oxidevault-tui/src/terminal.rs, crates/oxidevault-tui/tests/ -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-27] [NFR-1] [DES-TUI] [DES-TEST] [DES-ERR] -->
 
-- [ ] The terminal is restored after quit, panic, termination and suspend.
-- [ ] The view refuses to start without a terminal and shows a recoverable state when the desktop is gone.
-- [ ] Snapshot tests cover each tab, and none contains a synthetic secret marker.
+- [x] The terminal is restored after quit, panic, termination and suspend.
+- [x] The view refuses to start without a terminal and shows a recoverable state when the desktop is gone.
+- [x] Snapshot tests cover each tab, and none contains a synthetic secret marker.
 
 ### Phase 5: Part B, agent readiness
 

@@ -15,6 +15,8 @@ OxideVault is an open-source desktop password manager for local KDBX vaults on m
 
 The GPUI desktop app accesses local vaults through `VaultService`. The UI-independent Rust core owns KDBX parsing, encryption, and verified writes.
 
+On macOS, `oxidevault-cli watch` opens a separate read-only terminal view of the current pairing’s requests, approvals and activity. Only the desktop can approve requests.
+
 ![The desktop app reads and writes encrypted KDBX files through the Rust core. A browser extension and a CLI for terminals and coding agents are in preview and reach the vault only through the desktop app. A mobile app is under consideration.](../../assets/architecture.svg)
 
 ## Delivery phases

@@ -4,6 +4,7 @@ mod checkout;
 mod grants;
 mod launch;
 pub(crate) mod notify;
+mod overview;
 mod policy;
 mod provider;
 pub(crate) mod registration;
@@ -141,6 +142,7 @@ enum Action {
     Launch {
         scope: launch::Scope,
         program: PathBuf,
+        requested_program: String,
         identity: launch::Identity,
         argv: Vec<String>,
         bindings: Vec<Binding>,
@@ -234,6 +236,9 @@ pub(crate) struct DesktopAccess {
     tickets: BTreeMap<String, Ticket>,
     receipts: BTreeMap<(u64, String), Delivery>,
     work: Vec<Workflow>,
+    /// Project scopes this terminal has used during this vault session.
+    observed: BTreeMap<String, BTreeSet<ProjectKey>>,
+    last_overview: BTreeMap<String, Instant>,
     /// Per pair, the project of the request the user last declined and when the quiet
     /// time for it ends. One entry per pair.
     declined: BTreeMap<String, (ProjectKey, Code, Instant)>,
@@ -401,6 +406,8 @@ impl DesktopAccess {
             tickets: BTreeMap::new(),
             receipts: BTreeMap::new(),
             work: vec![],
+            observed: BTreeMap::new(),
+            last_overview: BTreeMap::new(),
             declined: BTreeMap::new(),
             focus: None,
             grants: grants::Grants::default(),
@@ -556,6 +563,8 @@ impl DesktopAccess {
             .map_or(Ok(()), |store| store.admin(AdminRecord::Disable {}))
             .map_err(|_| "Local access is off. The disable action could not be recorded in history.".to_owned());
         self.server = None;
+        self.observed.clear();
+        self.last_overview.clear();
         self.store = None;
         self.vault_scope = None;
         self.paused = false;
@@ -631,6 +640,8 @@ impl DesktopAccess {
     fn remove_record(&mut self, id: &str) -> Result<AdminKind, String> {
         let kind = describe(self.storage().and_then(|s| s.revoke(id).map_err(|_| Code::Unavailable)))?;
         if kind == AdminKind::Revoke {
+            self.observed.remove(id);
+            self.last_overview.remove(id);
             self.declined.remove(id);
             self.end_grants(GrantEndReason::PairRevoked, |grant| grant.terms.pair == id);
         } else {
@@ -1025,6 +1036,7 @@ impl DesktopAccess {
                 argv,
                 bindings,
                 keys,
+                ..
             } => {
                 if program.canonicalize().ok().as_ref() != Some(&program)
                     || launch::Identity::executable(&program)? != identity
@@ -1260,6 +1272,22 @@ impl DesktopAccess {
             self.peers.insert(conn, (peer, role));
             return Ok(Some(ResultBody::Session { build: desktop_build() }));
         }
+        if matches!(op, Operation::ClientOverview {}) {
+            let (peer, role) = self.peers.get(&conn).ok_or(Code::Unpaired)?;
+            if *role != Role::Terminal {
+                return Err(Code::WrongCapability.into());
+            }
+            let session = s.filter(|s| !self.locked && !s.is_covered()).ok_or(Code::Locked)?;
+            if self.paused {
+                return Err(Code::Suspended.into());
+            }
+            if session.is_busy() || session.prompt.is_some() {
+                return Err(Code::Busy.into());
+            }
+            let peer = peer.clone();
+            let body = self.overview(session, &peer, now)?;
+            return Ok(Some(bounded(&route.id, body)?));
+        }
         let is_pair = matches!(op, Operation::PairBegin { .. } | Operation::PairConfirm { .. });
         if !is_pair && !self.peers.contains_key(&conn) {
             return Err(Code::Unpaired.into());
@@ -1367,6 +1395,7 @@ impl DesktopAccess {
                                 )
                             })
                             .collect();
+                        self.remember_project(&peer, &project, environment);
                         Ok(Some(ResultBody::Bindings { bindings }))
                     }
                     Operation::Launch {
@@ -1378,9 +1407,10 @@ impl DesktopAccess {
                         self.admit(conn, Some(&peer))?;
                         let project = self.registered_or_quiet(&peer, &project, environment.as_deref(), now)?;
                         self.served(&project, environment.as_deref())?;
+                        self.remember_project(&peer, &project, environment.as_deref());
                         // Template digest, bindings and prompt all come from this one scope.
                         let (scope, parsed) = launch::Scope::prepare(project, environment)?;
-                        let program = PathBuf::from(executable)
+                        let program = PathBuf::from(&executable)
                             .canonicalize()
                             .map_err(|_| Code::PlanChanged)?;
                         if !program.to_str().is_some_and(oxidevault_access::protocol::displayable) {
@@ -1440,6 +1470,7 @@ impl DesktopAccess {
                             Action::Launch {
                                 scope,
                                 program,
+                                requested_program: executable,
                                 identity,
                                 argv,
                                 bindings,
@@ -1462,6 +1493,7 @@ impl DesktopAccess {
                         let project = self.registered_or_quiet(&peer, &project, None, now)?;
                         self.served(&project, None)?;
                         let binding = self.binding(s, &project, None, &binding, false)?;
+                        self.remember_project(&peer, &project, None);
                         self.enqueue(route, peer, s.revision, Action::Workflow { binding, revision }, now)?;
                         Ok(None)
                     }
@@ -1550,7 +1582,7 @@ impl DesktopAccess {
                         Ok(Some(ResultBody::Authenticated))
                     }
                     Operation::ListProjects {} if role == Role::Terminal => {
-                        Ok(bounded(&route.id, ResultBody::projects(self.listed_projects(s))).map(Some)?)
+                        Ok(bounded(&route.id, ResultBody::projects(self.listed_projects(s, None))).map(Some)?)
                     }
                     _ => Err(Code::WrongCapability.into()),
                 }
@@ -1993,6 +2025,7 @@ impl DesktopAccess {
             environment,
         };
         if self.known(&key.path, key.environment.as_deref()) {
+            self.remember_project(pair, &key.path, key.environment.as_deref());
             self.focus = Some(key);
             return Ok(());
         }
@@ -2128,7 +2161,9 @@ impl DesktopAccess {
             // The user approved the path on screen, not the place a link leads to.
             return Err("The folder resolves to a different location. Run setup from the folder itself.".into());
         }
-        self.add_known(s, ask.key)
+        let key = self.add_known(s, ask.key)?;
+        self.remember_project(&ask.pair, &key.path, key.environment.as_deref());
+        Ok(key)
     }
 
     /// Add a folder chosen in the desktop's folder picker, with an optional environment.
@@ -2196,6 +2231,9 @@ impl DesktopAccess {
         describe(self.storage())?
             .remove_project(&project)
             .map_err(|_| "Could not remove the project.")?;
+        for scopes in self.observed.values_mut() {
+            scopes.remove(key);
+        }
         if self.focus.as_ref() == Some(key) {
             self.focus = None;
         }
@@ -3309,9 +3347,10 @@ impl DesktopAccess {
 
     /// Answer `list_projects`: every project and environment of the open vault with its
     /// template declarations. Names and states only. No value, title, entry or field.
-    fn listed_projects(&self, s: &Session) -> Vec<protocol::ListedEnvironment> {
+    fn listed_projects(&self, s: &Session, only: Option<&BTreeSet<ProjectKey>>) -> Vec<protocol::ListedEnvironment> {
         self.project_keys()
             .into_iter()
+            .filter(|key| only.is_none_or(|keys| keys.contains(key)))
             .filter_map(|key| {
                 let project = key.path.to_str()?.to_owned();
                 let environment = key.environment.as_deref();
@@ -3569,6 +3608,10 @@ mod tests {
         }
 
         fn send(&mut self, connection: u64, op: Operation, cx: &mut TestAppContext) -> Sent {
+            self.send_at(connection, op, Instant::now(), cx)
+        }
+
+        fn send_at(&mut self, connection: u64, op: Operation, now: Instant, cx: &mut TestAppContext) -> Sent {
             let (route, peer, replies) = Route::for_test(connection, "r1");
             if matches!(op, Operation::ShowProject { .. }) {
                 self.setup_connections.push(peer.try_clone().unwrap());
@@ -3577,7 +3620,7 @@ mod tests {
             let access = &mut self.access;
             let result = self
                 .session
-                .read_with(cx, |s, _| access.request(Some(s), &route, op, Instant::now()));
+                .read_with(cx, |s, _| access.request(Some(s), &route, op, now));
             Sent {
                 result,
                 _peer: peer,
@@ -3747,6 +3790,32 @@ mod tests {
     /// The pair a run prompt names as its recipient.
     fn recipient(prompt: &PromptSummary) -> String {
         prompt.run.as_ref().expect("run prompt").recipient.clone()
+    }
+
+    #[gpui::test]
+    fn overview_reports_the_queued_request_countdown_behind_another_card(cx: &mut TestAppContext) {
+        let (mut desk, _) = Desk::ready(cx);
+        desk.client(3, Role::Terminal, "Terminal B");
+        let start = Instant::now();
+        let project = desk.project.to_str().unwrap().to_owned();
+        let launch = || Operation::Launch {
+            project: project.clone(),
+            environment: None,
+            executable: "/bin/echo".into(),
+            argv: vec![],
+        };
+        let first = desk.send_at(3, launch(), start, cx);
+        let second = desk.send_at(1, launch(), start, cx);
+        assert!(matches!(first.result, Ok(None)) && matches!(second.result, Ok(None)));
+        let card = desk.access.pending(start + Duration::from_secs(5)).expect("first card");
+        assert!(recipient(&card).starts_with("Terminal B"));
+        let now = start + Duration::from_secs(19);
+        let reply = desk.send_at(2, Operation::ClientOverview {}, now, cx);
+        let Ok(Some(ResultBody::Overview { waiting: Some(row), .. })) = reply.result else {
+            panic!("expected a waiting row for Terminal A");
+        };
+        assert_eq!(row.seconds_left, 41);
+        assert_eq!(desk.access.pending(now).expect("same card").id, card.id);
     }
 
     #[gpui::test]

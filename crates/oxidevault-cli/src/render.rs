@@ -1,12 +1,12 @@
 //! The layout of every result the CLI prints on stdout: labelled sections, aligned
 //! columns and one word for each state.
 //!
-//! Nothing here reads a stream or the environment except [`Style::detect`], so the layouts
+//! Only [`Style::detect`] and [`fit`] inspect the terminal. The layouts
 //! are plain functions of the facts they show. Only names and states reach this module:
 //! no field value, entry title or credential.
 //!
 //! State is always a word. Colour, where it is used, repeats the word and is never the
-//! only signal: it is off unless stdout is a terminal, and `NO_COLOR` turns it off.
+//! only signal. CLICOLOR_FORCE explicitly requests colour even in a pipe.
 //!
 //! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-15] [NFR-6] [DES-OUTPUT]
 
@@ -28,7 +28,6 @@ use oxidevault_access::template;
 const INDENT: &str = "  ";
 /// A label and its gap: values start in the same column in every section.
 const LABEL: usize = 15;
-const RESET: &str = "\u{1b}[0m";
 
 /// How output is dressed. Both choices follow stdout alone, because a result goes there.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -41,11 +40,14 @@ pub(crate) struct Style {
 impl Style {
     pub(crate) fn detect() -> Self {
         let terminal = io::stdout().is_terminal();
-        Self::resolve(
+        let mut style = Self::resolve(
             terminal,
-            env::var_os("NO_COLOR").is_some(),
+            env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()),
             env::var("TERM").is_ok_and(|term| term == "dumb"),
-        )
+        );
+        let forced = env::var_os("CLICOLOR_FORCE").is_some_and(|v| !v.is_empty() && v != "0");
+        style.color = forced || (style.color && !env::var_os("CLICOLOR").is_some_and(|v| v == "0"));
+        style
     }
 
     /// Colour only on a terminal, never when `NO_COLOR` is set, never for a dumb terminal.
@@ -57,89 +59,7 @@ impl Style {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Tone {
-    Plain,
-    Good,
-    Bad,
-    Quiet,
-}
-
-/// One value with its tone. The width of a cell is the width of its text.
-struct Cell {
-    text: String,
-    tone: Tone,
-}
-
-fn cell(text: impl Into<String>, tone: Tone) -> Cell {
-    Cell {
-        text: text.into(),
-        tone,
-    }
-}
-
-fn plain(text: impl Into<String>) -> Cell {
-    cell(text, Tone::Plain)
-}
-
-impl Cell {
-    fn painted(&self, color: bool) -> String {
-        let code = match (color, self.tone) {
-            (false, _) | (true, Tone::Plain) => return self.text.clone(),
-            (true, Tone::Good) => "\u{1b}[32m",
-            (true, Tone::Bad) => "\u{1b}[31m",
-            (true, Tone::Quiet) => "\u{1b}[2m",
-        };
-        format!("{code}{}{RESET}", self.text)
-    }
-}
-
-/// Aligned columns. A column is as wide as its widest cell plus `gap`, and at least `min`.
-pub(crate) struct Columns {
-    headers: Vec<&'static str>,
-    widths: Vec<usize>,
-}
-
-impl Columns {
-    fn new(headers: &[&'static str], rows: &[Vec<Cell>], min: usize, gap: usize) -> Self {
-        let widths = headers
-            .iter()
-            .enumerate()
-            .map(|(at, header)| {
-                let widest = rows
-                    .iter()
-                    .map(|row| row[at].text.chars().count())
-                    .chain([header.chars().count()])
-                    .max()
-                    .unwrap_or(0);
-                (widest + gap).max(min)
-            })
-            .collect();
-        Self {
-            headers: headers.to_vec(),
-            widths,
-        }
-    }
-
-    fn line(&self, cells: &[Cell], color: bool) -> String {
-        let mut line = String::from(INDENT);
-        let last = cells.len() - 1;
-        for (at, cell) in cells.iter().enumerate() {
-            line.push_str(&cell.painted(color));
-            if at != last {
-                let used = cell.text.chars().count();
-                line.push_str(&" ".repeat(self.widths[at].saturating_sub(used)));
-            }
-        }
-        line.push('\n');
-        line
-    }
-
-    fn header(&self) -> String {
-        let cells: Vec<_> = self.headers.iter().map(|header| plain(*header)).collect();
-        self.line(&cells, false)
-    }
-}
+use oxidevault_access::view::{Cell, Columns, Tone, cell, plain};
 
 /// `label  value` rows with the value column shared by every section.
 fn facts(rows: &[(&str, Cell)], color: bool) -> String {
@@ -161,7 +81,7 @@ fn blocks(parts: impl IntoIterator<Item = String>) -> String {
         text.push('\n');
         text.push_str(&part);
     }
-    text
+    fit(text)
 }
 
 /// A folder under the home folder is written `~/...`.
@@ -408,13 +328,14 @@ impl SetupTable {
         }
         let mut text = blocks(parts);
         text.push('\n');
-        text.push_str(&self.columns.header());
+        text.push_str(&fit(self.columns.header()));
         text
     }
 
     pub(crate) fn ready_row(&self, alias: &str, key: &str) -> String {
-        self.columns
-            .line(&[plain(alias), plain(key), cell("ready", Tone::Good)], self.color)
+        fit(self
+            .columns
+            .line(&[plain(alias), plain(key), cell("ready", Tone::Good)], self.color))
     }
 
     /// The end of a finished `setup`: the count and the command to try.
@@ -494,6 +415,7 @@ pub(crate) fn value_json(value: &serde_json::Value, pretty: bool) -> String {
 /// What `run` says on stderr once the desktop has answered. `time` writes a Unix time as
 /// the local clock time. No value, and no argument of the command, is named.
 pub(crate) fn release_line(release: Release, program: &str, time: impl Fn(u64) -> String) -> String {
+    let program = oxidevault_access::sanitize::single_line(program);
     match release {
         Release::Approved => format!("Approved. Running {program}"),
         Release::Granted {
@@ -505,6 +427,14 @@ pub(crate) fn release_line(release: Release, program: &str, time: impl Fn(u64) -
             time(expires_at)
         ),
     }
+}
+
+pub(crate) fn fit(text: String) -> String {
+    if !io::stdout().is_terminal() {
+        return text;
+    }
+    let width = terminal_size::terminal_size_of(io::stdout()).map_or(80, |(w, _)| usize::from(w.0));
+    oxidevault_access::view::wrap(&text, width)
 }
 
 #[cfg(test)]
@@ -557,5 +487,17 @@ mod tests {
             release_line(granted, "/bin/pwd", at),
             "Covered by a grant until t7 (use 8 of 100). Running /bin/pwd"
         );
+    }
+}
+
+#[cfg(test)]
+mod terminal_tests {
+    use super::*;
+    #[test]
+    fn display_columns_ignore_controls_and_account_for_wide_characters() {
+        let rows = vec![vec![plain("東"), plain("a")], vec![plain("xx"), plain("b")]];
+        let cols = Columns::new(&["A", "B"], &rows, 0, 1);
+        assert_eq!(cols.line(&rows[0], false), "  東 a\n");
+        assert_eq!(plain("\x1b[31mred\x1b[0m\r\u{9b}2J").painted(false), "red");
     }
 }

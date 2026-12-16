@@ -833,6 +833,46 @@ impl Store {
         }
     }
 
+    /// Project only completed requests for this enrollment and vault. Never format the
+    /// display history, which also contains actions and labels belonging to other clients.
+    pub(super) fn recent_activity(&self, pair: &str) -> Vec<super::protocol::ActivityRow> {
+        use super::protocol::{ActivityOutcome, ActivityRow, MAX_OVERVIEW_ACTIVITY, RequestKind};
+        self.state
+            .events
+            .iter()
+            .rev()
+            .filter(|e| e.vault == self.vault && e.peer == pair)
+            .filter_map(|e| {
+                let kind = match e.operation.as_str() {
+                    "launch" => RequestKind::Launch,
+                    "workflow" => RequestKind::WorkflowStatus,
+                    _ => return None,
+                };
+                let outcome = match e.outcome.as_str() {
+                    "approved" | "delivered" if e.granted => ActivityOutcome::Covered,
+                    "approved" | "delivered" => ActivityOutcome::Approved,
+                    "denied" => ActivityOutcome::Denied,
+                    "expired" => ActivityOutcome::Expired,
+                    "cancelled" => ActivityOutcome::Cancelled,
+                    _ => return None,
+                };
+                let binding = e
+                    .binding_ids
+                    .iter()
+                    .find_map(|id| self.state.bindings.iter().find(|b| &b.id == id))?;
+                let time = u64::try_from(e.utc.parse::<jiff::Timestamp>().ok()?.as_second()).ok()?;
+                Some(ActivityRow {
+                    kind,
+                    outcome,
+                    time,
+                    project: Some(binding.project.to_str()?.to_owned()),
+                    environment: e.environment.clone(),
+                })
+            })
+            .take(MAX_OVERVIEW_ACTIVITY + 1)
+            .collect()
+    }
+
     /// Newest first, for the vault in use.
     pub(super) fn history_rows(&self) -> Vec<HistoryRow> {
         // A grant's later records name only the grant, so its project comes from the record

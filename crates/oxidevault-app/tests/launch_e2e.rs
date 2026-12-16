@@ -502,3 +502,79 @@ fn a_timed_approval_covers_the_same_command_and_a_changed_argument_asks_again(cx
     assert!(!journal.contains("synthetic-argument") && !journal.contains("synthetic-fixed"));
     desk.end();
 }
+
+/// [FR-27] Watch a real request from a second connection of the same enrollment.
+/// The terminal transcript stays in memory and is never included in a failure.
+#[gpui::test]
+fn watch_tracks_a_request_and_the_desktop_decision(cx: &mut TestAppContext) {
+    let mut desk = Desk::new(cx);
+    desk.pair();
+    let project = desk.project();
+    let mut monitor = Command::new("/usr/bin/script")
+        .args([
+            "-q",
+            "/dev/null",
+            "/bin/sh",
+            "-c",
+            r#"stty rows 24 cols 120; exec "$0" watch"#,
+        ])
+        .arg(&desk.cli)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("TERM", "xterm")
+        .env("OXIDEVAULT_ACCESS_DIR", &desk.profile)
+        .current_dir(&project)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut output = monitor.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = thread::spawn(move || {
+        let mut buf = [0; 4096];
+        while let Ok(size) = output.read(&mut buf) {
+            if size == 0 || tx.send(buf[..size].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+    let mut screen = Vec::new();
+    let mut seen = |word: &str| {
+        screen.extend(rx.try_iter().flatten());
+        let text = String::from_utf8_lossy(&screen);
+        for value in VALUES.iter().chain(&[LITERAL, ENTRY, UNRELATED]) {
+            assert!(!text.contains(value), "unexpected private text in watch");
+        }
+        text.contains(word)
+    };
+    until("the initial view", desk.cx, || seen("pending"));
+    let child = Command::new(&desk.cli)
+        .args(["run", "--", "/bin/echo", "example"])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("OXIDEVAULT_ACCESS_DIR", &desk.profile)
+        .current_dir(&project)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_for("access-allow", desk.cx);
+    let started = std::time::Instant::now();
+    until("the pending launch", desk.cx, || seen("echo"));
+    assert!(started.elapsed() < Duration::from_secs(2));
+    desk.cx.background_executor.advance_clock(Duration::from_millis(700));
+    desk.app
+        .update(desk.cx, |app, cx| app.access_approve_for(900, false, cx))
+        .expect("desktop timed approval");
+    let result = finish(child, desk.cx);
+    result.assert_no_value();
+    assert_eq!(result.code, Some(0));
+    until("the remaining uses", desk.cx, || seen("uses"));
+    monitor.stdin.as_mut().unwrap().write_all(b"q").unwrap();
+    let ended = finish(monitor, desk.cx);
+    reader.join().unwrap();
+    assert!(seen("\x1b[?1049l"));
+    ended.assert_no_value();
+    desk.end();
+}

@@ -72,7 +72,7 @@ prepare() {
     reuse=0
     [ "${1:-}" = "--reuse" ] && reuse=1
     cd "$ROOT" || exit 1
-    if [ "$reuse" = 1 ] && [ -x "$BIN/oxidevault-cli" ]; then
+    if [ "$reuse" = 1 ] && [ -x "$BIN/oxidevault-cli" ] && [ -x "$BIN/oxidevault-tui" ]; then
         printf 'Reusing the bundle at %s\n' "$APP"
     else
         command -v rust-script >/dev/null 2>&1 || die "rust-script is not installed (the bundle build needs it)"
@@ -112,7 +112,7 @@ item() {
 check() {
     missing=0
     printf 'Bundle\n'
-    for program in OxideVault oxidevault-cli oxidevault-native-host; do
+    for program in OxideVault oxidevault-cli oxidevault-tui oxidevault-native-host; do
         if [ -x "$BIN/$program" ]; then item ok "$program"; else item MISSING "$program (run prepare)"; missing=1; fi
     done
     for target in browser browser-firefox; do

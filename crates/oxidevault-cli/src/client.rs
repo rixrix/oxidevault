@@ -11,16 +11,16 @@
 use std::fs::{DirBuilder, OpenOptions};
 use std::io::{BufRead as _, BufReader, ErrorKind, Read as _, Write};
 use std::os::unix::fs::DirBuilderExt as _;
-use std::os::unix::net::UnixStream;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::Duration;
 
 use oxidevault_access::credential;
-use oxidevault_access::protocol::{Code, Operation, Outcome, Request, ResultBody, Role, read_reply, write_request};
+use oxidevault_access::protocol::{Code, Operation, ResultBody, Role};
 use oxidevault_access::template::valid_client_label;
-use oxidevault_access::transport;
+use oxidevault_access::terminal_client;
 use zeroize::Zeroizing;
 
 use crate::{Failure, guide};
@@ -76,53 +76,31 @@ pub(crate) fn has_credential() -> bool {
     token_root().is_ok_and(|root| credential::load(&root).is_ok())
 }
 
-/// Whether the answer to `authenticate` admits the client: the version 4 `Session`. The bare
-/// acknowledgement is the version 3 answer, and a version 4 desktop never sends it. The
-/// desktop's build is not read yet.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-API]
-fn admits_session(reply: &ResultBody) -> bool {
-    matches!(reply, ResultBody::Session { .. })
+impl From<terminal_client::Failure> for Failure {
+    fn from(error: terminal_client::Failure) -> Self {
+        use terminal_client::Failure as Wire;
+        match error {
+            Wire::Unavailable => Self::remote(Code::Unavailable),
+            Wire::Unpaired => Self::remote(Code::Unpaired),
+            Wire::Transport => Self::transport(),
+            Wire::Invalid => Self::input("invalid operation parameters"),
+            Wire::Refused(code, wait, supported) => Self::refusal(code, wait, supported),
+        }
+    }
 }
-
-pub(crate) struct Client {
-    stream: UnixStream,
-    next: u64,
-}
-
+pub(crate) struct Client(terminal_client::Client);
 impl Client {
     fn open(dir: &Path) -> Result<Self, Failure> {
-        let stream = transport::connect(&dir.join("ipc")).map_err(|_| Failure::remote(Code::Unavailable))?;
-        // A user can spend up to two minutes completing enrollment.
-        stream
-            .set_read_timeout(Some(Duration::from_secs(130)))
-            .map_err(|_| Failure::transport())?;
-        stream
-            .set_write_timeout(Some(Duration::from_secs(5)))
-            .map_err(|_| Failure::transport())?;
-        Ok(Self { stream, next: 1 })
+        Ok(Self(terminal_client::Client::open(dir, Duration::from_secs(130))?))
     }
-
     /// Reach the desktop endpoint without presenting a credential.
     pub(crate) fn connect() -> Result<Self, Failure> {
         Self::open(&root()?)
     }
 
-    /// Present the stored pair credential on this connection.
     pub(crate) fn authenticate(&mut self) -> Result<(), Failure> {
-        let bearer = credential::load(&token_root()?).map_err(|_| Failure::remote(Code::Unpaired))?;
-        let (_, reply) = self.request(Operation::Authenticate {
-            role: Role::Terminal,
-            bearer,
-            // The package version stands in until the build identifier is derived.
-            build: env!("CARGO_PKG_VERSION").into(),
-        })?;
-        if !admits_session(&reply) {
-            return Err(Failure::transport());
-        }
-        Ok(())
+        Ok(self.0.authenticate(&token_root()?)?)
     }
-
     pub(crate) fn authenticated() -> Result<Self, Failure> {
         let mut this = Self::connect()?;
         this.authenticate()?;
@@ -148,9 +126,29 @@ impl Client {
                 let (held, _) = bell
                     .wait_timeout_while(held, after, |answered| !*answered)
                     .unwrap_or_else(PoisonError::into_inner);
-                if !*held {
-                    guide::note(&text);
+                use std::io::{self, IsTerminal as _};
+                if *held {
+                    return;
                 }
+                if !io::stderr().is_terminal() || std::env::var_os("TERM").is_some_and(|v| v == "dumb") {
+                    guide::note(&text);
+                    return;
+                }
+                let mut held = held;
+                let start = std::time::Instant::now();
+                let mut err = io::stderr().lock();
+                while !*held {
+                    let left = 60_u64.saturating_sub((start.elapsed() + after).as_secs());
+                    let _ = write!(err, "\rWaiting for approval in OxideVault ({left:2} s)…");
+                    let _ = err.flush();
+                    if left == 0 {
+                        break;
+                    }
+                    (held, _) = bell
+                        .wait_timeout_while(held, Duration::from_secs(1), |done| !*done)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+                let _ = writeln!(err);
             })
         };
         let result = self.request(op);
@@ -164,19 +162,7 @@ impl Client {
     }
 
     pub(crate) fn request(&mut self, op: Operation) -> Result<(String, ResultBody), Failure> {
-        let id = format!("r{}", self.next);
-        self.next = self.next.checked_add(1).ok_or_else(Failure::transport)?;
-        let request = Request::new(&id, op).map_err(|_| Failure::input("invalid operation parameters"))?;
-        write_request(&mut self.stream, &request).map_err(|_| Failure::transport())?;
-        let reply = read_reply(&mut self.stream).map_err(|_| Failure::transport())?;
-        if reply.id() != id {
-            return Err(Failure::transport());
-        }
-        let (wait, supported) = (reply.retry_after_s(), reply.supported());
-        match reply.into_outcome() {
-            Outcome::Success(body) => Ok((id, body)),
-            Outcome::Failure(code) => Err(Failure::refusal(code, wait, supported)),
-        }
+        self.0.request(op).map_err(Into::into)
     }
 }
 
@@ -235,18 +221,4 @@ pub(crate) fn pair(out: &mut impl Write) -> Result<(), Failure> {
     }
     .map_err(|_| Failure::transport())?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_session_answers_authenticate() {
-        assert!(admits_session(&ResultBody::Session {
-            build: "0.2.6+synthetic".into()
-        }));
-        assert!(!admits_session(&ResultBody::Authenticated));
-        assert!(!admits_session(&ResultBody::Shown));
-    }
 }

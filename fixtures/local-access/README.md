@@ -73,6 +73,8 @@ The project has two template files, `.env.oxidevault` and `.env.oxidevault.stagi
    oxidevault-cli status
    ```
 
+8. **Second window for Terminal B.** Repeat Terminal B’s environment setup with the same disposable profile and client label. Run `oxidevault-cli watch`. Keep it visible for the next requests. A pending command from B should appear within two seconds. Decide on the desktop. Check **3** for time and uses left after a timed approval and **4** for activity. Requests from the separately paired Terminal C should stay out of this view. Locking or covering the vault should clear the rows. Press **q** to quit.
+
 ## Part 3: A second project and a labelled terminal
 
 1. **Terminal C.** Start at the repository root in a new terminal. Make a second project with one alias.

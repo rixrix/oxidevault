@@ -104,6 +104,17 @@ impl<P> ApprovalQueue<P> {
             })
     }
 
+    /// The overview can observe a request behind the visible card. Reading its
+    /// deadline must never mark it shown or start its visible window.
+    pub(super) fn pending_remaining(&self, id: ApprovalId, now: Instant) -> Duration {
+        self.pending
+            .iter()
+            .find(|item| item.id == id)
+            .map_or(Duration::ZERO, |item| {
+                TIMEOUT.saturating_sub(now.saturating_duration_since(item.shown.unwrap_or(item.queued)))
+            })
+    }
+
     #[cfg(test)]
     /// The pending request that holds this pair's slot.
     pub(crate) fn holder(&self, pair: &str) -> Option<ApprovalId> {
@@ -288,6 +299,24 @@ mod tests {
         assert_eq!(queue.disconnect(0), Some(first));
         assert_eq!(queue.disconnect(0), None);
         assert!(queue.enqueue(99, None, (), now).is_ok());
+    }
+
+    #[test]
+    fn queued_request_counts_down_from_its_own_enqueue_time() {
+        let start = Instant::now();
+        let mut queue = ApprovalQueue::default();
+        let first = queue.enqueue(1, Some("first"), (), start).unwrap();
+        let second = queue.enqueue(2, Some("second"), (), start).unwrap();
+        let shown = start + Duration::from_secs(5);
+        assert_eq!(queue.visible(shown), Some((first, &())));
+        let now = start + Duration::from_secs(19);
+        assert_eq!(queue.remaining(first, now), Duration::from_secs(46));
+        assert_eq!(queue.pending_remaining(first, now), Duration::from_secs(46));
+        assert_eq!(queue.pending_remaining(second, now), Duration::from_secs(41));
+        // Reading the countdown must not start the visible card's own window.
+        queue.deny(first, now).unwrap();
+        assert_eq!(queue.visible(now), Some((second, &())));
+        assert_eq!(queue.pending_remaining(second, now), TIMEOUT);
     }
 
     #[test]

@@ -6,7 +6,6 @@
 
 #[cfg(target_os = "macos")]
 use std::io::{self, Write as _};
-use std::path::PathBuf;
 
 use oxidevault_access::protocol::Code;
 
@@ -26,7 +25,27 @@ pub(crate) struct Guidance {
 /// The continuation indent of `Next:` and `Hint:` text, as wide as the label.
 const HANG: &str = "      ";
 /// The widest line of guidance, in columns.
-const WIDTH: usize = 80;
+fn width_limit() -> usize {
+    use std::io::IsTerminal as _;
+    let err = std::io::stderr();
+    if !err.is_terminal() {
+        return 80;
+    }
+    terminal_size::terminal_size_of(err).map_or(80, |(w, _)| usize::from(w.0).min(80))
+}
+pub(crate) fn fit_error(text: &str) -> String {
+    let safe = text
+        .split('\n')
+        .map(oxidevault_access::sanitize::single_line)
+        .collect::<Vec<_>>()
+        .join("\n");
+    use std::io::IsTerminal as _;
+    if std::io::stderr().is_terminal() {
+        oxidevault_access::view::wrap(&safe, width_limit())
+    } else {
+        safe
+    }
+}
 
 /// Break `text` at spaces into lines that start with `first` or `indent`. A word wider than
 /// the line stays whole on a line of its own.
@@ -34,9 +53,10 @@ fn wrap(first: &str, indent: &str, text: &str) -> String {
     let mut out = String::new();
     let mut line = first.to_owned();
     let mut empty = true;
+    let limit = width_limit();
     for word in text.split_whitespace() {
-        let width = line.chars().count() + usize::from(!empty) + word.chars().count();
-        if !empty && width > WIDTH {
+        let width = oxidevault_access::view::width(&line) + usize::from(!empty) + oxidevault_access::view::width(word);
+        if !empty && width > limit {
             out.push_str(&line);
             out.push('\n');
             line = indent.to_owned();
@@ -86,7 +106,7 @@ impl Guidance {
                 text.push_str(&wrap(if at == 0 { "Hint: " } else { HANG }, HANG, paragraph));
             }
         }
-        text
+        fit_error(&text)
     }
 
     /// The next step as one sentence for a `--json` document.
@@ -115,6 +135,8 @@ const SOCKET: &str = "broker.sock";
 #[derive(Clone, Copy)]
 pub(crate) enum Topic {
     Top,
+    Watch,
+    Completions,
     Check,
     Status,
     Projects,
@@ -129,6 +151,8 @@ impl Topic {
     /// The words that follow `oxidevault-cli` to reach this topic's help.
     pub(crate) fn command(self) -> &'static str {
         match self {
+            Self::Watch => "watch ",
+            Self::Completions => "completions ",
             Self::Top => "",
             Self::Check => "check ",
             Self::Status => "status ",
@@ -146,6 +170,12 @@ impl Topic {
 /// program in a folder of the fixed `PATH` and needs nothing from the caller's `PATH`.
 pub(crate) fn help(topic: Topic) -> &'static str {
     match topic {
+        Topic::Watch => {
+            "Usage: oxidevault-cli watch\nShow this terminal’s requests, projects, approvals and activity. Read only. Press q to quit.\n"
+        }
+        Topic::Completions => {
+            "Usage: oxidevault-cli completions <bash|zsh|fish>\nPrint a completion script for your shell.\n"
+        }
         Topic::Top => {
             "oxidevault-cli: give a command the values a project needs, after approval in OxideVault
 
@@ -159,6 +189,8 @@ Commands:
   projects   List the projects bound in the open vault
   run        Run a command with the template's values after approval
   pair       Pair this terminal with OxideVault
+  watch      Open a read-only view of this terminal’s activity
+  completions  Print completions for bash, zsh or fish
   agent      Purpose-limited lookups: workflow-status
 
 Options:
@@ -344,16 +376,11 @@ pub(crate) fn show(guidance: &Guidance) {
 /// Write one guidance line to stderr. A closed stderr never changes a command's result.
 #[cfg(target_os = "macos")]
 pub(crate) fn note(text: &str) {
-    let _ = writeln!(io::stderr().lock(), "{text}");
+    let _ = writeln!(io::stderr().lock(), "{}", fit_error(text));
 }
 
 /// The local access directory: the profile the desktop and this client share.
-pub(crate) fn access_root() -> Option<PathBuf> {
-    std::env::var_os("OXIDEVAULT_ACCESS_DIR")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|dir| PathBuf::from(dir).join(".oxidevault")))
-        .filter(|dir| dir.is_absolute())
-}
+pub(crate) use oxidevault_access::view::access_root;
 
 /// The socket path to print, or the reason there is none.
 pub(crate) fn socket_path() -> String {

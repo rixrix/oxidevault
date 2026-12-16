@@ -2244,7 +2244,6 @@ fn unsupported_requests_and_unavailable_fills_have_no_side_effect(cx: &mut TestA
                     environment: None,
                 },
             ),
-            ("client_overview", Operation::ClientOverview {}),
             (
                 "scan_exact",
                 Operation::ScanExact {
@@ -2708,4 +2707,83 @@ fn a_change_to_an_entry_no_approval_covers_keeps_the_approval_and_makes_no_notic
         let sent = bench.run(2, &[ARGUMENT], cx);
         assert_eq!(granted(covered(&sent)), 2, "still covered with no prompt");
     }
+}
+
+#[gpui::test]
+fn overview_only_reports_this_terminal_and_never_discloses_a_grant_command(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    b.desk.client(3, Role::Terminal, "different");
+    b.desk.client(4, Role::Browser, "browser");
+    let pending = b.run(1, &[ARGUMENT], cx);
+    let read =
+        |b: &mut Bench, conn, cx: &mut TestAppContext| b.desk.send(conn, Operation::ClientOverview {}, cx).result;
+    assert!(matches!(read(&mut b, 4, cx), Err(Refusal::Code(Code::WrongCapability))));
+    let Ok(Some(ResultBody::Overview {
+        waiting: Some(wait), ..
+    })) = read(&mut b, 2, cx)
+    else {
+        panic!("missing pending request")
+    };
+    assert_eq!(wait.argv, Some(vec![ARGUMENT.to_owned()]));
+    assert!(matches!(
+        read(&mut b, 3, cx),
+        Ok(Some(ResultBody::Overview { waiting: None, .. }))
+    ));
+    assert!(matches!(read(&mut b, 1, cx), Err(Refusal::Code(Code::Busy))));
+    for last in b.desk.access.last_overview.values_mut() {
+        *last -= Duration::from_secs(1);
+    }
+    b.approve(900, true, cx).expect("approve via desktop");
+    assert!(matches!(pending.reply(), Answer::Success(ResultBody::Released { .. })));
+    b.settle(1, cx);
+    let Ok(Some(ResultBody::Overview {
+        waiting: None,
+        approvals,
+        projects,
+        recent,
+        ..
+    })) = read(&mut b, 2, cx)
+    else {
+        panic!("overview")
+    };
+    assert_eq!((approvals.len(), projects.len(), recent.len()), (1, 1, 1));
+    let encoded = serde_json::to_string(&(approvals, recent)).unwrap();
+    for forbidden in [ARGUMENT, "program", "argv", "entry", "grant_id", "binding_id"] {
+        assert!(!encoded.contains(forbidden));
+    }
+    let Ok(Some(ResultBody::Overview {
+        approvals,
+        projects,
+        recent,
+        ..
+    })) = read(&mut b, 3, cx)
+    else {
+        panic!("second enrollment")
+    };
+    assert!(approvals.is_empty() && projects.is_empty() && recent.is_empty());
+    b.desk.access.suspend_idle();
+    b.attach();
+    assert!(matches!(
+        read(&mut b, 2, cx),
+        Err(Refusal::Code(Code::Suspended | Code::Locked))
+    ));
+    b.desk.access.vault_left(false).expect("lock");
+    b.attach();
+    assert!(matches!(
+        b.locked(2, Operation::ClientOverview {}).result,
+        Err(Refusal::Code(Code::Locked))
+    ));
+}
+
+#[gpui::test]
+fn overview_does_not_sample_or_consume_grant_clock_failures(cx: &mut TestAppContext) {
+    let mut b = Bench::new(cx);
+    let clock = failing_clock(&mut b);
+    b.grant(&["one"], 900, false, cx);
+    clock.store(u64::MAX, Ordering::Release);
+    assert!(matches!(
+        b.desk.send(2, Operation::ClientOverview {}, cx).result,
+        Ok(Some(ResultBody::Overview { .. }))
+    ));
+    assert!(b.desk.access.grant_clock.now().is_none());
 }

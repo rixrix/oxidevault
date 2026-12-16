@@ -191,6 +191,10 @@ The vault file and the master password stay with the desktop app. A tool only ev
 
 `oxidevault-cli status` shows whether the terminal is paired and which keys are ready, and `oxidevault-cli projects` lists the projects bound in the vault. Neither prints a value.
 
+On macOS, run `oxidevault-cli watch` in a second terminal with the same client label and profile. Use **1–4** to see the overview, project readiness, timed approvals and recent activity for that pairing. Use **/** to filter and **q** to exit. The display refreshes about once a second. Only the desktop can approve a request. A lock or privacy cover hides the rows. Keep the companion `oxidevault-tui` beside the CLI.
+
+For scripts, use `oxidevault-cli status --json`. To print a completion script, run `oxidevault-cli completions zsh`, replacing `zsh` with `bash` or `fish` as needed.
+
 To try it in a project folder:
 
 ```bash
@@ -308,7 +312,7 @@ Use stable Rust and Cargo to build from source. The workspace declares a minimum
 | Purpose | Tools and libraries |
 | --- | --- |
 | Application | [Rust](https://rust-lang.org/), [GPUI](https://gpui.rs/) and [GPUI Component](https://crates.io/crates/gpui-component) |
-| Workspace crates | [`oxidevault-core`](crates/oxidevault-core/) owns vault operations. [`oxidevault-app`](crates/oxidevault-app/) is the GPUI desktop app. [`oxidevault-access`](crates/oxidevault-access/) holds the headless project template and local access contracts. [`oxidevault-cli`](crates/oxidevault-cli/) is the terminal client for local project configuration. [`oxidevault-native-host`](crates/oxidevault-native-host/) is the native messaging bridge for the browser extension. |
+| Workspace crates | [`oxidevault-core`](crates/oxidevault-core/) owns vault operations. [`oxidevault-app`](crates/oxidevault-app/) is the GPUI desktop app. [`oxidevault-access`](crates/oxidevault-access/) holds the headless project template and local access contracts. [`oxidevault-cli`](crates/oxidevault-cli/) is the terminal client for local project configuration. [`oxidevault-tui`](crates/oxidevault-tui/) provides the read-only terminal view. [`oxidevault-native-host`](crates/oxidevault-native-host/) is the native messaging bridge for the browser extension. |
 | Browser extension | TypeScript built with [WXT](https://wxt.dev/) 0.21.5, TypeScript 7.0.2 and Vite 8.4.2, pinned in its [`package.json`](extensions/browser/package.json). It needs Node 22.12 or later. |
 | Vault files | [keepass](https://github.com/sseemayer/keepass-rs) for KDBX parsing and encryption. See the [workspace manifest](Cargo.toml) for dependencies. |
 | Native build | Xcode Command Line Tools on macOS, MSVC build tools and Windows SDK on Windows, or the [Linux build packages](.github/workflows/platform-builds.yml). Linux desktops need X11 or Wayland and Vulkan. |

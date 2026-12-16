@@ -3,7 +3,7 @@ afx: true
 type: JOURNAL
 owner: "@rixrix"
 created_at: "2026-12-12T13:19:37.000Z"
-updated_at: "2026-12-13T20:08:28.000Z"
+updated_at: "2026-12-16T08:37:00.000Z"
 tags: ["10-agent-ready-local-access", "journal"]
 ---
 
@@ -1188,3 +1188,38 @@ On Apple silicon, the two built extensions passed 73 tests. A temporary Chromium
 The independent agent source review identified a missed one-time-code refusal, a popup tab race and an incompatible browser label check in the native helper. It also flagged unnecessary retention of confirmation text in test instrumentation. The follow-up review found no remaining blocker after correction. It did not cover attended behaviour.
 
 Physical shortcuts in text fields, the Chromium command and real context-menu clicks on both browsers remain open. No attended check was marked.
+
+### ARL-D037 - Read-only terminal view and CLI improvements
+
+On 2026-12-16, Phase 4 added a non-exiting command parser, completion scripts, display-width alignment, shared terminal sanitising and a separate full-screen companion. The launcher resolves its sibling without searching the shell path. Both programs use the same verified local connection and pair credential checks. The app bundle builds, copies and signs the companion with the other helpers.
+
+The desktop answers the authenticated terminal about its own enrollment. A lock or privacy cover returns `locked` without rows, even if a timed approval can continue. Projects are limited to scopes observed for this pair in the current session. Recent launch and workflow records need a binding that still identifies their project. Unresolvable records are omitted. The view hides arguments even when the pending request includes them. Approval and activity rows contain no command, arguments or approval identifier.
+
+Independent security review of task 4.3 found two issues. A poll could consume a clock failure and repeated polls could cause unbounded template reads. The overview now uses the broker’s previous clock sample and enforces a separate minimum interval of 250 ms per pair across connections. The reviewer checked both fixes and reported no remaining blockers. Synthetic tests exercised separate enrollments, a browser refusal, approval projection, clock failure, lock and cover.
+
+On Apple silicon, CLI tests passed with unchanged golden files, non-UTF-8 child arguments and all three completion scripts. A 60-column pseudo-terminal exercised wide characters, empty and nonempty `NO_COLOR`, `CLICOLOR=0` and forced colour. Four 80 by 24 snapshots omit a synthetic argument marker. A redirected view exits 2 without drawing. Losing a response replaces previous rows and a stalled connection expires its display after two seconds.
+
+The lock file adds 29 third-party packages without changing existing versions. The new packages are included in the licence notices. On 2026-12-16 a version-specific [OSV batch lookup](https://google.github.io/osv.dev/post-v1-querybatch/) returned no matching advisories for the 35 queried crate versions, including the eight direct pins and all new packages. This is a point-in-time result. The all-target feature tree for `oxidevault-cli` contains no Ratatui, Crossterm, signal-hook or mio.
+
+A synthetic desktop integration test paired through the desktop, ran the real CLI and its sibling in a pseudo-terminal, observed a pending launch within two seconds and saw the remaining uses after desktop approval. The transcript stayed in memory. A separate disposable terminal check verified normal quit, Ctrl+C, termination, hang-up, suspend and resume, refusal with a dumb terminal and recovery from a synthetic panic. The macOS kernel can set the transient pending-input flag after a mode change. The comparison excluded this flag and checked the remaining terminal settings and alternate-screen exit.
+
+An attended check and release package qualification remain separate. No attended item was signed off.
+
+#### Countdown correction and Part B notes
+
+Two requests entered the queue at the same instant. The desktop showed the first after five seconds. At 19 seconds the second request had 41 seconds left, but the old lookup returned zero and the overview reported one. A read-only lookup now uses the requested row’s own start time. Both regression tests and the unchanged distinct-deadlines test passed. The visible card still uses its original lookup.
+
+These four implementation notes are for Part B only. They do not change the plan or protocol. Paths below are relative to the named crate’s source directory.
+
+- Guard. Keep hook failures separate from normal usage guidance in the CLI (`args.rs:66`, `main.rs:191–203`).
+- Doctor. Keep any ancestor hint separate from the CLI’s project selection (`main.rs:308`). The access client can open a connection before authentication (`terminal_client.rs:33–58`).
+- Redaction. Parse any masking option before the CLI’s `--` separator (`args.rs:135–146`). Keep masked execution separate from direct `execve` (`run.rs:163`).
+- Request card. If approved, carry one masking state through the protocol, desktop plan, request card and timed approval matching (access crate `protocol.rs:254–260`, app `access/mod.rs:142–147,793–797` and `access/grants.rs:166–171`).
+
+#### Packaged terminal checks
+
+On 2026-12-16, the documented macOS symlink failed to start `watch`. The regression test `watch_follows_the_cli_symlink_to_the_bundled_companion` failed before the fix and passed after the CLI resolved its executable before looking for the companion. The rebuilt 0.2.6 development bundle passed `codesign --verify --deep --strict` on Apple silicon. The linked CLI started the bundled view, showed offline retry and restored the terminal on quit. A copy without its companion refused to use a substitute on the search path. Both universal terminal helpers passed signature and architecture checks. Intel execution and the universal release disk image remain unverified.
+
+An agent used the direct bundled CLI with a disposable vault before the symlink fix. One paired terminal showed three ready bindings. All four tabs and help opened. A request counted down, expired after 60 seconds and cleared from the overview. The CLI exited 4 with retry guidance. Activity showed the expiry. Filtering hid the row and Escape restored it. Quit restored the cursor and screen. A filter with no matches left a blank body. The desktop setup tracker suggested trying the command with only one of three bindings ready.
+
+Desktop automation disconnected before the second pairing. The live two-client isolation, denial, approval, timed reuse and lock recovery checks remain open. The disposable profile was removed. No attended criterion was marked.
