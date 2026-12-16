@@ -164,3 +164,78 @@ async fn tab_keeps_escape_working_in_the_palette_and_generator(cx: &mut TestAppC
         assert!(!generator.read_with(cx, |g, _| g.is_open()), "{key} left the generator");
     }
 }
+
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-19]
+#[gpui::test]
+async fn sidebar_filters_are_reachable_from_search(cx: &mut TestAppContext) {
+    use oxidevault_core::SearchScope;
+    let _guard = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_dir, path) = scratch_vault();
+    let (app, cx) = open_app(path, cx);
+    let session = unlock(&app, FIXTURE_PASSWORD, cx).expect("unlocked");
+    let last_tag = session.read_with(cx, |s, _| s.tags.last().expect("fixture has tags").clone());
+    cx.simulate_keystrokes("cmd-f");
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    // Search -> Vault -> New group -> last visible tag.
+    cx.simulate_keystrokes("shift-tab shift-tab shift-tab");
+    activate(cx);
+    cx.run_until_parked();
+    assert_eq!(
+        session.read_with(cx, |s, _| s.scope.clone()),
+        SearchScope::Tag(last_tag)
+    );
+}
+
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-19]
+#[gpui::test]
+async fn sidebar_group_disclosure_skips_hidden_children_without_changing_scope(cx: &mut TestAppContext) {
+    use oxidevault_core::SearchScope;
+    let _guard = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_dir, path) = scratch_vault();
+    let (app, cx) = open_app(path, cx);
+    let session = unlock(&app, FIXTURE_PASSWORD, cx).expect("unlocked");
+    let (tags, parent) = session.read_with(cx, |s, _| {
+        let root = s.tree.as_ref().expect("fixture tree");
+        let group = root
+            .children
+            .iter()
+            .rev()
+            .find(|g| !g.is_recycle_bin)
+            .expect("fixture group");
+        (s.tags.len(), group.id)
+    });
+    let result = session.update(cx, |s, cx| {
+        s.execute(
+            oxidevault_core::Command::CreateGroup {
+                parent,
+                name: "Projects".into(),
+            },
+            cx,
+        )
+    });
+    let oxidevault_core::Outcome::GroupCreated(child) = result.expect("create subgroup") else {
+        panic!("expected a new group");
+    };
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-f");
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    // Pass Vault, New group, the tags and their heading to reach Projects.
+    for _ in 0..tags + 4 {
+        cx.simulate_keystrokes("shift-tab");
+    }
+    activate(cx);
+    cx.run_until_parked();
+    assert_eq!(session.read_with(cx, |s, _| s.scope.clone()), SearchScope::Group(child));
+    cx.simulate_keystrokes("shift-tab");
+    activate(cx);
+    cx.run_until_parked();
+    assert_eq!(session.read_with(cx, |s, _| s.scope.clone()), SearchScope::Group(child));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    traverse(cx, 1);
+    activate(cx);
+    cx.run_until_parked();
+    assert!(
+        prefs::Prefs::load().tags_collapsed,
+        "Tags immediately follows the collapsed group"
+    );
+}

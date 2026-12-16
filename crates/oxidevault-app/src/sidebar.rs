@@ -1,12 +1,12 @@
 //! Left pane: scopes (all entries, group tree with counts, tags, recycle bin).
 //!
-//! Clicking a row sets the session scope; the selected scope is highlighted. When the core has
+//! Activating a row sets the session scope; the selected scope is highlighted. When the core has
 //! no group tree yet (`session.tree` is `None`) only "All entries" and the tags are shown.
 //!
 //! The tags section can be folded away; the choice is kept in the preferences file. [FR-15]
 //!
 //! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-3] [FR-10] [FR-11] [DES-UI]
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-15] [DES-DESKTOP]
+//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-15] [FR-19] [DES-DESKTOP]
 
 use std::collections::HashSet;
 
@@ -35,6 +35,23 @@ pub struct Sidebar {
     fallback_revision: Option<u64>,
     /// The tags section is folded away. Stored when it changes, never per frame.
     tags_collapsed: bool,
+}
+
+/// GPUI routes Enter and Space to the same click handler as pointer input.
+fn sidebar_button(
+    id: impl Into<ElementId>,
+    label: impl Into<gpui::SharedString>,
+    cx: &Context<Sidebar>,
+) -> gpui::Stateful<gpui::Div> {
+    let ring = cx.theme().ring;
+    div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .tab_index(0)
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .focus_visible(move |style| style.border_color(ring))
 }
 
 /// One visible row of the flattened group tree.
@@ -189,8 +206,12 @@ impl Sidebar {
             theme.accent_foreground,
             theme.muted_foreground,
         );
-        div()
-            .id(id)
+        sidebar_button(id, label.clone(), cx)
+            .aria_toggled(if selected {
+                gpui::Toggled::True
+            } else {
+                gpui::Toggled::False
+            })
             .flex()
             .items_center()
             .gap_1p5()
@@ -266,32 +287,33 @@ impl Render for Sidebar {
             rows.push(heading("GROUPS").into_any_element());
             let mut flat = Vec::new();
             flatten(root, 0, &self.collapsed, &mut flat);
-            for (i, g) in flat.into_iter().enumerate() {
+            for g in flat {
                 let (gid, selected) = (g.id, scope == SearchScope::Group(g.id));
                 let has_children = g.has_children;
-                let caret = div()
-                    .id(ElementId::NamedInteger("chevron".into(), i as u64))
-                    .w(px(16.))
-                    .h(px(16.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_sm()
-                    .when(has_children, |el| {
-                        el.cursor_pointer()
-                            .hover(|s| s.bg(cx.theme().muted))
-                            .child(
-                                icon_sm(if g.expanded { Ph::CaretDown } else { Ph::CaretRight }, muted).size(px(12.)),
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if !this.collapsed.remove(&gid) {
-                                    this.collapsed.insert(gid);
-                                }
-                                cx.stop_propagation();
-                                cx.notify();
-                            }))
-                    });
+                let caret = if has_children {
+                    sidebar_button(format!("chevron-{gid}"), format!("Toggle {}", g.name), cx).aria_expanded(g.expanded)
+                } else {
+                    div().id(format!("spacer-{gid}"))
+                }
+                .w(px(16.))
+                .h(px(16.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_sm()
+                .when(has_children, |el| {
+                    el.cursor_pointer()
+                        .hover(|s| s.bg(cx.theme().muted))
+                        .child(icon_sm(if g.expanded { Ph::CaretDown } else { Ph::CaretRight }, muted).size(px(12.)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.collapsed.remove(&gid) {
+                                this.collapsed.insert(gid);
+                            }
+                            cx.stop_propagation();
+                            cx.notify();
+                        }))
+                });
                 let folder = if g.expanded && g.has_children {
                     Ph::FolderOpen
                 } else {
@@ -305,7 +327,7 @@ impl Render for Sidebar {
                 let (is_root, name, session) = (g.depth == 0, g.name.clone(), self.session.clone());
                 let row = self
                     .row(
-                        ElementId::NamedInteger("group".into(), i as u64),
+                        format!("group-{gid}"),
                         g.depth,
                         selected,
                         g.name,
@@ -322,8 +344,9 @@ impl Render for Sidebar {
         if !tags.is_empty() {
             let collapsed = self.tags_collapsed;
             rows.push(
-                h_flex()
-                    .id("tags-heading")
+                sidebar_button("tags-heading", "Tags", cx)
+                    .aria_expanded(!collapsed)
+                    .flex()
                     .debug_selector(|| "tags-heading".into())
                     .gap_1()
                     .items_center()
