@@ -218,20 +218,81 @@ impl Panel {
         cx.notify();
     }
 
-    /// The label input, both pair buttons and the comparison code. Drawn once: in the guide
-    /// while a pair step is Now, and on the Clients tab after that.
-    pub(super) fn pairing_controls(&self, cx: &Context<Self>) -> Div {
-        // The command has a copy action. The comparison code below never has one: comparing
-        // it by eye in both windows is the pairing check.
-        let command = h_flex()
-            .gap_2()
-            .items_center()
-            .child(
-                tagged("pair-command-line", "oxidevault-cli pair")
+    /// Open the same pairing window as Clients, keeping the code and confirmation there.
+    pub(super) fn pair_another(&self, cx: &Context<Self>) -> Option<Div> {
+        if !self.state.enabled
+            || self.state.suspended
+            || self.picker.is_some()
+            || self.tab == Tab::Clients
+            || self.guide_pairs()
+            || !recorded(&self.state, Kind::PairTerminal)
+        {
+            return None;
+        }
+        Some(
+            h_flex().child(tagged(
+                "access-pair-another",
+                Button::new("access-pair-another")
+                    .small()
+                    .label("Pair another terminal")
+                    .on_click(cx.listener(|panel, _, _, cx| {
+                        panel.select_tab(Tab::Clients, cx);
+                        panel.start_pair(Role::Terminal, cx);
+                    })),
+            )),
+        )
+    }
+
+    /// Keep the default identity intact and suggest a label unused by this vault.
+    fn pair_command(&self) -> CopyText {
+        if !recorded(&self.state, Kind::PairTerminal) {
+            return CopyText::PairCommand;
+        }
+        let mut number = 2;
+        loop {
+            let label = format!("terminal{number}");
+            if !self
+                .state
+                .clients
+                .iter()
+                .any(|client| client.client_label.as_deref() == Some(label.as_str()))
+            {
+                return CopyText::PairNumbered(number);
+            }
+            number += 1;
+        }
+    }
+
+    /// A desktop started from Finder may have a different search path from the terminal.
+    fn cli_discovery(&self, cx: &Context<Self>) -> Div {
+        v_flex()
+            .gap_1()
+            .child(self.guide_command("cli-discovery", "cli-check", CopyText::CheckCli, cx))
+            .when(cfg!(target_os = "macos"), |el| {
+                el.child(hint(
+                    "If missing, run this in the same Terminal window. Adjust the app location if needed.",
+                    cx,
+                ))
+                .child(
+                    self.said(
+                        "cli-path",
+                        r#"export PATH="/Applications/OxideVault.app/Contents/MacOS:$PATH""#,
+                    )
                     .text_sm()
                     .font_family("monospace"),
-            )
-            .children(self.copy_control("pair", CopyText::PairCommand, cx));
+                )
+            })
+            .when(!cfg!(target_os = "macos"), |el| {
+                el.child(hint(
+                    "If missing, add the folder containing oxidevault-cli to your shell’s PATH.",
+                    cx,
+                ))
+            })
+    }
+
+    pub(super) fn pairing_controls(&self, cx: &Context<Self>) -> Div {
+        let pair = self.pair_command();
+        let numbered = matches!(pair, CopyText::PairNumbered(_));
         v_flex()
             .gap_2()
             .child(tagged("access-pair-label", Input::new(&self.pair_label).small()).w_72())
@@ -253,7 +314,14 @@ impl Panel {
                             .on_click(cx.listener(|panel, _, _, cx| panel.start_pair(Role::Browser, cx))),
                     )),
             )
-            .child(command)
+            .child(self.cli_discovery(cx))
+            .when(numbered, |el| {
+                el.child(hint(
+                    "You can use the same window. Keep the OXIDEVAULT_CLIENT prefix for this pairing’s later commands.",
+                    cx,
+                ))
+            })
+            .child(self.guide_command("pair-command-line", "pair", pair, cx))
             .when_some(self.state.pairing_code.as_ref(), |el, code| {
                 el.child(
                     tagged("pairing-code", format!("Pairing code: {code}"))
@@ -313,7 +381,7 @@ impl Panel {
                 .gap_2()
                 .child(sentence(
                     "guide-next",
-                    "Click Pair terminal, then run `oxidevault-cli pair` in a terminal.",
+                    "Check the CLI in Terminal, then click Pair terminal and run `oxidevault-cli pair`.",
                 ))
                 .child(self.pairing_controls(cx))
                 .child(setup()),

@@ -19,8 +19,12 @@ const CLI: &str = "oxidevault-cli";
 /// What a copy control places on the clipboard.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum CopyText {
+    /// Ask the current shell where it finds the CLI.
+    CheckCli,
     /// The command that pairs a terminal.
     PairCommand,
+    /// A numbered terminal identity, independent of the default pairing.
+    PairNumbered(usize),
     /// The command that shows a project folder to the desktop. `None` is the default template.
     SetupCommand { environment: Option<String> },
     /// The command that runs a program with a project's values.
@@ -43,7 +47,9 @@ impl CopyText {
     /// key or alias. A control is drawn only for `Some`.
     pub(crate) fn text(&self) -> Option<String> {
         match self {
+            Self::CheckCli => Some(format!("command -v {CLI} || echo 'CLI missing'")),
             Self::PairCommand => Some(format!("{CLI} pair")),
+            Self::PairNumbered(n) => Some(format!("OXIDEVAULT_CLIENT=terminal{n} {CLI} pair")),
             Self::SetupCommand { environment } => Some(format!("{CLI} setup{}", scope(environment.as_deref())?)),
             Self::RunCommand { environment } => {
                 Some(format!("{CLI} run{} -- /bin/pwd", scope(environment.as_deref())?))
@@ -56,7 +62,8 @@ impl CopyText {
     /// The notice shown after copying. It names what was copied and repeats no clipboard text.
     fn notice(&self) -> String {
         match self {
-            Self::PairCommand => "Copied the pair command.".to_owned(),
+            Self::CheckCli => "Copied the CLI check.".to_owned(),
+            Self::PairCommand | Self::PairNumbered(_) => "Copied the pair command.".to_owned(),
             Self::SetupCommand { .. } => "Copied the setup command.".to_owned(),
             Self::RunCommand { .. } => "Copied the run command.".to_owned(),
             Self::TemplateLine { key, alias } => format!("Copied the template line for {key} and alias {alias}."),
@@ -65,7 +72,8 @@ impl CopyText {
 
     fn tooltip(&self) -> &'static str {
         match self {
-            Self::PairCommand => "Copy the pair command",
+            Self::CheckCli => "Copy the CLI check",
+            Self::PairCommand | Self::PairNumbered(_) => "Copy the pair command",
             Self::SetupCommand { .. } => "Copy the setup command",
             Self::RunCommand { .. } => "Copy the run command",
             Self::TemplateLine { .. } => "Copy the template line",
@@ -123,6 +131,14 @@ mod tests {
     #[test]
     fn every_variant_builds_one_command_or_template_line() {
         let cases = [
+            (
+                CopyText::CheckCli,
+                Some("command -v oxidevault-cli || echo 'CLI missing'"),
+            ),
+            (
+                CopyText::PairNumbered(3),
+                Some("OXIDEVAULT_CLIENT=terminal3 oxidevault-cli pair"),
+            ),
             (CopyText::PairCommand, Some("oxidevault-cli pair")),
             (
                 CopyText::SetupCommand { environment: None },
