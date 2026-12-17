@@ -16,3 +16,9 @@ pub mod status;
 
 #[cfg(target_os = "macos")]
 pub mod credential;
+
+pub mod sanitize;
+pub mod view;
+
+#[cfg(target_os = "macos")]
+pub mod terminal_client;

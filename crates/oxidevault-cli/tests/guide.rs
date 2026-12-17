@@ -1332,3 +1332,32 @@ fn setup_gives_up_after_five_polls_without_an_answer() -> io::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn a_slow_desktop_counts_down_in_place_only_on_a_terminal() -> io::Result<()> {
+    let setup = Setup::new()?;
+    let mut cmd = Command::new("/usr/bin/script");
+    cmd.args([
+        "-q",
+        "/dev/null",
+        env!("CARGO_BIN_EXE_oxidevault-cli"),
+        "agent",
+        "workflow-status",
+        "--binding",
+        "ci_status",
+        "--ref",
+        &"a".repeat(40),
+    ])
+    .current_dir(&setup.project)
+    .env("TERM", "xterm")
+    .env("OXIDEVAULT_ACCESS_DIR", &setup.root);
+    let done = setup.answered(&mut cmd, b"", |operation| {
+        assert!(matches!(operation, Operation::WorkflowStatus { .. }));
+        sleep(Duration::from_millis(1900));
+        Some(Err(Code::Denied))
+    })?;
+    assert!(done.stdout.contains(&format!("\r{WAITING}")));
+    assert!(done.stdout.contains(&format!("\r{}", WAITING.replace("60 s", "59 s"))));
+    done.assert_no_value();
+    Ok(())
+}

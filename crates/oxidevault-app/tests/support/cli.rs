@@ -9,7 +9,16 @@ pub(crate) fn cli_binary(temp: &Path) -> PathBuf {
     }
     let target = temp.join("cli-target");
     let status = Command::new(env!("CARGO"))
-        .args(["build", "--locked", "--offline", "-p", "oxidevault-cli", "--target-dir"])
+        .args([
+            "build",
+            "--locked",
+            "--offline",
+            "-p",
+            "oxidevault-cli",
+            "-p",
+            "oxidevault-tui",
+            "--target-dir",
+        ])
         .arg(&target)
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .status()

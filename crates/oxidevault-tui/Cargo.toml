@@ -1,0 +1,22 @@
+[package]
+name = "oxidevault-tui"
+description = "Read-only terminal view of this client's local access activity."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+oxidevault-access = { path = "../oxidevault-access" }
+ratatui = { version = "=0.30.2", default-features = false, features = ["crossterm", "layout-cache"] }
+crossterm = "=0.29.0"
+
+[target.'cfg(unix)'.dependencies]
+signal-hook = "=0.3.18"
+
+[dev-dependencies]
+insta = { version = "=1.49.0", default-features = false }
+
+[lints]
+workspace = true

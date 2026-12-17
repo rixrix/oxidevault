@@ -379,6 +379,13 @@ fn the_idle_lock_runs_on_its_timer_with_grants_present_and_ends_the_unmarked_one
     let mut waited = Duration::ZERO;
     while rig.app.read_with(rig.cx, |app, _| app.session().is_some()) {
         assert!(waited < Duration::from_secs(3 * 3600), "the idle lock never ran");
+        // The idle clock advances virtually. The per-pair refresh limit uses real time.
+        let peer = rig.peer();
+        match peer.exchange(Operation::ClientOverview {}, rig.cx) {
+            Outcome::Success(ResultBody::Overview { .. }) => {}
+            Outcome::Failure(Code::Busy) if !waited.is_zero() => {}
+            _ => panic!("expected overview or refresh limit"),
+        }
         rig.cx.background_executor.advance_clock(Duration::from_secs(10));
         rig.cx.run_until_parked();
         waited += Duration::from_secs(10);
@@ -437,6 +444,10 @@ fn a_covered_vault_serves_only_the_marked_grant_until_local_access_is_resumed(cx
     };
     let covered = |rig: &mut Rig<'_>| rig.app.read_with(rig.cx, |app, _| app.cover_view().is_some());
     assert!(covered(&mut rig) && rig.cx.debug_bounds("cover").is_some());
+    assert!(matches!(
+        rig.peer().exchange(Operation::ClientOverview {}, rig.cx),
+        Outcome::Failure(Code::Locked)
+    ));
     refuse_all_but_the_marked_grant(&mut rig, 2);
     assert!(
         rig.journal()

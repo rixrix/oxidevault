@@ -217,7 +217,15 @@ fn main() -> Result<()> {
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| std::path::PathBuf::from("target"));
         run(Command::new("cargo")
-            .args(["build", "--locked", "-p", "oxidevault-cli", "--target-dir"])
+            .args([
+                "build",
+                "--locked",
+                "-p",
+                "oxidevault-cli",
+                "-p",
+                "oxidevault-tui",
+                "--target-dir",
+            ])
             .arg(&target))?;
         tests.env("OV_TEST_CLI", target.join("debug/oxidevault-cli").canonicalize()?);
     }
