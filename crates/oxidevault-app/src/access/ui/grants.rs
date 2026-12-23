@@ -12,8 +12,8 @@ use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 
 use super::copy::CopyText;
 use super::{
-    Action, Cells, Col, Panel, ProjectName, breakable, command_text, compact_empty, environment_label, group, table,
-    tagged,
+    Action, Cells, Col, Panel, ProjectName, breakable, command_text, compact_empty, environment_label, group,
+    masking_text, table, tagged,
 };
 use crate::access::GrantRow;
 
@@ -127,6 +127,11 @@ impl Panel {
                 cells.put(
                     v_flex()
                         .child(self.said(format!("grant-program-{index}"), program).text_sm())
+                        .child(
+                            self.said(format!("grant-output-{index}"), masking_text(grant.masking))
+                                .text_xs()
+                                .text_color(muted),
+                        )
                         .when(grant.held, |el| {
                             el.child(
                                 self.said(format!("grant-held-{index}"), "Keeps working after lock")

@@ -3,6 +3,7 @@
 mod checkout;
 mod grants;
 mod launch;
+mod limiter;
 pub(crate) mod notify;
 mod overview;
 mod policy;
@@ -14,10 +15,12 @@ pub(crate) mod ui;
 
 use crate::session::Session;
 pub(crate) use grants::raw_monotonic;
+pub(crate) use limiter::PauseReason;
 pub(crate) use oxidevault_access::history::GrantEndReason;
-use oxidevault_access::history::{AdminKind, AdminRecord, GrantCreated, GrantRecord};
+use oxidevault_access::history::{AdminKind, AdminRecord, GrantCreated, GrantRecord, PairTarget};
 use oxidevault_access::protocol::{
-    self, Bearer, BindingState, Code, FillFields, FillOutcome, Operation, Release, ResultBody, Role, Secret,
+    self, Bearer, BindingState, Code, FillFields, FillOutcome, Masking, Operation, PairingUse, Release, ResultBody,
+    Role, Secret,
 };
 use oxidevault_access::template::{self, Value};
 use oxidevault_core::{AccessFieldError, EntryId, VaultService};
@@ -64,6 +67,8 @@ pub(crate) struct PromptSummary {
     /// The kind the client says it is, for a pairing request. `None` for other requests. The
     /// client's own label is only text on the card and never decides anything.
     pub pairing: Option<Role>,
+    /// The use a terminal pairing gets when the person confirms it.
+    pub pairing_use: Option<PairingUse>,
 }
 /// A login a fill may use. The user name is shown beside the title so two entries with one
 /// title can be told apart. The password is never read for the card.
@@ -84,6 +89,12 @@ pub(crate) struct RunSummary {
     /// Template keys set to literal text, in template order. A literal comes from the
     /// template file and never from the vault, so the card can name and show every one.
     pub literals: Vec<LiteralKey>,
+    /// Who works through the pairing that asks. `None`: the person has not said.
+    pub pairing_use: Option<PairingUse>,
+    /// How the client says the output is protected. The desktop cannot check it.
+    pub masking: Masking,
+    /// Seconds since the program file changed, when that is within the last 24 hours.
+    pub program_changed: Option<u64>,
 }
 /// One template key set to literal text: the key and the text the child receives.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -122,6 +133,8 @@ struct Enrollment {
     label: String,
     /// The label the client sent with `pair_begin`, already checked.
     client: Option<String>,
+    /// The use the client asked for. The person confirms it on the pairing card.
+    pairing_use: Option<PairingUse>,
     role: Role,
     expires: Instant,
     challenge: Option<(u64, String)>,
@@ -131,20 +144,33 @@ enum Decision {
     Project(ProjectAsk),
 }
 
+impl Decision {
+    /// The pairing that asked. A client that is still pairing is named `enrollment`.
+    fn pair(&self) -> &str {
+        match self {
+            Self::Release(plan) => &plan.peer,
+            Self::Project(ask) => &ask.pair,
+        }
+    }
+}
+
 struct Plan {
     peer: String,
     revision: u64,
     action: Action,
 }
 enum Action {
-    /// Role, comparison code, the desktop's label and the client's own label.
-    Pair(Role, String, String, Option<String>),
+    /// Role, comparison code, the desktop's label, the client's own label and the use that
+    /// the pairing gets, which only a terminal has.
+    Pair(Role, String, String, Option<String>, Option<PairingUse>),
     Launch {
         scope: launch::Scope,
         program: PathBuf,
         requested_program: String,
         identity: launch::Identity,
         argv: Vec<String>,
+        /// The level that applies, after the rule for an agent's pairing.
+        masking: Masking,
         bindings: Vec<Binding>,
         keys: Vec<PromptKey>,
     },
@@ -267,6 +293,8 @@ pub(crate) struct DesktopAccess {
     unheld: Option<Instant>,
     /// Projects the person paused. Their requests are answered `suspended`. Memory only.
     paused_projects: BTreeSet<ProjectKey>,
+    /// Request rates and pauses per client. It outlasts a lock.
+    limiter: limiter::Limiter,
     /// What held grants released with nobody watching, for the report at the next unlock.
     report: Vec<HeldRun>,
     /// Vault revision and time of the last check of every grant against the disk and vault.
@@ -285,12 +313,12 @@ fn console_owner() -> Option<u32> {
     use std::os::unix::fs::MetadataExt as _;
     fs::metadata("/dev/console").ok().map(|meta| meta.uid())
 }
-/// The build identifier the desktop reports in its answer to `authenticate`. The package
-/// version stands in until Phase 5 derives the identifier of the build itself.
+/// The build identifier the desktop reports in its answers to `authenticate` and
+/// `doctor_probe`.
 ///
 /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-API]
 fn desktop_build() -> String {
-    env!("CARGO_PKG_VERSION").to_owned()
+    oxidevault_access::build_id::current()
 }
 /// Why a request is refused: a code alone, or a code with the whole seconds until the
 /// client may ask again.
@@ -420,6 +448,7 @@ impl DesktopAccess {
             frozen: false,
             unheld: None,
             paused_projects: BTreeSet::new(),
+            limiter: limiter::Limiter::default(),
             report: vec![],
             grants_checked: None,
         }
@@ -626,6 +655,7 @@ impl DesktopAccess {
         self.enrollment = Some(Enrollment {
             label,
             client: None,
+            pairing_use: None,
             role,
             expires: now + Duration::from_secs(120),
             challenge: None,
@@ -772,10 +802,11 @@ impl DesktopAccess {
         let (id, Decision::Release(p)) = self.queue.visible(now)? else {
             return None;
         };
-        let caller = self
+        let asking = self
             .store
             .as_ref()
-            .and_then(|store| store.state.pairs.iter().find(|pair| pair.id == p.peer))
+            .and_then(|store| store.state.pairs.iter().find(|pair| pair.id == p.peer));
+        let caller = asking
             .map(|pair| {
                 format!(
                     "{} ({:?} · {})",
@@ -791,8 +822,16 @@ impl DesktopAccess {
         };
         let run = match &p.action {
             Action::Launch {
-                program, argv, keys, ..
+                program,
+                argv,
+                keys,
+                masking,
+                identity,
+                ..
             } => Some(RunSummary {
+                pairing_use: asking.and_then(|pair| pair.pairing_use),
+                masking: *masking,
+                program_changed: identity.changed_lately(clock()),
                 program: program.display().to_string(),
                 arguments: argv.clone(),
                 recipient: caller.clone(),
@@ -817,7 +856,7 @@ impl DesktopAccess {
             _ => None,
         };
         let (heading, details, choices) = match &p.action {
-            Action::Pair(role, code, label, client) => (
+            Action::Pair(role, code, label, client, _) => (
                 format!("Pair this {role:?} client?"),
                 // The label the client asked for is shown before the person allows it.
                 vec![
@@ -902,6 +941,10 @@ impl DesktopAccess {
                 Action::Pair(role, ..) => Some(*role),
                 _ => None,
             },
+            pairing_use: match &p.action {
+                Action::Pair(.., pairing_use) => *pairing_use,
+                _ => None,
+            },
         })
     }
     pub(crate) fn choose_login(&mut self, id: ApprovalId, entry: EntryId) -> Result<(), String> {
@@ -973,13 +1016,20 @@ impl DesktopAccess {
             .position(|w| w.id == id)
             .ok_or("This request is no longer active.")?;
         if !allow {
+            let asked = self.asking(id, now);
             self.queue.deny(id, now).map_err(|_| "This approval expired.")?;
             let w = self.waiting.remove(i);
             w.route.send(self.epoch(), Err(Code::Denied));
-            return describe(self.finish(&w.event, "denied", None));
+            let written = describe(self.finish(&w.event, "denied", None));
+            self.count_denial(asked, now);
+            return written;
         }
         let conn = self.waiting[i].route.connection;
+        let asked = self.asking(id, now);
         self.queue.approve(id, now).map_err(|_| "This approval expired.")?;
+        if let Some(pair) = asked {
+            self.limiter.allowed(&pair);
+        }
         let Decision::Release(plan) = self
             .queue
             .dispatch(id, conn, now, |p| p)
@@ -1021,10 +1071,10 @@ impl DesktopAccess {
         self.finish(&w.event, "intent", None)?;
         let conn = w.route.connection;
         match plan.action {
-            Action::Pair(role, _, label, client) => {
+            Action::Pair(role, _, label, client, pairing_use) => {
                 let bearer = Bearer::new(random_id()).map_err(|_| Code::Unavailable)?;
                 self.storage()?
-                    .add_labelled_pair(role, &label, client.as_deref(), bearer.expose())
+                    .add_labelled_pair(role, &label, client.as_deref(), pairing_use, bearer.expose())
                     .map_err(|_| Code::Unavailable)?;
                 self.finish(&w.event, "approved", None)?;
                 Ok(Some(ResultBody::Paired { bearer }))
@@ -1034,6 +1084,7 @@ impl DesktopAccess {
                 program,
                 identity,
                 argv,
+                masking,
                 bindings,
                 keys,
                 ..
@@ -1075,10 +1126,12 @@ impl DesktopAccess {
                     };
                     env.insert(key.clone(), value);
                 }
+                let pairing_use = self.stated_use(&plan.peer);
                 // Checked before a grant exists, so a result that cannot be sent creates none.
                 let ResultBody::Released { env, .. } = bounded(
                     &w.route.id,
                     ResultBody::Released {
+                        pairing_use,
                         env,
                         release: Release::Approved,
                     },
@@ -1120,6 +1173,7 @@ impl DesktopAccess {
                             program,
                             identity,
                             argv,
+                            masking,
                             keys: keys
                                 .iter()
                                 .filter_map(|key| match key {
@@ -1141,7 +1195,14 @@ impl DesktopAccess {
                         (release, Some(ordinal))
                     }
                 };
-                let body = match bounded(&w.route.id, ResultBody::Released { env, release }) {
+                let body = match bounded(
+                    &w.route.id,
+                    ResultBody::Released {
+                        pairing_use,
+                        env,
+                        release,
+                    },
+                ) {
                     Ok(body) => body,
                     Err(code) => {
                         if let Some(ordinal) = created {
@@ -1269,8 +1330,33 @@ impl DesktopAccess {
                 .storage()?
                 .authenticate(role, bearer.expose())
                 .ok_or(Code::Unpaired)?;
+            // A pairing keeps to its share of the connections. One whose worker has ended is
+            // no longer held, even if its closing message is still on the way.
+            let held = self
+                .peers
+                .iter()
+                .filter(|(held, (pair, _))| {
+                    *pair == peer && self.server.as_ref().is_none_or(|server| server.serving(**held))
+                })
+                .count();
+            if held >= server::CONNECTIONS_EACH {
+                return Err(Code::Busy.into());
+            }
             self.peers.insert(conn, (peer, role));
             return Ok(Some(ResultBody::Session { build: desktop_build() }));
+        }
+        // Before the overview, the locked path and any timed approval, so a client that must
+        // wait gets no card and no value whatever the state of the vault.
+        // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-9] [DES-SEC]
+        if let Some((peer, Role::Terminal)) = self.peers.get(&conn)
+            && limiter::counted(&op)
+        {
+            self.limiter
+                .admit(peer, now)
+                .map_err(|(code, wait)| Refusal::Wait(code, retry_seconds(wait)))?;
+        }
+        if let Operation::DoctorProbe { project, environment } = &op {
+            return Ok(Some(self.probe(s, conn, project.as_deref(), environment.as_deref())?));
         }
         if matches!(op, Operation::ClientOverview {}) {
             let (peer, role) = self.peers.get(&conn).ok_or(Code::Unpaired)?;
@@ -1329,7 +1415,11 @@ impl DesktopAccess {
         }
         let (svc, _, _) = vault(s)?;
         match op {
-            Operation::PairBegin { role, label } => {
+            Operation::PairBegin {
+                role,
+                label,
+                pairing_use,
+            } => {
                 if self.peers.contains_key(&conn) {
                     return Err(Code::Replay.into());
                 }
@@ -1340,6 +1430,10 @@ impl DesktopAccess {
                 {
                     return Err(Code::InvalidRequest.into());
                 }
+                // Only a terminal's pairing has a use.
+                if role != Role::Terminal && pairing_use.is_some() {
+                    return Err(Code::InvalidRequest.into());
+                }
                 let en = self
                     .enrollment
                     .as_mut()
@@ -1347,6 +1441,8 @@ impl DesktopAccess {
                     .ok_or(Code::Denied)?;
                 let code = format!("{:06}", rand::random_range(0..1_000_000));
                 en.client = label;
+                // A terminal that states none asks for a person's pairing, and the card says so.
+                en.pairing_use = (role == Role::Terminal).then(|| pairing_use.unwrap_or(PairingUse::Person));
                 en.challenge = Some((conn, code.clone()));
                 Ok(Some(ResultBody::PairCode { code }))
             }
@@ -1359,12 +1455,13 @@ impl DesktopAccess {
                 let role = en.role;
                 let label = en.label.clone();
                 let client = en.client.clone();
+                let pairing_use = en.pairing_use;
                 self.enrollment = None;
                 self.enqueue(
                     route,
                     "enrollment".into(),
                     s.revision,
-                    Action::Pair(role, code, label, client),
+                    Action::Pair(role, code, label, client, pairing_use),
                     now,
                 )?;
                 Ok(None)
@@ -1398,12 +1495,50 @@ impl DesktopAccess {
                         self.remember_project(&peer, &project, environment);
                         Ok(Some(ResultBody::Bindings { bindings }))
                     }
+                    // Names, purposes and states only. A literal's text stays in the template.
+                    // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-6] [NFR-1] [DES-API]
+                    Operation::Describe { project, environment } if role == Role::Terminal => {
+                        let environment = environment.as_deref();
+                        let project = self.registered_or_quiet(&peer, &project, environment, now)?;
+                        self.served(&project, environment)?;
+                        let parsed = launch::template(&project, environment)?.0;
+                        let keys = parsed
+                            .entries()
+                            .iter()
+                            .map(|(name, value)| {
+                                let (kind, alias, state) = match value {
+                                    Value::Literal(_) => (protocol::KeyKind::Literal, None, BindingState::Ready),
+                                    Value::Alias(alias) => (
+                                        protocol::KeyKind::Vault,
+                                        Some(alias.clone()),
+                                        if self.binding(s, &project, environment, alias, true).is_ok() {
+                                            BindingState::Ready
+                                        } else {
+                                            BindingState::Missing
+                                        },
+                                    ),
+                                };
+                                protocol::DescribedKey {
+                                    name: name.clone(),
+                                    kind,
+                                    alias,
+                                    purpose: parsed.purpose(name).map(str::to_owned),
+                                    state,
+                                }
+                            })
+                            .collect();
+                        self.remember_project(&peer, &project, environment);
+                        Ok(Some(bounded(&route.id, ResultBody::Described { keys })?))
+                    }
                     Operation::Launch {
                         project,
                         environment,
                         executable,
                         argv,
+                        masking,
                     } if role == Role::Terminal => {
+                        // Before anything is read or shown, and before an approval is looked for.
+                        let masking = self.applied(&peer, masking).ok_or(Code::WrongCapability)?;
                         self.admit(conn, Some(&peer))?;
                         let project = self.registered_or_quiet(&peer, &project, environment.as_deref(), now)?;
                         self.served(&project, environment.as_deref())?;
@@ -1422,10 +1557,14 @@ impl DesktopAccess {
                         if let Some(body) = self.grant_release(
                             Some(s),
                             route,
-                            &peer,
-                            (&scope.project, scope.environment.as_deref()),
-                            &program,
-                            &argv,
+                            &grants::Asked {
+                                pair: &peer,
+                                project: &scope.project,
+                                environment: scope.environment.as_deref(),
+                                program: &program,
+                                argv: &argv,
+                                masking,
+                            },
                         )? {
                             return Ok(Some(body));
                         }
@@ -1473,6 +1612,7 @@ impl DesktopAccess {
                                 requested_program: executable,
                                 identity,
                                 argv,
+                                masking,
                                 bindings,
                                 keys,
                             },
@@ -1656,7 +1796,13 @@ impl DesktopAccess {
             self.closed(conn);
             changed = true;
         }
-        for id in self.queue.expire_with(now, |decision| {
+        changed |= self.limiter.settle(now);
+        let mut ignored = Vec::new();
+        for id in self.queue.expire_with(now, |decision, shown| {
+            // A card that waited behind others and was never seen says nothing about anyone.
+            if shown {
+                ignored.push(decision.pair().to_owned());
+            }
             if let Decision::Project(ask) = decision {
                 self.declined
                     .insert(ask.pair.clone(), (ask.key.clone(), Code::Expired, now + DECLINED_QUIET));
@@ -1667,6 +1813,11 @@ impl DesktopAccess {
                 let w = self.waiting.remove(i);
                 w.route.send(self.epoch(), Err(Code::Expired));
                 let _ = self.finish(&w.event, "expired", None);
+            }
+        }
+        for pair in ignored {
+            if self.is_terminal(&pair) && self.limiter.unanswered(&pair, now) == limiter::Change::Client {
+                self.record_pause(&pair);
             }
         }
         let expired: Vec<_> = self
@@ -1909,6 +2060,11 @@ pub(crate) struct ClientRow {
     pub created: Option<String>,
     /// The label the client chose for itself at pairing, when it sent one.
     pub client_label: Option<String>,
+    /// Who works through a terminal's pairing. `None`: paired before the use existed, or a
+    /// browser, which has none.
+    pub pairing_use: Option<PairingUse>,
+    /// Why the limiter pauses this client, and until when.
+    pub pause: Option<(PauseReason, Instant)>,
     /// When the client last made a request, in any vault. UTC, RFC 3339. `None` when the
     /// record holds none, which is not the same as never: see [`Self::record_from`].
     pub last_request: Option<String>,
@@ -2077,6 +2233,60 @@ impl DesktopAccess {
 
     /// [`Self::registered_project`], except that an unknown project in its quiet time is
     /// answered as [`Self::project_outcome`] says, for `setup` and `run` alike.
+    /// Answer `doctor_probe`. A peer that has not authenticated learns the protocol version
+    /// and the build, and nothing about the vault. A project that is not added and a folder
+    /// that does not exist get the same answer.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-5] [DES-API] [DES-SEC]
+    fn probe(
+        &self,
+        s: Option<&Session>,
+        conn: u64,
+        project: Option<&str>,
+        environment: Option<&str>,
+    ) -> Result<ResultBody, Code> {
+        let stated = self.peers.get(&conn).and_then(|(pair, _)| self.pairing_use(pair));
+        let answer = |paired, vault, project| ResultBody::Probe {
+            pairing_use: stated.filter(|_| paired),
+            protocol: protocol::VERSION,
+            build: desktop_build(),
+            paired,
+            vault,
+            project,
+        };
+        let Some((_, role)) = self.peers.get(&conn) else {
+            return Ok(answer(false, None, None));
+        };
+        if *role != Role::Terminal {
+            return Err(Code::WrongCapability);
+        }
+        let open = s.is_some_and(|s| {
+            !self.locked
+                && !s.is_covered()
+                && vault(s).is_ok_and(|(_, path, root)| {
+                    self.vault_scope.as_ref().is_some_and(|(p, r)| *p == path && *r == root)
+                })
+        });
+        if !open {
+            return Ok(answer(true, Some(protocol::VaultState::Locked), None));
+        }
+        if self.paused {
+            return Err(Code::Suspended);
+        }
+        let state = project
+            .and_then(|path| self.registered_project(path, environment).ok())
+            .map(|path| {
+                if self.served(&path, environment).is_err() {
+                    protocol::ProjectState::Paused
+                } else if launch::read_template(&path, environment).is_err() {
+                    protocol::ProjectState::Unreadable
+                } else {
+                    protocol::ProjectState::Active
+                }
+            });
+        Ok(answer(true, Some(protocol::VaultState::Unlocked), state))
+    }
+
     fn registered_or_quiet(
         &self,
         pair: &str,
@@ -2141,7 +2351,9 @@ impl DesktopAccess {
     pub(crate) fn decline_project(&mut self, id: u64, now: Instant) -> Result<(), String> {
         let ask = self.take_project_request(id, now)?;
         self.declined
-            .insert(ask.pair, (ask.key, Code::Declined, now + DECLINED_QUIET));
+            .insert(ask.pair.clone(), (ask.key, Code::Declined, now + DECLINED_QUIET));
+        // **Not now** refuses a card, as **Deny** does.
+        self.count_denial(Some(ask.pair), now);
         Ok(())
     }
 
@@ -2153,6 +2365,7 @@ impl DesktopAccess {
     /// is missing or invalid, or the store cannot be written.
     pub(crate) fn confirm_project(&mut self, s: &Session, id: u64, now: Instant) -> Result<ProjectKey, String> {
         let ask = self.take_project_request(id, now)?;
+        self.limiter.allowed(&ask.pair);
         if !ask.route.peer_connected() || !self.peers.contains_key(&ask.route.connection) {
             return Err("The requesting terminal disconnected.".into());
         }
@@ -2416,7 +2629,214 @@ impl DesktopAccess {
         if !self.clients().iter().any(|client| client.id == id) {
             return Err("This client is no longer paired.".into());
         }
-        self.remove_record(id).map(|_| ())
+        self.remove_record(id)?;
+        self.limiter.forget(id);
+        Ok(())
+    }
+
+    /// The use the person gave this pairing, or `None` when they have not said.
+    fn pairing_use(&self, pair: &str) -> Option<PairingUse> {
+        self.store
+            .as_ref()?
+            .state
+            .pairs
+            .iter()
+            .find(|known| known.id == pair)?
+            .pairing_use
+    }
+
+    /// The use a launch answer names. One that is not set counts as a person's.
+    fn stated_use(&self, pair: &str) -> PairingUse {
+        self.pairing_use(pair).unwrap_or(PairingUse::Person)
+    }
+
+    /// The masking level that applies to a request of `pair`. An agent's pairing always masks
+    /// everything, and `None` refuses its request for no masking.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-API] [DES-SEC]
+    fn applied(&self, pair: &str, asked: Masking) -> Option<Masking> {
+        match (self.stated_use(pair), asked) {
+            (PairingUse::Person, level) => Some(level),
+            (PairingUse::Agent, Masking::Off) => None,
+            (PairingUse::Agent, _) => Some(Masking::Full),
+        }
+    }
+
+    /// Say who works through a terminal's pairing. Its timed approvals end and its waiting
+    /// request is cancelled, because both name the old use.
+    ///
+    /// # Errors
+    /// The client is no longer paired, is not a terminal, or the store cannot be written.
+    /// Then nothing has changed.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-SEC]
+    pub(crate) fn set_client_use(&mut self, id: &str, pairing_use: PairingUse, now: Instant) -> Result<(), String> {
+        if !self
+            .clients()
+            .iter()
+            .any(|client| client.id == id && client.role == Role::Terminal)
+        {
+            return Err("This client is no longer paired.".into());
+        }
+        describe(
+            self.storage()
+                .and_then(|store| store.set_pairing_use(id, pairing_use).map_err(|_| Code::Unavailable)),
+        )?;
+        self.end_grants(GrantEndReason::Stopped, |grant| grant.terms.pair == id);
+        self.cancel_waiting(Code::Cancelled, now, |plan| plan.peer == id);
+        self.cancel_project_asks(id, now);
+        self.close_unheld();
+        Ok(())
+    }
+
+    /// The pairing whose card this is. A client that is still pairing has none.
+    fn asking(&self, id: ApprovalId, now: Instant) -> Option<String> {
+        self.queue
+            .live(now)
+            .find(|(ticket, _)| *ticket == id)
+            .map(|(_, decision)| decision.pair().to_owned())
+    }
+
+    fn is_terminal(&self, pair: &str) -> bool {
+        self.store.as_ref().is_some_and(|store| {
+            store
+                .state
+                .pairs
+                .iter()
+                .any(|known| known.id == pair && known.role == Role::Terminal)
+        })
+    }
+
+    /// Count the person's refusal and pause what it says to pause.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-9] [DES-SEC]
+    fn count_denial(&mut self, pair: Option<String>, now: Instant) {
+        let Some(pair) = pair.filter(|pair| self.is_terminal(pair)) else {
+            return;
+        };
+        let before: BTreeSet<String> = self
+            .clients()
+            .into_iter()
+            .filter(|client| client.pause.is_some_and(|(_, until)| now < until))
+            .map(|client| client.id)
+            .collect();
+        match self.limiter.denied(&pair, now) {
+            limiter::Change::Nothing => {}
+            limiter::Change::Client => self.record_pause(&pair),
+            limiter::Change::All => {
+                self.end_waiting_terminals(now);
+                for client in self.clients() {
+                    if client.role == Role::Terminal && !before.contains(&client.id) {
+                        self.record_pause(&client.id);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Every terminal is paused: no card that already waits is shown either.
+    fn end_waiting_terminals(&mut self, now: Instant) {
+        let ended: Vec<_> = self
+            .queue
+            .live(now)
+            .filter(|(_, decision)| self.is_terminal(decision.pair()))
+            .map(|(id, decision)| match decision {
+                Decision::Release(_) => (id, None),
+                Decision::Project(ask) => (id, Some((ask.pair.clone(), ask.key.clone(), ask.route.connection))),
+            })
+            .collect();
+        let until = now + limiter::PAUSE;
+        for (id, project) in ended {
+            if let Some((pair, key, connection)) = project {
+                self.queue.disconnect(connection);
+                self.declined.insert(pair, (key, Code::CoolingDown, until));
+            } else if let Some(i) = self.waiting.iter().position(|w| w.id == id) {
+                let w = self.waiting.remove(i);
+                self.queue.disconnect(w.route.connection);
+                w.route
+                    .send_wait(self.epoch(), Code::CoolingDown, retry_seconds(limiter::PAUSE));
+                let _ = self.finish(&w.event, "cancelled", None);
+            }
+        }
+    }
+
+    fn record_pause(&mut self, pair: &str) {
+        self.record_client(pair, AdminRecord::ClientPaused);
+    }
+
+    /// A pause holds whether or not the history can be written.
+    fn record_client(&mut self, pair: &str, record: fn(PairTarget) -> AdminRecord) {
+        let target = PairTarget {
+            pair: pair.to_owned(),
+            role: Role::Terminal,
+        };
+        if let Ok(store) = self.storage() {
+            let _ = store.admin(record(target));
+        }
+    }
+
+    /// **Resume** on the Clients tab: lift the pause of one client, whatever its reason.
+    ///
+    /// # Errors
+    /// The client is not paused now.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-9] [DES-UI]
+    pub(crate) fn resume_client(&mut self, id: &str, now: Instant) -> Result<(), String> {
+        if !self.limiter.resume(id, now) {
+            return Err("This client is not paused.".into());
+        }
+        // A folder that was asked for during the pause may be asked for again.
+        self.declined
+            .retain(|pair, (_, code, _)| pair != id || *code != Code::CoolingDown);
+        self.record_client(id, AdminRecord::ClientResumed);
+        Ok(())
+    }
+
+    /// The person used the window, as the idle timer counts it.
+    pub(crate) fn person_is_back(&mut self, now: Instant) {
+        for pair in self.limiter.person_is_back(now) {
+            self.record_client(&pair, AdminRecord::ClientResumed);
+        }
+    }
+
+    /// Answer every waiting approval that `ends` names with `code`, so it cannot be answered
+    /// later. Every other request keeps waiting.
+    fn cancel_waiting(&mut self, code: Code, now: Instant, ends: impl Fn(&Plan) -> bool) {
+        let ended: Vec<ApprovalId> = self
+            .queue
+            .live(now)
+            .filter_map(|(id, decision)| match decision {
+                Decision::Release(plan) => ends(plan).then_some(id),
+                Decision::Project(_) => None,
+            })
+            .collect();
+        for id in ended {
+            if let Some(i) = self.waiting.iter().position(|w| w.id == id) {
+                let w = self.waiting.remove(i);
+                self.queue.disconnect(w.route.connection);
+                w.route.send(self.epoch(), Err(code));
+                let _ = self.finish(&w.event, "cancelled", None);
+            }
+        }
+    }
+
+    /// Drop each folder that `pair` asked to add and that still waits. Such a request has no
+    /// answer of its own: its client asks again, and is then told once that it was cancelled.
+    fn cancel_project_asks(&mut self, pair: &str, now: Instant) {
+        let asked: Vec<_> = self
+            .queue
+            .live(now)
+            .filter_map(|(_, decision)| match decision {
+                Decision::Project(ask) if ask.pair == pair => Some((ask.key.clone(), ask.route.connection)),
+                _ => None,
+            })
+            .collect();
+        for (key, connection) in asked {
+            // A client has one request at a time, so this ends nothing else.
+            self.queue.disconnect(connection);
+            self.declined
+                .insert(pair.to_owned(), (key, Code::Cancelled, now + DECLINED_QUIET));
+        }
     }
 
     /// Terminal and browser pairs in the order they were created.
@@ -2432,6 +2852,8 @@ impl DesktopAccess {
                 label: pair.label.clone(),
                 created: pair.created.clone(),
                 client_label: pair.client.clone(),
+                pairing_use: pair.pairing_use,
+                pause: self.limiter.standing(&pair.id),
                 last_request: store.last_request(&pair.id),
                 record_from: store.request_record_from(),
             })
@@ -2476,6 +2898,8 @@ pub(crate) struct GrantRow {
     pub use_limit: u32,
     /// Marked to keep working after the vault locks.
     pub held: bool,
+    /// How the output of each run is protected, as it was approved.
+    pub masking: Masking,
     /// Template keys that receive a vault field.
     pub keys: Vec<String>,
 }
@@ -2577,6 +3001,7 @@ impl DesktopAccess {
                 used: grant.used,
                 use_limit: grant.limit,
                 held: grant.held(),
+                masking: grant.terms.masking,
                 keys: grant.terms.keys.clone(),
             })
             .collect()
@@ -2648,26 +3073,11 @@ impl DesktopAccess {
         // connections stay open: pausing one project interrupts no other.
         let asked =
             |project: &Path, environment: &Option<String>| project == key.path && *environment == key.environment;
-        let ended: Vec<ApprovalId> = self
-            .queue
-            .live(now)
-            .filter_map(|(id, decision)| match decision {
-                Decision::Release(plan) => match &plan.action {
-                    Action::Launch { scope, .. } if asked(&scope.project, &scope.environment) => Some(id),
-                    Action::Workflow { binding, .. } if asked(&binding.project, &binding.environment) => Some(id),
-                    _ => None,
-                },
-                Decision::Project(_) => None,
-            })
-            .collect();
-        for id in ended {
-            if let Some(i) = self.waiting.iter().position(|w| w.id == id) {
-                let w = self.waiting.remove(i);
-                self.queue.disconnect(w.route.connection);
-                w.route.send(self.epoch(), Err(Code::Suspended));
-                let _ = self.finish(&w.event, "cancelled", None);
-            }
-        }
+        self.cancel_waiting(Code::Suspended, now, |plan| match &plan.action {
+            Action::Launch { scope, .. } => asked(&scope.project, &scope.environment),
+            Action::Workflow { binding, .. } => asked(&binding.project, &binding.environment),
+            _ => false,
+        });
     }
 
     pub(crate) fn resume_project(&mut self, key: &ProjectKey) {
@@ -3129,18 +3539,13 @@ impl DesktopAccess {
         &mut self,
         s: Option<&Session>,
         route: &Arc<Route>,
-        pair: &str,
-        (project, environment): (&Path, Option<&str>),
-        program: &Path,
-        argv: &[String],
+        asked: &grants::Asked<'_>,
     ) -> Result<Option<ResultBody>, Code> {
-        let Some(ordinal) = self.grants.covering(pair, project, environment, program, argv) else {
+        let (pair, environment) = (asked.pair, asked.environment);
+        // Without the vault only a holder can serve. Any other grant waits.
+        let Some(ordinal) = self.grants.covering(asked, s.is_none()) else {
             return Ok(None);
         };
-        // Without the vault only a holder can serve. Any other grant waits.
-        if s.is_none() && !self.grants.get(ordinal).is_some_and(grants::Grant::held) {
-            return Ok(None);
-        }
         // One release at a time per connection. A client that takes releases and never
         // acknowledges them would otherwise pile up unresolved records, which are never
         // rotated out, until the journal accepts no write from anyone.
@@ -3161,7 +3566,8 @@ impl DesktopAccess {
         // here, and the request is treated as one no grant covers.
         if let Some(reason) = self.grant_fault(s, ordinal, clock) {
             self.end_grant(ordinal, reason);
-            return Ok(None);
+            // Another approval of the same command, at another level, may still cover it.
+            return self.grant_release(s, route, asked);
         }
         let Some(grant) = self.grants.get(ordinal) else {
             return Ok(None);
@@ -3272,6 +3678,7 @@ impl DesktopAccess {
         bounded(
             request,
             ResultBody::Released {
+                pairing_use: self.stated_use(&terms.pair),
                 env,
                 release: Release::Granted {
                     expires_at: terms.expires_at,
@@ -3302,17 +3709,26 @@ impl DesktopAccess {
                 environment,
                 executable,
                 argv,
+                masking,
             } => {
                 self.admit(conn, Some(&pair))?;
+                // No answer of its own: a locked desktop tells nothing.
+                let masking = self.applied(&pair, masking).ok_or(refusal)?;
                 let (Ok(project), Ok(program)) = (
                     launch::project(Path::new(&project)),
                     PathBuf::from(executable).canonicalize(),
                 ) else {
                     return Err(refusal);
                 };
-                self.grant_release(None, route, &pair, (&project, environment.as_deref()), &program, &argv)?
-                    .map(Some)
-                    .ok_or(refusal)
+                let asked = grants::Asked {
+                    pair: &pair,
+                    project: &project,
+                    environment: environment.as_deref(),
+                    program: &program,
+                    argv: &argv,
+                    masking,
+                };
+                self.grant_release(None, route, &asked)?.map(Some).ok_or(refusal)
             }
             Operation::LaunchAck { .. } | Operation::LaunchFailed { .. } => self.receipt(conn, op),
             _ => Err(refusal),
@@ -3514,6 +3930,8 @@ mod tests {
         // The console belongs to this user whoever runs the tests. The user switch tests
         // set their own owner.
         access.console_owner = Box::new(|| Some(nix::unistd::geteuid().as_raw()));
+        // Most tests answer many cards in a moment. The limiter's own tests turn it on.
+        access.limiter = limiter::Limiter::off();
         session.read_with(cx, |s, _| access.enable(s)).expect("enable");
         Desk {
             setup_connections: vec![],
@@ -3726,6 +4144,7 @@ mod tests {
             self.send(
                 connection,
                 Operation::Launch {
+                    masking: oxidevault_access::protocol::Masking::Off,
                     project: project.to_str().expect("test path").into(),
                     environment: None,
                     executable: executable.into(),
@@ -3799,6 +4218,7 @@ mod tests {
         let start = Instant::now();
         let project = desk.project.to_str().unwrap().to_owned();
         let launch = || Operation::Launch {
+            masking: oxidevault_access::protocol::Masking::Off,
             project: project.clone(),
             environment: None,
             executable: "/bin/echo".into(),
@@ -4217,6 +4637,7 @@ mod tests {
             desk.send(
                 connection,
                 Operation::Launch {
+                    masking: oxidevault_access::protocol::Masking::Off,
                     project,
                     environment: Some(environment.into()),
                     executable: "/bin/echo".into(),
@@ -4283,6 +4704,7 @@ mod tests {
         desk.client(1, Role::Terminal, "Synthetic terminal");
         let project = desk.project.to_str().expect("test path").to_owned();
         let launch = |environment: Option<&str>| Operation::Launch {
+            masking: oxidevault_access::protocol::Masking::Off,
             project: project.clone(),
             environment: environment.map(str::to_owned),
             executable: "/bin/echo".into(),
@@ -4499,6 +4921,7 @@ mod tests {
             (
                 "launch",
                 Operation::Launch {
+                    masking: oxidevault_access::protocol::Masking::Off,
                     project: path.clone(),
                     environment: None,
                     executable: "/bin/echo".into(),
@@ -4564,9 +4987,225 @@ mod tests {
         let Ok(Some(ResultBody::Session { build })) = sent.result else {
             panic!("expected the session answer");
         };
-        assert_eq!(build, env!("CARGO_PKG_VERSION"));
+        assert_eq!(build, oxidevault_access::build_id::current());
         assert!(protocol::valid_build(&build));
         assert!(desk.access.peers.contains_key(&1));
+    }
+
+    /// The probe tells an unpaired peer nothing about the vault, and a pair only the state.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-5] [DES-API]
+    #[gpui::test]
+    fn the_probe_answers_by_what_the_peer_may_know(cx: &mut TestAppContext) {
+        use protocol::{ProjectState, VaultState};
+        let (mut desk, _) = Desk::ready(cx);
+        desk.client(8, Role::Browser, "Browser");
+        let known = desk.project.to_str().expect("test path").to_owned();
+        let probe = |desk: &mut Desk, conn, path: Option<&str>, cx: &mut TestAppContext| {
+            let op = Operation::DoctorProbe {
+                project: path.map(str::to_owned),
+                environment: None,
+            };
+            match desk.send(conn, op, cx).result {
+                Ok(Some(ResultBody::Probe {
+                    pairing_use: None,
+                    protocol,
+                    build,
+                    paired,
+                    vault,
+                    project,
+                })) => {
+                    assert_eq!((protocol, build), (protocol::VERSION, desktop_build()));
+                    Ok((paired, vault, project))
+                }
+                Err(Refusal::Code(code)) => Err(code),
+                _ => panic!("unexpected answer"),
+            }
+        };
+        let open = Some(VaultState::Unlocked);
+        assert_eq!(probe(&mut desk, 77, Some(&known), cx), Ok((false, None, None)));
+        assert_eq!(probe(&mut desk, 8, None, cx), Err(Code::WrongCapability));
+        assert_eq!(probe(&mut desk, 1, None, cx), Ok((true, open, None)));
+        assert_eq!(
+            probe(&mut desk, 1, Some("/synthetic/absent"), cx),
+            Ok((true, open, None))
+        );
+        assert_eq!(
+            probe(&mut desk, 1, Some(&known), cx),
+            Ok((true, open, Some(ProjectState::Active)))
+        );
+        fs::remove_file(desk.project.join(".env.oxidevault")).expect("template");
+        assert_eq!(
+            probe(&mut desk, 1, Some(&known), cx),
+            Ok((true, open, Some(ProjectState::Unreadable)))
+        );
+        let key = desk.key(None);
+        desk.access.paused_projects.insert(key);
+        assert_eq!(
+            probe(&mut desk, 1, Some(&known), cx),
+            Ok((true, open, Some(ProjectState::Paused)))
+        );
+        // Asking raised no card.
+        assert!(desk.access.pending(Instant::now()).is_none());
+        desk.access.locked = true;
+        assert_eq!(
+            probe(&mut desk, 1, Some(&known), cx),
+            Ok((true, Some(VaultState::Locked), None))
+        );
+        assert_eq!(probe(&mut desk, 77, None, cx), Ok((false, None, None)));
+    }
+
+    /// `describe` lists the fixture project, releases nothing and raises no card.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-6] [NFR-1]
+    #[gpui::test]
+    fn describe_lists_keys_and_purposes_and_no_value(cx: &mut TestAppContext) {
+        use protocol::KeyKind;
+        let (mut desk, _) = Desk::ready(cx);
+        desk.client(8, Role::Browser, "Browser");
+        desk.template(
+            None,
+            "# Which mode\nMODE=SYNTHETIC_LITERAL\n# Token for the API\nSAMPLE={{sample}}\nOTHER={{other}}\n",
+        );
+        let path = desk.project.to_str().expect("test path").to_owned();
+        let op = |project: &str| Operation::Describe {
+            project: project.to_owned(),
+            environment: None,
+        };
+        let Ok(Some(ResultBody::Described { keys })) = desk.send(1, op(&path), cx).result else {
+            panic!("expected the listing");
+        };
+        let shown: Vec<_> = keys
+            .iter()
+            .map(|key| {
+                (
+                    key.name.as_str(),
+                    key.kind,
+                    key.alias.as_deref(),
+                    key.purpose.as_deref(),
+                    key.state,
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("MODE", KeyKind::Literal, None, Some("Which mode"), BindingState::Ready),
+                ("OTHER", KeyKind::Vault, Some("other"), None, BindingState::Missing),
+                (
+                    "SAMPLE",
+                    KeyKind::Vault,
+                    Some("sample"),
+                    Some("Token for the API"),
+                    BindingState::Ready
+                ),
+            ]
+        );
+        let encoded = serde_json::to_string(&keys).expect("keys");
+        for hidden in ["SYNTHETIC_LITERAL", "Example Login", "Password"] {
+            assert!(!encoded.contains(hidden));
+        }
+        assert!(desk.access.pending(Instant::now()).is_none(), "no approval is asked");
+        assert_eq!(desk.send(1, op("/private/tmp"), cx).code(), Some(Code::MissingBinding));
+        assert_eq!(desk.send(8, op(&path), cx).code(), Some(Code::WrongCapability));
+        assert_eq!(desk.send(77, op(&path), cx).code(), Some(Code::Unpaired));
+        desk.access.locked = true;
+        assert_eq!(desk.send(1, op(&path), cx).code(), Some(Code::Locked));
+    }
+
+    /// [FR-6] [NFR-1] No form of a commented-out assignment leaves the desktop, and a name is
+    /// listed up to the length the protocol carries.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-6] [NFR-1] [DES-API]
+    #[gpui::test]
+    fn describe_withholds_commented_assignments_and_bounds_names(cx: &mut TestAppContext) {
+        let (mut desk, _) = Desk::ready(cx);
+        let path = desk.project.to_str().expect("test path").to_owned();
+        let mut describe = |template: &str, cx: &mut TestAppContext| {
+            desk.template(None, template);
+            let op = Operation::Describe {
+                project: path.clone(),
+                environment: None,
+            };
+            desk.send(1, op, cx).result
+        };
+        let text = "# export\tOLD=SYNTHETIC_OLD\nSAMPLE={{sample}}\n# # OLD=SYNTHETIC_OLD\nB=1\n# Set MODE=test\nC=1\n";
+        let Ok(Some(ResultBody::Described { keys })) = describe(text, cx) else {
+            panic!("expected the listing");
+        };
+        let encoded = serde_json::to_string(&keys).expect("keys");
+        assert!(!encoded.contains("SYNTHETIC_OLD") && !format!("{keys:?}").contains("SYNTHETIC_OLD"));
+        assert!(encoded.contains("Set MODE=test"));
+        for (length, listed) in [(128, true), (129, false)] {
+            let answer = describe(&format!("{}=1\n", "K".repeat(length)), cx);
+            assert_eq!(
+                matches!(answer, Ok(Some(ResultBody::Described { .. }))),
+                listed,
+                "{length}"
+            );
+        }
+    }
+
+    /// [FR-6] The sample project of the walkthrough: three vault-backed keys and one literal,
+    /// each with the purpose its comment gives.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-6] [NFR-1]
+    #[gpui::test]
+    fn describe_lists_the_sample_project(cx: &mut TestAppContext) {
+        use protocol::KeyKind;
+        let (mut desk, _) = Desk::ready(cx);
+        desk.template(None, include_str!("../../../../fixtures/local-access/.env.oxidevault"));
+        let op = Operation::Describe {
+            project: desk.project.to_str().expect("test path").to_owned(),
+            environment: None,
+        };
+        let Ok(Some(ResultBody::Described { keys })) = desk.send(1, op, cx).result else {
+            panic!("expected the listing");
+        };
+        let shown: Vec<_> = keys
+            .iter()
+            .map(|key| {
+                (
+                    key.name.as_str(),
+                    key.kind,
+                    key.alias.as_deref(),
+                    key.purpose.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (
+                    "APP_MODE",
+                    KeyKind::Literal,
+                    None,
+                    Some("Which mode the sample project runs in")
+                ),
+                (
+                    "DEMO_TOKEN",
+                    KeyKind::Vault,
+                    Some("demo_value"),
+                    Some("Token for the example service")
+                ),
+                (
+                    "DEMO_USER",
+                    KeyKind::Vault,
+                    Some("demo_user"),
+                    Some("User name for the example service")
+                ),
+                (
+                    "MAIL_TOKEN",
+                    KeyKind::Vault,
+                    Some("mail_value"),
+                    Some("Token for the example mail service")
+                ),
+            ]
+        );
+        assert!(
+            !serde_json::to_string(&keys).expect("keys").contains("local"),
+            "the literal is not shown"
+        );
     }
 
     #[gpui::test]

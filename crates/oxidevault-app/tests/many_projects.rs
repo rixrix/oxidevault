@@ -111,6 +111,7 @@ impl Scope {
 
     fn launch(&self, argument: &str) -> Operation {
         Operation::Launch {
+            masking: oxidevault_access::protocol::Masking::Off,
             project: self.path(),
             environment: self.environment.map(str::to_owned),
             executable: "/bin/echo".into(),
@@ -479,6 +480,8 @@ impl<'a> Rig<'a> {
     /// Ask as one client and answer the card with **Allow once**, or return the refusal
     /// when the desktop answers without a card.
     fn ask(&mut self, client: usize, scope: &Scope, argument: &str) -> Answer {
+        // Inside the 30 requests a minute that one client may make.
+        self.cx.background_executor.advance_clock(Duration::from_millis(2_100));
         let peer = self.peer(client);
         peer.send(scope.launch(argument));
         let end = Instant::now() + Duration::from_secs(20);
@@ -734,6 +737,29 @@ fn the_sixth_to_eighth_request_queue_in_arrival_order_and_the_ninth_names_the_li
     rig.finish();
 }
 
+/// [FR-9] of Sprint 10: one pairing holds at most four of the connections, and another client
+/// still connects. A connection that ends gives its place back.
+#[gpui::test]
+fn one_client_cannot_hold_more_than_its_share_of_the_connections(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(2, false, cx);
+    let mut held: Vec<Peer> = (0..4).map(|_| rig.peer(0)).collect();
+    for _ in 0..3 {
+        let (_refused, login) = rig.login(0);
+        assert!(matches!(login, Outcome::Failure(Code::Busy)));
+    }
+    let other = rig.peer(1);
+    let list = other.exchange(Operation::ListProjects {}, rig.cx);
+    assert!(matches!(list, Outcome::Success(ResultBody::Projects { .. })));
+    held.pop();
+    let end = Instant::now() + Duration::from_secs(20);
+    while !matches!(rig.login(0).1, Outcome::Success(ResultBody::Session { .. })) {
+        assert!(Instant::now() < end, "the place never came back");
+        pump(rig.cx);
+    }
+    drop(held);
+    rig.finish();
+}
+
 /// Criterion 3: every ordered pair of the ten scopes, five folders with two environments
 /// each. A request from scope A that uses what scope B declares never receives B's value.
 #[gpui::test]
@@ -842,7 +868,7 @@ fn a_grant_for_one_projects_command_never_covers_another_project(cx: &mut TestAp
 
     // The same client, project, program and argument: covered, with no card.
     let again = rig.peer(0);
-    let Outcome::Success(ResultBody::Released { env, release }) =
+    let Outcome::Success(ResultBody::Released { env, release, .. }) =
         again.exchange(scopes[0].launch("synthetic-granted"), rig.cx)
     else {
         panic!("the granted plan was not served");

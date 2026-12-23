@@ -6,12 +6,14 @@ use std::collections::BTreeMap;
 use std::io::{self, ErrorKind, Read, Write};
 
 use oxidevault_access::protocol::{
-    BindingState, Code, Incoming, ListedEnvironment, Operation, Release, Reply, ResultBody, Role, Secret,
-    read_incoming, write_reply, write_unsupported_version,
+    BindingState, Code, Incoming, ListedEnvironment, Operation, PairingUse, ProjectState, Release, Reply, ResultBody,
+    Role, Secret, VERSION, VaultState, read_incoming, write_reply, write_unsupported_version,
 };
 
-/// The build identifier the scripted desktop reports when a client authenticates.
-pub(crate) const SYNTHETIC_BUILD: &str = "0.2.6+synthetic";
+/// The build identifier the scripted desktop reports when a client authenticates: a development
+/// build of the workspace's version. It cannot be compared with a client of any build, so a
+/// script gives the same answer whether or not the test run has an identifier.
+pub(crate) const SYNTHETIC_BUILD: &str = concat!(env!("CARGO_PKG_VERSION"), "+dev");
 
 /// What the broker knows about one environment of the project. `None` is the default one.
 pub(crate) struct Environment {
@@ -31,6 +33,8 @@ pub(crate) struct Script {
     /// Why a `launch` releases: `Release::Approved`, or the facts of a grant that covers
     /// every launch of this script.
     pub(crate) release: Release,
+    /// Whose pairing this is, as the desktop holds it.
+    pub(crate) pairing_use: PairingUse,
     /// The answer to `list_projects`. `Ok` rows are sorted and cut to the protocol's bounds.
     pub(crate) projects: Result<Vec<ListedEnvironment>, Code>,
 }
@@ -57,6 +61,20 @@ impl Script {
                 Err(Code::Unpaired)
             };
         }
+        if let Operation::DoctorProbe { project, environment } = operation {
+            let known = project
+                .as_ref()
+                .is_some_and(|project| self.environment(project, environment.as_ref()).is_ok());
+            let paired = authenticated.is_some();
+            return Ok(ResultBody::Probe {
+                pairing_use: (paired && self.pairing_use == PairingUse::Agent).then_some(PairingUse::Agent),
+                protocol: VERSION,
+                build: SYNTHETIC_BUILD.into(),
+                paired,
+                vault: paired.then_some(VaultState::Unlocked),
+                project: (paired && known).then_some(ProjectState::Active),
+            });
+        }
         let Some(role) = *authenticated else {
             return Err(Code::Unpaired);
         };
@@ -64,6 +82,14 @@ impl Script {
             return Err(Code::WrongCapability);
         }
         match operation {
+            Operation::ClientOverview {} => Ok(ResultBody::overview(
+                VaultState::Unlocked,
+                None,
+                None,
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            )),
             Operation::ListProjects {} => self.projects.clone().map(ResultBody::projects),
             Operation::CheckBindings { project, environment } => Ok(ResultBody::Bindings {
                 bindings: self.environment(project, environment.as_ref())?.bindings.clone(),
@@ -75,6 +101,7 @@ impl Script {
             } => {
                 let values = self.environment(project, environment.as_ref())?.release.clone()?;
                 Ok(ResultBody::Released {
+                    pairing_use: self.pairing_use,
                     env: values.into_iter().map(|(k, v)| (k, Secret::new(v))).collect(),
                     release: self.release,
                 })

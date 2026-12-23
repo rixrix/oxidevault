@@ -10,13 +10,24 @@
 //! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-1] [FR-2] [FR-4] [FR-5] [FR-9] [FR-10] [FR-15] [FR-17] [DES-OUTPUT]
 //! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-4] [NFR-2] [DES-ERR] [DES-API]
 
+mod agent;
 mod args;
 #[cfg(target_os = "macos")]
 mod client;
+#[cfg(target_os = "macos")]
+mod describe;
+#[cfg(target_os = "macos")]
+mod diagnose;
 mod guide;
+#[cfg(target_os = "macos")]
+mod interpreter;
+#[cfg(target_os = "macos")]
+mod mask;
 mod render;
 #[cfg(target_os = "macos")]
 mod run;
+#[cfg(target_os = "macos")]
+mod spawn;
 #[cfg(target_os = "macos")]
 mod status;
 mod watch;
@@ -90,7 +101,7 @@ impl Failure {
             Code::Busy => (3, "busy"),
             // The two waits carry the seconds. `Failure::refusal` words them with the wait.
             Code::ClientLimited => (7, "too many requests from this client"),
-            Code::CoolingDown => (7, "client paused after repeated denials"),
+            Code::CoolingDown => (7, "client paused after denials or no answer"),
             Code::Unavailable => (3, "OxideVault is not accepting requests"),
             Code::ResultTooLarge => (5, "result exceeds the local message limit"),
             Code::MissingBinding => (3, "missing binding"),
@@ -153,6 +164,14 @@ impl Failure {
     }
 }
 
+/// What the person asked for about masking on the command line.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Asked {
+    Default,
+    Mask,
+    NoMask,
+}
+
 /// The template a command reads and the environment its requests carry.
 #[cfg_attr(
     not(target_os = "macos"),
@@ -179,13 +198,44 @@ enum Command {
     Version,
     Watch,
     Completions(clap_complete::Shell),
-    Check { offline: bool, scope: Scope },
-    Status { json: bool, all: bool, scope: Scope },
-    Projects { json: bool },
-    Setup { scope: Scope },
-    Pair,
-    Run { scope: Scope, child: Vec<OsString> },
-    WorkflowStatus { binding: String, revision: String },
+    Check {
+        offline: bool,
+        scope: Scope,
+    },
+    Status {
+        json: bool,
+        all: bool,
+        scope: Scope,
+    },
+    Diagnose {
+        json: bool,
+        skill_build: Option<String>,
+        program: Option<OsString>,
+    },
+    Describe {
+        json: bool,
+        scope: Scope,
+    },
+    Projects {
+        json: bool,
+    },
+    Setup {
+        scope: Scope,
+    },
+    Pair {
+        /// Ask for a pairing that an agent uses. The person decides on the desktop.
+        agent: bool,
+    },
+    Run {
+        scope: Scope,
+        masking: Asked,
+        child: Vec<OsString>,
+    },
+    AgentShow(agent::Text),
+    WorkflowStatus {
+        binding: String,
+        revision: String,
+    },
 }
 
 fn main() -> ExitCode {
@@ -217,6 +267,7 @@ fn dispatch(command: Command) -> Result<(), Failure> {
             | Command::Version
             | Command::Watch
             | Command::Completions(_)
+            | Command::AgentShow(_)
             | Command::Check { offline: true, .. }
     ) && let Err(failure) = client::select_label()
     {
@@ -225,6 +276,10 @@ fn dispatch(command: Command) -> Result<(), Failure> {
             Command::Status { json: true, all, scope } => {
                 status::refused((!all).then_some(scope), failure, &mut io::stdout().lock())
             }
+            Command::Describe { json: true, scope } => {
+                describe::refused(true, scope, failure, &mut io::stdout().lock())
+            }
+            Command::Diagnose { json: true, .. } => diagnose::refused(failure, &mut io::stdout().lock()),
             _ => Err(failure),
         };
     }
@@ -232,6 +287,7 @@ fn dispatch(command: Command) -> Result<(), Failure> {
     match command {
         Command::Watch => watch::launch(),
         Command::Completions(shell) => args::completions(shell, output),
+        Command::AgentShow(text) => agent::show(text, output),
         Command::Help(topic) => {
             write!(output, "{}", render::fit(guide::help(topic).to_owned())).map_err(|_| Failure::transport())
         }
@@ -242,13 +298,21 @@ fn dispatch(command: Command) -> Result<(), Failure> {
         #[cfg(target_os = "macos")]
         Command::Status { json, all, scope } => status::status(json, all, &scope, output),
         #[cfg(target_os = "macos")]
+        Command::Diagnose {
+            json,
+            skill_build,
+            program,
+        } => diagnose::diagnose(json, skill_build.as_deref(), program.as_ref(), output),
+        #[cfg(target_os = "macos")]
+        Command::Describe { json, scope } => describe::describe(json, &scope, output),
+        #[cfg(target_os = "macos")]
         Command::Projects { json } => status::projects(json, output),
         #[cfg(target_os = "macos")]
         Command::Setup { scope } => status::setup(&scope, output),
         #[cfg(target_os = "macos")]
-        Command::Pair => client::pair(output),
+        Command::Pair { agent } => client::pair(agent, output),
         #[cfg(target_os = "macos")]
-        Command::Run { scope, child } => run::launch(&child, &scope),
+        Command::Run { scope, masking, child } => run::launch(&child, &scope, masking),
         #[cfg(target_os = "macos")]
         Command::WorkflowStatus { binding, revision } => {
             use oxidevault_access::protocol::{Operation, ResultBody};
@@ -278,16 +342,22 @@ fn dispatch(command: Command) -> Result<(), Failure> {
         // Local access is offered only where its transport is qualified.
         #[cfg(not(target_os = "macos"))]
         Command::Status { .. }
+        | Command::Diagnose { .. }
+        | Command::Describe { .. }
         | Command::Projects { .. }
         | Command::Setup { .. }
-        | Command::Pair
+        | Command::Pair { .. }
         | Command::Run { .. }
         | Command::WorkflowStatus { .. } => Err(Failure::remote(Code::Unavailable)),
     }
 }
 
 fn read_template(scope: &Scope) -> Result<Template, Failure> {
-    let file = template::open_file(scope.file.as_ref()).map_err(|err| {
+    parse_template(open_template(scope)?, scope)
+}
+
+fn open_template(scope: &Scope) -> Result<std::fs::File, Failure> {
+    template::open_file(scope.file.as_ref()).map_err(|err| {
         if err.kind() == io::ErrorKind::InvalidInput {
             return Failure::input(&format!("{} must be a regular project file", scope.file))
                 .with_next(guide::template_irregular(&scope.file))
@@ -296,7 +366,10 @@ fn read_template(scope: &Scope) -> Result<Template, Failure> {
         Failure::input(&format!("cannot open {} in the working directory", scope.file))
             .with_next(guide::template_absent(&scope.file))
             .with_state(StatusError::NoTemplate)
-    })?;
+    })
+}
+
+fn parse_template(file: impl io::Read, scope: &Scope) -> Result<Template, Failure> {
     Template::read(file).map_err(|e| {
         Failure::input(&e.to_string())
             .with_next(guide::template_syntax(&scope.file))

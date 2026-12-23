@@ -134,6 +134,7 @@ fn foreground_cli_runs_child_once_and_preserves_exit_code() -> io::Result<()> {
                 &Reply::success(
                     req.id(),
                     ResultBody::Released {
+                        pairing_use: oxidevault_access::protocol::PairingUse::Person,
                         env: BTreeMap::from([
                             ("OV_CLI_CHILD_MODE".into(), Secret::new("1".into())),
                             ("TEST_VALUE".into(), Secret::new(MARKER.into())),
@@ -262,6 +263,7 @@ fn python_child_reads_a_real_terminal_and_returns_its_own_status() -> io::Result
         &Reply::success(
             req.id(),
             ResultBody::Released {
+                pairing_use: oxidevault_access::protocol::PairingUse::Person,
                 env: BTreeMap::from([("TEST_VALUE".into(), Secret::new("x".repeat(13)))]),
                 release: oxidevault_access::protocol::Release::Approved,
             },
@@ -313,6 +315,7 @@ fn an_acknowledged_release_still_refuses_an_implicit_shell_or_replaced_project()
             &Reply::success(
                 launch.id(),
                 ResultBody::Released {
+                    pairing_use: oxidevault_access::protocol::PairingUse::Person,
                     env: BTreeMap::from([("TEST_VALUE".into(), Secret::new("SYNTHETIC_LOCAL_MARKER".into()))]),
                     release: oxidevault_access::protocol::Release::Approved,
                 },

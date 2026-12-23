@@ -7,7 +7,7 @@ use clap::{Arg, ArgAction, Command as Parser};
 use clap_complete::Shell;
 use oxidevault_access::template;
 
-use super::{Command, Failure, Scope, Topic, guide};
+use super::{Asked, Command, Failure, Scope, Topic, agent, guide};
 
 /// Build the scope from an optional `--env` name. The name is checked here, while the
 /// arguments are parsed, so an invalid one never reaches a path, a file or a socket.
@@ -39,20 +39,35 @@ fn parser() -> Parser {
                 .arg(flag("json"))
                 .arg(flag("all").conflicts_with("env")),
         )
+        .subcommand(
+            Parser::new("diagnose")
+                .visible_alias("doctor")
+                .arg(flag("json"))
+                .arg(Arg::new("skill-build").long("skill-build")),
+        )
+        .subcommand(Parser::new("describe").arg(env()).arg(flag("json")))
         .subcommand(Parser::new("projects").arg(flag("json")))
         .subcommand(Parser::new("setup").arg(env()))
-        .subcommand(Parser::new("pair"))
+        .subcommand(Parser::new("pair").arg(flag("agent")))
         .subcommand(Parser::new("watch"))
-        .subcommand(Parser::new("run").arg(env()))
+        .subcommand(
+            Parser::new("run")
+                .arg(env())
+                .arg(flag("mask").conflicts_with("no-mask"))
+                .arg(flag("no-mask")),
+        )
         .subcommand(
             Parser::new("completions").arg(Arg::new("shell").required(true).value_parser(["bash", "zsh", "fish"])),
         )
         .subcommand(
-            Parser::new("agent").subcommand_required(true).subcommand(
-                Parser::new("workflow-status")
-                    .arg(Arg::new("binding").long("binding").required(true))
-                    .arg(Arg::new("ref").long("ref").required(true)),
-            ),
+            Parser::new("agent")
+                .subcommand_required(true)
+                .subcommand(Parser::new("show").arg(Arg::new("text").required(true).value_parser(agent::Text::NAMES)))
+                .subcommand(
+                    Parser::new("workflow-status")
+                        .arg(Arg::new("binding").long("binding").required(true))
+                        .arg(Arg::new("ref").long("ref").required(true)),
+                ),
         )
 }
 
@@ -119,6 +134,8 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, Failure> {
         Some("--version") if rest.is_empty() => return Ok(Command::Version),
         Some("check") => Topic::Check,
         Some("status") => Topic::Status,
+        Some("diagnose" | "doctor") => Topic::Diagnose,
+        Some("describe") => Topic::Describe,
         Some("projects") => Topic::Projects,
         Some("setup") => Topic::Setup,
         Some("pair") => Topic::Pair,
@@ -131,17 +148,22 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, Failure> {
     };
     let mut own = args;
     let mut child = &[][..];
-    if matches!(topic, Topic::Run)
+    let mut separated = false;
+    if matches!(topic, Topic::Run | Topic::Diagnose)
         && let Some(i) = args.iter().position(|v| v == "--")
     {
         own = &args[..i];
         child = &args[i + 1..];
+        separated = true;
     }
     if own.iter().any(|v| v == "--help" || v == "-h") {
         return Ok(Command::Help(topic));
     }
     if matches!(topic, Topic::Run) && child.is_empty() {
         return Err(Failure::usage(topic, "run requires -- and a command"));
+    }
+    if matches!(topic, Topic::Diagnose) && separated && child.is_empty() {
+        return Err(Failure::usage(topic, "-- needs a program after it"));
     }
     if own.iter().any(|v| v == "--") {
         return Err(Failure::usage(topic, "unexpected separator"));
@@ -164,13 +186,30 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, Failure> {
             json: m.get_flag("json"),
             scope: scoped()?,
         },
+        "diagnose" => Command::Diagnose {
+            json: m.get_flag("json"),
+            skill_build: m.get_one::<String>("skill-build").cloned(),
+            // The program's own arguments change nothing that is checked.
+            program: child.first().cloned(),
+        },
+        "describe" => Command::Describe {
+            json: m.get_flag("json"),
+            scope: scoped()?,
+        },
         "projects" => Command::Projects {
             json: m.get_flag("json"),
         },
         "setup" => Command::Setup { scope: scoped()? },
-        "pair" => Command::Pair,
+        "pair" => Command::Pair {
+            agent: m.get_flag("agent"),
+        },
         "run" => Command::Run {
             scope: scoped()?,
+            masking: match (m.get_flag("mask"), m.get_flag("no-mask")) {
+                (true, _) => Asked::Mask,
+                (_, true) => Asked::NoMask,
+                _ => Asked::Default,
+            },
             child: child.to_vec(),
         },
         "watch" => Command::Watch,
@@ -181,6 +220,13 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, Failure> {
             _ => return Err(Failure::usage(topic, "choose bash, zsh or fish")),
         }),
         "agent" => {
+            if let Some(show) = m.subcommand_matches("show") {
+                return show
+                    .get_one::<String>("text")
+                    .and_then(|name| agent::Text::named(name))
+                    .map(Command::AgentShow)
+                    .ok_or_else(|| Failure::usage(topic, "choose skill or instructions"));
+            }
             let op = m
                 .subcommand_matches("workflow-status")
                 .ok_or_else(|| Failure::usage(topic, "unknown agent operation"))?;

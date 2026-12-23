@@ -46,6 +46,7 @@ fn confirm(runtime: PathBuf) -> thread::JoinHandle<io::Result<Outcome>> {
             &mut peer,
             "begin",
             Operation::PairBegin {
+                pairing_use: None,
                 role: Role::Terminal,
                 label: None,
             },
@@ -626,6 +627,7 @@ fn pair_terminal(ipc: &Path, label: &str, cx: &mut VisualTestContext) -> Bearer 
     let peer = Peer::open(ipc);
     let Outcome::Success(ResultBody::PairCode { code }) = peer.exchange(
         Operation::PairBegin {
+            pairing_use: None,
             role: Role::Terminal,
             label: None,
         },
@@ -723,6 +725,7 @@ fn one_pair_holds_one_pending_approval_across_its_connections_over_the_real_sock
 
     // Saving a binding closes every connection, so the clients connect after it.
     let run = || Operation::Launch {
+        masking: oxidevault_access::protocol::Masking::Off,
         project: project.to_str().expect("test path").into(),
         environment: None,
         executable: "/bin/echo".into(),

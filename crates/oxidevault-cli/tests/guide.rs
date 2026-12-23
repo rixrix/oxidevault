@@ -207,6 +207,9 @@ fn unknown_input_fails_and_points_to_help() -> io::Result<()> {
         (&["run", "--json", "--", "/usr/bin/true"], "oxidevault-cli run --help"),
         (&["agent"], "oxidevault-cli agent --help"),
         (&["agent", "other"], "oxidevault-cli agent --help"),
+        (&["agent", "show"], "oxidevault-cli agent --help"),
+        (&["agent", "show", "hooks"], "oxidevault-cli agent --help"),
+        (&["agent", "show", "skill", "extra"], "oxidevault-cli agent --help"),
         (
             &["agent", "workflow-status", "--binding", "ci-status", "--ref", "0"],
             "oxidevault-cli agent workflow-status --help",
@@ -457,6 +460,7 @@ fn status_reports_every_fact_in_order_and_matches_the_schema() -> io::Result<()>
     let out = setup.cli(&["status", "--json", "--env", "bad"]).output()?;
     assert_eq!(out.status.code(), Some(2));
     let done = Done {
+        signal: None,
         code: out.status.code(),
         stdout: String::from_utf8(out.stdout).expect("UTF-8 output"),
         stderr: String::from_utf8(out.stderr).expect("UTF-8 diagnostics"),
@@ -524,6 +528,7 @@ fn an_unreachable_desktop_prints_the_socket_path_and_the_sandbox_hint() -> io::R
         let out = setup.cli(&["status", "--json"]).output()?;
         assert_eq!(out.status.code(), Some(3));
         let done = Done {
+            signal: None,
             code: out.status.code(),
             stdout: String::from_utf8(out.stdout).expect("UTF-8 output"),
             stderr: String::from_utf8(out.stderr).expect("UTF-8 diagnostics"),
@@ -579,7 +584,7 @@ fn every_terminal_state_names_its_next_step_and_keeps_its_status() -> io::Result
             Code::Expired,
             4,
             "expired",
-            "The request timed out after 60 seconds.\nNext: run this again and answer in OxideVault.",
+            "The request was not answered in time. OxideVault may have been busy with another\nrequest.\nNext: run this again and answer in OxideVault.",
         ),
         (Code::Cancelled, 4, "cancelled", "Next: run this again."),
         (
@@ -1059,6 +1064,7 @@ fn setup_pairs_an_unpaired_terminal_and_explains_a_closed_pairing_window() -> io
     assert!(terminal.stdout.contains("Pairing code: 135790"));
     let cli_output = |terminal: Done| -> io::Result<Done> {
         Ok(Done {
+            signal: None,
             code: terminal.code,
             stdout: fs::read_to_string(setup.project.join("stdout"))?,
             stderr: fs::read_to_string(setup.project.join("stderr"))?,

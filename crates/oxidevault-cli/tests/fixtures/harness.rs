@@ -29,6 +29,8 @@ pub(crate) const LITERAL: &str = "SYNTHETIC_LITERAL_MARKER";
 
 pub(crate) struct Done {
     pub(crate) code: Option<i32>,
+    /// The signal that ended the client, if one did.
+    pub(crate) signal: Option<i32>,
     pub(crate) stdout: String,
     pub(crate) stderr: String,
 }
@@ -103,6 +105,7 @@ impl Setup {
             }),
         };
         Script {
+            pairing_use: oxidevault_access::protocol::PairingUse::Person,
             bearer: bearer(),
             project: self.project.to_str().expect("UTF-8 temporary path").to_owned(),
             environments: BTreeMap::from([(environment.map(str::to_owned), known)]),
@@ -154,6 +157,7 @@ impl Setup {
         let out = child.wait_with_output()?;
         Ok(Done {
             code: out.status.code(),
+            signal: std::os::unix::process::ExitStatusExt::signal(&out.status),
             stdout: String::from_utf8(out.stdout).expect("UTF-8 output"),
             stderr: String::from_utf8(out.stderr).expect("UTF-8 diagnostics"),
         })
@@ -207,7 +211,7 @@ impl Setup {
 /// The version 4 answer to `authenticate`.
 pub(crate) fn session() -> ResultBody {
     ResultBody::Session {
-        build: "0.2.6+synthetic".into(),
+        build: scripted_broker::SYNTHETIC_BUILD.into(),
     }
 }
 

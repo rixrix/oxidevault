@@ -1,0 +1,3 @@
+Not bound: db.
+Next: bind them under this project in the Local access screen of OxideVault, or
+      run `oxidevault-cli setup`.

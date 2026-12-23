@@ -118,6 +118,7 @@ fn expected(operation: &Operation) -> Option<Expected> {
     match operation {
         // The label is a display hint only. Older clients omit it.
         Operation::PairBegin {
+            pairing_use: None,
             role: Role::Browser,
             label,
         } if matches!(label.as_deref(), None | Some("firefox" | "chromium")) => Some(Expected::Code),

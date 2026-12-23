@@ -1,0 +1,11 @@
+
+OxideVault diagnose
+  Desktop        access refused by the system
+  Protocol       not checked
+  Build          not checked
+  Pairing        the pairing file cannot be read
+  Masking        not checked
+  Vault          not checked
+  Project        /synthetic/project · not checked
+  Template       .env.oxidevault · 1 declared, not checked
+  Search path    /usr/bin:/bin:/usr/sbin:/sbin

@@ -154,6 +154,7 @@ impl<'a> Rig<'a> {
         let first = Peer::open(&profile.join("ipc"));
         let Outcome::Success(ResultBody::PairCode { code }) = first.exchange(
             Operation::PairBegin {
+                pairing_use: None,
                 role: Role::Terminal,
                 label: None,
             },
@@ -200,6 +201,7 @@ impl<'a> Rig<'a> {
 
     fn run(&self, argument: &str) -> Operation {
         Operation::Launch {
+            masking: oxidevault_access::protocol::Masking::Off,
             project: self.project.to_str().expect("test path").into(),
             environment: None,
             executable: "/bin/echo".into(),
@@ -234,6 +236,7 @@ impl<'a> Rig<'a> {
         let peer = self.peer();
         match peer.exchange(self.run(argument), self.cx) {
             Outcome::Success(ResultBody::Released {
+                pairing_use: oxidevault_access::protocol::PairingUse::Person,
                 env,
                 release: Release::Granted { used, .. },
             }) => {
@@ -337,6 +340,7 @@ fn a_lock_removes_the_vault_session_and_leaves_only_the_marked_grant_serving(cx:
     ));
     let stranger = Peer::open(&rig.profile.join("ipc"));
     let begin = Operation::PairBegin {
+        pairing_use: None,
         role: Role::Terminal,
         label: None,
     };

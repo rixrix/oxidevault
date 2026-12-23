@@ -1,0 +1,7 @@
+oxidevault-cli: desktop: access refused by the system
+The system refused access to the socket (error 13).
+Next: if this command runs inside a coding tool's sandbox, allow this one socket
+      path in the tool's settings. Otherwise check the owner and the permissions
+      of the path.
+Hint: the socket path is
+      /synthetic/profile/ipc/broker.sock

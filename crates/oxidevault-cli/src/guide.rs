@@ -6,8 +6,14 @@
 
 #[cfg(target_os = "macos")]
 use std::io::{self, Write as _};
+#[cfg(target_os = "macos")]
+use std::path::Path;
 
 use oxidevault_access::protocol::Code;
+#[cfg(target_os = "macos")]
+use oxidevault_access::protocol::MAX_LISTED_NAME;
+#[cfg(target_os = "macos")]
+use oxidevault_access::terminal_client::Unreachable;
 
 /// What a person does after a state that is not ready: an optional explanation, the one
 /// next step, and a hint only where the cause is known. It goes to stderr as lines that
@@ -139,6 +145,8 @@ pub(crate) enum Topic {
     Completions,
     Check,
     Status,
+    Diagnose,
+    Describe,
     Projects,
     Setup,
     Pair,
@@ -156,6 +164,8 @@ impl Topic {
             Self::Top => "",
             Self::Check => "check ",
             Self::Status => "status ",
+            Self::Diagnose => "diagnose ",
+            Self::Describe => "describe ",
             Self::Projects => "projects ",
             Self::Setup => "setup ",
             Self::Pair => "pair ",
@@ -185,13 +195,15 @@ Usage:
 Commands:
   setup      Pair this terminal and bind the project's aliases in OxideVault
   status     Report the desktop, local access, vault, pair and each alias
+  diagnose   Check each step from this terminal to the project, with one next step
+  describe   List each key of the template with its purpose and state
   check      Check the template and report each alias as ready or not bound
   projects   List the projects bound in the open vault
   run        Run a command with the template's values after approval
   pair       Pair this terminal with OxideVault
   watch      Open a read-only view of this terminal’s activity
   completions  Print completions for bash, zsh or fish
-  agent      Purpose-limited lookups: workflow-status
+  agent      Texts for a coding agent, and lookups limited to one purpose
 
 Options:
   -h, --help   Show this help, or the help of one command
@@ -253,6 +265,57 @@ Example:
   oxidevault-cli status --json
 "
         }
+        Topic::Diagnose => {
+            "Usage:
+  oxidevault-cli diagnose [--json] [--skill-build <id>] [-- <program>]
+
+Check each step from this terminal to the project: the desktop, the protocol, the
+build, the pairing, the vault, the project, the template and the search path. The
+first failed check gives one next step. Prints no value and contacts no network host.
+`doctor` is the same command.
+
+Options:
+  --json               Print exactly one JSON document
+  --skill-build <id>   Say whether a skill text with this build came from this CLI
+  -- <program>         Also check that the program's interpreter can start in the
+                       environment that `run` gives it. Nothing is started.
+  -h, --help           Show this help
+
+Environment:
+  OXIDEVAULT_CLIENT=<label>   Check as this named client
+
+Exit status: 0 when no check failed. Otherwise the status of the first failed check:
+2 for a template, folder or option, 3 when the desktop, the pair, the vault, the
+project or an alias is not ready, 5 for a version, build or interpreter.
+
+Example:
+  oxidevault-cli diagnose -- /bin/pwd
+"
+        }
+        Topic::Describe => {
+            "Usage:
+  oxidevault-cli describe [--env <name>] [--json]
+
+List each key of the template: whether it comes from the vault or is a literal, its
+alias, its purpose and whether it is ready. The purpose is the comment on the line
+above the key. Prints no value, not even a literal. Needs a paired terminal and an
+unlocked vault, and asks for no approval.
+
+Options:
+  --env <name>   Read .env.oxidevault.<name> and use that environment's bindings
+  --json         Print exactly one JSON document
+  -h, --help     Show this help
+
+Environment:
+  OXIDEVAULT_CLIENT=<label>   Ask as this named client
+
+Exit status: 0 when the keys were listed, ready or not, 2 for an invalid template or
+option, 3 when the desktop, the pair or the vault is not ready.
+
+Example:
+  oxidevault-cli describe --json
+"
+        }
         Topic::Projects => {
             "Usage:
   oxidevault-cli projects [--json]
@@ -292,12 +355,14 @@ Example:
         }
         Topic::Pair => {
             "Usage:
-  oxidevault-cli pair
+  oxidevault-cli pair [--agent]
 
 Pair this terminal with OxideVault. First click \"Pair terminal\" in the Local access
 screen of the desktop, then compare and enter the code in your interactive terminal.
 
 Options:
+  --agent      Ask for a pairing that a coding agent uses. OxideVault shows it on the
+               card and you confirm it. `run` then always masks both output streams.
   -h, --help   Show this help
 
 Environment:
@@ -311,7 +376,7 @@ Example:
         }
         Topic::Run => {
             "Usage:
-  oxidevault-cli run [--env <name>] -- <command> [args...]
+  oxidevault-cli run [--env <name>] [--mask | --no-mask] -- <command> [args...]
 
 Ask OxideVault to approve one release of the template's values, then run the command
 with them in its environment. The exit status is the command's own. Standard error says
@@ -322,9 +387,14 @@ from the account database (never from your environment), your TMPDIR when it is 
 folder you own, your TERM, LANG, LC_ALL and LC_CTYPE when they are plain names, and the
 template's keys.
 
-Options:
+When an output stream is not a terminal, each bound value in it is replaced with
+[masked], also in its common encoded forms. This catches accidents. It does not stop a
+program that transforms a value or writes it to a file.
+
+Options, placed before the -- separator:
   --env <name>   Read .env.oxidevault.<name> and use that environment's bindings.
-                 Place it before the -- separator.
+  --mask         Mask both streams and give the command no terminal
+  --no-mask      Mask nothing. Refused for a pairing that an agent uses.
   -h, --help     Show this help
 
 Environment:
@@ -336,16 +406,21 @@ Example:
         }
         Topic::Agent => {
             "Usage:
+  oxidevault-cli agent show <skill | instructions>
   oxidevault-cli agent workflow-status --binding <alias> --ref <40-hex-sha>
 
-Purpose-limited lookups. Each one asks for approval in OxideVault and returns only
-its result.
+`show` prints a text for a coding agent and writes no file. The skill is named
+run-with-oxidevault. Keep it in your own skill folder, not in a project, where a change
+to the repository could rewrite it. The instructions are a few lines for a file that
+the agent already reads.
+
+`workflow-status` asks for approval in OxideVault and returns only its result.
 
 Options:
   -h, --help   Show this help
 
 Example:
-  oxidevault-cli agent workflow-status --help
+  oxidevault-cli agent show skill
 "
         }
         Topic::WorkflowStatus => {
@@ -417,9 +492,8 @@ pub(crate) fn next_step(code: Code) -> Option<Guidance> {
         Code::Denied => Guidance::new("run this again and choose Allow once to let it proceed.")
             .note("The request was denied in OxideVault."),
         Code::Cancelled => Guidance::new("run this again.").note("The request was cancelled before a decision."),
-        Code::Expired => {
-            Guidance::new("run this again and answer in OxideVault.").note("The request timed out after 60 seconds.")
-        }
+        Code::Expired => Guidance::new("run this again and answer in OxideVault.")
+            .note("The request was not answered in time. OxideVault may have been busy with another request."),
         Code::PlanChanged | Code::BindingChanged => Guidance::new("run this again.")
             .note("The project or a binding changed since the request, so a new approval is needed."),
         Code::InvalidTemplate => Guidance::new(
@@ -458,7 +532,7 @@ pub(crate) fn wait_message(code: Code, seconds: u32) -> String {
     match code {
         Code::Declined => format!("declined on the desktop; this folder can ask again in {wait}"),
         Code::ClientLimited => format!("too many requests from this client; try again in {wait}"),
-        _ => format!("client paused after repeated denials; try again in {wait}"),
+        _ => format!("client paused after denials or no answer; try again in {wait}"),
     }
 }
 
@@ -468,7 +542,7 @@ pub(crate) fn wait_next(code: Code) -> Guidance {
     match code {
         Code::Declined => Guidance::new("wait, then run `oxidevault-cli setup` in this folder to ask again."),
         Code::ClientLimited => Guidance::new("wait, then run this again, with fewer requests at once."),
-        _ => Guidance::new("wait, then run this again and answer in OxideVault."),
+        _ => Guidance::new("wait, or choose Resume for this client in OxideVault. Then run this again."),
     }
 }
 
@@ -518,6 +592,81 @@ pub(crate) fn not_added(environment: Option<&str>) -> Guidance {
     .note(format!("This project{scope} is not added in OxideVault yet."))
 }
 
+/// The next step for a connection that failed, from what was observed. `failed` is the path
+/// that did not pass this client's own check.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-5] [DES-UI] [DES-ERR]
+#[cfg(target_os = "macos")]
+pub(crate) fn unreachable(reason: Unreachable, failed: Option<&Path>) -> Guidance {
+    match reason {
+        // A socket can be left behind while the app is open with local access off.
+        Unreachable::NoSocket | Unreachable::NoListener => {
+            Guidance::new("open OxideVault, unlock the vault and turn local access on.")
+        }
+        Unreachable::Refused(number) => Guidance::new(
+            "if this command runs inside a coding tool's sandbox, allow this one socket path in the tool's \
+             settings. Otherwise check the owner and the permissions of the path.",
+        )
+        .note(format!("The system refused access to the socket (error {number})."))
+        .hint(format!("the socket path is\n{}", socket_path())),
+        Unreachable::NotPrivate => Guidance::new(
+            "check the owner and the permissions of this path and of the folders above it. Nothing was changed.",
+        )
+        .hint(format!(
+            "the path that failed the check is\n{}",
+            failed.map_or_else(socket_path, |path| path.display().to_string())
+        )),
+        Unreachable::Other => Guidance::new("run this again, and report it if it happens again."),
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn pairing_unreadable(folder: &Path) -> Guidance {
+    Guidance::new("check the owner and the permissions of `terminal.pair` in this folder. Nothing was changed.")
+        .hint(format!("the folder is\n{}", folder.display()))
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn nested(folder: &str) -> Guidance {
+    Guidance::new("run this in the folder that holds the template.").hint(format!("the folder is\n{folder}"))
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn project_paused() -> Guidance {
+    Guidance::new("resume this project in the Local access screen of OxideVault, then run this again.")
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn program_absent() -> Guidance {
+    Guidance::new("name an executable file by its path, or one that is on your PATH.")
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn interpreter_missing() -> Guidance {
+    Guidance::new("run a wrapper script for /bin/sh that starts the interpreter by its full path.")
+}
+
+/// The same step for a launch, which has no row that names the interpreter.
+#[cfg(target_os = "macos")]
+pub(crate) fn interpreter_needed(name: &str) -> Guidance {
+    Guidance::new(format!(
+        "this program needs {name}. Run a wrapper script for /bin/sh that starts {name} by its full path."
+    ))
+}
+
+/// The refusal of `--no-mask`. The answer says only that the capability is wrong, and an
+/// agent's pairing is the reason a terminal's launch has for it.
+#[cfg(target_os = "macos")]
+pub(crate) fn always_masked(mut failure: crate::Failure) -> crate::Failure {
+    failure.message = "this pairing is an agent's and always masks its output".to_owned();
+    failure.with_next(Guidance::new("run this again without --no-mask."))
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn skill_differs() -> Guidance {
+    Guidance::new("replace the skill text with the one from this build of the CLI.")
+}
+
 pub(crate) fn template_syntax(file: &str) -> Guidance {
     Guidance::new(format!(
         "correct that line in {file}. Each line is KEY=value or KEY={{{{alias}}}}."
@@ -528,6 +677,20 @@ pub(crate) fn template_absent(file: &str) -> Guidance {
     Guidance::new(format!(
         "run this in the project folder, or create {file} there with one line per value, \
          such as API_TOKEN={{{{api_token}}}}."
+    ))
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn template_unreadable(file: &str) -> Guidance {
+    Guidance::new(format!(
+        "check the owner and the permissions of {file} in this folder. Nothing was changed."
+    ))
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn name_too_long(file: &str) -> Guidance {
+    Guidance::new(format!(
+        "shorten that name in {file} to {MAX_LISTED_NAME} bytes or less."
     ))
 }
 

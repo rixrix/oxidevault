@@ -62,7 +62,7 @@ fn run_and_setup_state_each_wait_and_exit_with_the_status_of_the_code() -> io::R
             let first = match code {
                 "declined" => format!("oxidevault-cli: declined on the desktop; this folder can ask again in {text}"),
                 "client_limited" => format!("oxidevault-cli: too many requests from this client; try again in {text}"),
-                _ => format!("oxidevault-cli: client paused after repeated denials; try again in {text}"),
+                _ => format!("oxidevault-cli: client paused after denials or no answer; try again in {text}"),
             };
             for args in [&RUN[..], &["setup"][..]] {
                 let done = waiting(&setup, args, code, seconds)?;

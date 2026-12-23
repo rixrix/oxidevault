@@ -19,10 +19,12 @@ fn handshake_and_metadata_round_trip() -> io::Result<()> {
     let synthetic = "5b".repeat(32);
     let operations = [
         Operation::PairBegin {
+            pairing_use: None,
             role: Role::Browser,
             label: None,
         },
         Operation::PairBegin {
+            pairing_use: None,
             role: Role::Terminal,
             label: Some("editor-2".into()),
         },
@@ -176,6 +178,7 @@ fn paths_and_arguments_with_invisible_format_marks_are_refused() {
         Request::new(
             "r1",
             Operation::Launch {
+                masking: oxidevault_access::protocol::Masking::Off,
                 project: project.into(),
                 environment: None,
                 executable: executable.into(),
@@ -231,12 +234,14 @@ fn launch_browser_and_provider_bodies_have_distinct_shapes() -> io::Result<()> {
     let program = std::env::current_exe()?.to_string_lossy().into_owned();
     let ops = [
         Operation::Launch {
+            masking: oxidevault_access::protocol::Masking::Off,
             project: project.clone(),
             environment: None,
             executable: program.clone(),
             argv: vec!["smoke".into()],
         },
         Operation::Launch {
+            masking: oxidevault_access::protocol::Masking::Off,
             project: project.clone(),
             environment: Some("staging".into()),
             executable: program,
@@ -275,10 +280,12 @@ fn launch_browser_and_provider_bodies_have_distinct_shapes() -> io::Result<()> {
     let secret = "SYNTHETIC_TEST_FIELD";
     for body in [
         ResultBody::Released {
+            pairing_use: oxidevault_access::protocol::PairingUse::Person,
             env: BTreeMap::from([("KEY".into(), Secret::new(secret.into()))]),
             release: Release::Approved,
         },
         ResultBody::Released {
+            pairing_use: oxidevault_access::protocol::PairingUse::Person,
             env: BTreeMap::from([("KEY".into(), Secret::new(secret.into()))]),
             release: Release::Granted {
                 expires_at: 1_800_000_000,

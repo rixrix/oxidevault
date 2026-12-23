@@ -1,0 +1,5 @@
+
+  Key          Kind     Alias  State      Purpose
+  API_TOKEN    vault    api    ready      Token for the example API
+  DB_PASSWORD  vault    db     not bound  -
+  PORT         literal  -      ready      Where the server listens

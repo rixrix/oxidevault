@@ -8,7 +8,9 @@
 //! identifier to `authenticate` and its answer, the `describe`, `doctor_probe`,
 //! `client_overview`, `scan_exact`, `worktree_offer` and `git_credential` requests, the
 //! field set a `prepare_fill` asks for, and the `declined`, `client_limited` and
-//! `cooling_down` codes with the seconds to wait. A request in any other version is
+//! `cooling_down` codes with the seconds to wait. Two members of version 4 came later: the
+//! use of a pairing, person or agent, on `pair_begin` and on the `launch` and `doctor_probe`
+//! answers, and the masking level on `launch`. A request in any other version is
 //! answered with `unsupported_version` in the requester's own envelope version, and from
 //! version 4 on that refusal names the answering side's version as `supported`.
 //!
@@ -212,6 +214,72 @@ impl FillFields {
     }
 }
 
+/// Who works through a pairing. The person confirms it on the desktop, and only the desktop
+/// changes it.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-API] [DES-SEC]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PairingUse {
+    Person,
+    Agent,
+}
+
+/// What the client says it will do with the two output streams of the command. The desktop
+/// shows it and compares it with the level of a timed approval. It cannot check it.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-API]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Masking {
+    /// Nothing is masked, by choice. Also what an absent member means: a client that does
+    /// not know the member masks nothing.
+    #[default]
+    Off,
+    /// Nothing is masked, and both streams go to a terminal only.
+    Terminal,
+    /// Only standard output is captured, and it is masked.
+    Stdout,
+    /// Only standard error is captured, and it is masked.
+    Stderr,
+    /// Both streams are captured and masked.
+    Captured,
+    /// Both streams are masked and the child gets no terminal.
+    Full,
+}
+
+impl Masking {
+    /// Every level, from no protection to the most.
+    pub const ALL: [Self; 6] = [
+        Self::Off,
+        Self::Terminal,
+        Self::Stdout,
+        Self::Stderr,
+        Self::Captured,
+        Self::Full,
+    ];
+
+    /// Whether an approval given at this level also covers a request at `asked`, which must
+    /// protect the output at least as well. Each row is written out, so a new level cannot
+    /// be covered by accident.
+    #[must_use]
+    pub fn covers(self, asked: Self) -> bool {
+        match self {
+            Self::Off => true,
+            Self::Terminal => asked != Self::Off,
+            Self::Stdout => matches!(asked, Self::Stdout | Self::Captured | Self::Full),
+            Self::Stderr => matches!(asked, Self::Stderr | Self::Captured | Self::Full),
+            Self::Captured => matches!(asked, Self::Captured | Self::Full),
+            Self::Full => asked == Self::Full,
+        }
+    }
+
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes the member by reference")]
+    fn is_off(&self) -> bool {
+        *self == Self::Off
+    }
+}
+
 /// Explicit typed client messages. Decoding alone authorizes no side effect.
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -223,6 +291,10 @@ pub enum Operation {
         /// client has none; the desktop then names the pair.
         #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
         label: Option<String>,
+        /// The use the client asks for. Absent when it states none. The person decides on
+        /// the pairing card.
+        #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+        pairing_use: Option<PairingUse>,
     },
     PairConfirm {
         code: String,
@@ -257,6 +329,9 @@ pub enum Operation {
         environment: Option<String>,
         executable: String,
         argv: Vec<String>,
+        /// Absent reads as [`Masking::Off`].
+        #[serde(default, skip_serializing_if = "Masking::is_off")]
+        masking: Masking,
     },
     LaunchAck {
         request: String,
@@ -421,6 +496,7 @@ impl Operation {
                 environment,
                 executable,
                 argv,
+                masking: _,
             } => {
                 valid_path(project) && valid_scope(environment.as_deref()) && valid_path(executable) && valid_argv(argv)
             }
@@ -1014,6 +1090,9 @@ pub enum ResultBody {
     Released {
         env: BTreeMap<String, Secret>,
         release: Release,
+        /// The use of the asking pairing, as the desktop holds it. On the wire only
+        /// [`PairingUse::Agent`] is written, so an answer to a person's pairing is unchanged.
+        pairing_use: PairingUse,
     },
     /// The answer to `list_projects`, in ascending project then environment order.
     Projects {
@@ -1058,6 +1137,8 @@ pub enum ResultBody {
         build: String,
         /// Whether this connection authenticated as a pair.
         paired: bool,
+        /// The use of this pairing. Only for a pair.
+        pairing_use: Option<PairingUse>,
         /// Present exactly when `paired` is true.
         vault: Option<VaultState>,
         /// The state of the project the request named. Only for a pair, and only when the
@@ -1230,13 +1311,14 @@ impl ResultBody {
                 protocol,
                 build,
                 paired,
+                pairing_use,
                 vault,
                 project,
             } => {
                 *protocol == VERSION
                     && valid_build(build)
                     && vault.is_some() == *paired
-                    && (*paired || project.is_none())
+                    && (*paired || (project.is_none() && pairing_use.is_none()))
             }
             Self::Overview {
                 vault,
@@ -1277,7 +1359,7 @@ impl ResultBody {
                     && aliases.windows(2).all(|pair| pair[0] < pair[1])
             }
             Self::Bindings { bindings } => bindings.len() <= 128 && bindings.keys().all(|k| valid_identifier(k)),
-            Self::Released { env, release } => {
+            Self::Released { env, release, .. } => {
                 release.valid()
                     && env.len() <= 128
                     && env
@@ -1315,8 +1397,15 @@ impl Serialize for ResultBody {
             Self::Authenticated => {}
             Self::Session { build } => m.serialize_entry("build", build)?,
             Self::Bindings { bindings } => m.serialize_entry("bindings", bindings)?,
-            Self::Released { env, release } => {
+            Self::Released {
+                env,
+                release,
+                pairing_use,
+            } => {
                 m.serialize_entry("env", env)?;
+                if *pairing_use == PairingUse::Agent {
+                    m.serialize_entry("pairing_use", pairing_use)?;
+                }
                 match *release {
                     Release::Approved => m.serialize_entry("release", &Basis::Approved)?,
                     Release::Granted {
@@ -1369,12 +1458,16 @@ impl Serialize for ResultBody {
                 protocol,
                 build,
                 paired,
+                pairing_use,
                 vault,
                 project,
             } => {
                 m.serialize_entry("protocol", protocol)?;
                 m.serialize_entry("build", build)?;
                 m.serialize_entry("paired", paired)?;
+                if let Some(pairing_use) = pairing_use {
+                    m.serialize_entry("pairing_use", pairing_use)?;
+                }
                 if let Some(vault) = vault {
                     m.serialize_entry("vault", vault)?;
                 }
@@ -1599,6 +1692,8 @@ struct InResult {
     #[serde(default, deserialize_with = "present")]
     paired: Option<bool>,
     #[serde(default, deserialize_with = "present")]
+    pairing_use: Option<PairingUse>,
+    #[serde(default, deserialize_with = "present")]
     password: Option<Secret>,
     #[serde(default, deserialize_with = "present")]
     paused: Option<ClientPause>,
@@ -1671,6 +1766,7 @@ impl InResult {
             no_offer,
             not_compared,
             paired,
+            pairing_use,
             password,
             paused,
             project,
@@ -1708,6 +1804,7 @@ impl InResult {
             ("no_offer", no_offer.is_some()),
             ("not_compared", not_compared.is_some()),
             ("paired", paired.is_some()),
+            ("pairing_use", pairing_use.is_some()),
             ("password", password.is_some()),
             ("paused", paused.is_some()),
             ("project", project.is_some()),
@@ -1730,6 +1827,12 @@ impl InResult {
         .into_iter()
         .filter_map(|(name, present)| present.then_some(name))
         .collect();
+        // A launch answer names the use only when it is an agent's.
+        let released_to = || match pairing_use {
+            None => Ok(PairingUse::Person),
+            Some(PairingUse::Agent) => Ok(PairingUse::Agent),
+            Some(PairingUse::Person) => Err(invalid()),
+        };
         Ok(match shape.as_slice() {
             [] => ResultBody::Authenticated,
             ["bearer"] => ResultBody::Paired { bearer: some(bearer)? },
@@ -1739,14 +1842,16 @@ impl InResult {
             ["build"] => ResultBody::Session { build: some(build)? },
             ["code"] => ResultBody::PairCode { code: some(code)? },
             // A basis belongs to `env` alone, and the grant facts to `granted` alone.
-            ["env", "release"] => match some(release)? {
+            ["env", "release"] | ["env", "pairing_use", "release"] => match some(release)? {
                 Basis::Approved => ResultBody::Released {
                     env: some(env)?.0,
                     release: Release::Approved,
+                    pairing_use: released_to()?,
                 },
                 Basis::Granted => return Err(invalid()),
             },
-            ["env", "expires_at", "release", "use", "use_limit"] => match some(release)? {
+            ["env", "expires_at", "release", "use", "use_limit"]
+            | ["env", "expires_at", "pairing_use", "release", "use", "use_limit"] => match some(release)? {
                 Basis::Granted => ResultBody::Released {
                     env: some(env)?.0,
                     release: Release::Granted {
@@ -1754,6 +1859,7 @@ impl InResult {
                         used: some(used)?,
                         use_limit: some(use_limit)?,
                     },
+                    pairing_use: released_to()?,
                 },
                 Basis::Approved => return Err(invalid()),
             },
@@ -1776,13 +1882,22 @@ impl InResult {
                 let InCredential { username, password } = some(credential)?;
                 ResultBody::Credential { username, password }
             }
-            members if fits(members, &["build", "paired", "protocol"], &["project", "vault"]) => ResultBody::Probe {
-                protocol: some(protocol)?,
-                build: some(build)?,
-                paired: some(paired)?,
-                vault,
-                project,
-            },
+            members
+                if fits(
+                    members,
+                    &["build", "paired", "protocol"],
+                    &["pairing_use", "project", "vault"],
+                ) =>
+            {
+                ResultBody::Probe {
+                    protocol: some(protocol)?,
+                    build: some(build)?,
+                    paired: some(paired)?,
+                    pairing_use,
+                    vault,
+                    project,
+                }
+            }
             members
                 if fits(
                     members,

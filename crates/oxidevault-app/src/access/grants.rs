@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use nix::time::{ClockId, clock_gettime};
 use oxidevault_access::history::{GrantEndReason, MAX_ACTIVE_GRANTS, grant_use_limit, valid_grant_lifetime};
+use oxidevault_access::protocol::Masking;
 use oxidevault_core::{AccessFieldValue, AccessRevision, EntryId};
 
 use super::launch;
@@ -114,6 +115,8 @@ pub(super) struct Terms {
     pub program: PathBuf,
     pub identity: launch::Identity,
     pub argv: Vec<String>,
+    /// How the output of the approved run is protected. A request with less is not covered.
+    pub masking: Masking,
     pub bindings: Vec<Binding>,
     /// Template keys that receive a vault field. Names only.
     pub keys: Vec<String>,
@@ -163,13 +166,31 @@ impl Grant {
 
     /// The parts of a request that are compared without reading a file. The template
     /// digest, the program's identity and the bindings are compared by the broker next.
-    fn names(&self, pair: &str, project: &Path, environment: Option<&str>, program: &Path, argv: &[String]) -> bool {
-        self.terms.pair == pair
-            && self.terms.scope.project == project
-            && self.terms.scope.environment.as_deref() == environment
-            && self.terms.program == program
-            && self.terms.argv == argv
+    ///
+    /// Another pairing's label never matches, whatever its use. The masking level is the
+    /// client's own statement: this stops an honest client from doing less than was approved.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-API] [DES-SEC]
+    fn covers(&self, asked: &Asked<'_>) -> bool {
+        self.terms.pair == asked.pair
+            && self.terms.scope.project == asked.project
+            && self.terms.scope.environment.as_deref() == asked.environment
+            && self.terms.program == asked.program
+            && self.terms.argv == asked.argv
+            && self.terms.masking.covers(asked.masking)
     }
+}
+
+/// The parts of a launch request that an approval is compared with.
+#[derive(Clone, Copy)]
+pub(super) struct Asked<'a> {
+    pub pair: &'a str,
+    pub project: &'a Path,
+    pub environment: Option<&'a str>,
+    pub program: &'a Path,
+    pub argv: &'a [String],
+    /// The level that applies: always [`Masking::Full`] for an agent's pairing.
+    pub masking: Masking,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -240,18 +261,12 @@ impl Grants {
         Ok(self.last)
     }
 
-    /// The grant that names this pair, project, environment, program and argument list.
-    pub(super) fn covering(
-        &self,
-        pair: &str,
-        project: &Path,
-        environment: Option<&str>,
-        program: &Path,
-        argv: &[String],
-    ) -> Option<u64> {
+    /// The first grant that covers this request. One command may have several, each approved
+    /// at another masking level. Without the vault only one that is `held` can serve.
+    pub(super) fn covering(&self, asked: &Asked<'_>, held: bool) -> Option<u64> {
         self.active
             .iter()
-            .find(|grant| grant.names(pair, project, environment, program, argv))
+            .find(|grant| (grant.held() || !held) && grant.covers(asked))
             .map(|grant| grant.ordinal)
     }
 
@@ -314,6 +329,7 @@ mod tests {
             identity: launch::Identity::executable(&program).expect("program"),
             program,
             argv: vec![argument.into()],
+            masking: Masking::Off,
             bindings: vec![],
             keys: vec![],
             lifetime_secs,
@@ -486,16 +502,24 @@ mod tests {
         let id = grants.create(terms(&dir, 900, "a"), Duration::ZERO).expect("grant");
         let echo = Path::new("/bin/echo");
         let argv = vec!["a".to_owned()];
-        assert_eq!(grants.covering("pair-a", &dir, None, echo, &argv), Some(id));
-        assert_eq!(grants.covering("pair-b", &dir, None, echo, &argv), None);
-        assert_eq!(grants.covering("pair-a", Path::new("/"), None, echo, &argv), None);
-        assert_eq!(grants.covering("pair-a", &dir, Some("staging"), echo, &argv), None);
-        assert_eq!(
-            grants.covering("pair-a", &dir, None, Path::new("/bin/cat"), &argv),
-            None
-        );
+        let covering = |pair: &str, project: &Path, environment: Option<&str>, program: &Path, argv: &[String]| {
+            let asked = Asked {
+                pair,
+                project,
+                environment,
+                program,
+                argv,
+                masking: Masking::Full,
+            };
+            grants.covering(&asked, false)
+        };
+        assert_eq!(covering("pair-a", &dir, None, echo, &argv), Some(id));
+        assert_eq!(covering("pair-b", &dir, None, echo, &argv), None);
+        assert_eq!(covering("pair-a", Path::new("/"), None, echo, &argv), None);
+        assert_eq!(covering("pair-a", &dir, Some("staging"), echo, &argv), None);
+        assert_eq!(covering("pair-a", &dir, None, Path::new("/bin/cat"), &argv), None);
         for other in [vec![], vec!["b".to_owned()], vec!["a".to_owned(), "a".to_owned()]] {
-            assert_eq!(grants.covering("pair-a", &dir, None, echo, &other), None);
+            assert_eq!(covering("pair-a", &dir, None, echo, &other), None);
         }
     }
 }

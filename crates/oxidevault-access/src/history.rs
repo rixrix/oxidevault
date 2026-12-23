@@ -8,6 +8,7 @@
 //! | --- | --- |
 //! | `enable`, `disable` | none |
 //! | `pair`, `revoke` | `pair`, `role` |
+//! | `client_paused`, `client_resumed` | `pair`, `role` |
 //! | `bind`, `unbind` | `binding`, `project`, `environment` (omitted for the default), `alias` |
 //!
 //! No kind has a field for a vault field value, an entry title, a pair label, a pair
@@ -42,17 +43,23 @@ pub enum AdminKind {
     Revoke,
     Bind,
     Unbind,
+    /// The desktop's limiter paused a client. A pause that ends by itself has no record.
+    ClientPaused,
+    /// The person resumed a paused client, or came back to the desktop.
+    ClientResumed,
 }
 
 impl AdminKind {
     /// Every kind, in display order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::Enable,
         Self::Disable,
         Self::Pair,
         Self::Revoke,
         Self::Bind,
         Self::Unbind,
+        Self::ClientPaused,
+        Self::ClientResumed,
     ];
 
     /// Stable stored name, also usable as the operation name of a history event.
@@ -64,6 +71,8 @@ impl AdminKind {
             Self::Revoke => "revoke",
             Self::Bind => "bind",
             Self::Unbind => "unbind",
+            Self::ClientPaused => "client_paused",
+            Self::ClientResumed => "client_resumed",
         }
     }
 
@@ -71,7 +80,7 @@ impl AdminKind {
     pub fn allowed_fields(self) -> &'static [&'static str] {
         match self {
             Self::Enable | Self::Disable => &["kind"],
-            Self::Pair | Self::Revoke => &["kind", "pair", "role"],
+            Self::Pair | Self::Revoke | Self::ClientPaused | Self::ClientResumed => &["kind", "pair", "role"],
             Self::Bind | Self::Unbind => &["kind", "binding", "project", "environment", "alias"],
         }
     }
@@ -83,7 +92,7 @@ impl fmt::Display for AdminKind {
     }
 }
 
-/// Target of a `pair` or `revoke` record.
+/// Target of a `pair`, `revoke`, `client_paused` or `client_resumed` record.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PairTarget {
@@ -118,6 +127,8 @@ pub enum AdminRecord {
     Revoke(PairTarget),
     Bind(BindingTarget),
     Unbind(BindingTarget),
+    ClientPaused(PairTarget),
+    ClientResumed(PairTarget),
 }
 
 impl AdminRecord {
@@ -129,6 +140,8 @@ impl AdminRecord {
             Self::Revoke(_) => AdminKind::Revoke,
             Self::Bind(_) => AdminKind::Bind,
             Self::Unbind(_) => AdminKind::Unbind,
+            Self::ClientPaused(_) => AdminKind::ClientPaused,
+            Self::ClientResumed(_) => AdminKind::ClientResumed,
         }
     }
 }

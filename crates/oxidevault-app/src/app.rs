@@ -386,7 +386,7 @@ impl OxideVault {
     fn text_typed(&mut self, cx: &mut Context<Self>) {
         let Some(session) = self.session() else { return };
         if self.covered.is_none() && self.keys.types() && !self.is_idle(session.read(cx), cx) {
-            self.activity.touch(cx.background_executor().now());
+            self.person_acted(cx);
         }
     }
 
@@ -576,7 +576,18 @@ impl OxideVault {
     fn count_input(&mut self, cx: &mut Context<Self>) {
         #[cfg(target_os = "macos")]
         self.guard_access(cx);
-        self.activity.touch(cx.background_executor().now());
+        self.person_acted(cx);
+    }
+
+    /// Input that counts for the idle time. It also ends the pause of a client whose cards
+    /// nobody answered.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-9] [DES-SEC]
+    fn person_acted(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        self.activity.touch(now);
+        #[cfg(target_os = "macos")]
+        self.access.person_is_back(now);
     }
 
     fn open_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1912,6 +1923,18 @@ impl OxideVault {
                 .access
                 .revoke_client(id)
                 .map(|()| format!("Revoked {label}. It can no longer send requests.")),
+            Action::ResumeClient { id, label } => self
+                .access
+                .resume_client(id, now)
+                .map(|()| format!("Resumed {label}. It can send requests again.")),
+            Action::SetClientUse { id, label, pairing_use } => {
+                self.access.set_client_use(id, *pairing_use, now).map(|()| {
+                    format!(
+                        "Set {label} to {}. Its timed approvals have ended.",
+                        local_ui::use_text(Some(*pairing_use))
+                    )
+                })
+            }
             _ => Err("Finish the current vault action, then resume local access.".to_string()),
         }
         .map(Some)
@@ -2003,6 +2026,10 @@ fn attempted(action: &local_ui::Action) -> String {
         Action::Bind { alias, field, .. } => format!("bind {alias} to the field {}", local_ui::display_text(field)),
         Action::Unbind { alias, .. } => format!("remove the binding of {alias}"),
         Action::Revoke { label, .. } => format!("revoke {label}"),
+        Action::ResumeClient { label, .. } => format!("resume {label}"),
+        Action::SetClientUse { label, pairing_use, .. } => {
+            format!("set {label} to {}", local_ui::use_text(Some(*pairing_use)))
+        }
         Action::ConfigureBrowser(browser, _) => format!("change the {} registration", browser.label()),
         Action::Back | Action::Refresh => "finish this step".to_owned(),
     }
