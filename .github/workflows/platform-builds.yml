@@ -52,6 +52,31 @@ jobs:
           scripts/make-fixtures.rs --large
           cargo test --locked -p oxidevault-core -- --ignored
 
+  apple-silicon:
+    if: vars.OXIDEVAULT_RELEASE_MODE != 'local' || github.event_name == 'workflow_dispatch'
+    name: Rust workspace checks on Apple silicon
+    # Local access compiles and is tested on Apple silicon only.
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The submitted commit itself, not its merge with the base branch.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify the runner architecture and the commit under test
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          uname -smr
+          sw_vers
+          test "$(uname -m)" = arm64
+          test "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 0
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - uses: ./.github/actions/check-tools
+      - run: rust-script scripts/check.rs
+
   extension-rebuild:
     if: github.event_name == 'workflow_dispatch'
     name: Compare macOS x64 and Linux ARM64 extension bundles
