@@ -7,4 +7,17 @@ runs:
       run: |
         cargo install --locked rust-script --version '=0.36.0'
         cargo install --locked rumdl --version '=0.3.11'
-        command -v shellcheck >/dev/null || brew install shellcheck
+        if ! command -v shellcheck >/dev/null; then
+          if [ "$(uname -m)" = x86_64 ]; then
+            # Homebrew has no ready-made package for Intel any more. Use the project's own file, by digest.
+            work=$(mktemp -d)
+            curl --fail --silent --show-error --location --proto '=https' --retry 3 --output "$work/shellcheck.tar.gz" \
+              https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.darwin.x86_64.tar.gz
+            echo "5d7d970bb3b1f4bbc085bb832931732628969873df9e13678cd0204ab540fc65  $work/shellcheck.tar.gz" | shasum -a 256 --check
+            tar -xzf "$work/shellcheck.tar.gz" -C "$work" shellcheck-v0.12.0/shellcheck
+            echo "$work/shellcheck-v0.12.0" >> "$GITHUB_PATH"
+            "$work/shellcheck-v0.12.0/shellcheck" --version
+          else
+            brew install shellcheck
+          fi
+        fi
