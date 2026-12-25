@@ -109,7 +109,7 @@ pub(super) struct Limiter {
 
 impl Limiter {
     /// For tests of other rules, which answer many cards in a moment.
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos", target_arch = "aarch64", debug_assertions))]
     pub(super) fn off() -> Self {
         Self {
             off: true,
