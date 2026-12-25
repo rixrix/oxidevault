@@ -3,9 +3,9 @@ afx: true
 type: SPRINT
 status: Approved
 owner: "@rixrix"
-version: "2.20"
+version: "2.22"
 created_at: "2026-12-12T13:19:37.000Z"
-updated_at: "2026-12-22T12:59:32.000Z"
+updated_at: "2026-12-23T20:10:26.000Z"
 tags: ["10-agent-ready-local-access", "sprint"]
 approval:
   spec: Approved # Draft | Approved
@@ -593,7 +593,8 @@ The CLI keeps two ways to start a program. At the masking levels `terminal` and 
 - **After the answer.** The CLI has stated its masking level in the request. When the answer says that the pairing is an agent's, it uses `full`. Otherwise it uses the level it stated. It never uses a weaker one. It closes the broker connection as soon as the program has started.
 - **Signals.** The CLI waits for signals on one thread and forwards interrupt, quit, terminate and hang-up to a detached child's process group. A detached child is in no group of the caller's, so it gets each of them once. An attached child is in the CLI's process group. The CLI forwards terminate and hang-up to it always, also when the group may have received them already. It forwards interrupt and quit unless it runs in the foreground of its terminal, where a key press reaches both. macOS does not tell a process whether a signal was sent to it or to its group, so an attached child is not promised each signal exactly once: in the foreground it can miss an interrupt or quit that was sent to the CLI alone, and a signal sent to the whole group can reach it twice, depending on timing. The child gets the caller's signal mask and the default action for a broken pipe.
 - **A killed CLI.** A kill signal cannot be forwarded. A detached child keeps running even when the caller kills the CLI's whole process group.
-- **End.** The exit status passes through. A child ended by interrupt, terminate or hang-up ends the CLI by the same signal, and any other signal gives 128 plus its number. After the child exits the CLI reads for at most 2 seconds more, because a background process can hold the stream open. That limit holds while another process can still write to the stream. Once none can, what is left is written in full, however slowly it is read. The CLI sees the child's exit without collecting its status and collects it last. Until then it may signal the child or a detached child's group, and after that it signals nothing, so no signal of the CLI can reach a process that was given the number later.
+- **What a detached child leaves behind.** A detached child leads a process group of its own, and every process in it holds the released values. When the child has exited, whatever its status, the CLI tells the rest of that group to end at once and ends it by force 2 seconds later, before the CLI itself ends. That time does not depend on the output: it holds also while the CLI waits for a slow reader. A background helper that the command started on purpose ends with it. A signal that ends the CLI in those 2 seconds ends the group first. A process that left the group, for a session or a group of its own, is not reached, and neither is anything after a kill signal to the CLI. An attached child shares the caller's group, so nothing that it started is ended.
+- **End.** The exit status passes through. A child ended by interrupt, terminate or hang-up ends the CLI by the same signal, and any other signal gives 128 plus its number. After the child exits the CLI reads for at most 2 seconds more, because a background process can hold the stream open. For a detached child that process has been told to end, and what it writes in that time is still read and filtered. That limit holds while another process can still write to the stream. Once none can, what is left is written in full, however slowly it is read. The CLI sees the child's exit without collecting its status and collects it last. Until then it may signal the child or a detached child's group, and after that it signals nothing, so no signal of the CLI can reach a process that was given the number later.
 - **Streams.** One thread reads each stream. When both of the caller's streams are the same file, the child gets one pipe for both, which keeps their order.
 - **Filter.** It covers bound values only, not literals. It holds back only a tail that could be the start of a form, so a prompt is not delayed. Overlapping matches are masked together. A failed write closes the stream, ends the child and exits with status 5. The child is told to end and is ended by force 2 seconds later. For a detached child that covers every process of its group, also when the child itself has ended, and also when the CLI is told to end meanwhile. A process that an attached child started is not reached, and neither is one that left the group.
 
@@ -1408,6 +1409,7 @@ The start and the end of the command:
 - [ ] Exit status and signals pass through as `[DES-LAUNCH]` states, with the limits it names for an attached child. Interrupt and terminate sent to the CLI reach a detached child once, and reach an attached child outside a terminal's foreground. Ctrl-C while a card is open still ends the CLI.
 - [ ] The broker connection is closed while the command runs. A failed start is reported to the desktop.
 - [ ] A background process that holds the stream open delays the exit by at most 2 seconds. A slow reader loses no output of a command that left no process behind.
+- [ ] A process that a detached command left in its own group ends within 2 seconds of the command: whether the command succeeded, whether the process writes, whether it honours the request to end, and whether anyone reads the output. The command's status and output are unchanged. That holds for an agent's command and for a person's with `--mask`. A process in a session of its own, and one that an attached command left, run on.
 
 The filter:
 

@@ -19,9 +19,17 @@
 //! waiting, and the wait is the last thing this process does with the child.
 //!
 //! Every way out of this process after the child has exited goes through that wait: the
-//! end of [`Running::wait`], and a signal that ends this process. When output had failed,
-//! the wait ends a detached child's group first. A signal that cannot be caught is the one
-//! exception, and it leaves the group as it is.
+//! end of [`Running::wait`], and a signal that ends this process. The wait ends a detached
+//! child's group first. A signal that cannot be caught is the one exception, and it leaves
+//! the group as it is.
+//!
+//! # What a detached child leaves behind
+//!
+//! A detached child holds the released values, and so does every process it started. When
+//! the child has exited, by itself or not, the rest of its group is told to end at once and
+//! is ended [`END_AFTER`] later, before this process ends. A process that left the group,
+//! for a session or a group of its own, is not reached. Nothing of this applies to an
+//! attached child, whose group is the caller's.
 //!
 //! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-LAUNCH] [DES-SEC] [DES-ERR]
 
@@ -113,6 +121,21 @@ struct Held {
     /// record of the failure and the forced end that it owes, and it changes only under
     /// the lock, so whoever holds the lock sees both or neither.
     asked: Option<Instant>,
+    /// When a detached child was seen to have exited and the rest of its group was told to
+    /// end. Like `asked` it owes the forced end of the group, and it records no failure.
+    left: Option<Instant>,
+    /// What the wait for the child gave. Two threads may ask for it.
+    status: Option<Result<WaitStatus, Errno>>,
+}
+
+impl Held {
+    /// Since when the child's group has been told to end, if it has.
+    fn told(&self) -> Option<Instant> {
+        match (self.asked, self.left) {
+            (Some(asked), Some(left)) => Some(asked.min(left)),
+            (asked, left) => asked.or(left),
+        }
+    }
 }
 
 /// The one place that signals the child and waits for it. See the rule at the top.
@@ -128,6 +151,8 @@ impl Control {
             held: Mutex::new(Held {
                 life: Life::Running,
                 asked: None,
+                left: None,
+                status: None,
             }),
             child,
             detached,
@@ -198,17 +223,33 @@ impl Control {
         held.asked.is_some()
     }
 
+    /// The child was seen to have exited. What a detached child left in its group is told
+    /// to end, and [`Control::wait`] ends it.
     fn exited(&self) {
         let mut held = self.hold();
         if held.life == Life::Running {
             held.life = Life::Exited;
+            if self.detached {
+                held.left = Some(Instant::now());
+                self.send(&held, Signal::SIGTERM);
+            }
+        }
+    }
+
+    /// The time of what a detached child left in its group is over: end it now, also while
+    /// output is still being written. The child is not waited for here, so its number and
+    /// its group stay its own.
+    fn end_left(&self) {
+        let held = self.hold();
+        if held.left.is_some() {
+            self.send(&held, Signal::SIGKILL);
         }
     }
 
     /// One signal that this process received. Interrupt and quit are not sent on to an
     /// attached child when the terminal may have sent them to both. After the child has
     /// ended the signal ends this process, and not before it has done what it owes: when
-    /// the child was told to end, its group is ended now, with no time left to do so by
+    /// the child's group was told to end, it is ended now, with no time left to do so by
     /// itself, and the child is waited for.
     fn pass_on(&self, signal: Signal) {
         let held = self.hold();
@@ -220,7 +261,7 @@ impl Control {
         if !over {
             return;
         }
-        if held.asked.is_some() {
+        if held.told().is_some() {
             self.send(&held, Signal::SIGKILL);
         }
         drop(held);
@@ -228,15 +269,19 @@ impl Control {
         end_by(signal);
     }
 
-    /// Wait for the child, which gives up its number. When a detached child was told to
-    /// end, its group is ended first: it gets what is left of [`END_AFTER`] while a process
-    /// of it is alive, and then no choice.
+    /// Wait for the child, which gives up its number. When a detached child's group was told
+    /// to end, because output failed or because the child exited, it is ended first: it gets
+    /// what is left of [`END_AFTER`] while a process of it is alive, and then no choice.
+    /// The child is waited for once, and every later call gives the same status.
     fn wait(&self) -> Result<WaitStatus, Errno> {
         loop {
             let mut held = self.hold();
+            if let Some(status) = held.status {
+                return status;
+            }
             if self.detached
                 && held.life == Life::Exited
-                && let Some(asked) = held.asked
+                && let Some(asked) = held.told()
                 // Fails once no process of the group is alive.
                 && killpg(self.child, None).is_ok()
             {
@@ -254,6 +299,7 @@ impl Control {
                 }
                 other => {
                     held.life = Life::Waited;
+                    held.status = Some(other);
                     return other;
                 }
             }
@@ -356,6 +402,11 @@ struct Copying {
 }
 
 impl Copying {
+    /// Whether its thread is done, with the whole stream or not.
+    fn is_done(&self) -> bool {
+        self.progress.done.load(Ordering::SeqCst)
+    }
+
     /// Whether another process can still write to the stream. A stream that nobody can
     /// write to holds a known rest, and waiting for it to be written is waiting for the
     /// reader of this process's output. When the system does not say, the answer is yes,
@@ -667,10 +718,13 @@ pub(crate) struct Running {
 impl Running {
     /// See the child exit, write what is left of its output, and only then wait for it.
     ///
-    /// A stream that no process can write to any more is written out however slowly it is
-    /// read, so a slow reader loses nothing of a command that left no process behind. A
-    /// stream that another process still holds is given up [`CUTOFF`] after the child, also
-    /// when its last output could not be written by then.
+    /// Each stream is judged by itself, once, [`CUTOFF`] after the child. One that no process
+    /// can write to any more is written out however slowly it is read, so a slow reader loses
+    /// nothing of it. One that another process still holds is given up, also when its last
+    /// output could not be written by then, and it costs the other stream nothing.
+    ///
+    /// Only the output may wait for its reader. What a detached child left in its group is
+    /// ended at [`CUTOFF`] in either case, before the wait for the reader goes on.
     pub(crate) fn wait(self) -> Ended {
         if self.watch.exit(self.control.child).is_err() {
             self.control.end_now();
@@ -680,22 +734,31 @@ impl Running {
         self.control.exited();
         drop(self.alive);
         let exited = Instant::now();
-        let mut left = self.copies.len();
-        let mut dropped = false;
-        while left > 0 {
+        let mut given_up = Vec::new();
+        // A thread sets its flag before it sends, so a message that is still to come follows
+        // every flag that is not set here.
+        while !self.copies.iter().all(Copying::is_done) {
             match self.done.recv_timeout(CUTOFF.saturating_sub(exited.elapsed())) {
-                Ok(()) => left -= 1,
+                Ok(()) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => {
-                    let held = |copy: &Copying| !copy.progress.done.load(Ordering::SeqCst) && copy.has_writer();
-                    if self.copies.iter().any(held) {
-                        dropped = true;
-                        break;
+                    // Asked before the group is ended: after that no stream has a writer there.
+                    let owed: Vec<&Copying>;
+                    (given_up, owed) = self
+                        .copies
+                        .iter()
+                        .filter(|copy| !copy.is_done())
+                        .partition(|copy| copy.has_writer());
+                    if !owed.is_empty() {
+                        // The wait below lasts for as long as the reader likes.
+                        self.control.end_left();
                     }
-                    if self.done.recv().is_err() {
-                        break;
+                    while !owed.iter().all(|copy| copy.is_done()) {
+                        if self.done.recv().is_err() {
+                            break;
+                        }
                     }
-                    left -= 1;
+                    break;
                 }
             }
         }
@@ -704,7 +767,8 @@ impl Running {
         if self.control.failed() {
             return Ended::OutputFailed;
         }
-        if dropped {
+        // One that was given up may have been written after all while the other was waited for.
+        if given_up.iter().any(|copy| !copy.is_done()) {
             say_dropped();
         }
         match status {
@@ -784,6 +848,19 @@ mod tests {
         assert!(matches!(own.wait(), Ok(WaitStatus::Signaled(_, Signal::SIGTERM, _))));
         assert_eq!(own.hold().life, Life::Waited);
         assert!(!own.send(&own.hold(), Signal::SIGKILL));
+        Ok(())
+    }
+
+    /// The thread that handles signals and the one that waits for the command may both wait
+    /// for the child. Whichever is second learns the same status, and not that there is
+    /// nothing to wait for, which would read as output that failed.
+    #[test]
+    fn both_who_wait_for_the_child_learn_its_status() -> io::Result<()> {
+        let child = Command::new("/bin/sh").args(["-c", "exit 3"]).spawn()?;
+        let own = control(&child, false, Life::Running);
+        for _ in 0..2 {
+            assert!(matches!(own.wait(), Ok(WaitStatus::Exited(_, 3))));
+        }
         Ok(())
     }
 

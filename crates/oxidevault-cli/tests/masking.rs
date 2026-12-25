@@ -466,6 +466,389 @@ fn a_client_that_is_told_to_end_still_ends_the_commands_group() -> io::Result<()
     Ok(())
 }
 
+/// Wait up to a second for a process to be gone, and end it when it is not, so a failing
+/// test leaves nothing running.
+fn gone_soon(pid: &str) -> bool {
+    for _ in 0..20 {
+        if !alive(pid) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = Command::new("/bin/kill").args(["-KILL", pid]).status();
+    false
+}
+
+/// A process that runs for half a minute and writes its number to `left`. `before` runs in
+/// it first, and the command goes on only when it has had the time to.
+fn leaves(before: &str) -> String {
+    format!(
+        "({before}; n=0; while [ $n -lt 150 ]; do /bin/sleep 0.2; n=$((n+1)); done) & echo $! >left; \
+         /bin/sleep 0.3; echo \"first $TEST_VALUE\""
+    )
+}
+
+/// An agent's command ends by itself and leaves a process in its group. Output did not fail
+/// and nobody told the client to end. The process holds the released values, so it ends
+/// with the command: whether the command succeeded, whether the process still holds the
+/// command's streams, and whether it honours a request to end. The command's own status and
+/// output stay as they were.
+#[test]
+fn a_process_left_in_an_agents_group_ends_with_the_command() -> io::Result<()> {
+    let setup = Setup::new()?;
+    let quiet = "exec >/dev/null 2>&1";
+    for (name, script, code, least, most) in [
+        (
+            "quiet",
+            format!("{}; : >command-ended; exit 0", leaves(quiet)),
+            0,
+            0,
+            1500,
+        ),
+        (
+            "the command failed",
+            format!("{}; : >command-ended; exit 3", leaves(quiet)),
+            3,
+            0,
+            1500,
+        ),
+        (
+            "holds the streams",
+            format!("{}; : >command-ended; exit 0", leaves(":")),
+            0,
+            0,
+            1500,
+        ),
+        (
+            "quiet and ignores the request",
+            format!(
+                "{}; : >command-ended; exit 0",
+                leaves("trap '' TERM; exec >/dev/null 2>&1")
+            ),
+            0,
+            1700,
+            4000,
+        ),
+        (
+            "holds the streams and ignores the request",
+            format!("{}; : >command-ended; exit 4", leaves("trap '' TERM")),
+            4,
+            1700,
+            4000,
+        ),
+    ] {
+        let ran = agent(&setup, &script)?;
+        // From the end of the command, so a slow start of the programs does not count.
+        let ended = fs::metadata(setup.project.join("command-ended"))?.modified()?;
+        let took = setup
+            .ended
+            .get()
+            .expect("the client ended")
+            .duration_since(ended)
+            .unwrap_or_default();
+        let left = fs::read_to_string(setup.project.join("left"))?;
+        assert!(
+            gone_soon(left.trim()),
+            "{name}: process {} outlived the client",
+            left.trim()
+        );
+        assert_eq!(ran.done.code, Some(code), "{name}");
+        assert_eq!(ran.done.stdout, "first [masked]\n", "{name}");
+        ran.done.assert_no_value();
+        assert!(
+            took >= Duration::from_millis(least) && took < Duration::from_millis(most),
+            "{name}: {took:?}"
+        );
+    }
+    Ok(())
+}
+
+/// The command has ended, and the client cannot write the rest of its output because the
+/// reader reads nothing for a while. What the command left in its group closed both streams
+/// and ignores the request to end. It is ended after 2 seconds all the same and not when the
+/// reader goes on, and the reader still gets all output and the command's status.
+///
+/// The times are those of files, so a slow start of the programs does not count: when the
+/// command ended, the last sign of life of the process, and when the reader began to read.
+#[test]
+fn a_blocked_reader_does_not_delay_the_end_of_what_a_command_left() -> io::Result<()> {
+    let setup = Setup::new()?;
+    // The reader begins 5 seconds after the command has ended.
+    let wrapper = [
+        "/bin/sh",
+        "-c",
+        "{ \"$@\" 2>err.txt; echo $? >client-ended; } | { \
+         while ! [ -e command-ended ]; do /bin/sleep 0.1; done; /bin/sleep 5; \
+         : >reads; /bin/cat >out.txt; }",
+        "sh",
+    ];
+    // More than one pipe holds, and little enough for the command to end by itself.
+    let script = "(trap '' TERM; exec >/dev/null 2>&1; n=0; \
+                  while [ $n -lt 150 ]; do echo >alive; /bin/sleep 0.1; n=$((n+1)); done) & \
+                  echo $! >left; \
+                  /usr/bin/head -c 70000 /dev/zero | /usr/bin/tr '\\0' x; echo; echo \"end $TEST_VALUE\"; \
+                  : >command-ended; exit 3";
+    for (pairing_use, options) in [(PairingUse::Agent, PLAIN), (PairingUse::Person, &["--mask"][..])] {
+        run_as(&setup, pairing_use, &wrapper, options, &["/bin/sh", "-c", script])?;
+        let read = |name: &str| fs::read_to_string(setup.project.join(name));
+        let at = |name: &str| fs::metadata(setup.project.join(name))?.modified();
+        let left = read("left")?;
+        assert!(gone_soon(left.trim()), "process {} outlived the client", left.trim());
+        let lived = at("alive")?.duration_since(at("command-ended")?).unwrap_or_default();
+        assert!(
+            lived > Duration::from_millis(300) && lived < Duration::from_secs(4),
+            "{pairing_use:?}: it lived for {lived:?} after the command"
+        );
+        // The client was held up by the reader for the whole time, and not done early.
+        assert!(at("client-ended")? >= at("reads")?, "{pairing_use:?}");
+        let (out, end) = (read("out.txt")?, "\nend [masked]\n");
+        assert_eq!(out.len(), 70_000 + end.len(), "{pairing_use:?}");
+        assert!(out.ends_with(end) && out.starts_with("xxxx"), "{pairing_use:?}");
+        assert_eq!(read("client-ended")?, "3\n");
+        assert!(!read("err.txt")?.contains("dropped"), "{pairing_use:?}");
+        for name in ["left", "alive", "command-ended", "client-ended", "reads", "out.txt"] {
+            fs::remove_file(setup.project.join(name))?;
+        }
+    }
+    Ok(())
+}
+
+/// Which of the command's streams the process that it left behind keeps open.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Keeps {
+    Stdout,
+    Stderr,
+    Neither,
+}
+
+/// Both readers read nothing until 4 seconds after the command has ended. A process that it
+/// left behind keeps one stream open. Only that stream is given up after 2 seconds: the
+/// other one has no writer left, so its reader gets all of it. The reader of the stream
+/// that is given up begins once the client has ended, so the client did not wait for it.
+#[test]
+fn a_stream_that_is_kept_open_does_not_cost_the_other_its_output() {
+    std::thread::scope(|scope| {
+        for (pairing_use, keeps) in [
+            (PairingUse::Agent, Keeps::Stderr),
+            (PairingUse::Agent, Keeps::Stdout),
+            (PairingUse::Agent, Keeps::Neither),
+            (PairingUse::Person, Keeps::Stderr),
+            (PairingUse::Person, Keeps::Stdout),
+        ] {
+            scope.spawn(move || {
+                one_stream_kept_open(pairing_use, keeps)
+                    .unwrap_or_else(|err| panic!("{pairing_use:?} {keeps:?}: {err}"));
+            });
+        }
+    });
+}
+
+fn one_stream_kept_open(pairing_use: PairingUse, keeps: Keeps) -> io::Result<()> {
+    let case = format!("{pairing_use:?} {keeps:?}");
+    let setup = Setup::new()?;
+    let after_client = "while ! [ -e client-ended ]; do /bin/sleep 0.1; done";
+    let after_command = "while ! [ -e command-ended ]; do /bin/sleep 0.1; done; /bin/sleep 4; : >reads";
+    let begins = |stream| if keeps == stream { after_client } else { after_command };
+    // Two pipes, and no program holds an end of one that it does not use.
+    let line = format!(
+        "{{ {{ \"$@\" 2>&3 3>&-; echo $? >client-ended; }} | {{ exec 3>&-; {}; /bin/cat >out.txt; }}; }} 3>&1 | \
+         {{ {}; /bin/cat >err.txt; }}",
+        begins(Keeps::Stdout),
+        begins(Keeps::Stderr),
+    );
+    let closes = match keeps {
+        Keeps::Stdout => "2>/dev/null",
+        Keeps::Stderr => ">/dev/null",
+        Keeps::Neither => ">/dev/null 2>&1",
+    };
+    // More than one pipe holds, and little enough for the command to end by itself.
+    let script = format!(
+        "(trap '' TERM; exec {closes}; n=0; \
+         while [ $n -lt 150 ]; do echo >alive; /bin/sleep 0.1; n=$((n+1)); done) & echo $! >left; \
+         say() {{ /usr/bin/head -c 70000 /dev/zero | /usr/bin/tr '\\0' x; echo; echo \"end $TEST_VALUE\"; }}; \
+         say; say >&2; : >command-ended; exit 3"
+    );
+    run_as(
+        &setup,
+        pairing_use,
+        &redirected(&line),
+        &[],
+        &["/bin/sh", "-c", &script],
+    )?;
+    let read = |name: &str| fs::read_to_string(setup.project.join(name));
+    let at = |name: &str| fs::metadata(setup.project.join(name))?.modified();
+
+    // An agent's command takes its group with it in 2 seconds. A person's leaves it alone.
+    let gone = gone_soon(read("left")?.trim());
+    assert_eq!(
+        gone,
+        pairing_use == PairingUse::Agent,
+        "{case}: the process left behind"
+    );
+    if gone {
+        let lived = at("alive")?.duration_since(at("command-ended")?).unwrap_or_default();
+        assert!(
+            lived > Duration::from_millis(300) && lived < Duration::from_secs(4),
+            "{case}: it lived for {lived:?} after the command"
+        );
+    }
+    assert_eq!(read("client-ended")?, "3\n", "{case}");
+
+    let all = format!("{}\nend [masked]\n", "x".repeat(70_000));
+    let (out, mut err) = (read("out.txt")?, read("err.txt")?);
+    // What the client itself said before the command started.
+    err.drain(..err.find("xxxx").unwrap_or(0));
+    for (stream, text) in [(Keeps::Stdout, &out), (Keeps::Stderr, &err)] {
+        assert!(!text.contains(MARKER), "{case}: {stream:?} shows a value");
+        if keeps == stream {
+            assert!(
+                !text.is_empty() && all.starts_with(text.as_str()) && *text != all,
+                "{case}: {stream:?} is not cut"
+            );
+            continue;
+        }
+        let rest = text.strip_prefix(all.as_str());
+        assert!(
+            rest.is_some(),
+            "{case}: {stream:?} has {} of {} bytes",
+            text.len(),
+            all.len()
+        );
+        // The client says that it dropped the other stream when it can do so without waiting.
+        let rest = rest.unwrap_or_default();
+        let may_say = stream == Keeps::Stderr && keeps == Keeps::Stdout;
+        assert!(
+            rest.is_empty() || (may_say && rest.contains("dropped")),
+            "{case}: {rest}"
+        );
+    }
+    assert!(at("client-ended")? >= at("reads")?, "{case}: the client did not wait");
+    Ok(())
+}
+
+/// Whether a command is detached decides this, and not whose pairing it is: a person's
+/// command with `--mask` is detached as well, so what it left in its group ends with it.
+#[test]
+fn a_process_left_by_a_persons_fully_masked_command_ends_with_it() -> io::Result<()> {
+    let setup = Setup::new()?;
+    for before in ["exec >/dev/null 2>&1", "trap '' TERM; exec >/dev/null 2>&1"] {
+        let ran = person(&setup, &["--mask"], &format!("{}; exit 5", leaves(before)))?;
+        let left = fs::read_to_string(setup.project.join("left"))?;
+        assert!(
+            gone_soon(left.trim()),
+            "{before}: process {} outlived the client",
+            left.trim()
+        );
+        assert_eq!(ran.stated, [Masking::Full], "{before}");
+        assert_eq!((ran.done.code, ran.done.stdout.as_str()), (Some(5), "first [masked]\n"));
+        ran.done.assert_no_value();
+    }
+    Ok(())
+}
+
+/// The same, with a process that writes on and ignores the request to end: what it wrote
+/// stays masked, the client ends 2 seconds after the command, and the process with it.
+#[test]
+fn a_writing_process_left_in_an_agents_group_ends_with_the_command() -> io::Result<()> {
+    let setup = Setup::new()?;
+    let script = "(trap '' TERM; while echo \"more $TEST_VALUE\"; do /bin/sleep 0.1; done) & echo $! >left; /bin/sleep 0.3; echo now";
+    let begun = Instant::now();
+    let wrapper = redirected("exec \"$@\" >out.txt 2>err.txt");
+    let ran = run_as(&setup, PairingUse::Agent, &wrapper, &[], &["/bin/sh", "-c", script])?;
+    let took = begun.elapsed();
+    let left = fs::read_to_string(setup.project.join("left"))?;
+    assert!(gone_soon(left.trim()), "process {} outlived the client", left.trim());
+    assert_eq!(ran.done.code, Some(0));
+    let out = fs::read_to_string(setup.project.join("out.txt"))?;
+    assert!(out.starts_with("now\n") || out.contains("\nnow\n"), "{out}");
+    assert!(out.contains("more [masked]\n") && !out.contains(MARKER), "{out}");
+    assert!(
+        took >= Duration::from_millis(1700) && took < Duration::from_secs(4),
+        "{took:?}"
+    );
+    Ok(())
+}
+
+/// The command has ended and the client still waits for a process of its group that ignores
+/// the request to end. A signal that ends the client now, once or twice, does not leave the
+/// process running.
+#[test]
+fn a_client_told_to_end_while_it_ends_what_a_command_left_does_not_leave_it() -> io::Result<()> {
+    let setup = Setup::new()?;
+    // The signal comes shortly after the command has ended.
+    let after = "while ! [ -e command-ended ]; do /bin/sleep 0.05; done; /bin/sleep 0.2; : >signalled";
+    // The shell's own `kill`: starting a program takes a second and more on a busy machine.
+    let once = "kill -TERM $client";
+    let twice = "kill -TERM $client; /bin/sleep 0.1; kill -TERM $client";
+    let interrupt = "kill -INT $client";
+    for (name, signals) in [("once", once), ("twice", twice), ("interrupt", interrupt)] {
+        let script = format!(
+            "client=$PPID; {}; : >command-ended; exit 0",
+            leaves(&format!("trap '' TERM INT; exec >/dev/null 2>&1; {after}; {signals}"))
+        );
+        let ran = agent(&setup, &script)?;
+        let signalled = fs::metadata(setup.project.join("signalled"))?.modified()?;
+        let took = setup
+            .ended
+            .get()
+            .expect("the client ended")
+            .duration_since(signalled)
+            .unwrap_or_default();
+        let left = fs::read_to_string(setup.project.join("left"))?;
+        assert!(
+            gone_soon(left.trim()),
+            "{name}: process {} outlived the client",
+            left.trim()
+        );
+        // It ends as told, or with the command's status when the wait was done first.
+        assert!(
+            ran.done.signal.is_some() || ran.done.code == Some(0),
+            "{name}: {:?} {:?}",
+            ran.done.code,
+            ran.done.signal
+        );
+        assert_eq!(ran.done.stdout, "first [masked]\n", "{name}");
+        ran.done.assert_no_value();
+        // Without the signal the client would go on for 1.7 seconds and more.
+        assert!(took < Duration::from_millis(1600), "{name}: {took:?} after the signal");
+        for name in ["command-ended", "signalled"] {
+            fs::remove_file(setup.project.join(name))?;
+        }
+    }
+    Ok(())
+}
+
+/// What ends with an agent's command is its own group and nothing more: a process that
+/// left the group for a session of its own runs on, and so does a process that an attached
+/// command of a person left, which shares the caller's group. A command that left nothing ends at once.
+#[test]
+fn only_an_agents_own_group_ends_with_the_command() -> io::Result<()> {
+    let setup = Setup::new()?;
+    let apart = "/usr/bin/perl -MPOSIX -e 'setsid(); close STDOUT; close STDERR; sleep 20' & echo $! >left; \
+                 /bin/sleep 0.3; echo \"first $TEST_VALUE\"";
+    let ran = agent(&setup, apart)?;
+    let left = fs::read_to_string(setup.project.join("left"))?;
+    let stayed = alive(left.trim());
+    let _ = Command::new("/bin/kill").args(["-KILL", left.trim()]).status();
+    assert!(stayed, "a process in a session of its own was ended");
+    assert_eq!((ran.done.code, ran.done.stdout.as_str()), (Some(0), "first [masked]\n"));
+
+    let wrapper = redirected("exec \"$@\" >out.txt");
+    let script = format!("{}; exit 0", leaves("exec >/dev/null 2>&1"));
+    let ran = run_as(&setup, PairingUse::Person, &wrapper, &[], &["/bin/sh", "-c", &script])?;
+    let left = fs::read_to_string(setup.project.join("left"))?;
+    let stayed = alive(left.trim());
+    let _ = Command::new("/bin/kill").args(["-KILL", left.trim()]).status();
+    assert!(stayed, "a process that a person's command left was ended");
+    assert_eq!(ran.done.code, Some(0));
+
+    let begun = Instant::now();
+    let ran = agent(&setup, "echo \"first $TEST_VALUE\"; exit 6")?;
+    assert_eq!((ran.done.code, ran.done.stdout.as_str()), (Some(6), "first [masked]\n"));
+    assert!(begun.elapsed() < Duration::from_millis(1500), "{:?}", begun.elapsed());
+    Ok(())
+}
+
 /// A command that left no process behind, and a reader that reads nothing for a while: the
 /// output is too much for the pipe, so the client cannot write it before the reader goes
 /// on. Nothing is lost, and nothing is said about a process left behind.
@@ -621,8 +1004,17 @@ fn the_desktop_is_let_go_while_the_command_runs() -> io::Result<()> {
 #[test]
 fn a_background_process_delays_the_end_by_two_seconds_at_most() -> io::Result<()> {
     let setup = Setup::new()?;
-    // What it writes soon after the child is still read.
-    let ran = agent(&setup, "(sleep 1; echo \"late $TEST_VALUE\") & echo now")?;
+    // What it writes soon after the child is still read. A person's command leaves it
+    // running. An agent's is told to end with the command, and what it writes then is read.
+    let ran = person(&setup, &[], "(sleep 1; echo \"late $TEST_VALUE\") & echo now")?;
+    assert_eq!(
+        (ran.done.code, ran.done.stdout.as_str()),
+        (Some(0), "now\nlate [masked]\n")
+    );
+    let ran = agent(
+        &setup,
+        "(trap 'echo \"late $TEST_VALUE\"; exit 0' TERM; sleep 8) & sleep 0.3; echo now",
+    )?;
     assert_eq!(
         (ran.done.code, ran.done.stdout.as_str()),
         (Some(0), "now\nlate [masked]\n")

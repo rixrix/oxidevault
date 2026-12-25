@@ -2,6 +2,7 @@
 //! a disposable profile and project, the schema check for `--json` and the golden files.
 //! Every value is synthetic.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, ErrorKind, Write as _};
@@ -9,7 +10,7 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use oxidevault_access::credential;
 use oxidevault_access::protocol::{
@@ -48,6 +49,9 @@ pub(crate) struct Setup {
     pub(crate) root: PathBuf,
     pub(crate) project: PathBuf,
     pub(crate) listener: Option<LocalListener>,
+    /// When the last client itself had ended. The end of its output can come seconds later:
+    /// a program that another test starts at the same moment may inherit the pipe.
+    pub(crate) ended: Cell<Option<SystemTime>>,
 }
 
 impl Setup {
@@ -70,6 +74,7 @@ impl Setup {
             root,
             project,
             listener: Some(listener),
+            ended: Cell::new(None),
         })
     }
 
@@ -142,6 +147,7 @@ impl Setup {
                 Some(Err(err)) if err.kind() != ErrorKind::WouldBlock => return Err(err),
                 _ => {
                     if child.try_wait()?.is_some() {
+                        self.ended.set(Some(SystemTime::now()));
                         break;
                     }
                     if Instant::now() >= end {
