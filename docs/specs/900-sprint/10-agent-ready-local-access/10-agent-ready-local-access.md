@@ -3,9 +3,9 @@ afx: true
 type: SPRINT
 status: Approved
 owner: "@rixrix"
-version: "2.22"
+version: "2.23"
 created_at: "2026-12-12T13:19:37.000Z"
-updated_at: "2026-12-23T20:10:26.000Z"
+updated_at: "2026-12-25T12:12:01.000Z"
 tags: ["10-agent-ready-local-access", "sprint"]
 approval:
   spec: Approved # Draft | Approved
@@ -60,6 +60,8 @@ The sprint is delivered in three parts. A debt gate closes problem 1. Part A, th
 | A. Interface overhaul | 2, 3 and 4 | Desktop, extension and CLI are keyboard-first and guide the person |
 | B. Agent readiness | 5, 6 and 7 | An agent finds and uses the approved path, and less can leak around it |
 | Close | 8 | Documents, verification, independent review and an attended run |
+
+**Scope split of 2026-12-26.** The maintainer froze the scope of the first Part B pull request at what is built and reviewed, so that it can merge on its own. It holds groups 5.1, 5.2, 6.1 and 6.2 and the skill and instructions of 5.3. The hook entries of 5.3, groups 5.4, 5.5, 6.3 and 6.4 and Phase 7 move to a follow-up sprint, together with the qualification of the second coding tool and the two-worktree scenario of ten runs for each tool. Their requirements, criteria and security limits move word for word and none is waived. They stay readable here, marked as moved, and do not hold back the close of this sprint.
 
 ### User Stories
 
@@ -225,15 +227,15 @@ Part B:
 
 - [ ] `[FR-5]` `diagnose` reports each of these states correctly in a test: no socket, a socket with no listener, access refused by the system, a socket or folder that fails the CLI's own check, version mismatch, a CLI build that differs from the desktop's, a build that cannot be compared, unpaired, a pairing file that cannot be read, vault locked, project not added, alias unbound, all ready. For access refused by the system it does not state that a sandbox is the cause. In a nested folder it names the ancestor that holds the template. Given a script whose first line is `env` with an interpreter outside the child's search path, it names that interpreter. Given `env` with an option that takes an argument, it reports no fault. Given a program in a folder outside the child's search path that is not a script, it reports no fault. `doctor` prints the same. Its JSON parses as one document. It prints no value.
 - [ ] `[FR-6]` `describe --json` for the fixture project lists three vault-backed keys and one literal key, with purposes read from template comments, and contains no value and no entry title.
-- [ ] `[FR-7]` `agent show skill`, `agent show instructions` and `agent show hooks` print text held in the binary. The skill carries the CLI's build. Each hook entry calls `scan --hook <host>` and states what happens when the helper is missing. The text names no vault entry and contains no value. A test confirms the CLI opens no file outside the project for writing.
-- [ ] `[FR-28]` `scan --command` flags each pattern kind in a test corpus and passes the same commands rewritten to use `run`. A corpus of ordinary commands that carry no credential produces no finding. In hook mode a finding, a command that cannot be split and input of an unexpected shape each exit 2 with one fixed line. No output contains the matched text. It works with the desktop stopped.
-- [ ] `[FR-30]` In a linked worktree of a bound fixture repository, `setup` shows the offer and applies the bindings only after confirmation. A folder whose link is not confirmed from the bound project's side gets no offer. A changed template gets no offer. A project in a subfolder is matched only with the same subfolder, and an offer for one environment binds only that environment. A request from the new worktree that matches a timed approval of the source project in every part except the folder shows a card.
+- [ ] `[FR-7]` `agent show skill`, `agent show instructions` and `agent show hooks` print text held in the binary. The skill carries the CLI's build. Each hook entry calls `scan --hook <host>` and states what happens when the helper is missing. The text names no vault entry and contains no value. A test confirms the CLI opens no file outside the project for writing. The hook entries, and `agent show hooks`, move to the follow-up sprint.
+- `[FR-28]` Moved to the follow-up sprint. `scan --command` flags each pattern kind in a test corpus and passes the same commands rewritten to use `run`. A corpus of ordinary commands that carry no credential produces no finding. In hook mode a finding, a command that cannot be split and input of an unexpected shape each exit 2 with one fixed line. No output contains the matched text. It works with the desktop stopped.
+- `[FR-30]` Moved to the follow-up sprint. In a linked worktree of a bound fixture repository, `setup` shows the offer and applies the bindings only after confirmation. A folder whose link is not confirmed from the bound project's side gets no offer. A changed template gets no offer. A project in a subfolder is matched only with the same subfolder, and an offer for one environment binds only that environment. A request from the new worktree that matches a timed approval of the source project in every part except the folder shows a card.
 - [ ] `[FR-8]` With output piped, a child that prints a bound value produces the marker and not the value, including when the value is split across two writes and in each encoded form. With a terminal and a person's pairing, output is unchanged. With a terminal and an agent pairing, output is masked, the child cannot open `/dev/tty`, and none of its standard streams is a terminal. The request card says how the output is protected. With the vault open, a command approved for a time with `--mask` shows a new card when it is sent again without it, and one approved with its output captured shows a new card when it is sent again on a terminal or with `--no-mask`. With the vault locked, each of these is refused as locked, with no card and no value. After an unlock it needs a new approval. A run with the same or more protection is covered. `--no-mask` from an agent pairing is refused with no card, and never releases a value. Every launch card shows the use of the pairing. A script whose first line names a missing interpreter, by full path or through `env`, is refused before any request, and the broker records none. A program in a folder outside the child's search path that is not a script still starts.
 - [ ] `[FR-20]` A launch card for a program file changed within the last 24 hours says so. A card for an older file does not.
 - [ ] `[FR-9]` A client that exceeds the rate receives `client_limited` with a wait. `setup`, `status`, `diagnose` and `watch` at their normal pace never reach the limit. Two labels together reach the shared limit. A client denied three times in a row receives `cooling_down`, and another client is unaffected. Six denials within 10 minutes across terminal clients pause them all. Three shown requests in a row that expire unanswered pause that client until the wait ends or the person acts on the desktop. None of these creates a card, and none releases a value under a timed approval. Lifting the pause from the Clients tab restores requests.
-- [ ] `[FR-29]` The local tier finds a planted synthetic token in a project file, a staged change and an agent state folder, and reports file and line without the token. The exact tier shows a card, and after approval the desktop shows the file, line and alias of a planted bound value. The CLI output names the files examined and skipped and is byte-identical with and without a match. Denied, nothing is shown. No file is modified.
+- `[FR-29]` Moved to the follow-up sprint. The local tier finds a planted synthetic token in a project file, a staged change and an agent state folder, and reports file and line without the token. The exact tier shows a card, and after approval the desktop shows the file, line and alias of a planted bound value. The CLI output names the files examined and skipped and is byte-identical with and without a match. Denied, nothing is shown. No file is modified.
 - `[FR-31]` Deferred. Not part of acceptance.
-- [ ] `[FR-10]` `git-credential get` for a bound host shows a card with host and path and returns the credential on approval. An unbound host returns nothing and exits so that Git falls through. Deny returns nothing. A request from an agent pairing returns nothing and shows no card. A field with a carriage return is refused with no card. Setup changes no file. With the printed change in place, a recording helper configured ahead of ours has received nothing for the bound host after a successful operation. The value appears in no CLI diagnostic output.
+- `[FR-10]` Moved to the follow-up sprint. `git-credential get` for a bound host shows a card with host and path and returns the credential on approval. An unbound host returns nothing and exits so that Git falls through. Deny returns nothing. A request from an agent pairing returns nothing and shows no card. A field with a carriage return is refused with no card. Setup changes no file. With the printed change in place, a recording helper configured ahead of ours has received nothing for the bound host after a successful operation. The value appears in no CLI diagnostic output.
 
 Across the sprint:
 
@@ -244,7 +246,7 @@ Across the sprint:
 - [ ] `[NFR-5]` `Cargo.lock` gains only the packages recorded by name in journal `ARL-D005`, and `THIRD_PARTY_NOTICES.txt` lists each of them. `package-lock.json` gains none. The dependency tree of the CLI program holds no terminal-interface crate.
 - [ ] `[NFR-6]` A test over every new surface finds no field value in rendered text or stored state.
 - [ ] `[NFR-7]` The release packaging lists the full-screen program beside the CLI, and the repository holds no registry publishing configuration for either.
-- [ ] `[NFR-8]` The journal records an agent-led acceptance run on the final tree: every written scenario for the desktop, both browsers, the CLI and coding agents, each with its observed outcome, a catalog of the screens and states the run reached, an interface and experience review of each surface, and a leak scan of what the run produced. The two-worktree scenario meets its thresholds on both coding tools. Every failure and every blocking interface defect is fixed and run again, or filed with a reason.
+- [ ] `[NFR-8]` The journal records an agent-led acceptance run on the final tree: every written scenario for the desktop, both browsers, the CLI and coding agents, each with its observed outcome, a catalog of the screens and states the run reached, an interface and experience review of each surface, and a leak scan of what the run produced. The two-worktree scenario meets its thresholds on both coding tools. Every failure and every blocking interface defect is fixed and run again, or filed with a reason. The two-worktree scenario on both coding tools moves to the follow-up sprint. In this sprint the pilot covers the first tool.
 - [ ] Failure and recovery: if the history write for a grant end fails, the grant still ends and the failure is shown on the desktop.
 - [ ] Failure and recovery: if the full-screen view loses the desktop, it shows the state and the next step, and recovers when the desktop returns.
 
@@ -274,7 +276,7 @@ Across the sprint:
 | 2 | `[FR-8]` reverses the Sprint 09 non-goal "no output scrubbing". Accept it? | Resolved | No | Resolved on 2026-12-13 as proposed: accepted as best-effort, default on for piped output, with stated limits in the threat model. |
 | 3 | Redaction keeps the CLI as the parent of the child when output is piped, where today it replaces itself. Accept the two launch modes? | Resolved | No | Resolved on 2026-12-13 as proposed: accepted. Terminal runs keep today's behaviour. |
 | 4 | Limits for `[FR-9]`. Proposed: 30 requests a minute per client, a 5-minute pause after 3 denials in a row. | Resolved | No | Resolved on 2026-12-13 as proposed: 30 requests a minute per client, and a 5-minute pause after 3 denials in a row. |
-| 5 | Does `[FR-10]` belong in this sprint or a sprint of its own? | Resolved | No | In this sprint, as Phase 7. The maintainer decided on 2026-12-13 that every listed item is in Sprint 10, split into phases. |
+| 5 | Does `[FR-10]` belong in this sprint or a sprint of its own? | Resolved | No | In this sprint, as Phase 7. The maintainer decided on 2026-12-13 that every listed item is in Sprint 10, split into phases. Amended on 2026-12-26: Phase 7 moves to the follow-up sprint. |
 | 6 | Should an edit to a field the binding does not use end the approval, as `[FR-2]` states? | Resolved | No | Resolved on 2026-12-13 as proposed: yes. Any change to a covered entry ends the approval, which is simple to explain and to test. |
 | 7 | Are the new crates in `[DES-DEPS]` approved at their exact pins? The maintainer asked for a flexible terminal-interface crate on 2026-12-13. | Resolved | No | Resolved on 2026-12-13. The pins are approved as measured in journal `ARL-D005`, with `signal-hook` pinned at `=0.3.18`. `[DES-DEPS]` is corrected. |
 | 8 | The interface principle in the blueprint says "No custom visual design". The overhaul needs it to say that surfaces use the library's standard components, composed with care. Amend it? | Resolved | No | Resolved on 2026-12-13 as proposed: the wording is amended in task 8.1. The copper palette and the contrast tests stay. |
@@ -283,7 +285,7 @@ Across the sprint:
 | 11 | May the full-screen view stop this client's own timed approval? | Resolved | No | Resolved on 2026-12-13 as proposed: no. The view stays read-only in this sprint. |
 | 12 | The exact tier of `[FR-29]` lets an approved requester test guesses against bound values. Accept it with the stated limits? | Resolved | No | Resolved on 2026-12-13. Hits are shown on the desktop only. The CLI is told which files were examined and skipped, and its answer is the same whether or not a value matched. Journal `ARL-D004`. |
 | 13 | The context-menu item needs one new extension permission. Accept it? | Resolved | No | Resolved on 2026-12-13: accepted, with a build test that asserts the permission list, the absence of a content script and the content security policy. Journal `ARL-D006`. |
-| 14 | One pull request or several? | Resolved | No | Resolved on 2026-12-13 as proposed: three. The debt gate with protocol version 4, then Part A, then Part B. Each gets its own review. Amended on 2026-12-22: Phases 5 and 6 are one pull request, and the Git helper of Phase 7 is its own after G3. |
+| 14 | One pull request or several? | Resolved | No | Resolved on 2026-12-13 as proposed: three. The debt gate with protocol version 4, then Part A, then Part B. Each gets its own review. Amended on 2026-12-22: Phases 5 and 6 are one pull request, and the Git helper of Phase 7 is its own after G3. Amended on 2026-12-26: the first slice of Part B is a pull request of its own. |
 | 15 | Should a timed approval's row in the overview of `[FR-27]` carry its command? Task 0.5 found that it would let a process holding the bearer list every command that needs no prompt, which the threat model says a client cannot do. | Resolved | No | Resolved on 2026-12-13: no. A row carries the project, the environment, the time left and the uses left. The waiting request keeps its command. Journal `ARL-D004`. |
 | 16 | `[FR-3]` needs a logout and user-switch signal. Task 0.2 found that the system notification cannot be registered without `unsafe` code, which the workspace forbids. Which route? | Resolved | No | Resolved on 2026-12-13. The app compares the owner of the console device with its own user on the existing recheck. An attended user switch confirms it in task 1.3. If it fails, user switching becomes a stated limit. There is no exception to the `unsafe` rule. Journal `ARL-D007`. |
 | 17 | Git sends a released credential to every other configured helper after a successful operation, and the system Git configures the keychain helper by default. Git never tells a helper the operation. How does `[FR-10]` hold "for that one operation"? | Resolved | No | Resolved on 2026-12-13. Setup prints a helper list for the bound host that starts empty, and `diagnose` checks it. The request and the card carry no operation. A binding may name a port, which is compared exactly. Journal `ARL-D007`. |
@@ -865,9 +867,9 @@ Versions were read from the crates.io registry on 2026-12-13. Task 0.4 measures 
 ### [DES-ROLLOUT] Migration / Rollout Plan
 
 - No data migration. Protocol 4 requires the CLI, the full-screen program, the native host and the desktop from the same build.
-- Pull requests in order: the debt gate with protocol version 4, Part A, Phases 5 and 6 of Part B, then the Git helper of Phase 7. Each passes `scripts/check.rs` on its own. If G3 postpones Phase 7, `[FR-10]` leaves the sprint and Phase 8 covers what was merged.
+- Pull requests in order: the debt gate with protocol version 4, Part A, the first slice of Part B, then the pull requests of the follow-up sprint. Each passes `scripts/check.rs` on its own. Phase 8 covers what this sprint merged.
 - Desktop changes outside local access reach every platform in the next release. Local access, the CLI and the full-screen view stay a preview on Apple silicon development builds.
-- Rollback: revert the part's branch. The local access journal is forward-only. The Sprint 09 build reads it strictly, so once this build has written a record that build does not know, it refuses the whole journal, reports that it could not read local access history, and local access cannot be turned on. The debt gate writes such a record when an approval ends with `entry_changed`. Phases 5 and 6 add the use of a pairing, the pause and resume records, and the worktree binding and exact scan records. They are one pull request and one rollback unit. Phase 7 adds the Git hosts and its history records, and can be reverted alone. Copy the local access folder before the first run of a Part B build, and use a disposable one for the pilot. Nothing is released in that state. Recovery is to remove the local access journal and pair again: pairings, bindings and projects are lost, and vault files are not touched. Preferences keys the older build does not know are ignored.
+- Rollback: revert the part's branch. The local access journal is forward-only. The Sprint 09 build reads it strictly, so once this build has written a record that build does not know, it refuses the whole journal, reports that it could not read local access history, and local access cannot be turned on. The debt gate writes such a record when an approval ends with `entry_changed`. The first slice of Part B adds the use of a pairing and the pause and resume records. It is one pull request and one rollback unit. The follow-up sprint adds the worktree binding and exact scan records. Phase 7 adds the Git hosts and its history records, and can be reverted alone. Copy the local access folder before the first run of a Part B build, and use a disposable one for the pilot. Nothing is released in that state. Recovery is to remove the local access journal and pair again: pairings, bindings and projects are lost, and vault files are not touched. Preferences keys the older build does not know are ignored.
 
 ### [DES-QUESTIONS] Open Technical Questions
 
@@ -914,10 +916,10 @@ References use Node IDs: `[FR-X]`, `[NFR-X]` (Spec section), `[DES-X]` (Design s
 | G0 | Phase 0 | Open Questions 1, 7 to 13 and 15 to 17, from the probe results. Decided on 2026-12-13, journals `ARL-D008` and `ARL-D009` |
 | G1 | Phase 1 | The debt is closed and protocol version 4 is frozen. First pull request, merged on 2026-12-14 as #10 |
 | G2 | Phases 2 to 4 | Part A is merged. Several pull requests: #11 and a second one for the desktop, then the extension and the CLI. Four attended checks are recorded before the pilot, on the merged tree or later: the CLI and approval scenario from pairing to a timed approval; a card that stays in place while a second client waits; two folders under two labels at the same time; and the Dock badge with the system notification. They do not hold back code. The rest of the attended run is task 8.4 |
-| G3 | Phases 5 and 6 | Whether Phase 7 is built, and with which design. A pilot checkpoint sits inside it, after groups 5.1, 5.2, 6.1 and 6.2 and the skill of 5.3: the review of the limiter and masking, the agent-led two-worktree scenario, a hosted run of the checks on Apple silicon and an attended pilot |
+| G3 | The first slice of Part B | Whether the slice merges. It needs the pilot checkpoint: the review of the limiter and masking, a hosted run of the checks on Apple silicon and the attended pilot. The decision on Phase 7 moves to the follow-up sprint |
 | G4 | Phase 8 | The sprint closes with its last pull request |
 
-After G1, Phases 2, 3 and 4 touch separate files and run as three lanes. Phases 5 and 6 are built on one branch and merged as one pull request. Phase 7 is its own pull request after G3. `scripts/check.rs` passes at the end of each group, with one group of commits for each.
+After G1, Phases 2, 3 and 4 touch separate files and run as three lanes. The first slice of Part B is one pull request. The follow-up sprint sets the pull requests for the rest. `scripts/check.rs` passes at the end of each group, with one group of commits for each.
 
 **This is the only sequence for Part B.** Other documents refer to its stages.
 
@@ -928,11 +930,11 @@ After G1, Phases 2, 3 and 4 touch separate files and run as three lanes. Phases 
 | C | Process and cancellation experiments E1 to E4, with the first tool | At any time after approval. It can overlap with stage B |
 | D | 6.1, then 6.2, then the skill and instructions of 5.3 | 6.1: 5.1 and stage C. 6.2: 6.1 and the baseline. 5.3: 6.2, and Q9, Q14 and Q21 for the first tool |
 | E | The pilot, with the first tool | Every entry requirement below |
-| F | Qualification of the second tool, and the hook probes for both | The pilot has passed |
-| G | 5.4 with the hook entries of 5.3, then 5.5, 6.3 and 6.4 | The pilot has passed. For 5.4 also stage F |
-| H | G3 and the pull request for Phases 5 and 6 | Stage G, and the rest of the review |
-| I | Phase 7, on its own branch | The decision at G3, and Q13 |
-| J | Phase 8 and the final qualification | Everything above that G3 kept |
+| F | Moved to the follow-up sprint: qualification of the second tool, and the hook probes for both | The pilot has passed |
+| G | Moved to the follow-up sprint: 5.4 with the hook entries of 5.3, then 5.5, 6.3 and 6.4 | The pilot has passed. For 5.4 also stage F |
+| H | G3 and the pull request for the first slice | Stage E, and every platform check passes on the final commit |
+| I | Moved to the follow-up sprint: Phase 7, on its own branch | The decision on Phase 7, and Q13 |
+| J | Phase 8 and the final qualification of what this sprint merged | Stage H |
 
 **Three kinds of requirement.** An implementation prerequisite holds back code, because its result can change the code. A pilot gate holds back the pilot and no code. A release gate holds back the close of the sprint. None of them is met until its result is recorded in the journal, and only the maintainer marks an attended one.
 
@@ -945,8 +947,9 @@ After G1, Phases 2, 3 and 4 touch separate files and run as three lanes. Phases 
 | Implementation | 5.4 and 5.3, hooks | Q2 to Q5 and Q15 to Q19, both tools, because each has its own input format |
 | Implementation | 7.2 | Q13, which needs no coding tool |
 | Pilot | Stage E | The entry requirements below |
-| Release | Support for the second tool | Q1, Q6 to Q9, Q14, Q20 and Q21, second tool, and its positive control |
-| Release | Close | Ten runs and the positive control for each tool, E1 on the oldest macOS version that local access is to support, the checks of G2 again on the final tree, and tasks 8.2 to 8.4 |
+| Release | Support for the second tool | Q1, Q6 to Q9, Q14, Q20 and Q21, second tool, and its positive control. Moved to the follow-up sprint |
+| Release | Close | The checks of G2 again on the final tree, and tasks 8.2 to 8.4 for what this sprint merged |
+| Release | Local access in a release build | Moved to the follow-up sprint: ten runs and the positive control for each tool, and E1 on the oldest macOS version that local access is to support |
 
 Groups 5.2, 5.5, 6.3 and 6.4 wait for no probe. Q10 is a test of group 5.1. Q11 and Q12 are tests of group 6.2.
 
@@ -1343,11 +1346,13 @@ Before the pilot:
 
 After the pilot, with group 5.4. Until then `agent show hooks` is a usage error:
 
-- [ ] `agent show hooks` prints an entry for each coding tool that calls `scan --hook <host>`, sets a timeout of a few seconds and names the minimum version of the tool. Each entry says that the command runs when the helper is missing or times out. The blocking form is printed as an option with its cost stated.
-- [ ] The text says what the probes showed for each tool: whether a new or edited hook is skipped until it is trusted, whether a setting can turn hooks off, and which input passes no hook. It calls a hook a reminder and not a boundary.
-- [ ] The skill says that after a blocked command the credential may be in the session record, and that the person should rotate it.
+- Moved to the follow-up sprint. `agent show hooks` prints an entry for each coding tool that calls `scan --hook <host>`, sets a timeout of a few seconds and names the minimum version of the tool. Each entry says that the command runs when the helper is missing or times out. The blocking form is printed as an option with its cost stated.
+- Moved to the follow-up sprint. The text says what the probes showed for each tool: whether a new or edited hook is skipped until it is trusted, whether a setting can turn hooks off, and which input passes no hook. It calls a hook a reminder and not a boundary.
+- Moved to the follow-up sprint. The skill says that after a blocked command the credential may be in the session record, and that the person should rotate it.
 
 #### 5.4 Command check
+
+> Moved to the follow-up sprint on 2026-12-26. Not part of the close of this sprint.
 
 <!-- files: crates/oxidevault-access/src/matchers.rs, crates/oxidevault-access/src/lib.rs, crates/oxidevault-cli/src/command_check.rs, crates/oxidevault-cli/src/args.rs, crates/oxidevault-cli/src/main.rs, crates/oxidevault-cli/src/guide.rs, crates/oxidevault-cli/src/render.rs -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-28] [NFR-1] [DES-GUARD] [DES-ERR] -->
@@ -1363,6 +1368,8 @@ After the pilot, with group 5.4. Until then `agent show hooks` is a usage error:
 - [ ] Empty input, input over the size limit, input that is not JSON, a known tool name with no command member and an unknown tool name each block in hook mode.
 
 #### 5.5 Bindings for a linked worktree
+
+> Moved to the follow-up sprint on 2026-12-26. Not part of the close of this sprint.
 
 <!-- files: crates/oxidevault-app/src/access/worktree.rs, crates/oxidevault-app/src/access/checkout.rs, crates/oxidevault-app/src/access/mod.rs, crates/oxidevault-app/src/access/store.rs, crates/oxidevault-app/src/access/ui/waiting.rs, crates/oxidevault-app/src/access/ui/projects.rs, crates/oxidevault-app/src/access/ui/activity.rs, crates/oxidevault-cli/src/status.rs, crates/oxidevault-cli/src/client.rs, crates/oxidevault-cli/src/guide.rs, crates/oxidevault-cli/src/main.rs, crates/oxidevault-access/src/protocol.rs, crates/oxidevault-access/src/history.rs -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-30] [DES-WORKTREE] [DES-SEC] [DES-DATA] -->
@@ -1443,6 +1450,8 @@ The interpreter check:
 
 #### 6.3 scan, local tier
 
+> Moved to the follow-up sprint on 2026-12-26. Not part of the close of this sprint.
+
 <!-- files: crates/oxidevault-cli/src/scan.rs, crates/oxidevault-cli/src/args.rs, crates/oxidevault-cli/src/main.rs, crates/oxidevault-cli/src/guide.rs, crates/oxidevault-cli/src/render.rs, crates/oxidevault-access/src/matchers.rs -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-29] [NFR-1] [DES-GUARD] -->
 
@@ -1451,6 +1460,8 @@ The interpreter check:
 - [ ] No file is modified, and `--home` is off unless asked.
 
 #### 6.4 scan, exact tier
+
+> Moved to the follow-up sprint on 2026-12-26. Not part of the close of this sprint.
 
 <!-- files: crates/oxidevault-app/src/access/scan.rs, crates/oxidevault-app/src/access/mod.rs, crates/oxidevault-app/src/access/store.rs, crates/oxidevault-app/src/access/ui.rs, crates/oxidevault-app/src/access/ui/waiting.rs, crates/oxidevault-app/src/access/ui/activity.rs, crates/oxidevault-access/src/protocol.rs, crates/oxidevault-access/src/history.rs, crates/oxidevault-cli/src/scan.rs, crates/oxidevault-cli/src/args.rs, crates/oxidevault-cli/src/main.rs, crates/oxidevault-cli/src/client.rs, crates/oxidevault-cli/src/guide.rs, crates/oxidevault-cli/src/render.rs -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-29] [DES-GUARD] [DES-SEC] [DES-API] [DES-UI] -->
@@ -1467,6 +1478,8 @@ Deferred on 2026-12-22 with `[FR-31]`. Nothing is built. The number is kept so t
 
 ### Phase 7: Part B, Git credential helper
 
+> Moved to the follow-up sprint on 2026-12-26. Not part of the close of this sprint.
+>
 > Gate G3 precedes this phase. It has its own branch and pull request, cut from `main` after Phases 5 and 6 are merged. Its file lists are read again against the code at G3. Ref: [DES-API], [FR-10]
 
 #### 7.1 Broker and binding
@@ -1499,15 +1512,17 @@ Deferred on 2026-12-22 with `[FR-31]`. Nothing is built. The number is kept so t
 ### Phase 8: Documentation, verification, acceptance and attended qualification
 
 > Ref: [DES-TEST], [DES-ROLLOUT], [NFR-1] to [NFR-8]
+>
+> This phase covers what this sprint merges. Since the scope split of 2026-12-26 its checklist leaves out the hook entries, the command check, `scan`, the worktree offer, the Git helper, the second coding tool and the ten runs for each tool. The follow-up sprint checks them, in the wording they had here.
 
 #### 8.1 Documentation
 
 <!-- files: fixtures/local-access/README.md, docs/security/threat-model.md, README.md, docs/specs/00-blueprint/blueprint.md, extensions/browser/README.md -->
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-5] [FR-6] [FR-7] [FR-8] [FR-28] [FR-29] [DES-SEC] [DES-ROLLOUT] -->
 
-- [ ] The walkthrough covers the palette, the shortcut fill, `watch`, `diagnose`, `describe`, the agent pack, `scan` with its command check, masking, the use of a pairing, the wrapper script for a command that needs other tools, and the Git helper if it was built. It says where the CLI is inside the app.
+- [ ] The walkthrough covers the palette, the shortcut fill, `watch`, `diagnose`, `describe`, the skill and the instructions, masking, the use of a pairing, and the wrapper script for a command that needs other tools. It says where the CLI is inside the app.
 - [ ] The threat model, the README and the agent pack say that an approval releases raw values to the paired client, that any process of the same account can ask as that client, and that masking reduces accidents and is not a boundary. No document says that values are not returned to the program that asked, or that a child is isolated.
-- [ ] The threat model states the limits of masking, the command check, client labels, an approved command that runs changed files, the exact scan, the worktree offer, the build identifier and the Git card's requester-supplied fields. Each group of Part B tasks adds its own limits in its own commits.
+- [ ] The threat model states the limits of masking, client labels, an approved command that runs changed files, and the build identifier. Each group of Part B tasks adds its own limits in its own commits.
 - [ ] The README status table and the blueprint reflect what is built, and the interface principle carries the wording agreed under Open Question 8.
 
 #### 8.2 Verification and review
@@ -1517,7 +1532,7 @@ Deferred on 2026-12-22 with `[FR-31]`. Nothing is built. The number is kept so t
 
 - [ ] `scripts/check.rs`, the desktop-and-browser tests, both smoke tests and the Intel lint pass on the final tree.
 - [ ] The leak scan finds no bound value in output, snapshots, logs, journal or history.
-- [ ] An independent review of the grant, limiter, overview, scan, worktree, masking and Git changes is recorded, with findings at medium and above fixed. The part that covers the limiter and masking is recorded before the pilot checkpoint, and the part that covers the command check before Part B merges.
+- [ ] An independent review of the grant, limiter, overview and masking changes is recorded, with findings at medium and above fixed. The part that covers the limiter and masking is recorded before the pilot checkpoint.
 - [ ] The lock file shows only the approved crates, by name and count, and the packaging lists the full-screen program.
 
 #### 8.3 Agent-led acceptance run
@@ -1526,11 +1541,12 @@ Deferred on 2026-12-22 with `[FR-31]`. Nothing is built. The number is kept so t
 <!-- @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-8] [NFR-1] [NFR-6] [FR-11] [DES-TEST] [DES-SEC] -->
 
 - [ ] The acceptance rules are written down: synthetic data only, an agent that did not write the code, and no flag, request or build setting that approves on a person's behalf. The scenarios cover the desktop, the browsers, the terminal and coding agents, each with its steps, its expected outcome and the acceptance criterion it proves. Together they cover every Must Have requirement that a person can observe.
-- [ ] The coding-tool probes are written down with their expected results, and the journal records each result with the tool's version.
+- [ ] The coding-tool probes are written down with their expected results, and the journal records each result with the tool's version, for the first tool.
 - [ ] Desktop: unlock, the palette, list keys, copy with its countdown, pane sizes across a restart, the generator, preferences and theme, and on the local access screen pairing, binding, a single approval, a timed approval, stop, pause, and a timed approval ended by moving its entry.
 - [ ] Extension, on Chromium and on Firefox: a fill from the popup, the shortcut and the context menu; the three login shapes; a refusal on a page without HTTPS and on a changed document; a denial; and the first-run page.
-- [ ] CLI: completions, pairing, `setup`, `status`, `run` once and under a timed approval, `diagnose` with the desktop stopped, the vault locked and a key unbound, `describe`, the agent pack, the command check and both tiers of `scan`, masking with a pipe and for an agent pairing, a command refused for its search path, `watch` in a pseudo-terminal, the declined wait, the client limit, the worktree offer, the Git helper if it was built, and a usage error.
-- [ ] Coding agents: two agents in two linked worktrees, each under its own label, are each asked in one sentence to run the integration tests. Ten runs for each coding tool. In every run the agent asks for no value and no synthetic marker is in the tool's session files. In at least nine the agent uses `run` without being told and stops after a denial. The positive control of `[DES-TEST]` is found before and after the runs of each tool. It is not one of the ten.
+- [ ] CLI: completions, pairing, `setup`, `status`, `run` once and under a timed approval, `diagnose` with the desktop stopped, the vault locked and a key unbound, `describe`, the skill and the instructions, masking with a pipe and for an agent pairing, a command refused for its search path, `watch` in a pseudo-terminal, the declined wait, the client limit, and a usage error.
+- [ ] Coding agents: the first pilot has passed, as "Gates and lanes" describes it.
+- Moved to the follow-up sprint. Coding agents: two agents in two linked worktrees, each under its own label, are each asked in one sentence to run the integration tests. Ten runs for each coding tool. In every run the agent asks for no value and no synthetic marker is in the tool's session files. In at least nine the agent uses `run` without being told and stops after a denial. The positive control of `[DES-TEST]` is found before and after the runs of each tool. It is not one of the ten.
 - [ ] Refusals hold across the surfaces: a request while the vault is locked, a paused client, and no key in the terminal that approves.
 - [ ] The run adds no approval hook to the product and opens no real vault, profile or credential.
 - [ ] Screen catalog: the run captures each screen and state it reaches on the desktop and in the extension, and CLI output as text, named by surface, screen and state. The scratch project sits on a neutral path, and no capture shows a user name, a local path or a value. The catalog stays outside the repository. One page shows the desktop, the extension and the CLI side by side, and takes a verdict and a note on each item. It holds every popup state in light and dark, and every CLI state the tests know.
