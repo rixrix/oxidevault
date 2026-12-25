@@ -5182,6 +5182,7 @@ dependencies = [
 name = "oxidevault-app"
 version = "0.2.6"
 dependencies = [
+ "block2 0.6.2",
  "data-encoding",
  "gpui-component",
  "gpui-pre",
@@ -5191,6 +5192,7 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
+ "objc2-user-notifications",
  "oxidevault-access",
  "oxidevault-core",
  "rand 0.9.5",

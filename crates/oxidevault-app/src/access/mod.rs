@@ -4127,6 +4127,8 @@ mod tests {
     struct Posted(usize);
 
     impl notify::Sink for Posted {
+        fn ask_permission(&mut self) {}
+
         fn request_waiting(&mut self) {
             self.0 += 1;
         }

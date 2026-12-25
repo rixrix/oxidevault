@@ -28,7 +28,11 @@ gpui-component = { version = "=0.12.0" }
 # Existing GPUI transitive bindings expose the safe, main-thread NSDockTile badge API (MIT).
 objc2 = "=0.6.5"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSApplication", "NSDockTile", "NSResponder"] }
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSString"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSBundle", "NSError", "NSString"] }
+# Asks for badges, which GPUI leaves out. `block2` holds the type of the callback that the
+# call requires. GPUI already brings in both at these versions (MIT, or a choice that includes it).
+objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["bitflags", "block2", "UNUserNotificationCenter"] }
+block2 = "=0.6.2"
 oxidevault-access = { path = "../oxidevault-access" }
 serde.workspace = true
 serde_json.workspace = true

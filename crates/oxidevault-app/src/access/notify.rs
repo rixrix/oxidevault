@@ -6,10 +6,13 @@
 //!
 //! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-11] [DES-FLOW]
 
+use block2::RcBlock;
 use gpui::{App, SystemNotification};
 use objc2::MainThreadMarker;
+use objc2::runtime::Bool;
 use objc2_app_kit::NSApplication;
-use objc2_foundation::NSString;
+use objc2_foundation::{NSBundle, NSError, NSString};
+use objc2_user_notifications::{UNAuthorizationOptions, UNUserNotificationCenter};
 
 use super::ApprovalId;
 
@@ -27,6 +30,9 @@ pub(crate) enum Waiting {
 
 /// Where a "request waiting" signal goes. Tests count calls instead of posting.
 pub(crate) trait Sink {
+    /// Ask the system to allow what the other two show. It returns nothing on purpose: no
+    /// decision about a request depends on the answer.
+    fn ask_permission(&mut self);
     /// A request arrived that has not been announced before.
     fn request_waiting(&mut self);
     /// Update the Dock count, dismissing the notification when the queue empties.
@@ -37,9 +43,18 @@ pub(crate) trait Sink {
 #[derive(Default)]
 pub(crate) struct Watch {
     known: Vec<Waiting>,
+    asked: bool,
 }
 
 impl Watch {
+    /// Local access was turned on. The person is at the window and is about to need the
+    /// signals, so this is when the system may ask them, once in a run of the app.
+    pub(crate) fn turned_on(&mut self, sink: &mut dyn Sink) {
+        if !std::mem::replace(&mut self.asked, true) {
+            sink.ask_permission();
+        }
+    }
+
     /// Compare the waiting requests with the last look. Each new one is announced once. A
     /// request that is still waiting on a later look is not announced again.
     pub(crate) fn observe(&mut self, waiting: Vec<Waiting>, sink: &mut dyn Sink) {
@@ -60,11 +75,35 @@ impl Watch {
     }
 }
 
-/// Post fixed notification text and maintain the Dock badge independently of notification
-/// permission. The badge contains only the number of requests still awaiting a decision.
+/// What the app asks the system to allow. GPUI asks for alerts and sounds when it posts its
+/// first notification, and not for badges. The Dock draws no badge for an app that was
+/// allowed notifications without them, so the app asks for all three before that.
+fn wanted() -> UNAuthorizationOptions {
+    UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge
+}
+
+/// Post fixed notification text and set the Dock badge. The person can refuse either in the
+/// system's settings: the card in the window does not depend on them. The badge contains
+/// only the number of requests still awaiting a decision.
 pub(crate) struct System<'a>(pub &'a App);
 
 impl Sink for System<'_> {
+    fn ask_permission(&mut self) {
+        // The system ends a program that asks from outside an app bundle.
+        if self.0.is_test() || NSBundle::mainBundle().bundleIdentifier().is_none() {
+            return;
+        }
+        // Off the main thread, because the call can wait for the notification service.
+        self.0
+            .background_executor()
+            .spawn(async {
+                let answered = RcBlock::new(|_: Bool, _: *mut NSError| {});
+                UNUserNotificationCenter::currentNotificationCenter()
+                    .requestAuthorizationWithOptions_completionHandler(wanted(), &answered);
+            })
+            .detach();
+    }
+
     fn request_waiting(&mut self) {
         self.0.show_system_notification(SystemNotification {
             tag: TAG.into(),
@@ -96,11 +135,16 @@ mod tests {
 
     #[derive(Default)]
     struct Count {
+        asked: usize,
         posted: usize,
         badges: Vec<usize>,
     }
 
     impl Sink for Count {
+        fn ask_permission(&mut self) {
+            self.asked += 1;
+        }
+
         fn request_waiting(&mut self) {
             self.posted += 1;
         }
@@ -142,6 +186,41 @@ mod tests {
         watch.reset(&mut sink);
         assert_eq!(sink.posted, 4);
         assert_eq!(sink.badges, [1, 2, 1, 0, 1, 0]);
+    }
+
+    #[test]
+    fn permission_is_asked_once_when_local_access_is_turned_on() {
+        let (mut watch, mut sink) = (Watch::default(), Count::default());
+        // Starting the app asks for nothing, and neither does a look at the queue.
+        watch.observe(vec![], &mut sink);
+        assert_eq!(sink.asked, 0);
+        watch.turned_on(&mut sink);
+        assert_eq!((sink.asked, sink.posted), (1, 0));
+        // Turning it off and on again does not ask again.
+        watch.reset(&mut sink);
+        watch.turned_on(&mut sink);
+        assert_eq!(sink.asked, 1);
+        // What is announced does not depend on having asked, or on an answer.
+        let mut unasked = (Watch::default(), Count::default());
+        for (watch, sink) in [(&mut watch, &mut sink), (&mut unasked.0, &mut unasked.1)] {
+            watch.observe(vec![Waiting::Project(1)], sink);
+            watch.observe(vec![], sink);
+            assert_eq!((sink.posted, sink.badges.as_slice()), (1, &[1, 0][..]));
+        }
+        assert_eq!(unasked.1.asked, 0);
+    }
+
+    #[test]
+    fn badges_are_asked_for_with_alerts_and_sounds() {
+        for option in [
+            UNAuthorizationOptions::Alert,
+            UNAuthorizationOptions::Sound,
+            UNAuthorizationOptions::Badge,
+        ] {
+            assert!(wanted().contains(option));
+        }
+        // Nothing that would interrupt more than these, such as critical alerts.
+        assert_eq!(wanted().bits().count_ones(), 3);
     }
 
     #[test]

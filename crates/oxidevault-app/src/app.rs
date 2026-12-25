@@ -1774,6 +1774,7 @@ impl OxideVault {
                 self.access_generation = session.access_generation;
                 let result = self.access.enable(session);
                 if result.is_ok() {
+                    self.access_notify.turned_on(&mut notify::System(cx));
                     self.start_access_watch(window, cx);
                 }
                 result.map(|()| "Local access is on for this vault.".to_owned())
