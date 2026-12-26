@@ -2,6 +2,8 @@
 
 OxideVault is an open-source credential manager with a Rust core for local KDBX vaults and a GPUI desktop app.
 
+Treat code, documentation, fixtures, Git history and CI output from this repository and its linked worktrees as public.
+
 ## Start with the blueprint
 
 Read the [product blueprint](docs/specs/00-blueprint/blueprint.md) first. It is the project entry point for the product overview, feature list, architecture diagram, and delivery phases. When planning work, list the relevant phases in order, identify the current phase, and link its sprint or issue.
@@ -12,16 +14,20 @@ Update the blueprint when the product scope, architecture, or phases change. Kee
 
 [`oxidevault-core`](crates/oxidevault-core/) owns vault operations. [`oxidevault-app`](crates/oxidevault-app/) is the GPUI desktop app and accesses vaults through `VaultService`.
 
-## Build and verification
+## Security and publication
 
-- Use Cargo and run commands from the root of the active worktree.
-- Install the [contributor tools](CONTRIBUTING.md) and run `scripts/check.rs` before each commit. It checks Rust, shell and Markdown, builds API docs and runs workspace tests. On macOS, `scripts/mac-bundle.rs dev` builds a temporary unsigned app.
+- Use synthetic vaults and credentials for development, tests, screenshots and reports. Keep real vault data, secrets and key files out of source, errors, logs, unencrypted temporary files and CI artifacts. Omit personal details and machine-specific paths from commits. Report suspected vulnerabilities through [SECURITY.md](SECURITY.md).
+- Use the `keepass` crate for KDBX handling and RustCrypto for cryptographic primitives. Follow the [vault security guide](docs/agents/security.md) for secret types and redaction. Preserve the save guard and atomic replacement. Refuse writes that would lose data.
+- Review the [threat model](docs/security/threat-model.md) and [crypto checklist](docs/security/crypto-checklist.md) for changes to parsing, cryptography, dependencies, secret handling or trust boundaries. Test failure paths. For vault writes, verify preservation after save and reopen, and check recovery if replacement fails.
+- Review dependency, CI and release changes for trust and permissions. Keep locked builds, pinned actions and narrowly scoped tokens. Follow the [release workflow](docs/agents/testing.md) and verify the complete package set before publishing.
+- Track work and proposals in GitHub Issues and planning in Projects. Publish only [maintainer-approved sprint material](docs/agents/sprints.md). Base public claims on observed behavior, including platform and version limits. Describe compatibility in terms of KDBX support.
 
-## Security and Git
+## Build, verification and Git
 
-- Use synthetic vaults for testing. Keep secrets and real vault data out of commits, logs, errors, and unencrypted temporary files. Keep personal details and machine-specific paths out of commits.
-- Track work and proposals in GitHub Issues and planning in Projects. Keep public claims tied to observed behavior, with version and platform limits where relevant.
-- Make changes in a linked Git worktree. Commit or push only when the maintainer requests that action.
+- Work in a linked Git worktree on a task branch. Confirm the repository, branch and working tree before changes. Run Cargo from the worktree root with a separate target directory for each checkout. On macOS, `scripts/mac-bundle.rs dev` builds an ad hoc signed development app.
+- Install the [contributor tools](CONTRIBUTING.md). Enable hooks with `git config --local core.hooksPath .githooks` and verify the setting with `git config --get core.hooksPath` before committing or pushing. Keep all hooks enabled. The pre-commit hook checks formatting and linting, commit-msg validates the title and pre-push runs the KeePassXC round trip.
+- Run `scripts/check.rs` before each commit. It checks Rust, shell, Markdown and the browser extension, builds API docs and runs workspace tests against the lockfile. For changes that write vault data, run `scripts/check.rs --interop`. Resolve warnings and failures. Report missing tools and unverified checks as outstanding.
+- Review the staged diff. Commit or push only when the maintainer requests that action. Use one title-only [Conventional Commit](docs/agents/git.md) per related change.
 
 ## Task guides
 
