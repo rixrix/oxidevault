@@ -50,6 +50,13 @@ pub(super) enum Message {
     Closed(u64),
 }
 
+/// Connections served at once.
+pub(super) const CONNECTIONS: usize = 16;
+/// The most of them that one pairing may hold, so the others can still connect.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-9] [DES-SEC]
+pub(super) const CONNECTIONS_EACH: usize = 4;
+
 pub(super) struct Server {
     pub inbox: mpsc::Receiver<Message>,
     generation: Arc<RwLock<u64>>,
@@ -90,7 +97,7 @@ impl Server {
                     next_id = id;
                     let Ok(copy) = stream.try_clone() else { continue };
                     let Ok(mut slots) = active.lock() else { break };
-                    if slots.len() >= 16 {
+                    if slots.len() >= CONNECTIONS {
                         continue;
                     }
                     slots.insert(id, copy);
@@ -219,6 +226,7 @@ fn conversation(id: u64, mut stream: UnixStream, inbox: &mpsc::SyncSender<Messag
             peer,
             tx,
         };
+        let authenticates = matches!(request.operation(), protocol::Operation::Authenticate { .. });
         if inbox.try_send(Message::Request(route, request)).is_err() {
             break;
         }
@@ -232,6 +240,10 @@ fn conversation(id: u64, mut stream: UnixStream, inbox: &mpsc::SyncSender<Messag
         };
         let Ok(current) = generation.read() else { break };
         if *current != expected || !awaiting_reply(&stream) || protocol::write_reply(&mut stream, &reply).is_err() {
+            break;
+        }
+        // A pairing that already holds its share gives this slot back at once.
+        if authenticates && matches!(reply.outcome(), protocol::Outcome::Failure(Code::Busy)) {
             break;
         }
         if !admitted {
@@ -338,6 +350,7 @@ mod tests {
         let request = Request::new(
             "r1",
             protocol::Operation::PairBegin {
+                pairing_use: None,
                 role: protocol::Role::Terminal,
                 label: None,
             },
@@ -386,6 +399,7 @@ mod tests {
     fn only_an_admitted_pairing_exchange_gets_the_longer_deadline() {
         admitted_after(
             protocol::Operation::PairBegin {
+                pairing_use: None,
                 role: protocol::Role::Terminal,
                 label: None,
             },

@@ -222,14 +222,15 @@ impl<P> ApprovalQueue<P> {
     /// Return the IDs so the broker can record expiry before rendering the next prompt.
     #[cfg(test)]
     pub(crate) fn expire(&mut self, now: Instant) -> Vec<ApprovalId> {
-        self.expire_with(now, |_| {})
+        self.expire_with(now, |_, _| {})
     }
 
-    pub(super) fn expire_with(&mut self, now: Instant, mut on_expiry: impl FnMut(&P)) -> Vec<ApprovalId> {
+    /// `on_expiry` also learns whether the card was ever shown, which no client is told.
+    pub(super) fn expire_with(&mut self, now: Instant, mut on_expiry: impl FnMut(&P, bool)) -> Vec<ApprovalId> {
         let mut expired = Vec::new();
         self.pending.retain(|item| {
             if item.expired(now) {
-                on_expiry(&item.plan);
+                on_expiry(&item.plan, item.shown.is_some());
                 expired.push(item.id);
                 false
             } else {

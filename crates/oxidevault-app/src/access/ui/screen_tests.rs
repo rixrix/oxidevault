@@ -60,6 +60,8 @@ fn client(role: Role, label: &str) -> ClientRow {
         label: label.into(),
         created: Some("2026-12-10T09:30:00Z".into()),
         client_label: None,
+        pause: None,
+        pairing_use: None,
         last_request: None,
         record_from: None,
     }
@@ -290,6 +292,7 @@ fn each_active_grant_is_a_row_with_project_environment_program_end_time_and_uses
         used: 7,
         use_limit: 100,
         held: true,
+        masking: oxidevault_access::protocol::Masking::Captured,
         keys: vec!["DB_PASSWORD".into()],
     }];
     let (panel, cx) = open(state, cx);
@@ -432,6 +435,7 @@ fn every_table_cell_keeps_to_its_column_from_620_to_1200_points(cx: &mut TestApp
         used: 7,
         use_limit: 100,
         held: true,
+        masking: oxidevault_access::protocol::Masking::Captured,
         keys: vec!["DB_PASSWORD".into()],
     }];
     state.browsers = vec![
@@ -727,6 +731,8 @@ fn upkeep_client(
         label: label.into(),
         created: created_days.map(ago),
         client_label: None,
+        pause: None,
+        pairing_use: None,
         last_request: last_days.map(ago),
         record_from: from_days.map(ago),
     }
@@ -937,4 +943,112 @@ fn onboarding_first_terminal_explains_command_discovery(cx: &mut TestAppContext)
         said(&panel, "pair-command-line", cx).as_deref(),
         Some("oxidevault-cli pair")
     );
+}
+
+/// [FR-8]: each terminal row says who works through the pairing and offers each other use.
+/// A browser has none.
+#[gpui::test]
+fn the_clients_tab_shows_and_changes_the_use_of_a_terminal(cx: &mut TestAppContext) {
+    use oxidevault_access::protocol::PairingUse;
+    let row = |role, id: &str, pairing_use| ClientRow {
+        id: id.into(),
+        pairing_use,
+        ..client(role, id)
+    };
+    let mut state = finished_terminal();
+    state.clients = vec![
+        row(Role::Terminal, "unset", None),
+        row(Role::Terminal, "agents", Some(PairingUse::Agent)),
+        row(Role::Terminal, "persons", Some(PairingUse::Person)),
+        row(Role::Browser, "browser", None),
+    ];
+    let (panel, cx) = open(state, cx);
+    let changes = Rc::new(RefCell::new(Vec::<(String, PairingUse)>::new()));
+    let sink = changes.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&panel, move |_, event: &Action, _| {
+            if let Action::SetClientUse { id, pairing_use, .. } = event {
+                sink.borrow_mut().push((id.clone(), *pairing_use));
+            }
+        })
+        .detach();
+    });
+    click("access-tab-clients", cx);
+    let uses: Vec<_> = (0..4)
+        .map(|index| said(&panel, &format!("client-use-{index}"), cx))
+        .collect();
+    let text = |value: &str| Some(value.to_owned());
+    assert_eq!(uses, [text("use not set"), text("agent"), text("person"), None]);
+    for (name, present) in [
+        ("client-set-agent-0", true),
+        ("client-set-person-0", true),
+        ("client-set-agent-1", false),
+        ("client-set-person-1", true),
+        ("client-set-agent-2", true),
+        ("client-set-person-2", false),
+        ("client-set-agent-3", false),
+        ("client-set-person-3", false),
+    ] {
+        assert_eq!(cx.debug_bounds(name).is_some(), present, "{name}");
+    }
+    click("client-set-agent-0", cx);
+    click("client-set-person-1", cx);
+    assert_eq!(
+        *changes.borrow(),
+        [
+            ("unset".to_owned(), PairingUse::Agent),
+            ("agents".to_owned(), PairingUse::Person)
+        ]
+    );
+}
+
+/// [FR-9]: a paused client says why and for how long, and **Resume** is on its row only.
+#[gpui::test]
+fn a_paused_client_says_why_and_has_resume(cx: &mut TestAppContext) {
+    use crate::access::PauseReason;
+    let until = cx.background_executor.now() + std::time::Duration::from_secs(241);
+    let mut state = finished_terminal();
+    state.clients = [
+        Some(PauseReason::Denied),
+        Some(PauseReason::DeniedTogether),
+        Some(PauseReason::Unanswered),
+        None,
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, reason)| ClientRow {
+        id: format!("client-{index}"),
+        pause: reason.map(|reason| (reason, until)),
+        ..client(Role::Terminal, "Synthetic terminal")
+    })
+    .collect();
+    let (panel, cx) = open(state, cx);
+    let resumed = Rc::new(RefCell::new(Vec::<String>::new()));
+    let sink = resumed.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&panel, move |_, event: &Action, _| {
+            if let Action::ResumeClient { id, .. } = event {
+                sink.borrow_mut().push(id.clone());
+            }
+        })
+        .detach();
+    });
+    click("access-tab-clients", cx);
+    for (index, text) in [
+        "Paused: 3 requests denied in a row. 5 min left.",
+        "Paused: 6 requests denied in 10 minutes, all clients together. 5 min left.",
+        "Paused: 3 requests in a row not answered. 5 min left.",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            said(&panel, &format!("client-paused-{index}"), cx).as_deref(),
+            Some(text)
+        );
+    }
+    assert!(said(&panel, "client-paused-3", cx).is_none());
+    assert!(cx.debug_bounds("client-resume-3").is_none());
+    click("client-resume-1", cx);
+    assert_eq!(*resumed.borrow(), ["client-1"]);
 }

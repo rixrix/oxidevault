@@ -12,6 +12,9 @@ use std::path::Path;
 use thiserror::Error;
 use zeroize::Zeroizing;
 
+use crate::protocol::{MAX_PURPOSE, displayable};
+use crate::sanitize;
+
 /// Maximum input size, including comments and line endings.
 pub const MAX_BYTES: usize = 65_536;
 /// Maximum number of environment assignments in one file.
@@ -119,9 +122,61 @@ impl fmt::Debug for Value {
     }
 }
 
-#[derive(Debug)]
 pub struct Template {
     entries: BTreeMap<String, Value>,
+    purposes: BTreeMap<String, String>,
+}
+
+/// A comment is source text, so it is left out like a literal's value.
+impl fmt::Debug for Template {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Template")
+            .field("entries", &self.entries)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A comment without its marks, however many there are and whatever space separates them.
+fn comment(text: &str) -> &str {
+    text.trim_start_matches(|c: char| c == '#' || c.is_whitespace())
+        .trim_end()
+}
+
+/// Whether a comment is an assignment that was commented out, with or without `export`.
+/// A key is ASCII, so anything else before the equals sign is ignored: an invisible
+/// character there would hide the assignment from this check and not from a reader.
+fn assignment(text: &str) -> bool {
+    let Some((before, _)) = text.split_once('=') else {
+        return false;
+    };
+    let before: String = before.chars().filter(char::is_ascii).collect();
+    let key = comment(&before);
+    let exported = key
+        .strip_prefix("export")
+        .filter(|rest| rest.starts_with(char::is_whitespace));
+    valid_identifier(key) || exported.is_some_and(|key| valid_identifier(key.trim_start()))
+}
+
+/// The purpose a comment line gives the key below it: its text without the marks, cleaned
+/// and cut to the protocol's length. A commented-out assignment gives none, because it can
+/// hold a value that was once pasted there. It is looked for before and after the cleaning,
+/// which can join or uncover its parts.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-6] [NFR-1]
+fn purpose(line: &str) -> Option<String> {
+    let clean: String = sanitize::single_line(line)
+        .chars()
+        .filter(|c| displayable(c.encode_utf8(&mut [0; 4])))
+        .collect();
+    if assignment(line) || assignment(&clean) {
+        return None;
+    }
+    let mut clean = comment(&clean).to_owned();
+    while clean.len() > MAX_PURPOSE {
+        clean.pop();
+    }
+    let clean = clean.trim();
+    (!clean.is_empty()).then(|| clean.to_owned())
 }
 
 /// Diagnostics carry a bounded valid key name or a line number, never source text.
@@ -179,6 +234,9 @@ impl Template {
             return Err(TemplateError::TooLarge);
         }
         let mut entries = BTreeMap::new();
+        let mut purposes = BTreeMap::new();
+        // The comment on the line above, and only that line.
+        let mut above = None;
         #[cfg(windows)]
         let mut folded = BTreeSet::new();
         for (index, text) in input.lines().enumerate() {
@@ -190,6 +248,7 @@ impl Template {
                 });
             }
             if text.trim().is_empty() || text.trim_start().starts_with('#') {
+                above = purpose(text);
                 continue;
             }
             let Some((key, raw)) = text.split_once('=') else {
@@ -232,8 +291,11 @@ impl Template {
                 Value::Literal(Zeroizing::new(raw.to_owned()))
             };
             entries.insert(key.to_owned(), value);
+            if let Some(purpose) = above.take() {
+                purposes.insert(key.to_owned(), purpose);
+            }
         }
-        Ok(Self { entries })
+        Ok(Self { entries, purposes })
     }
 
     /// Unique, case-sensitive aliases in stable display order.
@@ -245,6 +307,11 @@ impl Template {
                 Value::Literal(_) => None,
             })
             .collect()
+    }
+
+    /// What the comment on the line above `key` says it is for, if there is one.
+    pub fn purpose(&self, key: &str) -> Option<&str> {
+        self.purposes.get(key).map(String::as_str)
     }
 
     /// Parsed project declarations for the desktop's independently prepared launch plan.
@@ -292,4 +359,72 @@ pub fn forbidden_key(key: &str) -> bool {
     prefixed
         || RESERVED.iter().any(|name| key.eq_ignore_ascii_case(name))
         || (cfg!(windows) && RESERVED_WINDOWS.iter().any(|name| key.eq_ignore_ascii_case(name)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_purpose_is_the_comment_on_the_line_above() {
+        let parsed = Template::parse(
+            "# First line\n## Token for the API ##\nA={{a}}\nB={{b}}\n# Gone\n\nC=1\n#\nD=1\n  # Indented\nE=1\n",
+        )
+        .unwrap();
+        let shown: Vec<_> = ["A", "B", "C", "D", "E"].map(|key| parsed.purpose(key)).into();
+        assert_eq!(
+            shown,
+            [Some("Token for the API ##"), None, None, None, Some("Indented")]
+        );
+    }
+
+    #[test]
+    fn a_commented_out_assignment_is_never_a_purpose() {
+        for old in ["#A=SYNTHETIC_OLD", "# A = SYNTHETIC_OLD", "# export A=SYNTHETIC_OLD"] {
+            let parsed = Template::parse(&format!("{old}\nA={{{{a}}}}\n")).unwrap();
+            assert_eq!(parsed.purpose("A"), None, "{old}");
+        }
+        let parsed = Template::parse("# Set MODE=test for a dry run\nA=1\n").unwrap();
+        assert_eq!(parsed.purpose("A"), Some("Set MODE=test for a dry run"));
+        assert!(!format!("{parsed:?}").contains("dry run"));
+    }
+
+    #[test]
+    fn marks_spaces_and_hidden_characters_do_not_disguise_an_assignment() {
+        for old in [
+            "# export\tA=SYNTHETIC_OLD",
+            "# export \t A\t=\tSYNTHETIC_OLD",
+            "# # A=SYNTHETIC_OLD",
+            "#\t## # export  A=SYNTHETIC_OLD",
+            "\u{a0}#\u{a0}#\u{a0}A=SYNTHETIC_OLD",
+            "# export=SYNTHETIC_OLD",
+            // Only the cleaned text shows these for what they are.
+            "# \u{202e}A=SYNTHETIC_OLD",
+            "# A\u{200b}=SYNTHETIC_OLD",
+            "#\u{200b}# export A=SYNTHETIC_OLD",
+            "# \u{1b}[31mA=SYNTHETIC_OLD",
+        ] {
+            let parsed = Template::parse(&format!("{old}\nA={{{{a}}}}\n")).unwrap();
+            assert_eq!(parsed.purpose("A"), None, "{old:?}");
+            assert!(!format!("{parsed:?}").contains("SYNTHETIC_OLD"));
+        }
+        for prose in [
+            "Set MODE=test for a dry run",
+            "The host, as in a=b",
+            "exported from the build",
+        ] {
+            let parsed = Template::parse(&format!("# {prose}\nA=1\n")).unwrap();
+            assert_eq!(parsed.purpose("A"), Some(prose));
+        }
+    }
+
+    #[test]
+    fn a_purpose_is_cleaned_and_cut_on_a_character() {
+        let long = "é".repeat(200);
+        let parsed = Template::parse(&format!("# a\u{1b}[31mb\u{202e}c\nA=1\n# {long}\nB=1\n")).unwrap();
+        assert_eq!(parsed.purpose("A"), Some("abc"));
+        let cut = parsed.purpose("B").unwrap();
+        assert_eq!(cut.len(), MAX_PURPOSE);
+        assert!(displayable(cut));
+    }
 }

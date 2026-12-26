@@ -42,6 +42,7 @@ enum Desktop {
 fn finished(out: std::process::Output) -> Done {
     Done {
         code: out.status.code(),
+        signal: None,
         stdout: String::from_utf8(out.stdout).expect("UTF-8 output"),
         stderr: String::from_utf8(out.stderr).expect("UTF-8 diagnostics"),
     }
@@ -301,6 +302,7 @@ fn on_terminal(setup: &Setup, args: &[&str]) -> Command {
 fn terminal_done(setup: &Setup, done: Done) -> io::Result<Done> {
     Ok(Done {
         code: done.code,
+        signal: None,
         stdout: done.stdout,
         stderr: fs::read_to_string(setup.project.join("stderr"))?,
     })

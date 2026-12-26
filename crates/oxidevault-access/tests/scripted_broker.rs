@@ -24,6 +24,7 @@ const STAGING_MARKER: &str = "SYNTHETIC_STAGING_FIELD";
 
 fn script() -> Script {
     Script {
+        pairing_use: oxidevault_access::protocol::PairingUse::Person,
         bearer: "5b".repeat(32),
         project: PROJECT.into(),
         environments: BTreeMap::from([
@@ -166,9 +167,11 @@ fn answers_project_and_environment_requests() -> io::Result<()> {
         ));
         for (name, marker) in [(None, DEFAULT_MARKER), (environment("staging"), STAGING_MARKER)] {
             let Outcome::Success(ResultBody::Released {
+                pairing_use: oxidevault_access::protocol::PairingUse::Person,
                 env,
                 release: Release::Approved,
             }) = client.ask(Operation::Launch {
+                masking: oxidevault_access::protocol::Masking::Off,
                 project: PROJECT.into(),
                 environment: name,
                 executable: "/synthetic/bin/tool".into(),
@@ -181,6 +184,7 @@ fn answers_project_and_environment_requests() -> io::Result<()> {
         }
         assert!(matches!(
             client.ask(Operation::Launch {
+                masking: oxidevault_access::protocol::Masking::Off,
                 project: PROJECT.into(),
                 environment: environment("blocked"),
                 executable: "/synthetic/bin/tool".into(),
@@ -263,7 +267,8 @@ fn reports_a_grant_without_naming_it() -> io::Result<()> {
     };
     session(covered, |client| {
         authenticate(client, Role::Terminal)?;
-        let Outcome::Success(ResultBody::Released { env, release }) = client.ask(Operation::Launch {
+        let Outcome::Success(ResultBody::Released { env, release, .. }) = client.ask(Operation::Launch {
+            masking: oxidevault_access::protocol::Masking::Off,
             project: PROJECT.into(),
             environment: None,
             executable: "/synthetic/bin/tool".into(),

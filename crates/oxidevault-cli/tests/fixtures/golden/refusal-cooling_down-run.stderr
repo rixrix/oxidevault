@@ -1,2 +1,2 @@
-oxidevault-cli: client paused after repeated denials; try again in 2 min
-Next: wait, then run this again and answer in OxideVault.
+oxidevault-cli: client paused after denials or no answer; try again in 2 min
+Next: wait, or choose Resume for this client in OxideVault. Then run this again.

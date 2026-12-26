@@ -18,7 +18,7 @@ use std::thread;
 use std::time::Duration;
 
 use oxidevault_access::credential;
-use oxidevault_access::protocol::{Code, Operation, ResultBody, Role};
+use oxidevault_access::protocol::{Code, Operation, PairingUse, ResultBody, Role};
 use oxidevault_access::template::valid_client_label;
 use oxidevault_access::terminal_client;
 use zeroize::Zeroizing;
@@ -52,7 +52,7 @@ pub(crate) fn current_label() -> Option<&'static str> {
 }
 
 /// The folder whose `terminal.pair` is this session's token file.
-fn token_root() -> Result<PathBuf, Failure> {
+pub(crate) fn token_root() -> Result<PathBuf, Failure> {
     let root = root()?;
     Ok(match current_label() {
         Some(label) => root.join(CLIENTS).join(label),
@@ -80,8 +80,9 @@ impl From<terminal_client::Failure> for Failure {
     fn from(error: terminal_client::Failure) -> Self {
         use terminal_client::Failure as Wire;
         match error {
-            Wire::Unavailable => Self::remote(Code::Unavailable),
-            Wire::Unpaired => Self::remote(Code::Unpaired),
+            // Only `diagnose` tells the reasons apart. Every other command keeps its answer.
+            Wire::Unavailable(_) => Self::remote(Code::Unavailable),
+            Wire::Unpaired | Wire::PairingUnreadable => Self::remote(Code::Unpaired),
             Wire::Transport => Self::transport(),
             Wire::Invalid => Self::input("invalid operation parameters"),
             Wire::Refused(code, wait, supported) => Self::refusal(code, wait, supported),
@@ -167,7 +168,7 @@ impl Client {
 }
 
 /// Enroll through the controlling terminal. Only the completion status goes to `out`.
-pub(crate) fn pair(out: &mut impl Write) -> Result<(), Failure> {
+pub(crate) fn pair(agent: bool, out: &mut impl Write) -> Result<(), Failure> {
     let root = root()?;
     let mut client = Client::open(&root)?;
     // A redirected standard stream may be recorded by an editor or consumed by another process.
@@ -183,6 +184,7 @@ pub(crate) fn pair(out: &mut impl Write) -> Result<(), Failure> {
         })?;
     let begun = client
         .request(Operation::PairBegin {
+            pairing_use: agent.then_some(PairingUse::Agent),
             role: Role::Terminal,
             label: current_label().map(str::to_owned),
         })

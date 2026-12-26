@@ -15,12 +15,12 @@ use gpui_component::{ActiveTheme as _, Disableable as _, Selectable as _, Sizabl
 
 use super::copy::CopyText;
 use super::{
-    Action, CardKey, Cells, Col, Panel, ProjectName, arguments_text, compact_empty, display_text, environment_scope,
-    group, reserved_choice, table, tagged,
+    Action, CardKey, Cells, Col, Panel, ProjectName, arguments_text, changed_text, compact_empty, display_text,
+    environment_scope, group, masking_text, reserved_choice, table, tagged, use_text,
 };
 use crate::access::{ProjectRequest, PromptSummary, RunSummary};
 use crate::theme::hint;
-use oxidevault_access::protocol::Role;
+use oxidevault_access::protocol::{PairingUse, Role};
 
 /// What the checkout row says about where it came from.
 const CHECKOUT_NOTE: &str = "Read from the project folder. Treat it as a hint, not a check.";
@@ -37,6 +37,20 @@ pub(super) fn pairing_lasts(role: Role) -> &'static str {
         Role::Browser => {
             "If this is Firefox, the pairing ends when Firefox quits. In any other browser it lasts until \
              you revoke it on the Clients tab."
+        }
+    }
+}
+
+/// Whom this pairing is for and what follows from it. The person confirms it with **Pair**.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-UI]
+pub(super) fn pairing_use_text(pairing_use: PairingUse) -> &'static str {
+    match pairing_use {
+        PairingUse::Agent => {
+            "Paired for: agent. The CLI always masks the output of its commands. You can change this on the Clients tab."
+        }
+        PairingUse::Person => {
+            "Paired for: person. If a coding agent will use it, click Deny and pair with `oxidevault-cli pair --agent`."
         }
     }
 }
@@ -259,7 +273,16 @@ impl Panel {
                 .label_width(px(110.))
                 .item(
                     "Program",
-                    whole("approval-program", display_text(&run.program)).into_any_element(),
+                    h_flex()
+                        .flex_wrap()
+                        .gap_x_2()
+                        .child(whole("approval-program", display_text(&run.program)))
+                        .children(run.program_changed.map(|seconds| {
+                            self.said("approval-program-changed", changed_text(seconds))
+                                .text_sm()
+                                .text_color(cx.theme().warning)
+                        }))
+                        .into_any_element(),
                     1,
                 )
                 .item(
@@ -283,7 +306,14 @@ impl Panel {
                 )
                 .item(
                     "Requested by",
-                    whole("approval-recipient", display_text(&run.recipient)).into_any_element(),
+                    // On one line while it fits: the card stays short enough to answer without
+                    // scrolling.
+                    h_flex()
+                        .flex_wrap()
+                        .gap_x_2()
+                        .child(whole("approval-recipient", display_text(&run.recipient)))
+                        .child(whole("approval-use", use_text(run.pairing_use).to_owned()))
+                        .into_any_element(),
                     1,
                 );
             // Read from the folder before the card was first drawn, so the row never moves a
@@ -351,11 +381,21 @@ impl Panel {
             };
             body = body.children(self.literal_keys(run, cx));
             body = body.child(
-                self.said(
-                    "approval-disclosure",
-                    "The approved child can read and print these values.",
-                )
-                .text_sm(),
+                h_flex()
+                    .flex_wrap()
+                    .gap_x_2()
+                    .child(
+                        self.said(
+                            "approval-disclosure",
+                            "The approved child can read and print these values.",
+                        )
+                        .text_sm(),
+                    )
+                    .child(
+                        self.said("approval-output", masking_text(run.masking))
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::SEMIBOLD),
+                    ),
             );
         } else {
             body = body.children(request.details.iter().enumerate().map(|(index, text)| {
@@ -365,6 +405,9 @@ impl Panel {
                 }
                 div().text_sm().child(shown)
             }));
+            if let Some(pairing_use) = request.pairing_use {
+                body = body.child(self.said("approval-pair-use", pairing_use_text(pairing_use)).text_sm());
+            }
             if let Some(role) = request.pairing {
                 body = body.child(
                     self.said("approval-pair-lasts", pairing_lasts(role))

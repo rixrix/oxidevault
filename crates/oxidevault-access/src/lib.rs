@@ -3,6 +3,8 @@
 #[cfg(target_os = "macos")]
 pub mod account;
 
+pub mod build_id;
+
 pub mod history;
 
 pub mod template;

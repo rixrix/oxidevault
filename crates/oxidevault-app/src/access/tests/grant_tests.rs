@@ -172,6 +172,7 @@ impl Bench {
 
 fn run_op(project: &Path, environment: Option<&str>, program: &Path, argv: &[&str]) -> Operation {
     Operation::Launch {
+        masking: Masking::Off,
         project: project.to_str().expect("test path").into(),
         environment: environment.map(str::to_owned),
         executable: program.to_str().expect("test path").into(),
@@ -724,6 +725,7 @@ fn while_locked_only_the_exact_plan_of_a_marked_grant_is_served(cx: &mut TestApp
         (
             9,
             Operation::PairBegin {
+                pairing_use: None,
                 role: Role::Terminal,
                 label: None,
             },
@@ -1086,6 +1088,7 @@ fn pairing_adding_a_project_a_fill_and_a_workflow_lookup_still_ask(cx: &mut Test
     let begin = bench.desk.send(
         9,
         Operation::PairBegin {
+            pairing_use: None,
             role: Role::Terminal,
             label: None,
         },
@@ -1296,6 +1299,7 @@ fn the_label_a_client_sends_at_pairing_is_stored_with_the_pair_and_listed(cx: &m
         let begin = bench.desk.send(
             connection,
             Operation::PairBegin {
+                pairing_use: None,
                 role: Role::Terminal,
                 label: label.map(str::to_owned),
             },
@@ -1321,6 +1325,7 @@ fn the_label_a_client_sends_at_pairing_is_stored_with_the_pair_and_listed(cx: &m
     let bad = bench.desk.send(
         13,
         Operation::PairBegin {
+            pairing_use: None,
             role: Role::Terminal,
             label: Some("../x".into()),
         },
@@ -1333,7 +1338,7 @@ fn the_label_a_client_sends_at_pairing_is_stored_with_the_pair_and_listed(cx: &m
             .access
             .storage()
             .expect("store")
-            .add_labelled_pair(Role::Terminal, "x", Some("A b"), "t")
+            .add_labelled_pair(Role::Terminal, "x", Some("A b"), None, "t")
             .is_err()
     );
     // The label survives a restart, and a pair without one stores no member for it.
@@ -2201,7 +2206,8 @@ fn untouched(bench: &mut Bench) -> (Vec<Vec<u8>>, Vec<HistoryOperation>, usize, 
 /// [NFR-2] [DES-API] [DES-SEC] Unsupported requests and single-field fills while locked or
 /// idle-suspended are refused with no side effect: no card, ticket, notification,
 /// grant or history row, and not one byte written. The code says why, in each state of the
-/// vault. An unauthenticated peer is told it is not paired, and learns nothing else.
+/// vault. `describe` and `doctor_probe` are answered, with no side effect either. An
+/// unauthenticated peer learns the version and the build, and nothing about the vault.
 ///
 /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-API] [DES-SEC]
 #[gpui::test]
@@ -2293,14 +2299,29 @@ fn unsupported_requests_and_unavailable_fills_have_no_side_effect(cx: &mut TestA
             } else {
                 bench.desk.send(connection, op, cx)
             };
-            let expected = if connection == 9 { Code::Unpaired } else { code };
-            assert_eq!(sent.code(), Some(expected), "{name}");
+            // The probe answers in every state but an idle one, and an unpaired peer in each.
+            // `describe` answers with the vault open. An answer changes as little as a refusal.
+            let answered = connection == 9
+                || (name.starts_with("doctor_probe") && state != "idle")
+                || (name.starts_with("describe") && state == "unlocked");
+            assert_eq!(sent.code(), (!answered).then_some(code), "{name}");
+            if connection == 9 {
+                let Ok(Some(ResultBody::Probe {
+                    paired: false,
+                    vault: None,
+                    project: None,
+                    ..
+                })) = sent.result
+                else {
+                    panic!("{name}: an unpaired peer learned more than the version and the build");
+                };
+            }
             assert!(sent.replies.try_recv().is_err(), "{name}: nothing was dispatched");
             assert!(
                 bench.desk.access.pending(Instant::now()).is_none(),
                 "{name}: a card appeared"
             );
-            assert!(untouched(&mut bench) == before, "{name}: a refusal changed something");
+            assert!(untouched(&mut bench) == before, "{name}: the request changed something");
         }
         assert_eq!(bench.desk.access.held_grants(), 1, "{state}: the grant is untouched");
         assert!(bench.ended().is_empty(), "{state}");
@@ -2786,4 +2807,733 @@ fn overview_does_not_sample_or_consume_grant_clock_failures(cx: &mut TestAppCont
         Ok(Some(ResultBody::Overview { .. }))
     ));
     assert!(b.desk.access.grant_clock.now().is_none());
+}
+
+/// A run of the bench's tool at a masking level.
+fn at_level(bench: &Bench, level: Masking) -> Operation {
+    let mut op = bench.op(&[ARGUMENT]);
+    let Operation::Launch { masking, .. } = &mut op else {
+        unreachable!("a launch")
+    };
+    *masking = level;
+    op
+}
+
+fn send_at(bench: &mut Bench, connection: u64, level: Masking, cx: &mut TestAppContext) -> Sent {
+    bench.settle(connection, cx);
+    let op = at_level(bench, level);
+    bench.desk.send(connection, op, cx)
+}
+
+/// What the approved row covers, written out from the table in `[DES-API]`.
+fn covered_by(approved: Masking) -> &'static [Masking] {
+    use Masking::{Captured, Full, Off, Stderr, Stdout, Terminal};
+    match approved {
+        Off => &[Off, Terminal, Stdout, Stderr, Captured, Full],
+        Terminal => &[Terminal, Stdout, Stderr, Captured, Full],
+        Stdout => &[Stdout, Captured, Full],
+        Stderr => &[Stderr, Captured, Full],
+        Captured => &[Captured, Full],
+        Full => &[Full],
+    }
+}
+
+/// Approve the bench's tool for a time at `level`, to keep working after the lock.
+fn approve_at(bench: &mut Bench, connection: u64, level: Masking, cx: &mut TestAppContext) -> Sent {
+    let sent = send_at(bench, connection, level, cx);
+    assert!(matches!(sent.result, Ok(None)), "a level that is not covered asks");
+    let card = bench.desk.access.pending(Instant::now()).expect("a card");
+    assert_eq!(card.run.expect("a run").masking, level);
+    bench.approve(900, true, cx).expect("allow for a time");
+    sent
+}
+
+/// [FR-8]: a timed approval never covers a run with less protection than the one approved,
+/// with the vault open, while local access is idle, with the vault locked and right after an
+/// unlock. All 36 pairs of levels.
+#[gpui::test]
+fn an_approval_covers_only_the_same_or_more_masking_in_every_vault_state(cx: &mut TestAppContext) {
+    for approved in Masking::ALL {
+        let mut bench = Bench::new(cx);
+        approve_at(&mut bench, 1, approved, cx);
+        assert_eq!(bench.desk.access.grants()[0].masking, approved);
+        let covers = |asked: Masking| covered_by(approved).contains(&asked);
+
+        for asked in Masking::ALL {
+            let sent = send_at(&mut bench, 2, asked, cx);
+            assert_eq!(covered(&sent).is_some(), covers(asked), "open {approved:?} {asked:?}");
+            assert_eq!(bench.prompts(&sent, cx), !covers(asked), "open {approved:?} {asked:?}");
+        }
+
+        bench.desk.access.suspend_idle();
+        bench.attach();
+        for asked in Masking::ALL {
+            let uses = bench.uses().len();
+            let sent = send_at(&mut bench, 2, asked, cx);
+            assert_eq!(covered(&sent).is_some(), covers(asked), "idle {approved:?} {asked:?}");
+            if !covers(asked) {
+                assert_eq!(sent.code(), Some(Code::Suspended));
+                assert_eq!(bench.uses().len(), uses, "no use is counted");
+            }
+            assert!(bench.desk.access.pending(Instant::now()).is_none());
+        }
+
+        bench.settle(2, cx);
+        bench.desk.access.vault_left(false).expect("lock");
+        bench.attach();
+        for asked in Masking::ALL {
+            let uses = bench.uses().len();
+            let op = at_level(&bench, asked);
+            let sent = bench.locked(2, op);
+            assert_eq!(covered(&sent).is_some(), covers(asked), "locked {approved:?} {asked:?}");
+            if covers(asked) {
+                bench.locked(2, Operation::LaunchAck { request: "r1".into() });
+            } else {
+                assert_eq!(sent.code(), Some(Code::Locked));
+                assert_eq!(bench.uses().len(), uses, "no use is counted");
+            }
+            assert!(bench.desk.access.pending(Instant::now()).is_none() && bench.desk.access.waiting.is_empty());
+        }
+
+        // The vault is open again, but this desktop has not joined it to local access yet.
+        for asked in Masking::ALL {
+            if !covers(asked) {
+                let op = at_level(&bench, asked);
+                let sent = bench.desk.send(2, op, cx);
+                assert_eq!(sent.code(), Some(Code::Locked), "before rejoin {approved:?} {asked:?}");
+                assert!(bench.desk.access.pending(Instant::now()).is_none() && bench.desk.access.waiting.is_empty());
+            }
+        }
+
+        // The request that was refused shows a card now, and nothing left before its answer.
+        bench.enable(cx);
+        bench.attach();
+        for asked in Masking::ALL {
+            let sent = send_at(&mut bench, 2, asked, cx);
+            assert_eq!(covered(&sent).is_some(), covers(asked), "after {approved:?} {asked:?}");
+            assert_eq!(bench.prompts(&sent, cx), !covers(asked), "after {approved:?} {asked:?}");
+        }
+    }
+}
+
+/// One command approved at two levels: a request is served from whichever covers it, also when
+/// the first one that covers it cannot be used.
+#[gpui::test]
+fn two_approvals_of_one_command_each_serve_their_own_levels(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let sent = send_at(&mut bench, 1, Masking::Full, cx);
+    assert!(matches!(sent.result, Ok(None)));
+    bench.approve(900, false, cx).expect("not kept after the lock");
+    approve_at(&mut bench, 1, Masking::Captured, cx);
+    assert_eq!(bench.desk.access.grants().len(), 2);
+    // The first approval ends at the lock. Before that, only the kept one can serve while idle.
+    bench.desk.access.suspend_idle();
+    bench.attach();
+    assert!(covered(&send_at(&mut bench, 2, Masking::Full, cx)).is_some());
+    assert_eq!(
+        send_at(&mut bench, 2, Masking::Terminal, cx).code(),
+        Some(Code::Suspended)
+    );
+}
+
+fn use_of(sent: &Sent) -> Option<PairingUse> {
+    match &sent.result {
+        Ok(Some(ResultBody::Released { pairing_use, .. })) => Some(*pairing_use),
+        _ => None,
+    }
+}
+
+fn set_use(bench: &mut Bench, pair: &str, pairing_use: PairingUse) {
+    bench
+        .desk
+        .access
+        .set_client_use(pair, pairing_use, Instant::now())
+        .expect("set the use");
+}
+
+/// [FR-8]: an agent's pairing always masks. Its request for no masking is refused before any
+/// approval is looked for and shows no card, and a locked desktop still says only `locked`.
+#[gpui::test]
+fn an_agents_request_for_no_masking_is_refused_with_no_card(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let pair = bench.pair.clone();
+    set_use(&mut bench, &pair, PairingUse::Agent);
+    assert_eq!(
+        send_at(&mut bench, 1, Masking::Off, cx).code(),
+        Some(Code::WrongCapability)
+    );
+    assert!(bench.desk.access.pending(Instant::now()).is_none());
+
+    // Whatever else it states, the card and the approval say that everything is masked.
+    let sent = send_at(&mut bench, 1, Masking::Terminal, cx);
+    let run = bench
+        .desk
+        .access
+        .pending(Instant::now())
+        .expect("a card")
+        .run
+        .expect("a run");
+    assert_eq!((run.masking, run.pairing_use), (Masking::Full, Some(PairingUse::Agent)));
+    bench.approve(900, true, cx).expect("allow for a time");
+    assert!(matches!(
+        sent.reply(),
+        Answer::Success(ResultBody::Released {
+            pairing_use: PairingUse::Agent,
+            ..
+        })
+    ));
+    for level in Masking::ALL {
+        let sent = send_at(&mut bench, 2, level, cx);
+        if level == Masking::Off {
+            assert_eq!(sent.code(), Some(Code::WrongCapability), "also under an approval");
+        } else {
+            assert_eq!(use_of(&sent), Some(PairingUse::Agent), "{level:?}");
+        }
+        assert!(bench.desk.access.pending(Instant::now()).is_none());
+    }
+
+    bench.settle(2, cx);
+    bench.desk.access.vault_left(false).expect("lock");
+    bench.attach();
+    let off = at_level(&bench, Masking::Off);
+    assert_eq!(bench.locked(2, off).code(), Some(Code::Locked));
+    let captured = at_level(&bench, Masking::Captured);
+    assert_eq!(use_of(&bench.locked(2, captured)), Some(PairingUse::Agent));
+    assert!(bench.desk.access.waiting.is_empty());
+}
+
+/// [FR-8]: the same command under another label asks again, whatever the use of either.
+#[gpui::test]
+fn an_approval_never_crosses_between_a_persons_and_an_agents_label(cx: &mut TestAppContext) {
+    for (first, second) in [
+        (PairingUse::Person, PairingUse::Agent),
+        (PairingUse::Agent, PairingUse::Person),
+    ] {
+        let mut bench = Bench::new(cx);
+        let one = bench.pair.clone();
+        let two = bench.desk.client(3, Role::Terminal, "Second");
+        set_use(&mut bench, &one, first);
+        set_use(&mut bench, &two, second);
+        let sent = send_at(&mut bench, 1, Masking::Full, cx);
+        assert!(matches!(sent.result, Ok(None)));
+        bench.approve(900, true, cx).expect("allow for a time");
+        let other = send_at(&mut bench, 3, Masking::Full, cx);
+        assert!(covered(&other).is_none());
+        assert!(bench.prompts(&other, cx), "{first:?} then {second:?}");
+        assert_eq!(use_of(&send_at(&mut bench, 2, Masking::Full, cx)), Some(first));
+    }
+}
+
+/// [FR-8]: changing the use ends the client's approvals and cancels its waiting request. No
+/// other client is touched.
+#[gpui::test]
+fn changing_the_use_ends_its_approvals_and_cancels_its_waiting_request(cx: &mut TestAppContext) {
+    for (before, after) in [
+        (PairingUse::Person, PairingUse::Agent),
+        (PairingUse::Agent, PairingUse::Person),
+    ] {
+        let mut bench = Bench::new(cx);
+        let pair = bench.pair.clone();
+        let other = bench.desk.client(3, Role::Terminal, "Second");
+        set_use(&mut bench, &pair, before);
+        for connection in [1, 3] {
+            let sent = send_at(&mut bench, connection, Masking::Full, cx);
+            assert!(matches!(sent.result, Ok(None)));
+            bench.approve(900, true, cx).expect("allow for a time");
+        }
+        let waiting = bench.run(2, &["another-argument"], cx);
+        // An agent's request states no level that the older helper could send.
+        let waiting = if before == PairingUse::Agent {
+            assert_eq!(waiting.code(), Some(Code::WrongCapability));
+            let mut op = bench.op(&["another-argument"]);
+            if let Operation::Launch { masking, .. } = &mut op {
+                *masking = Masking::Captured;
+            }
+            bench.desk.send(2, op, cx)
+        } else {
+            waiting
+        };
+        assert!(matches!(waiting.result, Ok(None)));
+        assert!(bench.desk.access.pending(Instant::now()).is_some());
+
+        set_use(&mut bench, &pair, after);
+        assert!(matches!(waiting.reply(), Answer::Failure(Code::Cancelled)));
+        assert!(bench.desk.access.pending(Instant::now()).is_none() && bench.desk.access.waiting.is_empty());
+        assert_eq!(bench.ended(), ["stopped"], "{before:?} to {after:?}");
+        assert_eq!(bench.desk.access.grants().len(), 1);
+        bench.desk.attach(4, &other, Role::Terminal);
+        assert!(covered(&send_at(&mut bench, 4, Masking::Full, cx)).is_some());
+        bench.desk.attach(5, &pair, Role::Terminal);
+        let again = send_at(&mut bench, 5, Masking::Full, cx);
+        assert!(bench.prompts(&again, cx), "the approval is gone");
+    }
+    // Only a paired terminal has a use.
+    let mut bench = Bench::new(cx);
+    let browser = bench.desk.client(5, Role::Browser, "Browser");
+    for id in [browser.as_str(), "absent"] {
+        assert!(
+            bench
+                .desk
+                .access
+                .set_client_use(id, PairingUse::Agent, Instant::now())
+                .is_err()
+        );
+    }
+}
+
+/// [FR-8]: a folder that waits to be added was asked for under the old use, so it is cancelled
+/// too, with one outcome, and another client's request stays.
+#[gpui::test]
+fn changing_the_use_cancels_a_folder_that_waits_to_be_added(cx: &mut TestAppContext) {
+    for (before, after) in [
+        (PairingUse::Person, PairingUse::Agent),
+        (PairingUse::Agent, PairingUse::Person),
+    ] {
+        let mut bench = Bench::new(cx);
+        let pair = bench.pair.clone();
+        bench.desk.client(3, Role::Terminal, "Second");
+        set_use(&mut bench, &pair, before);
+        let root = bench.desk.temp.path().canonicalize().expect("temp");
+        let (own, others) = (root.join("new-own"), root.join("new-others"));
+        assert!(bench.desk.show(1, &own, None, cx).shown());
+        assert!(bench.desk.show(3, &others, None, cx).shown());
+        let shown = |bench: &mut Bench| -> Vec<PathBuf> {
+            let now = Instant::now();
+            let asks = bench.desk.access.project_requests(now);
+            asks.into_iter().map(|ask| ask.project.path).collect()
+        };
+        assert_eq!(shown(&mut bench), std::slice::from_ref(&own));
+
+        set_use(&mut bench, &pair, after);
+        assert_eq!(
+            shown(&mut bench),
+            std::slice::from_ref(&others),
+            "{before:?} to {after:?}"
+        );
+        assert_eq!(bench.desk.access.waiting_requests(Instant::now()).len(), 1);
+        // The client that asked is told once, and its next question makes no second card.
+        bench.desk.attach(4, &pair, Role::Terminal);
+        assert_eq!(bench.desk.show(4, &own, None, cx).code(), Some(Code::Cancelled));
+        assert_eq!(shown(&mut bench), std::slice::from_ref(&others));
+    }
+}
+
+/// [FR-8]: the person confirms the use on the pairing card, the pair keeps it, and the
+/// desktop states it to that pair only.
+#[gpui::test]
+fn the_use_is_confirmed_at_pairing_and_stated_by_the_probe(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let now = Instant::now();
+    let probe = |bench: &mut Bench, connection: u64, cx: &mut TestAppContext| {
+        let op = Operation::DoctorProbe {
+            project: None,
+            environment: None,
+        };
+        match bench.desk.send(connection, op, cx).result {
+            Ok(Some(ResultBody::Probe { pairing_use, .. })) => pairing_use,
+            _ => panic!("no probe answer"),
+        }
+    };
+    // The bench's own pair was stored without a use.
+    assert_eq!(probe(&mut bench, 1, cx), None);
+    assert_eq!(bench.desk.access.clients()[0].pairing_use, None);
+    let card = bench.run(1, &[ARGUMENT], cx);
+    assert_eq!(
+        bench
+            .desk
+            .access
+            .pending(now)
+            .expect("card")
+            .run
+            .expect("run")
+            .pairing_use,
+        None
+    );
+    assert!(bench.prompts(&card, cx));
+
+    for (connection, asked, expected) in [
+        (11, Some(PairingUse::Agent), PairingUse::Agent),
+        (12, Some(PairingUse::Person), PairingUse::Person),
+        (13, None, PairingUse::Person),
+    ] {
+        bench.desk.access.pair(Role::Terminal, "Desk label", now);
+        let begin = Operation::PairBegin {
+            pairing_use: asked,
+            role: Role::Terminal,
+            label: None,
+        };
+        let begin = bench.desk.send(connection, begin, cx);
+        let Ok(Some(ResultBody::PairCode { code })) = &begin.result else {
+            panic!("no pairing code");
+        };
+        assert_eq!(probe(&mut bench, connection, cx), None, "not a pair yet");
+        let confirm = Operation::PairConfirm { code: code.clone() };
+        let _waiting = bench.desk.send(connection, confirm, cx);
+        let card = bench.desk.access.pending(now).expect("pair card");
+        assert_eq!(card.pairing_use, Some(expected));
+        bench.desk.decide(card.id, true, now, cx).expect("pair");
+        let stored = bench.desk.access.clients().pop().expect("the new pair");
+        assert_eq!(stored.pairing_use, Some(expected));
+        bench.desk.attach(connection + 10, &stored.id, Role::Terminal);
+        assert_eq!(probe(&mut bench, connection + 10, cx), Some(expected));
+    }
+    // A browser's pairing has no use to ask for.
+    bench.desk.access.pair(Role::Browser, "Desk label", now);
+    let begin = Operation::PairBegin {
+        pairing_use: Some(PairingUse::Agent),
+        role: Role::Browser,
+        label: None,
+    };
+    assert_eq!(bench.desk.send(31, begin, cx).code(), Some(Code::InvalidRequest));
+}
+
+/// The card says when the program file changed lately. The bench's tool is a fresh copy.
+#[gpui::test]
+fn a_card_says_when_the_program_changed_lately(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let sent = bench.run(1, &[ARGUMENT], cx);
+    let run = bench
+        .desk
+        .access
+        .pending(Instant::now())
+        .expect("card")
+        .run
+        .expect("run");
+    assert!(run.program_changed.is_some_and(|seconds| seconds < 120));
+    assert!(bench.prompts(&sent, cx));
+    let op = run_op(&bench.desk.project, None, Path::new("/bin/echo"), &[ARGUMENT]);
+    let _sent = bench.desk.send(1, op, cx);
+    let run = bench
+        .desk
+        .access
+        .pending(Instant::now())
+        .expect("card")
+        .run
+        .expect("run");
+    assert_eq!(run.program_changed, None);
+}
+
+/// A bench with the limiter on. Other tests answer more cards in a moment than it allows.
+fn limited(cx: &mut TestAppContext) -> Bench {
+    let mut bench = Bench::new(cx);
+    bench.desk.access.limiter = limiter::Limiter::default();
+    bench
+}
+
+fn waits(sent: &Sent) -> Option<(Code, u32)> {
+    match sent.result {
+        Err(Refusal::Wait(code, seconds)) => Some((code, seconds)),
+        _ => None,
+    }
+}
+
+/// Ask on `connection` for a run no approval covers and answer its card with **Deny**.
+fn deny(bench: &mut Bench, connection: u64, now: Instant, cx: &mut TestAppContext) {
+    let op = bench.op(&["denied"]);
+    let sent = bench.desk.send_at(connection, op, now, cx);
+    assert!(matches!(sent.result, Ok(None)), "connection {connection} gets a card");
+    let card = bench.desk.access.pending(now).expect("a card");
+    bench.desk.decide(card.id, false, now, cx).expect("deny");
+    assert!(matches!(sent.reply(), Answer::Failure(Code::Denied)));
+}
+
+fn kinds(bench: &Bench, kind: AdminKind) -> usize {
+    bench.desk.intents(HistoryOperation::Admin(kind))
+}
+
+/// [FR-9]: over the rate there is no card, and no value either under a timed approval, with
+/// the vault open and locked. State requests stay free.
+#[gpui::test]
+fn over_the_rate_a_client_gets_no_card_and_no_value(cx: &mut TestAppContext) {
+    let mut bench = limited(cx);
+    bench.grant(&[ARGUMENT], 900, true, cx);
+    let now = Instant::now();
+    for used in 2..=limiter::CLIENT_RATE {
+        let sent = bench.run(1, &[ARGUMENT], cx);
+        assert_eq!(
+            granted(covered(&sent)),
+            used,
+            "a launch counts once and its receipt does not"
+        );
+    }
+    bench.settle(1, cx);
+    let uses = bench.uses().len();
+    for argument in [ARGUMENT, "not-covered"] {
+        let op = bench.op(&[argument]);
+        let sent = bench.desk.send_at(1, op, now, cx);
+        assert!(
+            matches!(waits(&sent), Some((Code::ClientLimited, 1..=60))),
+            "{argument}"
+        );
+    }
+    assert!(bench.desk.access.pending(now).is_none() && bench.desk.access.waiting.is_empty());
+    assert_eq!(bench.uses().len(), uses);
+    let project = bench.desk.project.to_str().expect("test path").to_owned();
+    let check = Operation::CheckBindings {
+        project,
+        environment: None,
+    };
+    assert!(matches!(
+        bench.desk.send_at(1, check, now, cx).result,
+        Ok(Some(ResultBody::Bindings { .. }))
+    ));
+
+    bench.desk.access.vault_left(false).expect("lock");
+    bench.attach();
+    let op = bench.op(&[ARGUMENT]);
+    let locked = bench.locked(2, op);
+    assert!(
+        matches!(waits(&locked), Some((Code::ClientLimited, _))),
+        "also while locked"
+    );
+    assert_eq!(bench.uses().len(), uses);
+}
+
+/// [FR-9]: `setup`, `status`, `diagnose` and `watch` all at once, each once a second for
+/// three minutes, never meet the limit.
+#[gpui::test]
+fn asking_for_state_at_a_normal_pace_never_meets_the_limit(cx: &mut TestAppContext) {
+    let mut bench = limited(cx);
+    let start = Instant::now();
+    let project = bench.desk.project.to_str().expect("test path").to_owned();
+    for second in 0..180 {
+        let now = start + Duration::from_secs(second);
+        let mut asked = vec![
+            Operation::CheckBindings {
+                project: project.clone(),
+                environment: None,
+            },
+            Operation::DoctorProbe {
+                project: Some(project.clone()),
+                environment: None,
+            },
+            Operation::ListProjects {},
+            Operation::ClientOverview {},
+        ];
+        if second == 0 {
+            asked.push(Operation::ShowProject {
+                project: project.clone(),
+                environment: None,
+            });
+        }
+        for op in asked {
+            let name = format!("{op:?}");
+            let sent = bench.desk.send_at(1, op, now, cx);
+            assert!(matches!(sent.result, Ok(Some(_))), "{second} s: {name}");
+        }
+    }
+}
+
+/// [FR-9]: two labels that take turns meet the shared rate.
+#[gpui::test]
+fn two_labels_together_meet_the_shared_rate(cx: &mut TestAppContext) {
+    let mut bench = limited(cx);
+    bench.desk.client(3, Role::Terminal, "Second");
+    bench.desk.client(4, Role::Terminal, "Third");
+    let now = Instant::now();
+    let show = |bench: &mut Bench, connection, cx: &mut TestAppContext| {
+        let op = Operation::ShowProject {
+            project: bench.desk.project.to_str().expect("test path").into(),
+            environment: None,
+        };
+        bench.desk.send_at(connection, op, now, cx)
+    };
+    for _ in 0..limiter::SHARED_RATE / 2 {
+        assert!(show(&mut bench, 1, cx).shown() && show(&mut bench, 3, cx).shown());
+    }
+    // The third label asked for nothing yet and finds the shared rate used up.
+    assert_eq!(waits(&show(&mut bench, 4, cx)), Some((Code::ClientLimited, 60)));
+}
+
+/// [FR-9]: three denials in a row pause that client only, also under a timed approval, until
+/// the person resumes it. Both are recorded.
+#[gpui::test]
+fn three_denials_pause_one_client_until_the_person_resumes_it(cx: &mut TestAppContext) {
+    let mut bench = limited(cx);
+    let pair = bench.pair.clone();
+    bench.desk.client(3, Role::Terminal, "Second");
+    bench.grant(&[ARGUMENT], 900, true, cx);
+    bench.settle(1, cx);
+    let now = Instant::now();
+    for _ in 0..3 {
+        assert_eq!(kinds(&bench, AdminKind::ClientPaused), 0);
+        deny(&mut bench, 1, now, cx);
+    }
+    assert_eq!(kinds(&bench, AdminKind::ClientPaused), 1);
+    let uses = bench.uses().len();
+    for argument in [ARGUMENT, "not-covered"] {
+        let op = bench.op(&[argument]);
+        assert_eq!(
+            waits(&bench.desk.send_at(2, op, now, cx)),
+            Some((Code::CoolingDown, 300))
+        );
+    }
+    assert!(bench.desk.access.pending(now).is_none());
+    assert_eq!(bench.uses().len(), uses);
+    let row = |bench: &Bench| bench.desk.access.clients()[0].pause.map(|(reason, _)| reason);
+    assert_eq!(row(&bench), Some(PauseReason::Denied));
+    // The client may still ask why.
+    let overview = bench.desk.send_at(2, Operation::ClientOverview {}, now, cx);
+    let Ok(Some(ResultBody::Overview {
+        paused: Some(paused), ..
+    })) = overview.result
+    else {
+        panic!("the overview names the pause");
+    };
+    assert_eq!(paused.seconds_left, Some(300));
+    // Another client gets its card.
+    let op = bench.op(&["other"]);
+    let other = bench.desk.send_at(3, op, now, cx);
+    assert!(matches!(other.result, Ok(None)));
+    let card = bench.desk.access.pending(now).expect("a card").id;
+    bench.desk.decide(card, true, now, cx).expect("allow");
+
+    // Input alone does not lift it. **Resume** does, once.
+    bench.desk.access.person_is_back(now);
+    assert_eq!(row(&bench), Some(PauseReason::Denied));
+    bench.desk.access.resume_client(&pair, now).expect("resume");
+    assert_eq!((row(&bench), kinds(&bench, AdminKind::ClientResumed)), (None, 1));
+    assert!(bench.desk.access.resume_client(&pair, now).is_err());
+    let op = bench.op(&[ARGUMENT]);
+    assert!(covered(&bench.desk.send_at(2, op, now, cx)).is_some());
+}
+
+/// [FR-9]: six denials in ten minutes pause every terminal client. A card that already waits
+/// is answered, not shown, and each client is resumed by itself.
+#[gpui::test]
+fn six_denials_across_clients_pause_every_terminal(cx: &mut TestAppContext) {
+    let mut bench = limited(cx);
+    let second = bench.desk.client(3, Role::Terminal, "Second");
+    for (connection, name) in [(4, "Third"), (5, "Fourth")] {
+        bench.desk.client(connection, Role::Terminal, name);
+    }
+    let start = Instant::now();
+    for (minute, connection) in [1, 3, 4, 1, 3].into_iter().enumerate() {
+        let now = start + Duration::from_secs(60 * u64::try_from(minute).expect("small"));
+        deny(&mut bench, connection, now, cx);
+    }
+    let now = start + Duration::from_secs(300);
+    let op = bench.op(&["sixth"]);
+    let sixth = bench.desk.send_at(4, op, now, cx);
+    let op = bench.op(&["behind"]);
+    let behind = bench.desk.send_at(5, op, now, cx);
+    // A folder that waits to be added is dropped too.
+    let folder = bench.desk.temp.path().canonicalize().expect("temp").join("new");
+    let show = Operation::ShowProject {
+        project: folder.to_str().expect("test path").into(),
+        environment: None,
+    };
+    assert!(bench.desk.send_at(1, show, now, cx).shown());
+    assert!(matches!((&sixth.result, &behind.result), (Ok(None), Ok(None))));
+    let card = bench.desk.access.pending(now).expect("the oldest card").id;
+    bench.desk.decide(card, false, now, cx).expect("deny");
+    assert!(matches!(sixth.reply(), Answer::Failure(Code::Denied)));
+    assert!(matches!(behind.reply(), Answer::Failure(Code::CoolingDown)));
+    assert!(bench.desk.access.pending(now).is_none() && bench.desk.access.project_requests(now).is_empty());
+    let clients = bench.desk.access.clients();
+    assert_eq!(clients.len(), 4);
+    assert!(clients.iter().all(|client| {
+        client
+            .pause
+            .is_some_and(|(reason, _)| reason == PauseReason::DeniedTogether)
+    }));
+    assert_eq!(kinds(&bench, AdminKind::ClientPaused), 4);
+
+    bench.desk.access.resume_client(&second, now).expect("resume one");
+    let ask = |bench: &mut Bench, connection, now, cx: &mut TestAppContext| {
+        let op = bench.op(&["again"]);
+        bench.desk.send_at(connection, op, now, cx)
+    };
+    assert!(matches!(ask(&mut bench, 3, now, cx).result, Ok(None)));
+    for connection in [2, 4, 5] {
+        let sent = ask(&mut bench, connection, now, cx);
+        assert_eq!(waits(&sent), Some((Code::CoolingDown, 300)), "{connection}");
+    }
+    assert!(matches!(ask(&mut bench, 4, now + limiter::PAUSE, cx).result, Ok(None)));
+}
+
+/// [FR-9]: cards that were shown and ran out pause their client. One that ran out behind
+/// others, unseen, counts for nothing, and neither is a denial.
+#[gpui::test]
+fn only_shown_cards_that_run_out_pause_until_the_person_is_back(cx: &mut TestAppContext) {
+    let mut bench = limited(cx);
+    let pair = bench.pair.clone();
+    let mut now = Instant::now();
+    let round = |bench: &mut Bench, shown: bool, now: &mut Instant, cx: &mut TestAppContext| {
+        // The broker forgets test connections, which have no worker, on each look.
+        bench.attach();
+        let op = bench.op(&["ignored"]);
+        let sent = bench.desk.send_at(1, op, *now, cx);
+        assert!(matches!(sent.result, Ok(None)));
+        if shown {
+            bench.desk.access.pending(*now).expect("a card");
+        }
+        *now += Duration::from_secs(60);
+        bench.desk.tick(*now, cx);
+        // One code for both: the client does not learn whether anyone saw it.
+        assert!(matches!(sent.reply(), Answer::Failure(Code::Expired)));
+    };
+    for _ in 0..4 {
+        round(&mut bench, false, &mut now, cx);
+    }
+    for _ in 0..2 {
+        round(&mut bench, true, &mut now, cx);
+    }
+    assert_eq!(kinds(&bench, AdminKind::ClientPaused), 0);
+    round(&mut bench, true, &mut now, cx);
+    assert_eq!(kinds(&bench, AdminKind::ClientPaused), 1);
+    let row = bench.desk.access.clients().remove(0);
+    assert_eq!(
+        (row.id, row.pause.map(|(reason, _)| reason)),
+        (pair, Some(PauseReason::Unanswered))
+    );
+    bench.attach();
+    let op = bench.op(&["ignored"]);
+    assert_eq!(
+        waits(&bench.desk.send_at(1, op, now, cx)),
+        Some((Code::CoolingDown, 300))
+    );
+    bench.desk.access.person_is_back(now);
+    assert_eq!(kinds(&bench, AdminKind::ClientResumed), 1);
+    round(&mut bench, true, &mut now, cx);
+}
+
+/// [FR-9]: two clients wait together, oldest first, each with its own outcome. Removing one
+/// ends every connection, so the other's request is cancelled and can be made again.
+#[gpui::test]
+fn two_waiting_clients_are_answered_oldest_first_and_removing_one_cancels_both(cx: &mut TestAppContext) {
+    let mut bench = limited(cx);
+    let first = bench.pair.clone();
+    bench.desk.client(3, Role::Terminal, "Second");
+    let now = Instant::now();
+    let ask = |bench: &mut Bench, connection, cx: &mut TestAppContext| {
+        let op = bench.op(&["waiting"]);
+        let sent = bench.desk.send_at(connection, op, now, cx);
+        assert!(matches!(sent.result, Ok(None)));
+        sent
+    };
+    let (one, two) = (ask(&mut bench, 1, cx), ask(&mut bench, 3, cx));
+    let card = bench.desk.access.pending(now).expect("a card");
+    assert!(recipient(&card).contains("Terminal A"));
+    bench.desk.decide(card.id, false, now, cx).expect("deny the first");
+    assert!(matches!(one.reply(), Answer::Failure(Code::Denied)));
+    assert!(two.replies.try_recv().is_err(), "the second still waits");
+    let card = bench.desk.access.pending(now).expect("the next card");
+    assert!(recipient(&card).contains("Second"));
+    bench.desk.decide(card.id, true, now, cx).expect("allow the second");
+    assert!(matches!(two.reply(), Answer::Success(ResultBody::Released { .. })));
+
+    bench.desk.attach(5, &first, Role::Terminal);
+    bench.desk.client(6, Role::Terminal, "Third");
+    let (_one, _two) = (ask(&mut bench, 5, cx), ask(&mut bench, 6, cx));
+    bench.desk.access.revoke_client(&first).expect("remove the first");
+    let left = bench.desk.access.waiting_requests(now).len();
+    let last: Vec<_> = bench.desk.access.history_rows().into_iter().take(3).collect();
+    assert_eq!(left, 0);
+    assert_eq!(
+        last.iter()
+            .filter(|row| row.operation == HistoryOperation::Run && row.outcome == HistoryOutcome::Cancelled)
+            .count(),
+        2
+    );
 }

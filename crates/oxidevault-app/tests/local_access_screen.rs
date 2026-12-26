@@ -208,6 +208,7 @@ fn paired_terminal(ipc: &Path, cx: &mut VisualTestContext) -> Peer {
     let first = Peer::open(ipc);
     let Outcome::Success(ResultBody::PairCode { code }) = first.exchange(
         Operation::PairBegin {
+            pairing_use: None,
             role: Role::Terminal,
             label: None,
         },
@@ -630,6 +631,7 @@ fn a_pending_request_is_answered_from_every_tab(cx: &mut TestAppContext) {
     let peer = Peer::open(&ipc);
     let Outcome::Success(ResultBody::PairCode { code }) = peer.exchange(
         Operation::PairBegin {
+            pairing_use: None,
             role: Role::Terminal,
             label: None,
         },
@@ -960,6 +962,7 @@ fn each_change_and_failure_shows_a_notice_and_a_selected_option_carries_a_mark(c
     let peer = Peer::open(&profile.join("ipc"));
     let Outcome::Success(ResultBody::PairCode { code }) = peer.exchange(
         Operation::PairBegin {
+            pairing_use: None,
             role: Role::Terminal,
             label: None,
         },
@@ -985,6 +988,7 @@ fn each_change_and_failure_shows_a_notice_and_a_selected_option_carries_a_mark(c
     let second = Peer::open(&profile.join("ipc"));
     let Outcome::Success(ResultBody::PairCode { code }) = second.exchange(
         Operation::PairBegin {
+            pairing_use: None,
             role: Role::Browser,
             label: None,
         },
@@ -1046,21 +1050,26 @@ fn each_change_and_failure_shows_a_notice_and_a_selected_option_carries_a_mark(c
     }
 }
 
-/// A new connection that presents an enrolled terminal's token.
+/// A new connection that presents an enrolled terminal's token. One client holds at most four,
+/// so a test drops those it has finished with, and the desktop needs a moment to notice.
 fn authenticated(ipc: &Path, token: &str, cx: &mut VisualTestContext) -> Peer {
-    let terminal = Peer::open(ipc);
-    assert!(matches!(
-        terminal.exchange(
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let terminal = Peer::open(ipc);
+        let answer = terminal.exchange(
             Operation::Authenticate {
                 role: Role::Terminal,
                 bearer: Bearer::new(token.to_owned()).expect("synthetic enrollment"),
                 build: "synthetic-build".into(),
             },
-            cx
-        ),
-        Outcome::Success(ResultBody::Session { .. })
-    ));
-    terminal
+            cx,
+        );
+        match answer {
+            Outcome::Success(ResultBody::Session { .. }) => return terminal,
+            Outcome::Failure(Code::Busy) if Instant::now() < end => {}
+            _ => panic!("the terminal is not admitted"),
+        }
+    }
 }
 
 /// Whether a copied text is one of the commands or a template line, and nothing else.
@@ -1187,6 +1196,7 @@ fn every_copy_action_yields_a_command_or_template_line_and_never_a_value_code_or
     let first = Peer::open(&ipc);
     let Outcome::Success(ResultBody::PairCode { code }) = first.exchange(
         Operation::PairBegin {
+            pairing_use: None,
             role: Role::Terminal,
             label: None,
         },
@@ -1273,6 +1283,7 @@ fn every_copy_action_yields_a_command_or_template_line_and_never_a_value_code_or
     // A run approval card that names the values to release.
     let terminal = authenticated(&ipc, &token, cx);
     terminal.send(Operation::Launch {
+        masking: oxidevault_access::protocol::Masking::Off,
         project: folder.to_str().expect("test path").into(),
         environment: None,
         executable: "/usr/bin/true".into(),
@@ -1314,6 +1325,7 @@ fn every_copy_action_yields_a_command_or_template_line_and_never_a_value_code_or
     let second = Peer::open(&ipc);
     let Outcome::Success(ResultBody::PairCode { code }) = second.exchange(
         Operation::PairBegin {
+            pairing_use: None,
             role: Role::Browser,
             label: None,
         },
@@ -1413,6 +1425,7 @@ fn locking_or_closing_the_vault_window_clears_its_pending_indicator(cx: &mut Tes
         let peer = Peer::open(&profile.join("ipc"));
         let Outcome::Success(ResultBody::PairCode { code }) = peer.exchange(
             Operation::PairBegin {
+                pairing_use: None,
                 role: Role::Terminal,
                 label: None,
             },
@@ -1452,6 +1465,7 @@ fn allow_once_ignores_input_for_half_a_second_after_a_card_appears(cx: &mut Test
     let peer = Peer::open(&ipc);
     let Outcome::Success(ResultBody::PairCode { code }) = peer.exchange(
         Operation::PairBegin {
+            pairing_use: None,
             role: Role::Terminal,
             label: None,
         },
@@ -1492,6 +1506,7 @@ fn allow_once_ignores_input_for_half_a_second_after_a_card_appears(cx: &mut Test
     let second = Peer::open(&ipc);
     let Outcome::Success(ResultBody::PairCode { code }) = second.exchange(
         Operation::PairBegin {
+            pairing_use: None,
             role: Role::Terminal,
             label: Some("terminal2".into()),
         },
@@ -1614,6 +1629,7 @@ fn a_new_request_is_announced_once_with_fixed_text_and_the_window_is_left_alone(
     let first = Peer::open(&ipc);
     let Outcome::Success(ResultBody::PairCode { code }) = first.exchange(
         Operation::PairBegin {
+            pairing_use: None,
             role: Role::Terminal,
             label: None,
         },
@@ -1737,6 +1753,7 @@ fn pair_labelled(ipc: &Path, role: Role, label: &str, cx: &mut VisualTestContext
     let first = Peer::open(ipc);
     let Outcome::Success(ResultBody::PairCode { code }) = first.exchange(
         Operation::PairBegin {
+            pairing_use: None,
             role,
             label: Some(label.to_owned()),
         },
@@ -1832,6 +1849,7 @@ fn the_home_screen_lists_a_real_grant_the_clients_own_label_and_the_grant_histor
     let token = pair_labelled(&ipc, Role::Terminal, "build-agent", cx);
     let terminal = authenticated(&ipc, &token, cx);
     terminal.send(Operation::Launch {
+        masking: oxidevault_access::protocol::Masking::Off,
         project: folder.to_str().expect("test path").into(),
         environment: None,
         executable: "/bin/echo".into(),
@@ -2346,6 +2364,7 @@ fn every_empty_area_names_its_next_step_and_every_disabled_control_states_its_re
     let peer = Peer::open(&profile.join("ipc"));
     let Outcome::Success(ResultBody::PairCode { code }) = peer.exchange(
         Operation::PairBegin {
+            pairing_use: None,
             role: Role::Terminal,
             label: None,
         },
@@ -2434,6 +2453,7 @@ fn ready(cx: &mut TestAppContext) -> Ready<'_> {
 
 fn run(folder: &Path, argument: &str) -> Operation {
     Operation::Launch {
+        masking: oxidevault_access::protocol::Masking::Off,
         project: folder.to_str().expect("test path").into(),
         environment: None,
         executable: "/bin/echo".into(),
@@ -2605,13 +2625,11 @@ fn the_timed_action_is_absent_with_its_reason_at_eight_grants(cx: &mut TestAppCo
         token,
     } = ready(cx);
     let ipc = profile.join("ipc");
-    let mut peers = vec![];
     for index in 0..8 {
         let terminal = ask(&ipc, &token, &folder, &format!("synthetic-argument-{index}"), cx);
         assert!(shown("access-allow-for", cx), "grant {index} is offered");
         allow_for("access-lifetime-1h", false, cx);
         assert_released(&terminal.next(cx));
-        peers.push(terminal);
     }
     assert_eq!(app.update(cx, |app, _| app.access_grants()).len(), 8);
     assert_eq!(text(&app, "access-count-grants", cx).as_deref(), Some("8 grants"));
@@ -2795,6 +2813,7 @@ fn pause_project_and_pause_refuse_requests_end_grants_and_resume_restores_them(c
     let other = ask(&ipc, &token, &second, "synthetic-second", cx);
     allow_for("access-lifetime-1h", false, cx);
     assert_released(&other.next(cx));
+    drop((first, other));
     assert_eq!(app.update(cx, |app, _| app.access_grants()).len(), 2);
     assert!(shown("project-pause-0", cx) && shown("project-pause-1", cx));
     assert!(!shown("project-paused-0", cx) && !shown("project-resume-0", cx));
@@ -2823,6 +2842,7 @@ fn pause_project_and_pause_refuse_requests_end_grants_and_resume_restores_them(c
     assert!(matches!(asks.next(cx), Outcome::Failure(Code::Denied)));
 
     // Pause on the header: every grant ends and every request is refused, in a paused state.
+    drop((refused, unaffected, asks));
     assert!(shown("access-pause", cx) && shown("access-status-enabled", cx));
     click("access-pause", cx);
     assert!(shown("access-status-paused", cx) && shown("access-resume", cx));

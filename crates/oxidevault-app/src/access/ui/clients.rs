@@ -6,10 +6,12 @@ use gpui_component::button::Button;
 use gpui_component::table::TableRow;
 use gpui_component::tag::Tag;
 use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
-use oxidevault_access::protocol::Role;
+use oxidevault_access::protocol::{PairingUse, Role};
 
 use super::copy::CopyText;
-use super::{Action, Cells, Col, Panel, display_text, empty_state, short_time, slug, table, tagged};
+use super::{
+    Action, Cells, Col, Panel, display_text, empty_state, pause_text, short_time, slug, table, tagged, use_text,
+};
 use crate::access::{ClientRow, HistoryOperation};
 use crate::theme::{card, hint};
 
@@ -27,7 +29,7 @@ const COLS: [Col; 6] = [
     Col::Fixed(76.),
     Col::Fixed(100.),
     Col::Fixed(100.),
-    Col::Fixed(90.),
+    Col::Fixed(112.),
 ];
 const HEADS: [(&str, Col); 6] = [
     ("Client", COLS[0]),
@@ -217,10 +219,20 @@ impl Panel {
                 ),
             )
             .child(cells.put(self.said(format!("client-label-{index}"), own)))
-            .child(cells.put(tagged(
-                format!("client-role-{index}-{}", slug(role_label(client.role))),
-                Tag::secondary().small().child(role_label(client.role)),
-            )))
+            .child(
+                cells.put(
+                    v_flex()
+                        .child(tagged(
+                            format!("client-role-{index}-{}", slug(role_label(client.role))),
+                            Tag::secondary().small().child(role_label(client.role)),
+                        ))
+                        .children((client.role == Role::Terminal).then(|| {
+                            self.said(format!("client-use-{index}"), use_text(client.pairing_use))
+                                .text_xs()
+                                .text_color(muted)
+                        })),
+                ),
+            )
             .child(cells.put(self.said(format!("client-paired-{index}"), created)))
             .child(
                 cells.put(
@@ -237,26 +249,95 @@ impl Panel {
                             ),
                             Upkeep::Active | Upkeep::Recent => None,
                         })
+                        .children(client.pause.map(|(reason, until)| {
+                            let remaining = until.saturating_duration_since(cx.background_executor().now());
+                            self.said(format!("client-paused-{index}"), pause_text(reason, remaining))
+                                .text_color(cx.theme().warning)
+                        }))
                         .text_xs(),
                 ),
             )
             .child(
-                cells.put(tagged(
-                    format!("access-revoke-{index}"),
-                    Button::new(("revoke", index))
-                        .small()
-                        .label("Revoke…")
-                        .on_click(cx.listener(move |panel, _, _, cx| {
-                            panel.request_removal(
-                                Action::Revoke {
-                                    id: id.clone(),
-                                    label: label.clone(),
-                                },
-                                cx,
-                            );
-                        })),
-                )),
+                cells.put(
+                    v_flex()
+                        .gap_1()
+                        .items_start()
+                        .children(self.resume_control(index, client, cx))
+                        .children(self.use_controls(index, client, cx))
+                        .child(tagged(
+                            format!("access-revoke-{index}"),
+                            Button::new(("revoke", index))
+                                .small()
+                                .label("Revoke…")
+                                .on_click(cx.listener(move |panel, _, _, cx| {
+                                    panel.request_removal(
+                                        Action::Revoke {
+                                            id: id.clone(),
+                                            label: label.clone(),
+                                        },
+                                        cx,
+                                    );
+                                })),
+                        )),
+                ),
             )
+    }
+
+    /// **Resume** on a paused client. The rate limit and the next denial still count.
+    fn resume_control(&self, index: usize, client: &ClientRow, cx: &Context<Self>) -> Option<AnyElement> {
+        client.pause?;
+        let (id, label) = (client.id.clone(), client.label.clone());
+        Some(
+            tagged(
+                format!("client-resume-{index}"),
+                Button::new(("client-resume", index))
+                    .small()
+                    .label("Resume")
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(Action::ResumeClient {
+                            id: id.clone(),
+                            label: label.clone(),
+                        });
+                    })),
+            )
+            .into_any_element(),
+        )
+    }
+
+    /// One button for each use this terminal's pairing does not have. A pairing with none
+    /// set offers both. Either way the next request asks again, so nothing is confirmed first.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-SEC]
+    fn use_controls(&self, index: usize, client: &ClientRow, cx: &Context<Self>) -> Vec<AnyElement> {
+        if client.role != Role::Terminal {
+            return Vec::new();
+        }
+        [
+            (PairingUse::Agent, "Set to agent"),
+            (PairingUse::Person, "Set to person"),
+        ]
+        .into_iter()
+        .filter(|(pairing_use, _)| client.pairing_use != Some(*pairing_use))
+        .map(|(pairing_use, text)| {
+            let (id, label) = (client.id.clone(), client.label.clone());
+            let name = format!("client-set-{}-{index}", use_text(Some(pairing_use)));
+            tagged(
+                name.clone(),
+                Button::new(gpui::SharedString::from(name))
+                    .small()
+                    .label(text)
+                    .tooltip("Ends this client's timed approvals and its waiting request.")
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(Action::SetClientUse {
+                            id: id.clone(),
+                            label: label.clone(),
+                            pairing_use,
+                        });
+                    })),
+            )
+            .into_any_element()
+        })
+        .collect()
     }
 
     pub(super) fn clients_tab(&self, cx: &Context<Self>) -> AnyElement {

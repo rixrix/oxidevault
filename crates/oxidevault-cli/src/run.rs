@@ -3,32 +3,37 @@
 //! starts the child with a minimal environment: a fixed search path, the account's home
 //! folder, a short list of checked caller variables and the approved template assignments.
 //!
+//! The masking level is worked out once, before the request. After the answer nothing less
+//! is done, and an agent's pairing always gets the fullest level.
+//!
 //! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-4] [FR-18] [DES-RUN] [DES-GRANT]
+//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-LAUNCH] [DES-API] [DES-SEC]
 
 use std::collections::BTreeMap;
 use std::env;
 use std::ffi::{CString, OsString};
 use std::fs;
-use std::io;
+use std::io::{self, IsTerminal as _};
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
-use nix::unistd::execve;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{self, Command};
+
 use zeroize::Zeroizing;
 
-use oxidevault_access::protocol::{BindingState, Code, Operation, ResultBody, Secret};
-use oxidevault_access::template::forbidden_key;
+use oxidevault_access::protocol::{BindingState, Code, Masking, Operation, PairingUse, ResultBody, Secret};
+use oxidevault_access::template::{Value, forbidden_key};
 
 use crate::client::Client;
-use crate::{Failure, Scope, guide, project, read_template, render};
+use crate::mask::Forms;
+use crate::spawn::{self, Ended, Form, Prepared};
+use crate::{Asked, Failure, Scope, guide, interpreter, open_template, parse_template, project, render};
 
 type Identity = (u64, u64, u64, i64, i64, i64, i64);
 
-fn identity(path: &Path) -> Result<Identity, Failure> {
-    let m = fs::metadata(path).map_err(|_| Failure::remote(Code::PlanChanged))?;
-    Ok((
+fn stamp(m: &fs::Metadata) -> Identity {
+    (
         m.dev(),
         m.ino(),
         m.len(),
@@ -36,7 +41,34 @@ fn identity(path: &Path) -> Result<Identity, Failure> {
         m.mtime_nsec(),
         m.ctime(),
         m.ctime_nsec(),
-    ))
+    )
+}
+
+fn identity(path: &Path) -> Result<Identity, Failure> {
+    fs::metadata(path)
+        .map(|m| stamp(&m))
+        .map_err(|_| Failure::remote(Code::PlanChanged))
+}
+
+/// Read the template and say which file was read, from the one open file: its identity is
+/// taken before and after the read and must be the same. An identity taken from the path
+/// later could be that of another file, put there after this one was read.
+fn read_stamped(scope: &Scope) -> Result<(oxidevault_access::template::Template, Identity), Failure> {
+    let changed = |_| Failure::remote(Code::PlanChanged);
+    let file = open_template(scope)?;
+    let before = stamp(&file.metadata().map_err(changed)?);
+    let template = parse_template(&file, scope)?;
+    if stamp(&file.metadata().map_err(changed)?) != before {
+        return Err(Failure::remote(Code::PlanChanged));
+    }
+    Ok((template, before))
+}
+
+/// Whether a released value is exactly the literal that this client read for its key. Only
+/// such a value is left unmasked: it is in a project file already. Any other value came from
+/// the vault, also when the file changed between this client's read and the desktop's.
+fn is_literal(template: &oxidevault_access::template::Template, key: &str, released: &str) -> bool {
+    matches!(template.entries().get(key), Some(Value::Literal(text)) if text.as_str() == released)
 }
 
 fn directory_id(path: &Path) -> Option<(u64, u64)> {
@@ -69,7 +101,7 @@ fn clock_time(secs: u64) -> String {
 
 /// Search path of the child and its subprocesses. The caller's own `PATH` is used only
 /// to resolve the executable before the request and never reaches the child.
-const CHILD_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+pub(crate) const CHILD_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 
 /// Caller variables the child may keep, each only when its value passes a check: the
 /// temporary folder and the terminal and locale settings. `HOME` is never one of them.
@@ -139,13 +171,8 @@ fn child_environment(
     Ok(environment)
 }
 
-// execve returns only on failure. Unlike execvp, it has no fallback that passes
-// an unrecognized executable to a shell. The process keeps its kernel-held cwd.
-fn direct_exec(
-    exe: &Path,
-    argv: &[String],
-    env_values: &BTreeMap<String, Secret>,
-) -> io::Result<std::convert::Infallible> {
+/// The path, the arguments and the environment of the child, the same for every form of start.
+fn prepare(exe: &Path, argv: &[String], env_values: &BTreeMap<String, Secret>) -> io::Result<Prepared> {
     let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
     let path = CString::new(exe.as_os_str().as_bytes()).map_err(|_| invalid())?;
     let mut args = Zeroizing::new(Vec::with_capacity(argv.len() + 1));
@@ -160,7 +187,51 @@ fn direct_exec(
         oxidevault_access::account::effective_uid(),
         env_values,
     )?;
-    execve(&path, &args, &environment).map_err(io::Error::from)
+    Ok(Prepared {
+        path,
+        args,
+        environment,
+    })
+}
+
+/// The level stated in the request, from the option and from which streams are terminals.
+fn level(asked: Asked, stdout_terminal: bool, stderr_terminal: bool) -> Masking {
+    match (asked, stdout_terminal, stderr_terminal) {
+        (Asked::Mask, ..) => Masking::Full,
+        (Asked::NoMask, ..) => Masking::Off,
+        (Asked::Default, true, true) => Masking::Terminal,
+        (Asked::Default, false, true) => Masking::Stdout,
+        (Asked::Default, true, false) => Masking::Stderr,
+        (Asked::Default, false, false) => Masking::Captured,
+    }
+}
+
+/// The level to apply after the answer. The desktop alone says whose pairing this is.
+fn applied(stated: Masking, pairing_use: PairingUse) -> Masking {
+    match pairing_use {
+        PairingUse::Agent => Masking::Full,
+        PairingUse::Person => stated,
+    }
+}
+
+/// How to start at this level. `None` replaces this process, because nothing is filtered.
+fn form(level: Masking) -> Option<Form> {
+    match level {
+        Masking::Off | Masking::Terminal => None,
+        Masking::Stdout => Some(Form::Attached {
+            stdout: true,
+            stderr: false,
+        }),
+        Masking::Stderr => Some(Form::Attached {
+            stdout: false,
+            stderr: true,
+        }),
+        Masking::Captured => Some(Form::Attached {
+            stdout: true,
+            stderr: true,
+        }),
+        Masking::Full => Some(Form::Detached),
+    }
 }
 
 fn native_variable(key: &[u8], value: &[u8]) -> io::Result<CString> {
@@ -175,7 +246,7 @@ fn native_variable(key: &[u8], value: &[u8]) -> io::Result<CString> {
     CString::from_vec_with_nul(buffer).map_err(|_| io::ErrorKind::InvalidInput.into())
 }
 
-fn executable(program: &str) -> Result<PathBuf, Failure> {
+pub(crate) fn executable(program: &str) -> Result<PathBuf, Failure> {
     let usable = |p: &Path| fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
     let input = Path::new(program);
     let path = if program.contains('/') {
@@ -212,10 +283,10 @@ fn unbound(client: &mut Client, project: &str, scope: &Scope, aliases: &[&str]) 
     Failure::remote(Code::MissingBinding).with_next(guide::missing(named, scope.environment.as_deref()))
 }
 
-pub(crate) fn launch(args: &[OsString], scope: &Scope) -> Result<(), Failure> {
+pub(crate) fn launch(args: &[OsString], scope: &Scope, asked: Asked) -> Result<(), Failure> {
     // The shared parser has already refused a reserved key. Check again before anything
     // is resolved or sent, so this command cannot start with one if a reader changes.
-    let template = read_template(scope)?;
+    let (template, template_stamp) = read_stamped(scope)?;
     if template.entries().keys().any(|key| forbidden_key(key)) {
         return Err(Failure::input("template sets a reserved environment key"));
     }
@@ -240,15 +311,23 @@ pub(crate) fn launch(args: &[OsString], scope: &Scope) -> Result<(), Failure> {
         return Err(Failure::remote(Code::PlanChanged));
     }
     let exe = executable(name)?;
+    if let Some(name) = interpreter::missing(&exe, CHILD_PATH) {
+        return Err(
+            Failure::input("the program's interpreter cannot start in the child's environment")
+                .with_next(guide::interpreter_needed(&name)),
+        );
+    }
     let stamp = identity(&exe)?;
     let path = exe
         .to_str()
         .ok_or_else(|| Failure::input("executable path must be UTF-8"))?;
     let template_path = Path::new(&cwd).join(&scope.file);
-    let template_stamp = identity(&template_path)?;
+    // Worked out once, here. Nothing after the answer lowers it.
+    let stated = level(asked, io::stdout().is_terminal(), io::stderr().is_terminal());
     let mut client = Client::authenticated()?;
     let released = client.request_asking(
         Operation::Launch {
+            masking: stated,
             project: cwd.clone(),
             environment: scope.environment.clone(),
             executable: path.to_owned(),
@@ -257,20 +336,39 @@ pub(crate) fn launch(args: &[OsString], scope: &Scope) -> Result<(), Failure> {
         guide::WAITING_AFTER,
         guide::WAITING,
     );
-    let (request, env) = match released {
-        Ok((request, ResultBody::Released { env, release })) => {
+    let (request, env, pairing_use) = match released {
+        Ok((
+            request,
+            ResultBody::Released {
+                pairing_use,
+                env,
+                release,
+            },
+        )) => {
             // Said on stderr only. Nothing about the release reaches the child or stdout, and
             // neither the arguments nor any value is named.
             guide::note(&render::release_line(release, path, clock_time));
-            (request, env)
+            (request, env, pairing_use)
         }
         Ok(_) => return Err(Failure::transport()),
         Err(err) if err.remote == Some(Code::MissingBinding) => {
             let aliases: Vec<_> = template.aliases().into_iter().collect();
             return Err(unbound(&mut client, &cwd, scope, &aliases));
         }
+        Err(err) if err.remote == Some(Code::WrongCapability) && stated == Masking::Off => {
+            return Err(guide::always_masked(err));
+        }
         Err(err) => return Err(err),
     };
+    let form = form(applied(stated, pairing_use));
+    let forms = form.map(|_| {
+        Forms::new(
+            env.iter()
+                .filter(|(key, value)| !is_literal(&template, key, value.expose()))
+                .map(|(_, value)| value.expose()),
+        )
+    });
+    let prepared = prepare(&exe, &argv, &env);
     let (_, ResultBody::Authenticated) = client.request(Operation::LaunchAck {
         request: request.clone(),
     })?
@@ -287,23 +385,38 @@ pub(crate) fn launch(args: &[OsString], scope: &Scope) -> Result<(), Failure> {
         let _ = client.request(Operation::LaunchFailed { request });
         return Err(Failure::remote(Code::PlanChanged));
     }
-    // The broker socket has close-on-exec. The child receives the minimal environment
-    // from `child_environment` and nothing else of this process's environment. A
-    // returned error means no process image was replaced.
-    let err = match direct_exec(&exe, &argv, &env) {
-        Ok(never) => match never {},
-        Err(err) => err,
-    };
     drop(env);
-    let _ = client.request(Operation::LaunchFailed { request });
-    Err(Failure::local(
-        5,
-        if err.kind() == std::io::ErrorKind::PermissionDenied {
-            "permission denied starting command"
-        } else {
-            "could not start command"
-        },
-    ))
+    // The broker socket has close-on-exec. The child receives the minimal environment
+    // from `child_environment` and nothing else of this process's environment. An error
+    // means that nothing was started, in either form.
+    let started = prepared.and_then(|program| match form.zip(forms) {
+        None => program.replace().map(|never| match never {}),
+        Some((form, forms)) => spawn::start(&program, form, forms),
+    });
+    let running = match started {
+        Ok(running) => running,
+        Err(err) => {
+            let _ = client.request(Operation::LaunchFailed { request });
+            return Err(Failure::local(
+                5,
+                if err.kind() == io::ErrorKind::PermissionDenied {
+                    "permission denied starting command"
+                } else {
+                    "could not start command"
+                },
+            ));
+        }
+    };
+    // The desktop serves a limited number of connections, and this command may run for hours.
+    drop(client);
+    match running.wait() {
+        Ended::Status(code) => process::exit(code),
+        Ended::Signal(signal) => spawn::end_by(signal),
+        Ended::OutputFailed => Err(Failure::local(
+            5,
+            "could not filter or write the command's output, so the command was told to end",
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -332,6 +445,29 @@ mod tests {
             .iter()
             .map(|(key, value)| ((*key).to_owned(), Secret::new((*value).to_owned())))
             .collect()
+    }
+
+    #[test]
+    fn the_level_follows_the_option_and_the_streams_and_an_agent_gets_the_fullest() {
+        for (asked, out, err, expected) in [
+            (Asked::Default, true, true, Masking::Terminal),
+            (Asked::Default, false, true, Masking::Stdout),
+            (Asked::Default, true, false, Masking::Stderr),
+            (Asked::Default, false, false, Masking::Captured),
+        ] {
+            assert_eq!(level(asked, out, err), expected);
+            assert_eq!(level(Asked::Mask, out, err), Masking::Full);
+            assert_eq!(level(Asked::NoMask, out, err), Masking::Off);
+        }
+        for stated in Masking::ALL {
+            assert_eq!(applied(stated, PairingUse::Person), stated);
+            assert_eq!(applied(stated, PairingUse::Agent), Masking::Full);
+            assert_eq!(
+                form(stated).is_none(),
+                matches!(stated, Masking::Off | Masking::Terminal)
+            );
+        }
+        assert_eq!(form(Masking::Full), Some(Form::Detached));
     }
 
     const UID: u32 = 4_000_000;

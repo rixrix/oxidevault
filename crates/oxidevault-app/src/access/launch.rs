@@ -105,6 +105,16 @@ pub(super) struct Identity {
     changed: (i64, i64),
 }
 impl Identity {
+    /// The seconds since the file's status last changed, when that is within the last 24
+    /// hours. A time after `now` counts as this moment: a clock that moved hides no change.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-UI]
+    pub(super) fn changed_lately(&self, now: i64) -> Option<u64> {
+        const DAY: u64 = 24 * 60 * 60;
+        let ago = u64::try_from(now.saturating_sub(self.changed.0)).unwrap_or(0);
+        (ago < DAY).then_some(ago)
+    }
+
     pub(super) fn executable(path: &Path) -> Result<Self, Code> {
         let m = fs::symlink_metadata(path).map_err(|_| Code::PlanChanged)?;
         if !m.is_file() || m.permissions().mode() & 0o111 == 0 {
@@ -181,5 +191,24 @@ mod tests {
         assert!(staging.recheck().is_ok());
         fs::write(dir.join(".env.oxidevault.staging"), "SAMPLE={{changed}}\n").expect("edit staging");
         assert_eq!(staging.recheck().err(), Some(Code::PlanChanged));
+    }
+
+    #[test]
+    fn a_change_counts_for_a_day_and_a_later_one_as_now() {
+        let identity = Identity {
+            dev: 1,
+            ino: 2,
+            size: 3,
+            changed: (1_000_000, 0),
+        };
+        for (now, expected) in [
+            (1_000_000, Some(0)),
+            (1_000_720, Some(720)),
+            (1_086_399, Some(86_399)),
+            (1_086_400, None),
+            (999_000, Some(0)),
+        ] {
+            assert_eq!(identity.changed_lately(now), expected, "{now}");
+        }
     }
 }

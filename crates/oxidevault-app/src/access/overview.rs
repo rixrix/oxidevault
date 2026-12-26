@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use oxidevault_access::protocol::{
-    ApprovalRow, Code, MAX_OVERVIEW_PROJECTS, RequestKind, ResultBody, VaultState, WaitingRequest,
+    ApprovalRow, ClientPause, Code, MAX_OVERVIEW_PROJECTS, RequestKind, ResultBody, VaultState, WaitingRequest,
 };
 
 use super::{Action, Decision, DesktopAccess, ProjectKey, retry_seconds, vault};
@@ -87,9 +87,13 @@ impl DesktopAccess {
             .map(|keys| self.listed_projects(s, Some(keys)))
             .unwrap_or_default();
         let recent = self.store.as_ref().ok_or(Code::Unavailable)?.recent_activity(pair);
+        // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-9] [DES-API]
+        let paused = self.limiter.paused(pair, now).map(|(_, until)| ClientPause {
+            seconds_left: Some(retry_seconds(until.saturating_duration_since(now))),
+        });
         Ok(ResultBody::overview(
             VaultState::Unlocked,
-            None,
+            paused,
             waiting,
             approvals,
             projects,

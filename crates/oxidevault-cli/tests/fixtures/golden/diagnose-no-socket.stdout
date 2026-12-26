@@ -1,0 +1,11 @@
+
+OxideVault diagnose
+  Desktop        not running, or local access is off
+  Protocol       not checked
+  Build          not checked
+  Pairing        not checked
+  Masking        not checked
+  Vault          not checked
+  Project        /synthetic/project · not checked
+  Template       .env.oxidevault · 1 declared, not checked
+  Search path    /usr/bin:/bin:/usr/sbin:/sbin

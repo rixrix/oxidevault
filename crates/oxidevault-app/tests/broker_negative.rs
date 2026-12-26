@@ -115,6 +115,7 @@ fn role_ticket_and_revocation_survive_a_new_listener(cx: &mut TestAppContext) {
     let first = Peer::open(&ipc);
     let Outcome::Success(ResultBody::PairCode { code }) = first.exchange(
         Operation::PairBegin {
+            pairing_use: None,
             role: Role::Browser,
             label: Some("firefox".into()),
         },
@@ -323,6 +324,7 @@ fn environments_and_project_requests_are_scoped_over_the_real_socket(cx: &mut Te
     ));
     let Outcome::Success(ResultBody::PairCode { code }) = first.exchange(
         Operation::PairBegin {
+            pairing_use: None,
             role: Role::Terminal,
             label: None,
         },
@@ -387,6 +389,7 @@ fn environments_and_project_requests_are_scoped_over_the_real_socket(cx: &mut Te
     ));
     // The earlier connection closed. It no longer holds the pair slot.
     let staging = || Operation::Launch {
+        masking: oxidevault_access::protocol::Masking::Off,
         project: project.to_str().expect("test path").into(),
         environment: Some("staging".into()),
         executable: "/bin/echo".into(),

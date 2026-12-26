@@ -15,7 +15,8 @@ serde_json.workspace = true
 oxidevault-access = { path = "../oxidevault-access" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nix = { version = "=0.32.0", default-features = false, features = ["process"] }
+data-encoding.workspace = true
+nix = { version = "=0.32.0", default-features = false, features = ["event", "poll", "process", "signal", "term"] }
 zeroize = { workspace = true, features = ["std"] }
 
 [dev-dependencies]

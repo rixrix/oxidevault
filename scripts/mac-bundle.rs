@@ -41,11 +41,23 @@ fn output(command: &mut Command) -> Result<String> {
     Ok(String::from_utf8(result.stdout)?.trim_end().to_owned())
 }
 
+/// The rule of `oxidevault_access::build_id`, which reports anything else as `dev`.
+fn valid_build_id(id: &str) -> bool {
+    id != "dev"
+        && (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b".-_".contains(&byte))
+}
+
 fn build(work: &Path, dev: bool) -> Result<()> {
     let build_id = match env::var("OV_BUILD_ID") {
         Ok(id) if !dev => id,
         _ => output(Command::new("date").args(["-u", "+%Y%m%d.%H%M%S"]))?,
     };
+    if !valid_build_id(&build_id) {
+        return Err("OV_BUILD_ID must be 1 to 64 letters, digits, dots, hyphens or underscores, and not dev".into());
+    }
     let id = output(Command::new("cargo").args(["pkgid", "--locked", "-p", "oxidevault-app"]))?;
     let version = id.rsplit(['#', '@']).next().ok_or("missing app version")?;
     let target = env::var_os("CARGO_TARGET_DIR").map_or_else(|| PathBuf::from("target"), PathBuf::from);
@@ -426,6 +438,17 @@ mod tests {
         let _socket = UnixListener::bind(build.join("socket"))?;
         assert!(tree(&build).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn a_build_identifier_outside_the_limits_is_refused() {
+        // From the bundle script, the release workflow and the local release script.
+        for good in ["20261222.101500", "50046494995", "0.7.0"] {
+            assert!(valid_build_id(good), "{good}");
+        }
+        for bad in ["", "dev", "0.7.0+a", "a b", "a/b", &"a".repeat(65)] {
+            assert!(!valid_build_id(bad), "{bad:?}");
+        }
     }
 
     #[test]

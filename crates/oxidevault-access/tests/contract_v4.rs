@@ -13,9 +13,9 @@ use oxidevault_access::protocol::{
     ActivityOutcome, ActivityRow, ApprovalRow, BindingState, ClientPause, Code, DescribedKey, FillFields, Incoming,
     KeyKind, ListedAlias, ListedEnvironment, MAX_BUILD, MAX_FRAME, MAX_GRANT_USES, MAX_OVERVIEW_ACTIVITY,
     MAX_OVERVIEW_APPROVALS, MAX_OVERVIEW_BYTES, MAX_OVERVIEW_PROJECTS, MAX_PURPOSE, MAX_RETRY_AFTER, MAX_SCAN_BYTES,
-    MAX_SCAN_PATHS, MAX_WAITING, Operation, Outcome, ProjectState, Reply, Request, RequestKind, ResultBody, Role,
-    Secret, SkipReason, SkippedFile, VERSION, VaultState, WaitingRequest, read_incoming, read_reply, read_request,
-    valid_build, valid_relative_path, write_reply, write_request, write_unsupported_version,
+    MAX_SCAN_PATHS, MAX_WAITING, Masking, Operation, Outcome, PairingUse, ProjectState, Release, Reply, Request,
+    RequestKind, ResultBody, Role, Secret, SkipReason, SkippedFile, VERSION, VaultState, WaitingRequest, read_incoming,
+    read_reply, read_request, valid_build, valid_relative_path, write_reply, write_request, write_unsupported_version,
 };
 use serde_json::{Value, json};
 
@@ -588,6 +588,7 @@ fn valueless_answers() -> Vec<ResultBody> {
             ],
         },
         ResultBody::Probe {
+            pairing_use: None,
             protocol: VERSION,
             build: "0.2.6".into(),
             paired: true,
@@ -775,6 +776,7 @@ fn the_doctor_probe_tells_an_unpaired_peer_nothing_about_the_vault() -> io::Resu
         Reply::success(
             "r1",
             ResultBody::Probe {
+                pairing_use: None,
                 protocol,
                 build: "0.2.6".into(),
                 paired,
@@ -785,6 +787,7 @@ fn the_doctor_probe_tells_an_unpaired_peer_nothing_about_the_vault() -> io::Resu
     };
     // To an unpaired peer: the protocol, the build and `paired: false`, nothing else.
     let (wire, _) = round_trip(ResultBody::Probe {
+        pairing_use: None,
         protocol: VERSION,
         build: "0.2.6".into(),
         paired: false,
@@ -812,6 +815,7 @@ fn the_doctor_probe_tells_an_unpaired_peer_nothing_about_the_vault() -> io::Resu
         Reply::success(
             "r1",
             ResultBody::Probe {
+                pairing_use: None,
                 protocol: VERSION,
                 build: String::new(),
                 paired: false,
@@ -1499,4 +1503,156 @@ fn a_grant_can_end_because_an_entry_it_covers_changed() {
                 .is_err()
         );
     }
+}
+
+fn launch(masking: Masking) -> Operation {
+    Operation::Launch {
+        project: PROJECT.into(),
+        environment: None,
+        executable: "/synthetic/bin/tool".into(),
+        argv: vec![],
+        masking,
+    }
+}
+
+fn request_wire(operation: Operation) -> io::Result<Value> {
+    let mut wire = Vec::new();
+    write_request(&mut wire, &Request::new("r1", operation)?)?;
+    Ok(body(&wire))
+}
+
+#[test]
+fn a_launch_states_its_masking_and_an_absent_level_means_off() -> io::Result<()> {
+    for (level, name) in [
+        (Masking::Terminal, "terminal"),
+        (Masking::Stdout, "stdout"),
+        (Masking::Stderr, "stderr"),
+        (Masking::Captured, "captured"),
+        (Masking::Full, "full"),
+    ] {
+        let wire = request_wire(launch(level))?;
+        assert_eq!(wire["masking"], name);
+        let read = read_request(&mut &framed(&wire)[..])?;
+        assert!(matches!(read.operation(), Operation::Launch { masking, .. } if *masking == level));
+    }
+    // The frame of a client that masks nothing is the one older clients of this version send.
+    let mut wire = request_wire(launch(Masking::Off))?;
+    assert!(wire.get("masking").is_none());
+    for stated in [None, Some("off")] {
+        if let Some(stated) = stated {
+            wire["masking"] = json!(stated);
+        }
+        let read = read_request(&mut &framed(&wire)[..])?;
+        assert!(matches!(
+            read.operation(),
+            Operation::Launch {
+                masking: Masking::Off,
+                ..
+            }
+        ));
+    }
+    for wrong in [json!(null), json!("none"), json!("Full"), json!(true), json!(["full"])] {
+        wire["masking"] = wrong;
+        assert!(refused(&wire), "{wire}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_level_covers_only_requests_that_protect_at_least_as_well() {
+    use Masking::{Captured, Full, Off, Stderr, Stdout, Terminal};
+    let covered: [(Masking, &[Masking]); 6] = [
+        (Off, &[Off, Terminal, Stdout, Stderr, Captured, Full]),
+        (Terminal, &[Terminal, Stdout, Stderr, Captured, Full]),
+        (Stdout, &[Stdout, Captured, Full]),
+        (Stderr, &[Stderr, Captured, Full]),
+        (Captured, &[Captured, Full]),
+        (Full, &[Full]),
+    ];
+    for (approved, allowed) in covered {
+        for asked in Masking::ALL {
+            assert_eq!(
+                approved.covers(asked),
+                allowed.contains(&asked),
+                "{approved:?} {asked:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_pairing_request_may_state_a_use() -> io::Result<()> {
+    let begin = |pairing_use| Operation::PairBegin {
+        role: Role::Terminal,
+        label: None,
+        pairing_use,
+    };
+    assert!(request_wire(begin(None))?.get("pairing_use").is_none());
+    for (pairing_use, name) in [(PairingUse::Person, "person"), (PairingUse::Agent, "agent")] {
+        let mut wire = request_wire(begin(Some(pairing_use)))?;
+        assert_eq!(wire["pairing_use"], name);
+        let read = read_request(&mut &framed(&wire)[..])?;
+        assert!(
+            matches!(read.operation(), Operation::PairBegin { pairing_use: Some(seen), .. } if *seen == pairing_use)
+        );
+        for wrong in [json!(null), json!("robot"), json!("Agent"), json!(1)] {
+            wire["pairing_use"] = wrong;
+            assert!(refused(&wire), "{wire}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_launch_answer_names_an_agents_pairing_and_nothing_for_a_person() -> io::Result<()> {
+    let granted = Release::Granted {
+        expires_at: 1_800_000_000,
+        used: 8,
+        use_limit: 100,
+    };
+    for release in [Release::Approved, granted] {
+        for pairing_use in [PairingUse::Person, PairingUse::Agent] {
+            let (mut wire, decoded) = round_trip(ResultBody::Released {
+                env: [("SAMPLE".to_owned(), Secret::new(MARKER.into()))].into(),
+                release,
+                pairing_use,
+            })?;
+            assert!(!format!("{decoded:?}").contains(MARKER));
+            let agent = pairing_use == PairingUse::Agent;
+            assert_eq!(wire["result"].get("pairing_use"), agent.then_some(&json!("agent")));
+            assert!(matches!(
+                decoded.into_outcome(),
+                Outcome::Success(ResultBody::Released { release: seen, pairing_use: used, .. })
+                    if seen == release && used == pairing_use
+            ));
+            // One form for a person, so the absent member has one meaning.
+            for wrong in [json!("person"), json!(null), json!("robot")] {
+                wire["result"]["pairing_use"] = wrong;
+                assert!(reply_refused(&wire));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_doctor_probe_states_the_use_only_to_a_pair() -> io::Result<()> {
+    let probe = |paired: bool, pairing_use| ResultBody::Probe {
+        protocol: VERSION,
+        build: "0.2.6".into(),
+        paired,
+        pairing_use,
+        vault: paired.then_some(VaultState::Locked),
+        project: None,
+    };
+    for (pairing_use, name) in [(PairingUse::Person, "person"), (PairingUse::Agent, "agent")] {
+        let (wire, _) = round_trip(probe(true, Some(pairing_use)))?;
+        assert_eq!(wire["result"]["pairing_use"], name);
+        assert!(Reply::success("r1", probe(false, Some(pairing_use))).is_err());
+        assert!(reply_refused(&json!({"v": 4, "id": "r1", "ok": true,
+            "result": {"protocol": 4, "build": "0.2.6", "paired": false, "pairing_use": name}})));
+    }
+    let (wire, _) = round_trip(probe(true, None))?;
+    assert!(wire["result"].get("pairing_use").is_none());
+    Ok(())
 }

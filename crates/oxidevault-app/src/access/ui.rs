@@ -48,7 +48,7 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::table::{Table, TableBody, TableHeader, TableRow};
 use gpui_component::tag::Tag;
 use gpui_component::{ActiveTheme as _, FocusTrapElement as _, Selectable as _, Sizable as _, h_flex, v_flex};
-use oxidevault_access::protocol::Role;
+use oxidevault_access::protocol::{Masking, PairingUse, Role};
 use oxidevault_core::EntryId;
 
 pub(crate) use timed::lifetime_text;
@@ -58,7 +58,7 @@ use columns::{Cells, Col};
 use super::registration::{Browser, State as BrowserState};
 use super::{
     AliasState, ApprovalId, BindingProject, BindingPurpose, ClientRow, GrantRow, HistoryOperation, HistoryRow,
-    ProjectAliases, ProjectKey, ProjectRequest, ProjectRow, ProjectState, PromptSummary,
+    PauseReason, ProjectAliases, ProjectKey, ProjectRequest, ProjectRow, ProjectState, PromptSummary,
 };
 use crate::icons::{Ph, icon};
 use crate::theme::scrim;
@@ -119,7 +119,62 @@ pub(crate) enum Action {
         id: String,
         label: String,
     },
+    /// **Resume** on a client the limiter paused.
+    ResumeClient {
+        id: String,
+        label: String,
+    },
+    /// Who works through a terminal's pairing. Ends its timed approvals and waiting request.
+    SetClientUse {
+        id: String,
+        label: String,
+        pairing_use: PairingUse,
+    },
     ConfigureBrowser(Browser, bool),
+}
+
+/// How the output of a run is protected, as a card and an approval row say it. It is what
+/// the client states, so no text says that the desktop masks anything.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-UI]
+pub(crate) fn masking_text(masking: Masking) -> &'static str {
+    match masking {
+        Masking::Off => "Output is not masked",
+        Masking::Terminal => "Output goes to the terminal, not masked",
+        Masking::Stdout | Masking::Stderr | Masking::Captured => "Captured output is masked",
+        Masking::Full => "All output is masked",
+    }
+}
+
+/// Who works through a pairing. A pair stored before the use existed has none set.
+pub(crate) fn use_text(pairing_use: Option<PairingUse>) -> &'static str {
+    match pairing_use {
+        Some(PairingUse::Person) => "person",
+        Some(PairingUse::Agent) => "agent",
+        None => "use not set",
+    }
+}
+
+/// Why a client is paused, and for how long still.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-9] [DES-UI]
+pub(crate) fn pause_text(reason: PauseReason, remaining: Duration) -> String {
+    let why = match reason {
+        PauseReason::Denied => "3 requests denied in a row",
+        PauseReason::DeniedTogether => "6 requests denied in 10 minutes, all clients together",
+        PauseReason::Unanswered => "3 requests in a row not answered",
+    };
+    let minutes = remaining.as_secs().div_ceil(60).max(1);
+    format!("Paused: {why}. {minutes} min left.")
+}
+
+/// `Program changed 12 min ago`, from the seconds since the change.
+pub(crate) fn changed_text(seconds: u64) -> String {
+    match (seconds / 3_600, seconds / 60) {
+        (0, 0) => "Program changed just now".to_owned(),
+        (0, minutes) => format!("Program changed {minutes} min ago"),
+        (hours, _) => format!("Program changed {hours} h ago"),
+    }
 }
 
 /// What the view asks the desktop to look up for its next state.

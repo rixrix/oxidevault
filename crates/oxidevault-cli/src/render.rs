@@ -22,6 +22,8 @@ use std::env;
 use std::io::{self, IsTerminal as _};
 
 use oxidevault_access::protocol::{BindingState, ListedEnvironment, ProjectState, Release};
+#[cfg(target_os = "macos")]
+use oxidevault_access::protocol::{DescribedKey, KeyKind};
 use oxidevault_access::status::{Access, AliasState, Desktop, Pair, StatusAlias, StatusDocument, Vault};
 use oxidevault_access::template;
 
@@ -386,6 +388,46 @@ pub(crate) fn projects_text(rows: &[ListedEnvironment], home: Option<&str>, colo
         table.push_str(&columns.line(row, color));
     }
     blocks([table])
+}
+
+/// `describe`: one row for each key. A literal shows its kind and never its text.
+#[cfg(target_os = "macos")]
+pub(crate) fn describe_text(keys: &[DescribedKey], color: bool) -> String {
+    if keys.is_empty() {
+        return blocks([format!("{INDENT}The template has no key.\n")]);
+    }
+    let rows: Vec<Vec<Cell>> = keys
+        .iter()
+        .map(|key| {
+            let kind = match key.kind {
+                KeyKind::Literal => "literal",
+                KeyKind::Vault => "vault",
+            };
+            vec![
+                plain(&key.name),
+                plain(kind),
+                plain(key.alias.as_deref().unwrap_or("-")),
+                alias_cell(key.state.into()),
+                plain(key.purpose.as_deref().unwrap_or("-")),
+            ]
+        })
+        .collect();
+    let columns = Columns::new(&["Key", "Kind", "Alias", "State", "Purpose"], &rows, 0, 2);
+    let mut table = columns.header();
+    for row in &rows {
+        table.push_str(&columns.line(row, color));
+    }
+    blocks([table])
+}
+
+/// `diagnose`: one row for each check, then a closing line when none failed.
+#[cfg(target_os = "macos")]
+pub(crate) fn diagnose_text(rows: &[(&str, Cell)], passed: bool, color: bool) -> String {
+    let mut text = format!("OxideVault diagnose\n{}", facts(rows, color));
+    if passed {
+        text.push_str("All checks passed.\n");
+    }
+    blocks([text])
 }
 
 /// One `--json` document: indented on a terminal, one line otherwise. A line feed ends it.

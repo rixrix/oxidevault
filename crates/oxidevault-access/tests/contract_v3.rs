@@ -87,6 +87,7 @@ fn released(release: Release) -> io::Result<Reply> {
     Reply::success(
         "r8",
         ResultBody::Released {
+            pairing_use: oxidevault_access::protocol::PairingUse::Person,
             env: [("SAMPLE".to_owned(), Secret::new("SYNTHETIC_TEST_FIELD".into()))].into(),
             release,
         },
@@ -176,6 +177,7 @@ fn a_launch_answer_tells_approved_from_granted() -> io::Result<()> {
 fn every_request() -> io::Result<Vec<Operation>> {
     let all = vec![
         Operation::PairBegin {
+            pairing_use: None,
             role: Role::Terminal,
             label: Some("editor-2".into()),
         },
@@ -195,6 +197,7 @@ fn every_request() -> io::Result<Vec<Operation>> {
         },
         Operation::ListProjects {},
         Operation::Launch {
+            masking: oxidevault_access::protocol::Masking::Off,
             project: PROJECT.into(),
             environment: Some("staging".into()),
             executable: TOOL.into(),
@@ -614,6 +617,7 @@ fn a_client_label_follows_the_environment_name_rule() -> io::Result<()> {
         Request::new(
             "r1",
             Operation::PairBegin {
+                pairing_use: None,
                 role: Role::Terminal,
                 label: Some(label.to_owned()),
             },
@@ -674,6 +678,7 @@ fn a_client_label_follows_the_environment_name_rule() -> io::Result<()> {
     // A client without a label still pairs, and the member is then absent, never null.
     let mut wire = Vec::new();
     let unlabelled = Operation::PairBegin {
+        pairing_use: None,
         role: Role::Terminal,
         label: None,
     };

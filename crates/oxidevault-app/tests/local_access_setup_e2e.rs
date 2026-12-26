@@ -28,7 +28,7 @@ mod access_flow;
 mod access_ui;
 #[path = "support/cli.rs"]
 mod cli;
-use access_flow::{bind, confirm, named, shown};
+use access_flow::{add_project, bind, confirm, named, shown};
 use access_ui::{click, draw, open, wait_for};
 use cli::cli_binary;
 
@@ -608,6 +608,125 @@ fn a_staging_run_asks_again_and_receives_its_own_environments_value(cx: &mut Tes
     for value in VALUES {
         assert!(!journal.contains(value), "no field value reaches the journal");
     }
+    click("access-disable", desk.cx);
+    drop(desk.temp);
+}
+
+/// Git without the user's or the system's configuration.
+fn git(folder: &Path, args: &[&str]) {
+    let done = Command::new("/usr/bin/git")
+        .current_dir(folder)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", folder)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args(["-c", "user.name=Synthetic", "-c", "user.email=synthetic@example.com"])
+        .args(args)
+        .output()
+        .expect("run git");
+    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+}
+
+/// `describe` in both output modes, checked against the walkthrough project's four keys.
+/// `state` is that of each vault-backed key. The literal is always ready.
+fn assert_describes_sample(desk: &mut Desk<'_>, folder: &Path, state: &str) {
+    const KEYS: [(&str, Option<&str>, &str); 4] = [
+        ("APP_MODE", None, "Which mode the sample project runs in"),
+        ("DEMO_TOKEN", Some("demo_value"), "Token for the example service"),
+        ("DEMO_USER", Some("demo_user"), "User name for the example service"),
+        ("MAIL_TOKEN", Some("mail_value"), "Token for the example mail service"),
+    ];
+    let text = Running::start(&mut desk.terminal(folder, &["describe"])).finish(desk.cx);
+    assert_eq!(text.code, Some(0), "{}", text.stderr);
+    text.assert_no_value();
+    let words = |line: &str| line.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+    let shown = if state == "ready" { "ready" } else { "not bound" };
+    let mut expected = vec![words("Key Kind Alias State Purpose")];
+    expected.extend(KEYS.iter().map(|(key, alias, purpose)| match alias {
+        Some(alias) => words(&format!("{key} vault {alias} {shown} {purpose}")),
+        None => words(&format!("{key} literal - ready {purpose}")),
+    }));
+    let rows: Vec<_> = text
+        .stdout
+        .iter()
+        .filter(|line| !line.is_empty())
+        .map(|line| words(line))
+        .collect();
+    assert_eq!(rows, expected);
+
+    let json = Running::start(&mut desk.terminal(folder, &["describe", "--json"])).finish(desk.cx);
+    assert_eq!((json.code, json.stdout.len()), (Some(0), 1), "{}", json.stderr);
+    json.assert_no_value();
+    let keys: Vec<_> = KEYS
+        .iter()
+        .map(|(key, alias, purpose)| match alias {
+            Some(alias) => {
+                serde_json::json!({"name": key, "kind": "vault", "alias": alias, "purpose": purpose, "state": state})
+            }
+            None => serde_json::json!({"name": key, "kind": "literal", "purpose": purpose, "state": "ready"}),
+        })
+        .collect();
+    let document: serde_json::Value = serde_json::from_str(&json.stdout[0]).expect("describe --json parses");
+    assert_eq!(
+        document,
+        serde_json::json!({"project": folder, "environment": null, "keys": keys, "error": null, "next_step": null})
+    );
+    for stream in [text.stdout.concat(), text.stderr, json.stdout.concat(), json.stderr] {
+        assert!(
+            !stream.contains(DATABASE) && !stream.contains(SERVICE),
+            "no entry title"
+        );
+        assert!(!stream.contains("local\""), "no literal");
+    }
+}
+
+/// [FR-6] The walkthrough project in a repository with a second linked worktree. Both hold the
+/// same committed template, and each folder is ready only after it was bound itself.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-6] [NFR-1]
+#[gpui::test]
+fn describe_lists_the_sample_project_and_each_linked_worktree_is_bound_on_its_own(cx: &mut TestAppContext) {
+    let mut desk = desk(cx);
+    desk.pair();
+    let (main, second) = (desk.root.join("storefront"), desk.root.join("second"));
+    fs::create_dir(&main).expect("project folder");
+    fs::write(
+        main.join(".env.oxidevault"),
+        include_str!("../../../fixtures/local-access/.env.oxidevault"),
+    )
+    .expect("sample template");
+    git(&main, &["init", "--quiet"]);
+    git(&main, &["add", ".env.oxidevault"]);
+    git(&main, &["commit", "--quiet", "--message", "sample"]);
+    let target = second.to_str().expect("test path");
+    git(&main, &["worktree", "add", "--quiet", "-b", "second", target]);
+    assert!(second.join(".git").is_file(), "a linked worktree");
+
+    let bind_all = |cx: &mut VisualTestContext| {
+        bind("demo_user", DATABASE, "UserName", cx);
+        bind("demo_value", DATABASE, "Password", cx);
+        bind("mail_value", SERVICE, "Password", cx);
+    };
+    assert_describes_sample(&mut desk, &main, "missing");
+    click("access-tab-projects", desk.cx);
+    add_project(&main, None, desk.cx);
+    assert_describes_sample(&mut desk, &main, "missing");
+    bind_all(desk.cx);
+    assert_describes_sample(&mut desk, &main, "ready");
+    // The first folder's bindings do not reach the second one, not even once it is added.
+    assert_describes_sample(&mut desk, &second, "missing");
+    click("project-back", desk.cx);
+    add_project(&second, None, desk.cx);
+    assert_describes_sample(&mut desk, &second, "missing");
+    bind_all(desk.cx);
+    assert_describes_sample(&mut desk, &second, "ready");
+    assert_describes_sample(&mut desk, &main, "ready");
+
+    assert!(!shown("access-pending", desk.cx), "describe asks for no approval");
+    assert!(desk.launches().is_empty(), "nothing was released");
+    let journal = desk.journal();
+    assert!(VALUES.iter().all(|value| !journal.contains(value)));
     click("access-disable", desk.cx);
     drop(desk.temp);
 }

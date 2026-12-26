@@ -109,10 +109,14 @@ fn run_card(program: &str, arguments: &[&str], project: &str) -> PromptSummary {
         project: Some(PathBuf::from(project)),
         environment: None,
         pairing: None,
+        pairing_use: None,
         run: Some(RunSummary {
             program: program.into(),
             arguments: arguments.iter().map(|argument| (*argument).to_owned()).collect(),
             recipient: "Synthetic terminal (terminal, 0123)".into(),
+            pairing_use: Some(oxidevault_access::protocol::PairingUse::Agent),
+            masking: oxidevault_access::protocol::Masking::Full,
+            program_changed: None,
             values: vec![
                 value("DB_USER", "db_user", "Shop database", "UserName"),
                 value("DB_PASSWORD", "db_password", "Shop database", "Password"),
@@ -154,6 +158,7 @@ fn other_cards() -> [PromptSummary; 3] {
         project: None,
         environment: None,
         pairing: None,
+        pairing_use: None,
         run: None,
     };
     let entry = entry_id;
@@ -495,6 +500,7 @@ fn each_grant_row_has_stop_and_every_string_on_it_is_a_name_a_time_or_a_count(cx
         used: 7,
         use_limit: 100,
         held: true,
+        masking: oxidevault_access::protocol::Masking::Captured,
         keys: vec!["DB_PASSWORD".into()],
     };
     let mut state = ViewState {
@@ -866,6 +872,8 @@ fn settled_run() -> ViewState {
         label: "Synthetic terminal".into(),
         created: Some("2026-12-10T09:30:00Z".into()),
         client_label: None,
+        pause: None,
+        pairing_use: None,
         last_request: None,
         record_from: None,
     }];
@@ -1196,6 +1204,7 @@ fn the_confirming_action_of_a_timed_approval_is_visible_without_scrolling(cx: &m
     let mut card = run_card("/usr/bin/printenv", &["APP_MODE"], "/synthetic/home/work/shop-api");
     if let Some(run) = card.run.as_mut() {
         run.values.push(value("DB_HOST", "db_host", "Shop database", "URL"));
+        run.program_changed = Some(750);
     }
     let (_panel, _log, cx) = open(waiting(card), cx);
     // The screen below the window chrome of the real app: 752 points less its title and
@@ -1347,4 +1356,74 @@ fn a_pairing_card_says_pair_and_how_long_it_lasts_and_the_other_cards_keep_allow
         assert_eq!(said(&panel, "access-allow-label", cx).as_deref(), Some("Allow once"));
         assert!(said(&panel, "approval-pair-lasts", cx).is_none());
     }
+}
+
+/// [FR-8]: every launch card says who works through the pairing and how the output is
+/// protected, in one of four texts, and names a program that changed lately.
+#[gpui::test]
+fn a_run_card_says_whose_pairing_asks_and_how_output_is_protected(cx: &mut TestAppContext) {
+    use oxidevault_access::protocol::{Masking, PairingUse};
+    let (panel, _, cx) = open(plain_run(), cx);
+    for (masking, output) in [
+        (Masking::Off, "Output is not masked"),
+        (Masking::Terminal, "Output goes to the terminal, not masked"),
+        (Masking::Stdout, "Captured output is masked"),
+        (Masking::Stderr, "Captured output is masked"),
+        (Masking::Captured, "Captured output is masked"),
+        (Masking::Full, "All output is masked"),
+    ] {
+        for (pairing_use, text) in [
+            (Some(PairingUse::Person), "person"),
+            (Some(PairingUse::Agent), "agent"),
+            (None, "use not set"),
+        ] {
+            for (program_changed, changed) in [
+                (None, None),
+                (Some(5), Some("Program changed just now")),
+                (Some(750), Some("Program changed 12 min ago")),
+                (Some(7_300), Some("Program changed 2 h ago")),
+            ] {
+                let mut next = plain_run();
+                let run = next.pending.as_mut().and_then(|card| card.run.as_mut()).expect("run");
+                (run.masking, run.pairing_use, run.program_changed) = (masking, pairing_use, program_changed);
+                panel.update(cx, |panel, cx| {
+                    panel.state = next;
+                    cx.notify();
+                });
+                draw(cx);
+                let said = |name: &str| panel.read_with(cx, |panel, _| panel.text(name));
+                assert_eq!(said("approval-output").as_deref(), Some(output));
+                assert_eq!(said("approval-use").as_deref(), Some(text));
+                if let Some(changed) = changed {
+                    assert_eq!(said("approval-program-changed").as_deref(), Some(changed));
+                }
+            }
+        }
+    }
+}
+
+/// [FR-8]: the pairing card names the use that **Pair** confirms.
+#[gpui::test]
+fn a_pairing_card_names_the_use_it_confirms(cx: &mut TestAppContext) {
+    use oxidevault_access::protocol::PairingUse;
+    let card = |pairing_use| {
+        let [mut card, _, _] = other_cards();
+        card.pairing = Some(oxidevault_access::protocol::Role::Terminal);
+        card.pairing_use = Some(pairing_use);
+        waiting(card)
+    };
+    let (panel, _, cx) = open(card(PairingUse::Agent), cx);
+    let said = panel
+        .read_with(cx, |panel, _| panel.text("approval-pair-use"))
+        .expect("the use");
+    assert!(said.starts_with("Paired for: agent."));
+    panel.update(cx, |panel, cx| {
+        panel.state = card(PairingUse::Person);
+        cx.notify();
+    });
+    draw(cx);
+    let said = panel
+        .read_with(cx, |panel, _| panel.text("approval-pair-use"))
+        .expect("the use");
+    assert!(said.starts_with("Paired for: person."));
 }

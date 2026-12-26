@@ -1,0 +1,12 @@
+
+OxideVault diagnose
+  Desktop        reachable
+  Protocol       client 4 · desktop 4
+  Build          cannot be compared (development build)
+  Pairing        paired (default pairing) · agent
+  Masking        always, set by the pairing
+  Vault          unlocked
+  Project        /synthetic/project · added
+  Template       .env.oxidevault · 1 of 1 ready
+  Search path    /usr/bin:/bin:/usr/sbin:/sbin
+All checks passed.

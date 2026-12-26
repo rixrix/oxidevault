@@ -200,7 +200,7 @@ fn unread(project: &str, scope: Option<&Scope>, failure: &Failure) -> StatusDocu
     }
 }
 
-fn home() -> Option<String> {
+pub(crate) fn home() -> Option<String> {
     env::var("HOME").ok()
 }
 
@@ -511,7 +511,7 @@ pub(crate) fn setup(scope: &Scope, out: &mut impl Write) -> Result<(), Failure> 
                 "This terminal is not paired.\nIn OxideVault, open Local access and click \"Pair terminal\" if no \
                  pairing\nwindow is open.",
             );
-            client::pair(&mut io::stderr().lock())?;
+            client::pair(false, &mut io::stderr().lock())?;
             Client::authenticated()?
         }
         other => other?,

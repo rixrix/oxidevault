@@ -85,6 +85,7 @@ fn requests_refuse_every_invalid_environment_name() -> io::Result<()> {
                 environment: environment.clone(),
             },
             Operation::Launch {
+                masking: oxidevault_access::protocol::Masking::Off,
                 project: project.clone(),
                 environment,
                 executable: program.clone(),
@@ -251,7 +252,7 @@ fn another_version_is_named_and_refused_without_decoding_the_body() -> io::Resul
     Ok(())
 }
 
-fn samples() -> [(AdminRecord, Value); 8] {
+fn samples() -> [(AdminRecord, Value); 10] {
     let pair = PairTarget {
         pair: "pair-1".into(),
         role: Role::Terminal,
@@ -274,8 +275,16 @@ fn samples() -> [(AdminRecord, Value); 8] {
             json!({"kind": "pair", "pair": "pair-1", "role": "terminal"}),
         ),
         (
-            AdminRecord::Revoke(pair),
+            AdminRecord::Revoke(pair.clone()),
             json!({"kind": "revoke", "pair": "pair-1", "role": "terminal"}),
+        ),
+        (
+            AdminRecord::ClientPaused(pair.clone()),
+            json!({"kind": "client_paused", "pair": "pair-1", "role": "terminal"}),
+        ),
+        (
+            AdminRecord::ClientResumed(pair),
+            json!({"kind": "client_resumed", "pair": "pair-1", "role": "terminal"}),
         ),
         (
             AdminRecord::Bind(default.clone()),
@@ -318,7 +327,16 @@ fn administrative_records_hold_only_their_allowed_fields() {
     assert_eq!(kinds.into_iter().collect::<Vec<_>>(), AdminKind::ALL);
     assert_eq!(
         AdminKind::ALL.map(AdminKind::as_str),
-        ["enable", "disable", "pair", "revoke", "bind", "unbind"]
+        [
+            "enable",
+            "disable",
+            "pair",
+            "revoke",
+            "bind",
+            "unbind",
+            "client_paused",
+            "client_resumed"
+        ]
     );
 }
 

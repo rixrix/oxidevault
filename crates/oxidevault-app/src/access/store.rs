@@ -8,7 +8,7 @@ use std::os::unix::fs::{FileExt as _, MetadataExt as _, OpenOptionsExt as _, Per
 use std::path::{Path, PathBuf};
 
 use oxidevault_access::history::{AdminKind, AdminRecord, BindingTarget, GrantKind, GrantRecord, PairTarget};
-use oxidevault_access::protocol::Role;
+use oxidevault_access::protocol::{PairingUse, Role};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -32,6 +32,12 @@ pub(super) struct Pair {
     /// labels existed and for a client that sent none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client: Option<String>,
+    /// Who works through this pairing, as the person confirmed it. Absent for a pair stored
+    /// before the use existed, which counts as a person's and is shown as not set.
+    ///
+    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-DATA]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pairing_use: Option<PairingUse>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -472,7 +478,7 @@ impl Store {
 
     #[cfg(test)]
     pub(super) fn add_pair(&mut self, role: Role, label: &str, token: &str) -> io::Result<String> {
-        self.add_labelled_pair(role, label, None, token)
+        self.add_labelled_pair(role, label, None, None, token)
     }
 
     /// Store a pair. `client` is the label the client sent with `pair_begin`, already
@@ -482,6 +488,7 @@ impl Store {
         role: Role,
         label: &str,
         client: Option<&str>,
+        pairing_use: Option<PairingUse>,
         token: &str,
     ) -> io::Result<String> {
         if client.is_some_and(|client| !oxidevault_access::template::valid_client_label(client)) {
@@ -498,6 +505,7 @@ impl Store {
             label: label.into(),
             created: Some(jiff::Timestamp::now().to_string()),
             client: client.map(str::to_owned),
+            pairing_use,
         };
         // The record names the pair by identifier and role. The label stays in the pair.
         let record = admin_event(&self.vault, AdminRecord::Pair(PairTarget { pair: id.clone(), role }));
@@ -506,6 +514,22 @@ impl Store {
             s.events.push(record);
         })?;
         Ok(id)
+    }
+
+    /// Change who works through a terminal pair. Only the desktop's own action calls this.
+    ///
+    /// # Errors
+    /// The identifier is not a terminal pair, or the journal cannot be written.
+    pub(super) fn set_pairing_use(&mut self, id: &str, pairing_use: PairingUse) -> io::Result<()> {
+        let terminal = |pair: &Pair| pair.id == id && pair.role == Role::Terminal;
+        if !self.state.pairs.iter().any(terminal) {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        self.update(|s| {
+            if let Some(pair) = s.pairs.iter_mut().find(|pair| terminal(pair)) {
+                pair.pairing_use = Some(pairing_use);
+            }
+        })
     }
 
     pub(super) fn writable(&self) -> bool {
@@ -758,7 +782,12 @@ impl Store {
         // What the project and client filters match: the folder a row is about and the pair
         // that asked or was changed. Neither is drawn.
         let (project, client) = match &e.admin {
-            Some(AdminRecord::Pair(t) | AdminRecord::Revoke(t)) => (None, Some(t.pair.clone())),
+            Some(
+                AdminRecord::Pair(t)
+                | AdminRecord::Revoke(t)
+                | AdminRecord::ClientPaused(t)
+                | AdminRecord::ClientResumed(t),
+            ) => (None, Some(t.pair.clone())),
             Some(AdminRecord::Bind(t) | AdminRecord::Unbind(t)) => (Some(PathBuf::from(&t.project)), None),
             Some(AdminRecord::Enable {} | AdminRecord::Disable {}) => (None, None),
             None => (
@@ -773,7 +802,10 @@ impl Store {
             Some(record) => {
                 let (scope, environment) = match record {
                     AdminRecord::Enable {} | AdminRecord::Disable {} => ("This vault".to_owned(), None),
-                    AdminRecord::Pair(t) | AdminRecord::Revoke(t) => (self.pair_name(&t.pair, Some(t.role)), None),
+                    AdminRecord::Pair(t)
+                    | AdminRecord::Revoke(t)
+                    | AdminRecord::ClientPaused(t)
+                    | AdminRecord::ClientResumed(t) => (self.pair_name(&t.pair, Some(t.role)), None),
                     AdminRecord::Bind(t) | AdminRecord::Unbind(t) => {
                         (format!("{} · {}", t.alias, t.project), t.environment.clone())
                     }
@@ -990,7 +1022,7 @@ pub(crate) enum HistoryOperation {
 impl HistoryOperation {
     /// Every filterable operation, in display order.
     #[allow(dead_code, reason = "the project-first screen filters by these")]
-    pub(crate) const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 12] = [
         Self::Run,
         Self::WorkflowStatus,
         Self::Fill,
@@ -1001,6 +1033,8 @@ impl HistoryOperation {
         Self::Admin(AdminKind::Revoke),
         Self::Admin(AdminKind::Bind),
         Self::Admin(AdminKind::Unbind),
+        Self::Admin(AdminKind::ClientPaused),
+        Self::Admin(AdminKind::ClientResumed),
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -1343,11 +1377,11 @@ mod tests {
         // A labelled pair and a grant record are added beside the old content.
         assert!(
             store
-                .add_labelled_pair(Role::Terminal, "New", Some("../x"), "bad")
+                .add_labelled_pair(Role::Terminal, "New", Some("../x"), None, "bad")
                 .is_err()
         );
         let labelled = store
-            .add_labelled_pair(Role::Terminal, "New", Some("editor-2"), "synthetic-new-token")
+            .add_labelled_pair(Role::Terminal, "New", Some("editor-2"), None, "synthetic-new-token")
             .unwrap();
         let pair = store.state.pairs[0].id.clone();
         store

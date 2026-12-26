@@ -530,6 +530,8 @@ mod tests {
             label: "Synthetic".into(),
             created: None,
             client_label: None,
+            pause: None,
+            pairing_use: None,
             last_request: None,
             record_from: None,
         }

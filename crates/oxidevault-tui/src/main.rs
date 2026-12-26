@@ -28,7 +28,7 @@ fn poll(label: Option<&str>) -> Result<ResultBody, Code> {
         view::access_root,
     };
     let map = |e| match e {
-        Failure::Unpaired => Code::Unpaired,
+        Failure::Unpaired | Failure::PairingUnreadable => Code::Unpaired,
         Failure::Refused(code, ..) => code,
         _ => Code::Unavailable,
     };

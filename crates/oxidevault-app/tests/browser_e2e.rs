@@ -313,6 +313,7 @@ fn enroll_terminal(root: &Path, cx: &mut VisualTestContext) {
         let protocol::Outcome::Success(ResultBody::PairCode { code }) = request(
             "begin",
             Operation::PairBegin {
+                pairing_use: None,
                 role: Role::Terminal,
                 label: None,
             },
