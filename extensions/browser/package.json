@@ -16,6 +16,11 @@
     "build": "npm run build:chromium && npm run build:firefox",
     "test": "node --test tests/extension.test.mjs"
   },
+  "overrides": {
+    "linkedom@0.18.15": {
+      "htmlparser2": "11.0.0"
+    }
+  },
   "devDependencies": {
     "typescript": "7.0.2",
     "vite": "8.4.2",
