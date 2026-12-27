@@ -8,13 +8,25 @@
 #![cfg_attr(not(test), deny(clippy::expect_used, clippy::panic))]
 #![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
 
+use std::io::{self, Write as _};
 use std::path::PathBuf;
 
 use gpui::{App, AppContext as _, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use oxidevault_app::{actions, app::OxideVault, theme};
 
 fn main() {
-    let initial_path = std::env::args_os().nth(1).map(PathBuf::from);
+    let first = std::env::args_os().nth(1);
+    if matches!(
+        first.as_deref().and_then(|arg| arg.to_str()),
+        Some("--help" | "-h" | "help")
+    ) {
+        let _ = writeln!(
+            io::stdout(),
+            "Usage: oxidevault [path/to/vault.kdbx]\n\nFor terminal help in a development build, run oxidevault-cli --help."
+        );
+        return;
+    }
+    let initial_path = first.map(PathBuf::from);
     #[cfg(target_os = "macos")]
     let initial_path = initial_path.or_else(dev_vault);
 

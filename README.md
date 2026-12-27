@@ -190,6 +190,8 @@ The vault file and the master password stay with the desktop app. A tool only ev
 
 ### How a request works
 
+In a development build, use `oxidevault-cli --help` for terminal commands. The desktop executable accepts `--help`, `-h` or `help` as its first argument and exits without opening a window. To open a file with one of those names, include its directory, for example `./help`.
+
 1. **Pair.** Run `oxidevault-cli setup` in a project folder, or choose **Pair with desktop** in the extension. Compare the code on both sides and allow the pair on the desktop.
 2. **Bind.** In **File → Local Access…**, open the project and bind each key in its template to an entry field.
 3. **Request.** Run the command through `oxidevault-cli run`, or choose **Fill this login** in the extension.
