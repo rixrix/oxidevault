@@ -543,3 +543,35 @@ mod terminal_tests {
         assert_eq!(plain("\x1b[31mred\x1b[0m\r\u{9b}2J").painted(false), "red");
     }
 }
+
+/// Only fixed words and the argument number reach either output format.
+pub(crate) fn command_check(outcome: crate::command_check::Outcome, json: bool) -> String {
+    use oxidevault_access::matchers::Kind;
+
+    use crate::command_check::Outcome;
+
+    const NEXT: &str = "Remove inline credentials and use oxidevault-cli run with a bound environment variable.";
+    const RETRY: &str = "Check one simple UTF-8 command via stdin. Use oxidevault-cli run for bound values.";
+    match outcome {
+        Outcome::Clean if json => r#"{"status":"clean"}"#.into(),
+        Outcome::Clean => "No recognised credential pattern found.".into(),
+        Outcome::Uncheckable if json => serde_json::json!({"status":"uncheckable","next_step":RETRY}).to_string(),
+        Outcome::Uncheckable => format!("Command could not be checked. {RETRY}"),
+        Outcome::Found(finding) => {
+            let kind = match finding.kind {
+                Kind::AuthorizationHeader => "authorization_header",
+                Kind::UrlPassword => "url_password",
+                Kind::SecretAssignment => "secret_assignment",
+                Kind::PasswordFlag => "password_flag",
+                Kind::Token => "token",
+                Kind::GitHelper => "git_helper",
+            };
+            let argument = finding.argument;
+            if json {
+                serde_json::json!({"status":"finding","kind":kind,"argument":argument,"next_step":NEXT}).to_string()
+            } else {
+                format!("Found {kind} at argument {argument}. {NEXT}")
+            }
+        }
+    }
+}

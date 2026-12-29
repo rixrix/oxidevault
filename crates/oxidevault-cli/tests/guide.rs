@@ -76,6 +76,7 @@ fn every_command_has_help_with_one_example() -> io::Result<()> {
     for command in [
         &[][..],
         &["check"],
+        &["scan"],
         &["status"],
         &["projects"],
         &["setup"],
@@ -123,6 +124,7 @@ fn every_help_names_its_usage_flags_and_an_example_that_runs_under_the_minimal_e
     // The flags each command documents are the flags it accepts, and no others.
     for (command, flags) in [
         (&["check"][..], &["--offline", "--env", "-h, --help"][..]),
+        (&["scan"], &["--command", "--json", "-h, --help"]),
         (&["status"], &["--json", "--all", "--env", "-h, --help"]),
         (&["projects"], &["--json", "-h, --help"]),
         (&["setup"], &["--env", "-h, --help"]),

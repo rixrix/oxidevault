@@ -144,6 +144,7 @@ pub(crate) enum Topic {
     Watch,
     Completions,
     Check,
+    Scan,
     Status,
     Diagnose,
     Describe,
@@ -163,6 +164,7 @@ impl Topic {
             Self::Completions => "completions ",
             Self::Top => "",
             Self::Check => "check ",
+            Self::Scan => "scan ",
             Self::Status => "status ",
             Self::Diagnose => "diagnose ",
             Self::Describe => "describe ",
@@ -198,6 +200,7 @@ Commands:
   diagnose   Check each step from this terminal to the project, with one next step
   describe   List each key of the template with its purpose and state
   check      Check the template and report each alias as ready or not bound
+  scan       Check one proposed command from standard input offline
   projects   List the projects bound in the open vault
   run        Run a command with the template's values after approval
   pair       Pair this terminal with OxideVault
@@ -219,6 +222,25 @@ First time:
 
 Example:
   oxidevault-cli run -- /bin/sh -c 'test -n \"$API_TOKEN\" && echo API_TOKEN is set'
+"
+        }
+        Topic::Scan => {
+            "Usage:
+  oxidevault-cli scan --command [--json]
+
+Options:
+  --command    Read one UTF-8 command from stdin, up to 65536 bytes
+  --json       Print one JSON document
+  -h, --help   Show this help
+
+Pipe the command or finish input with EOF (Ctrl-D on a new terminal line).
+The check does not run the command, expand variables or contact the desktop.
+Arguments start at 1 for the program. Exit 6 means a finding or a command
+that could not be checked. Exit 0 only means no known pattern was found.
+Use oxidevault-cli run with bound values. Keep secrets out of shell history.
+
+Example:
+  printf '%s\\n' 'git status' | oxidevault-cli scan --command
 "
         }
         Topic::Check => {

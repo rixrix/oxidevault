@@ -393,3 +393,15 @@ A version mismatch prints `this CLI speaks version 4 and the desktop speaks vers
 - Closing the extension popup does not cancel a request. Choose **Cancel** in it to cancel.
 - Inside a coding tool's sandbox, a `OxideVault is not accepting requests` message prints the socket path. Allow it in the tool's settings.
 - When recording an attended result, note the build, macOS and browser versions, and each step where you hesitated. Leave out pairing codes, values and tokens.
+
+## Check one command offline
+
+With the bundled CLI on your path, try these synthetic examples in any empty folder. The desktop can stay closed. The scanner reads one proposed command from standard input and never runs it. Keep real values out of your shell history.
+
+```sh
+printf '%s\n' 'demo --password=synthetic' | oxidevault-cli scan --command
+printf '%s\n' 'oxidevault-cli run -- demo' | oxidevault-cli scan --command --json
+printf '%s\n' "demo 'unfinished" | oxidevault-cli scan --command --json
+```
+
+Check `echo $?` immediately after each pipeline. The first reports a password flag at argument 2 and exits 6. The second returns `clean` and exits 0. It assumes the example program reads credentials from its environment. The third returns `uncheckable` and exits 6. Fix the quoting before checking again. Review the command yourself even after a clean result.

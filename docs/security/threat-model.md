@@ -137,3 +137,9 @@ The overview has a separate refresh limit per pair. Polling neither consumes a g
 ## Reporting a problem
 
 Use the [security policy](../../SECURITY.md) to report suspected vulnerabilities privately.
+
+## Offline command check
+
+`oxidevault-cli scan --command` accepts one UTF-8 line of up to 65,536 bytes including any final newline. It checks the text locally without expanding or executing it, writing files, pairing or contacting the desktop or network. Reports use fixed descriptions and count arguments from 1, including the program. They omit the input. A shell or coding tool may already have recorded it.
+
+The check recognises some literal credentials and direct calls to the Git credential helper. Unrecognised secrets can pass. A clean result grants no approval. Treat malformed, unsupported or oversized input as unchecked and review it before proceeding.

@@ -46,6 +46,11 @@ fn parser() -> Parser {
                 .arg(Arg::new("skill-build").long("skill-build")),
         )
         .subcommand(Parser::new("describe").arg(env()).arg(flag("json")))
+        .subcommand(
+            Parser::new("scan")
+                .arg(flag("command").required(true))
+                .arg(flag("json")),
+        )
         .subcommand(Parser::new("projects").arg(flag("json")))
         .subcommand(Parser::new("setup").arg(env()))
         .subcommand(Parser::new("pair").arg(flag("agent")))
@@ -79,6 +84,10 @@ pub(super) fn completions(shell: Shell, out: &mut impl Write) -> Result<(), Fail
 
 // Never forward clap's formatted error. It can include a value supplied by the caller.
 fn usage(topic: Topic, error: &clap::Error) -> Failure {
+    // Even an apparent option name can be a piece of the command pasted by mistake.
+    if matches!(topic, Topic::Scan) {
+        return Failure::usage(topic, "supply the command on standard input and select --command");
+    }
     let mut message = String::from("invalid command or options");
     for key in [ContextKind::InvalidArg, ContextKind::InvalidSubcommand] {
         if let Some(ContextValue::String(name)) = error.get(key) {
@@ -133,6 +142,7 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, Failure> {
     let topic = match command.to_str() {
         Some("--version") if rest.is_empty() => return Ok(Command::Version),
         Some("check") => Topic::Check,
+        Some("scan") => Topic::Scan,
         Some("status") => Topic::Status,
         Some("diagnose" | "doctor") => Topic::Diagnose,
         Some("describe") => Topic::Describe,
@@ -180,6 +190,9 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, Failure> {
         "check" => Command::Check {
             offline: m.get_flag("offline"),
             scope: scoped()?,
+        },
+        "scan" => Command::Scan {
+            json: m.get_flag("json"),
         },
         "status" => Command::Status {
             all: m.get_flag("all"),

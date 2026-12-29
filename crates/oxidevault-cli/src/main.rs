@@ -3,8 +3,8 @@
 //! Results that a tool parses are written to stdout. Guidance, the waiting line and
 //! failures are written to stderr. Exit statuses: 0 the command completed, 2 invalid
 //! input or template, 3 unavailable bindings or session, 4 denied, declined, cancelled or
-//! expired, 5 transport, launch or provider failure, 6 reserved for a `guard` or `scan`
-//! finding (added in a later task), 7 this client is paused by a rate limit or a cool-down
+//! expired, 5 transport, launch or provider failure, 6 a scan finding
+//! or input that could not be checked, 7 this client is paused by a rate limit or a cool-down
 //! and must wait.
 //!
 //! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-1] [FR-2] [FR-4] [FR-5] [FR-9] [FR-10] [FR-15] [FR-17] [DES-OUTPUT]
@@ -14,6 +14,7 @@ mod agent;
 mod args;
 #[cfg(target_os = "macos")]
 mod client;
+mod command_check;
 #[cfg(target_os = "macos")]
 mod describe;
 #[cfg(target_os = "macos")]
@@ -231,6 +232,9 @@ enum Command {
         masking: Asked,
         child: Vec<OsString>,
     },
+    Scan {
+        json: bool,
+    },
     AgentShow(agent::Text),
     WorkflowStatus {
         binding: String,
@@ -241,7 +245,7 @@ enum Command {
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args::parse(&args).and_then(dispatch) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(err) => {
             let mut stderr = io::stderr().lock();
             let _ = writeln!(
@@ -257,7 +261,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn dispatch(command: Command) -> Result<(), Failure> {
+fn dispatch(command: Command) -> Result<ExitCode, Failure> {
     // The client label is checked before any file or socket is opened, by any command
     // that would talk to the desktop.
     #[cfg(target_os = "macos")]
@@ -267,6 +271,7 @@ fn dispatch(command: Command) -> Result<(), Failure> {
             | Command::Version
             | Command::Watch
             | Command::Completions(_)
+            | Command::Scan { .. }
             | Command::AgentShow(_)
             | Command::Check { offline: true, .. }
     ) && let Err(failure) = client::select_label()
@@ -281,10 +286,20 @@ fn dispatch(command: Command) -> Result<(), Failure> {
             }
             Command::Diagnose { json: true, .. } => diagnose::refused(failure, &mut io::stdout().lock()),
             _ => Err(failure),
-        };
+        }
+        .map(|()| ExitCode::SUCCESS);
     }
     let output = &mut io::stdout().lock();
     match command {
+        Command::Scan { json } => {
+            let result = command_check::read();
+            writeln!(output, "{}", render::command_check(result, json)).map_err(|_| Failure::transport())?;
+            return Ok(if result == command_check::Outcome::Clean {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(6)
+            });
+        }
         Command::Watch => watch::launch(),
         Command::Completions(shell) => args::completions(shell, output),
         Command::AgentShow(text) => agent::show(text, output),
@@ -350,6 +365,7 @@ fn dispatch(command: Command) -> Result<(), Failure> {
         | Command::Run { .. }
         | Command::WorkflowStatus { .. } => Err(Failure::remote(Code::Unavailable)),
     }
+    .map(|()| ExitCode::SUCCESS)
 }
 
 fn read_template(scope: &Scope) -> Result<Template, Failure> {
