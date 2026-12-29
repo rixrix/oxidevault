@@ -152,6 +152,16 @@ The check recognises some literal credentials and direct calls to the Git creden
 
 ## Local file scan
 
-The CLI checks the current directory tree, including hidden and ignored working files, and separately reads staged changes under that directory from Git. Use it only in the project you intend to review. The optional `--home` adds a fixed list of settings and instructions. No vault, desktop or pairing is involved. Git reads raw staged objects with optional locks, replacement objects, external diffs, text conversion and lazy fetch disabled.
+Plain `scan` checks the current directory tree, including hidden and ignored working files, and separately reads staged changes under that directory from Git. Use it only in the project you intend to review. The optional `--home` adds a fixed list of settings and instructions. No vault, desktop or pairing is involved. Git reads raw staged objects with optional locks, replacement objects, external diffs, text conversion and lazy fetch disabled.
 
 Findings contain a source, relative location, line and category. Treat the report as private. Filenames can be sensitive even after escaping and pattern-based redaction. Skipped files and unsupported ignore syntax are coverage gaps. A clean scan cannot rule out a leak. The working directory and index can change between checks. Run on a stable checkout you trust, review pending changes yourself and rotate any exposed credentials.
+
+## Exact project comparison
+
+`scan --exact` asks the unlocked desktop to compare the current contents of selected working files against the selected template’s run bindings. Treat the requesting terminal and the project tree as untrusted. Check the client, folder, environment and counts before allowing a single comparison. A timed run approval cannot authorise this request. Deny unexpected scans.
+
+The terminal submits sorted relative paths. One request covers at most 512 paths, 32 KiB for the JSON path array and 16 MiB of file data. The desktop checks the project and template again, opens relative to directory handles without following links, and skips non-regular files and files with multiple hard links. Contents can change during the scan. Use a stable checkout. A size failure discards the report.
+
+Only the desktop compares values. It limits their combined size to 64 KiB, excludes values shorter than 20 bytes and checks literal bytes and supported encodings. A completed report retains at most 256 path, line and alias rows. Treat these labels as private. Copying places the report on the system clipboard, where other apps or clipboard managers can retain it even after clearing.
+
+The receipt states coverage, including skipped request paths with fixed reasons and whether short values were excluded. Neither the receipt nor Activity states whether anything matched. The reader continues after a match or a full report. Runtime can vary with the data and system load. No constant-time guarantee is made. Inspect skipped files and exclusions separately. An empty report cannot rule out leaks in other files, shorter values or unsupported encodings.

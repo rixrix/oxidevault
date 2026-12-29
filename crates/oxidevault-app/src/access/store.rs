@@ -821,12 +821,14 @@ impl Store {
                 let operation = match e.operation.as_str() {
                     "launch" => HistoryOperation::Run,
                     "workflow" => HistoryOperation::WorkflowStatus,
+                    "scan" => HistoryOperation::Scan,
                     "fill" => HistoryOperation::Fill,
                     "pair" => HistoryOperation::PairRequest,
                     _ => HistoryOperation::Other,
                 };
                 let scope = match operation {
                     HistoryOperation::Fill => "One website".to_owned(),
+                    HistoryOperation::Scan => "Project files".to_owned(),
                     HistoryOperation::PairRequest => "New client".to_owned(),
                     _ => {
                         let known: Vec<_> = e
@@ -1009,6 +1011,7 @@ impl Store {
 pub(crate) enum HistoryOperation {
     Run,
     WorkflowStatus,
+    Scan,
     Fill,
     /// A client asked to pair. The stored pair has its own `Admin(Pair)` row.
     PairRequest,
@@ -1022,9 +1025,10 @@ pub(crate) enum HistoryOperation {
 impl HistoryOperation {
     /// Every filterable operation, in display order.
     #[allow(dead_code, reason = "the project-first screen filters by these")]
-    pub(crate) const ALL: [Self; 12] = [
+    pub(crate) const ALL: [Self; 13] = [
         Self::Run,
         Self::WorkflowStatus,
+        Self::Scan,
         Self::Fill,
         Self::PairRequest,
         Self::Admin(AdminKind::Enable),
@@ -1041,6 +1045,7 @@ impl HistoryOperation {
         match self {
             Self::Run => "run",
             Self::WorkflowStatus => "workflow status",
+            Self::Scan => "project scan",
             Self::Fill => "fill",
             Self::PairRequest => "pair request",
             Self::Admin(kind) => kind.as_str(),

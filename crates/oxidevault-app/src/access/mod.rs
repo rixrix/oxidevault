@@ -1,6 +1,9 @@
 //! macOS desktop broker. Only the unlocked desktop can resolve a vault field.
 //! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [DES-SESSION]
 mod checkout;
+mod exact;
+mod scan;
+pub(crate) use exact::ScanDisplay;
 mod grants;
 mod launch;
 mod limiter;
@@ -58,9 +61,9 @@ pub(crate) struct PromptSummary {
     pub details: Vec<String>,
     /// Logins a fill may use: the entry, its title and its user name.
     pub choices: Vec<Login>,
-    /// Project folder of a run. `None` for other requests.
+    /// Project folder of a run or scan. `None` for other requests.
     pub project: Option<PathBuf>,
-    /// Named environment of a run. `None` is the default template, or not a run.
+    /// Named environment of a run or scan. `None` also covers the default template.
     pub environment: Option<String>,
     /// The parts of a run in the order the approval card shows them. `None` for other requests.
     pub run: Option<RunSummary>,
@@ -183,6 +186,7 @@ enum Action {
         nonce: String,
         choices: Vec<Login>,
     },
+    Scan(exact::Plan),
     Workflow {
         binding: Binding,
         revision: String,
@@ -194,6 +198,7 @@ impl Action {
             Self::Pair(..) => "pair",
             Self::Launch { .. } => "launch",
             Self::Fill { .. } => "fill",
+            Self::Scan(_) => "scan",
             Self::Workflow { .. } => "workflow",
         }
     }
@@ -212,6 +217,7 @@ impl Action {
     fn environment(&self) -> Option<String> {
         match self {
             Self::Launch { scope, .. } => scope.environment.clone(),
+            Self::Scan(plan) => plan.scope.environment.clone(),
             _ => None,
         }
     }
@@ -262,6 +268,9 @@ pub(crate) struct DesktopAccess {
     tickets: BTreeMap<String, Ticket>,
     receipts: BTreeMap<(u64, String), Delivery>,
     work: Vec<Workflow>,
+    scan_job: Option<exact::Job>,
+    scan_report: Option<ScanDisplay>,
+    scan_generation: u64,
     /// Project scopes this terminal has used during this vault session.
     observed: BTreeMap<String, BTreeSet<ProjectKey>>,
     last_overview: BTreeMap<String, Instant>,
@@ -434,6 +443,9 @@ impl DesktopAccess {
             tickets: BTreeMap::new(),
             receipts: BTreeMap::new(),
             work: vec![],
+            scan_job: None,
+            scan_report: None,
+            scan_generation: 0,
             observed: BTreeMap::new(),
             last_overview: BTreeMap::new(),
             declined: BTreeMap::new(),
@@ -547,6 +559,7 @@ impl DesktopAccess {
             .map_err(|_| Code::Unavailable)
     }
     fn invalidate(&mut self) {
+        self.cancel_scan();
         if let Some(server) = &self.server {
             server.invalidate();
         }
@@ -817,7 +830,9 @@ impl DesktopAccess {
             })
             .unwrap_or_default();
         let (project, environment) = match &p.action {
-            Action::Launch { scope, .. } => (Some(scope.project.clone()), scope.environment.clone()),
+            Action::Launch { scope, .. } | Action::Scan(exact::Plan { scope, .. }) => {
+                (Some(scope.project.clone()), scope.environment.clone())
+            }
             _ => (None, None),
         };
         let run = match &p.action {
@@ -856,6 +871,7 @@ impl DesktopAccess {
             _ => None,
         };
         let (heading, details, choices) = match &p.action {
+            Action::Scan(scan) => ("Compare project files once?".into(), scan.details(&caller), vec![]),
             Action::Pair(role, code, label, client, _) => (
                 format!("Pair this {role:?} client?"),
                 // The label the client asked for is shown before the person allows it.
@@ -1252,6 +1268,13 @@ impl DesktopAccess {
                 );
                 Ok(Some(ResultBody::Ticket { ticket }))
             }
+            Action::Scan(scan) => {
+                if grant.is_some() {
+                    return Err(Code::Denied);
+                }
+                self.begin_scan(s, w, plan.peer, scan)?;
+                Ok(None)
+            }
             Action::Workflow { binding, revision } => {
                 let BindingPurpose::Workflow { owner, repo, workflow } = &binding.purpose else {
                     return Err(Code::WrongCapability);
@@ -1623,6 +1646,20 @@ impl DesktopAccess {
                     Operation::LaunchAck { .. } | Operation::LaunchFailed { .. } if role == Role::Terminal => {
                         Ok(self.receipt(conn, op)?)
                     }
+                    Operation::ScanExact {
+                        project,
+                        environment,
+                        paths,
+                    } if role == Role::Terminal => {
+                        self.admit(conn, Some(&peer))?;
+                        self.check_scan_request(&paths, now)?;
+                        let project = self.registered_or_quiet(&peer, &project, environment.as_deref(), now)?;
+                        self.served(&project, environment.as_deref())?;
+                        self.remember_project(&peer, &project, environment.as_deref());
+                        let plan = self.plan_scan(s, project, environment, paths)?;
+                        self.enqueue(route, peer, s.revision, Action::Scan(plan), now)?;
+                        Ok(None)
+                    }
                     Operation::WorkflowStatus {
                         project,
                         binding,
@@ -1730,6 +1767,9 @@ impl DesktopAccess {
         }
     }
     fn closed(&mut self, conn: u64) {
+        if self.scan_job.as_ref().is_some_and(|job| job.route.connection == conn) {
+            self.cancel_scan();
+        }
         self.peers.remove(&conn);
         self.queue.disconnect(conn);
         if self
@@ -1870,6 +1910,7 @@ impl DesktopAccess {
                 changed = true;
             }
         }
+        changed |= self.poll_scan(s, now);
         let Some(s) = s else {
             return changed;
         };
@@ -2683,6 +2724,9 @@ impl DesktopAccess {
                 .and_then(|store| store.set_pairing_use(id, pairing_use).map_err(|_| Code::Unavailable)),
         )?;
         self.end_grants(GrantEndReason::Stopped, |grant| grant.terms.pair == id);
+        if self.scan_job.as_ref().is_some_and(|job| job.peer == id) {
+            self.cancel_scan();
+        }
         self.cancel_waiting(Code::Cancelled, now, |plan| plan.peer == id);
         self.cancel_project_asks(id, now);
         self.close_unheld();
@@ -3068,13 +3112,22 @@ impl DesktopAccess {
             grant.terms.scope.project == key.path && grant.terms.scope.environment == key.environment
         });
         self.paused_projects.insert(key.clone());
+        if self
+            .scan_job
+            .as_ref()
+            .is_some_and(|job| job.plan.scope.project == key.path && job.plan.scope.environment == key.environment)
+        {
+            self.cancel_scan();
+        }
         // A waiting approval for this project is answered `suspended` now, so it cannot be
         // answered after the pause. Requests of every other project keep waiting and their
         // connections stay open: pausing one project interrupts no other.
         let asked =
             |project: &Path, environment: &Option<String>| project == key.path && *environment == key.environment;
         self.cancel_waiting(Code::Suspended, now, |plan| match &plan.action {
-            Action::Launch { scope, .. } => asked(&scope.project, &scope.environment),
+            Action::Launch { scope, .. } | Action::Scan(exact::Plan { scope, .. }) => {
+                asked(&scope.project, &scope.environment)
+            }
             Action::Workflow { binding, .. } => asked(&binding.project, &binding.environment),
             _ => false,
         });
@@ -3871,6 +3924,7 @@ fn bounded(id: &str, body: ResultBody) -> Result<ResultBody, Code> {
 #[cfg(test)]
 #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
 mod tests {
+    mod exact_tests;
     mod grant_tests;
 
     use std::os::unix::net::UnixStream;

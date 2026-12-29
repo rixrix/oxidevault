@@ -5169,6 +5169,7 @@ dependencies = [
 name = "oxidevault-access"
 version = "0.2.6"
 dependencies = [
+ "data-encoding",
  "nix",
  "serde",
  "serde_json",

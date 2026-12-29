@@ -176,7 +176,10 @@ impl Panel {
                     && row.caller.ends_with(&end)
                     && matches!(
                         row.operation,
-                        HistoryOperation::Run | HistoryOperation::WorkflowStatus | HistoryOperation::Fill
+                        HistoryOperation::Run
+                            | HistoryOperation::WorkflowStatus
+                            | HistoryOperation::Fill
+                            | HistoryOperation::Scan
                     )
             })
             .map(|row| row.time.clone())

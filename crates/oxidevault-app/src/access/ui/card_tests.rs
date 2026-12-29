@@ -41,6 +41,9 @@ fn open(state: ViewState, cx: &mut TestAppContext) -> (Entity<Panel>, Log, &mut 
                     lifetime_secs, keep, ..
                 } => format!("allow-for {lifetime_secs} {keep}"),
                 Action::Decide { allow, .. } => format!("decide {allow}"),
+                Action::CancelScan => "cancel-scan".into(),
+                Action::CopyScan(generation) => format!("copy-scan {generation}"),
+                Action::DismissScan(generation) => format!("dismiss-scan {generation}"),
                 Action::StopGrant(_) => "stop-grant".to_owned(),
                 Action::Pause => "pause".to_owned(),
                 Action::PauseProject(_) => "pause-project".to_owned(),
@@ -1426,4 +1429,43 @@ fn a_pairing_card_names_the_use_it_confirms(cx: &mut TestAppContext) {
         .read_with(cx, |panel, _| panel.text("approval-pair-use"))
         .expect("the use");
     assert!(said.starts_with("Paired for: person."));
+}
+
+#[gpui::test]
+fn exact_scan_controls_keep_pending_approvals_in_place_and_identify_the_visible_report(cx: &mut TestAppContext) {
+    let (panel, log, cx) = open(plain_run(), cx);
+    let allow = cx.debug_bounds("access-allow").expect("pending decision");
+    let mut state = plain_run();
+    state.scanning = true;
+    panel.update(cx, |panel, cx| panel.set_state(state, cx));
+    click("access-cancel-scan", cx);
+    assert_eq!(cx.debug_bounds("access-allow"), Some(allow));
+    assert!(!shown("copy-scan-report", cx));
+    assert_eq!(*log.borrow(), ["cancel-scan"]);
+
+    let completed = |generation| ViewState {
+        scan: Some(crate::access::ScanDisplay {
+            generation,
+            text: "example.txt:2   sample".into(),
+        }),
+        ..plain_run()
+    };
+    panel.update(cx, |panel, cx| panel.set_state(completed(41), cx));
+    assert!(!shown("access-cancel-scan", cx));
+    assert_eq!(cx.debug_bounds("access-allow"), Some(allow));
+    first_mouse_click("copy-scan-report", cx);
+    assert_eq!(*log.borrow(), ["cancel-scan"]);
+    click("copy-scan-report", cx);
+    // A press begun on one report must not copy another report that replaced it.
+    let point = cx.debug_bounds("copy-scan-report").expect("copy").center();
+    cx.simulate_mouse_down(point, gpui::MouseButton::Left, gpui::Modifiers::none());
+    panel.update(cx, |panel, cx| panel.set_state(completed(42), cx));
+    draw(cx);
+    cx.simulate_mouse_up(point, gpui::MouseButton::Left, gpui::Modifiers::none());
+    click("access-dismiss-scan", cx);
+    assert_eq!(*log.borrow(), ["cancel-scan", "copy-scan 41", "dismiss-scan 42"]);
+
+    panel.update(cx, |panel, cx| panel.set_state(ViewState::default(), cx));
+    assert!(said(&panel, "access-scan-report", cx).is_none());
+    assert!(!shown("copy-scan-report", cx) && !shown("access-dismiss-scan", cx));
 }

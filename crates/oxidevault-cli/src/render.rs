@@ -578,3 +578,24 @@ pub(crate) fn kind_name(kind: oxidevault_access::matchers::Kind) -> &'static str
         Kind::GitHelper => "git_helper",
     }
 }
+
+/// Show only coverage. Even a skipped filename can contain sensitive text.
+pub(crate) fn scan_receipt(examined: u32, skipped: usize, excluded: usize, not_compared: bool, json: bool) -> String {
+    if json {
+        return serde_json::json!({
+            "examined": examined,
+            "skipped": skipped,
+            "excluded": excluded,
+            "not_compared": not_compared,
+        })
+        .to_string();
+    }
+    let mut text = format!("{examined} examined, {skipped} skipped, {excluded} excluded. See the desktop for results.");
+    if skipped > 0 || excluded > 0 {
+        text.push_str("\nCoverage is incomplete. Exclusions include links and special files.");
+    }
+    if not_compared {
+        text.push_str("\nValues shorter than 20 bytes were omitted.");
+    }
+    fit(text)
+}

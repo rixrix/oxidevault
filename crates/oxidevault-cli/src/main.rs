@@ -236,6 +236,10 @@ enum Command {
         masking: Asked,
         child: Vec<OsString>,
     },
+    ScanExact {
+        scope: Scope,
+        json: bool,
+    },
     ScanFiles {
         home: bool,
         json: bool,
@@ -303,6 +307,8 @@ fn dispatch(command: Command) -> Result<ExitCode, Failure> {
     }
     let output = &mut io::stdout().lock();
     match command {
+        #[cfg(target_os = "macos")]
+        Command::ScanExact { scope, json } => scan::exact(scope.environment, json, output),
         Command::ScanFiles { home, json } => {
             return scan::run(home, json, output)
                 .map(ExitCode::from)
@@ -373,7 +379,8 @@ fn dispatch(command: Command) -> Result<ExitCode, Failure> {
         }
         // Local access is offered only where its transport is qualified.
         #[cfg(not(target_os = "macos"))]
-        Command::Status { .. }
+        Command::ScanExact { .. }
+        | Command::Status { .. }
         | Command::Diagnose { .. }
         | Command::Describe { .. }
         | Command::Projects { .. }

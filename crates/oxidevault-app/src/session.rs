@@ -1124,6 +1124,12 @@ impl Session {
         .detach();
     }
 
+    /// Identifies a timed copy so its source can withdraw it without clearing a later copy.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn clipboard_generation(&self) -> u64 {
+        self.clipboard_generation
+    }
+
     pub(crate) fn finish_copy(&mut self, generation: u64, cx: &mut Context<Self>) {
         if self.clipboard_generation == generation && self.last_copied.is_some() {
             self.clipboard_generation += 1;

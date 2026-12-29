@@ -55,7 +55,7 @@ pub(super) struct Scope {
     pub project: PathBuf,
     pub environment: Option<String>,
     digest: [u8; 32],
-    directory: (u64, u64),
+    pub(super) directory: (u64, u64),
 }
 
 impl Scope {

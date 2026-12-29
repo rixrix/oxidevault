@@ -91,6 +91,7 @@ fn current_fields_and_candidate_metadata_are_projected_independently() {
         ("URL", "https://signin.example.invalid/path?test=sample-query"),
     ] {
         assert_eq!(service.check_access_field(id, field, 100), Ok(()));
+        assert_eq!(service.access_field_len(id, field, 100), Ok(expected.len()));
         let value = service.read_access_field(id, field, 100).expect("field");
         assert!(value.as_str() == expected);
         assert!(!format!("{value:?}").contains(expected));
@@ -156,6 +157,10 @@ fn expiry_and_recycling_are_rechecked_on_every_projection() {
     assert!(available(&service, 199));
     assert_eq!(service.check_access_field(id, "Password", 199), Ok(()));
     assert!(!available(&service, 200));
+    assert_eq!(
+        service.access_field_len(id, "Password", 200),
+        Err(AccessFieldError::Expired)
+    );
     assert_eq!(service.access_field_names(id, 200), Err(AccessFieldError::Expired));
     assert!(matches!(
         service.read_access_field(id, "Password", 200),

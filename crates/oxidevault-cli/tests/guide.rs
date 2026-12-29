@@ -124,7 +124,10 @@ fn every_help_names_its_usage_flags_and_an_example_that_runs_under_the_minimal_e
     // The flags each command documents are the flags it accepts, and no others.
     for (command, flags) in [
         (&["check"][..], &["--offline", "--env", "-h, --help"][..]),
-        (&["scan"], &["--command", "--home", "--json", "-h, --help"]),
+        (
+            &["scan"],
+            &["--command", "--home", "--exact", "--env", "--json", "-h, --help"],
+        ),
         (&["status"], &["--json", "--all", "--env", "-h, --help"]),
         (&["projects"], &["--json", "-h, --help"]),
         (&["setup"], &["--env", "-h, --help"]),

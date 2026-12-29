@@ -125,6 +125,16 @@ pub(crate) fn check_access_field(
     access_value(&entry, name).map(|_| ())
 }
 
+pub(crate) fn access_field_len(
+    vault: &Vault,
+    id: EntryId,
+    name: &str,
+    at: Timestamp,
+) -> Result<usize, AccessFieldError> {
+    let entry = access_entry(vault, id, at)?;
+    Ok(access_value(&entry, name)?.get().len())
+}
+
 pub(crate) fn read_access_field(
     vault: &Vault,
     id: EntryId,

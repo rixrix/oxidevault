@@ -48,6 +48,8 @@ fn parser() -> Parser {
         .subcommand(Parser::new("describe").arg(env()).arg(flag("json")))
         .subcommand(
             Parser::new("scan")
+                .arg(flag("exact").conflicts_with_all(["command", "home"]))
+                .arg(env().requires("exact").conflicts_with_all(["command", "home"]))
                 .arg(flag("command").conflicts_with("home"))
                 .arg(flag("home"))
                 .arg(flag("json")),
@@ -96,7 +98,7 @@ pub(super) fn completions(shell: Shell, out: &mut impl Write) -> Result<(), Fail
 fn usage(topic: Topic, error: &clap::Error) -> Failure {
     // Even an apparent option name can be a piece of the command pasted by mistake.
     if matches!(topic, Topic::Scan) {
-        return Failure::usage(topic, "supply the command on standard input and select --command");
+        return Failure::usage(topic, "choose one scan mode. Only --exact accepts --env");
     }
     let mut message = String::from("invalid command or options");
     for key in [ContextKind::InvalidArg, ContextKind::InvalidSubcommand] {
@@ -200,6 +202,10 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, Failure> {
         "check" => Command::Check {
             offline: m.get_flag("offline"),
             scope: scoped()?,
+        },
+        "scan" if m.get_flag("exact") => Command::ScanExact {
+            scope: scoped()?,
+            json: m.get_flag("json"),
         },
         "scan" if m.get_flag("command") => Command::Scan {
             json: m.get_flag("json"),

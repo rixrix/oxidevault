@@ -6,7 +6,7 @@
 //! waiting and grants areas sit above the tabs, so a request can be answered from any tab.
 //!
 //! One file per area: `home` (header and tab bar), `waiting`, `grants`, `guide`, `projects`,
-//! `clients`, `browsers`, `activity`, and `copy` for the only clipboard path.
+//! `clients`, `browsers`, `activity`, and `copy` for setup commands. The session guards scan report copies.
 //!
 //! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-3] [FR-8] [FR-11] [FR-13] [FR-14] [FR-17] [NFR-6] [DES-FLOW] [DES-UX] [DES-SCREENS]
 
@@ -75,6 +75,9 @@ pub(crate) enum Action {
     Back,
     /// The view changed what it shows. The desktop recomputes the rows and changes nothing.
     Refresh,
+    CancelScan,
+    DismissScan(u64),
+    CopyScan(u64),
     Enable,
     Disable,
     Resume,
@@ -195,6 +198,8 @@ pub(crate) struct ViewState {
     pub enabled: bool,
     pub suspended: bool,
     pub pending: Option<PromptSummary>,
+    pub scanning: bool,
+    pub scan: Option<super::ScanDisplay>,
     /// Time left to answer `pending`.
     pub remaining: Option<Duration>,
     /// The card for `pending` appeared less than [`ALLOW_GUARD`] ago, so **Allow once**
@@ -464,7 +469,7 @@ fn environment_label(environment: Option<&str>) -> &str {
     }
 }
 
-fn environment_scope(environment: Option<&str>) -> String {
+pub(super) fn environment_scope(environment: Option<&str>) -> String {
     let filename = oxidevault_access::template::file_name(environment).unwrap_or_default();
     format!("{} ({filename})", environment_label(environment))
 }
@@ -835,9 +840,12 @@ impl Panel {
                 // drawn: the row never appears later and moves nothing.
                 if self.checkout_read != Some(request.id) {
                     self.checkout_read = Some(request.id);
+                    // Only a command displays checkout information. A scan must not read
+                    // from the project before the decision.
                     self.checkout = request
                         .project
                         .as_deref()
+                        .filter(|_| request.run.is_some())
                         .and_then(|folder| super::checkout::read_within(folder, super::checkout::BUDGET))
                         .map(|found| (request.id, found));
                 }
@@ -903,6 +911,8 @@ impl Panel {
         {
             self.notice = None;
         }
+        // Discard the previous frame's private text immediately, even under an idle cover.
+        self.texts.borrow_mut().remove("access-scan-report");
         self.state = state;
         self.adopt_state();
         cx.notify();
@@ -1182,6 +1192,10 @@ impl Panel {
                 allow: false,
                 login: None,
             });
+        } else if self.state.scanning {
+            cx.emit(Action::CancelScan);
+        } else if let Some(report) = &self.state.scan {
+            cx.emit(Action::DismissScan(report.generation));
         } else if self.adding.pop_front().is_some() || self.picker.take().is_some() {
             // A folder waiting for a decision is dismissed without reading it, then the picker.
             cx.notify();
@@ -1258,6 +1272,7 @@ impl Render for Panel {
         // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-32] [DES-DESKTOP]
         content = content
             .children(self.waiting_area(cx))
+            .children(self.scan_area(cx))
             .children(self.grants_area(cx))
             // Choosing an entry for a binding is the task in hand: the guide steps aside, and
             // the request cards above stay. It returns when the picker closes.

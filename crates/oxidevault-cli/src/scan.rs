@@ -1,6 +1,11 @@
-//! Local, read-only checks. No excerpts or arbitrary error messages enter a report.
+//! Offline checks and approved exact comparisons. No excerpts or arbitrary error messages enter a report.
 
+#[cfg(target_os = "macos")]
+mod exact;
 mod index;
+
+#[cfg(target_os = "macos")]
+pub(super) use exact::run as exact;
 
 use std::collections::BTreeSet;
 use std::env;

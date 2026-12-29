@@ -2277,6 +2277,10 @@ fn unsupported_requests_and_unavailable_fills_have_no_side_effect(cx: &mut TestA
         };
         let mut sends = vec![];
         for (name, op) in terminal {
+            // The unlocked terminal now gets its own one-time comparison card.
+            if state == "unlocked" && matches!(op, Operation::ScanExact { .. }) {
+                continue;
+            }
             sends.push((format!("{name} ({state})"), 2, op));
         }
         // Unlocked single-field approvals are covered through the desktop in broker_negative.

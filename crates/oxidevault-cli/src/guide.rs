@@ -200,7 +200,7 @@ Commands:
   diagnose   Check each step from this terminal to the project, with one next step
   describe   List each key of the template with its purpose and state
   check      Check the template and report each alias as ready or not bound
-  scan       Check project files, staged changes or one command offline
+  scan       Check files or a command offline, or ask for an exact desktop scan
   projects   List the projects bound in the open vault
   run        Run a command with the template's values after approval
   pair       Pair this terminal with OxideVault
@@ -228,19 +228,30 @@ Example:
             "Usage:
   oxidevault-cli scan [--home] [--json]
   oxidevault-cli scan --command [--json]
+  oxidevault-cli scan --exact [--env NAME] [--json]
 
-Check text in the current folder and its subfolders, including project agent
-settings and staged Git changes. Read up to 1 MiB per file. Report skips and
+By default, check the working tree, project agent settings and staged Git
+changes offline. Read up to 1 MiB per file. Report skips and
 one-based lines without excerpts. Git internals and links are skipped.
 Exit 0 means no findings in checked text, 6 means findings and 5 means an
 incomplete traversal. Container notes cover simple root .dockerignore rules.
 
 Options:
+  --exact      Request one comparison with bound values on the paired Mac
+  --env NAME   Select a named environment for --exact
   --home       Also check supported Claude and Codex settings and .mcp.json
   --command    Read one UTF-8 command from stdin, up to 65536 bytes
   --hook HOST  Read one offline hook event for claude-code or codex
   --json       Print one JSON document (unavailable with --hook)
   -h, --help   Show this help
+
+With --exact, run from the bound project root. Only regular working files
+are selected, including hidden and ignored files. Links, special files
+and Git internals are excluded. No staged blobs or extra home files are read.
+One request allows 1–512 files, 32 KiB of encoded paths and 16 MiB of data.
+Review the request in OxideVault. Only the desktop shows matches. Exit 0
+means the receipt is valid. Check its skip and exclusion counts. Values
+shorter than 20 bytes are omitted from comparison.
 
 For --command, pipe input or finish with EOF (Ctrl-D on a new terminal line).
 The check does not run the command, expand variables or contact the desktop.

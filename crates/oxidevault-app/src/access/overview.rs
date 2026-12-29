@@ -55,6 +55,13 @@ impl DesktopAccess {
                     Some(requested_program.clone()),
                     Some(argv.clone()),
                 ),
+                Action::Scan(plan) => (
+                    RequestKind::ScanExact,
+                    &plan.scope.project,
+                    plan.scope.environment.clone(),
+                    None,
+                    None,
+                ),
                 Action::Workflow { binding, .. } => (RequestKind::WorkflowStatus, &binding.project, None, None, None),
                 _ => return None,
             };

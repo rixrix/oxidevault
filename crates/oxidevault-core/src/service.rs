@@ -486,6 +486,14 @@ impl VaultService {
         entries::check_access_field(&self.vault, id, name, at)
     }
 
+    /// Count bytes for the desktop consent summary without copying the selected value.
+    ///
+    /// # Errors
+    /// Returns the entry or field's reason for being unavailable at the supplied UTC time.
+    pub fn access_field_len(&self, id: EntryId, name: &str, at: Timestamp) -> Result<usize, AccessFieldError> {
+        entries::access_field_len(&self.vault, id, name, at)
+    }
+
     /// Recheck eligibility and copy only the selected current field into a zeroizing value.
     ///
     /// # Errors

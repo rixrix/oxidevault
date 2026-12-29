@@ -422,3 +422,14 @@ Check `echo $?` immediately after each pipeline. The first reports a password fl
 Use an empty disposable Git project. In a new file, put `API_TOKEN=synthetic` on line 2. Stage that file in the disposable project and replace the working copy with ordinary text. Run `oxidevault-cli scan --json`. Expect one index finding on line 2, exit 6 and no excerpt. Restage the clean file and check for exit 0. No commit is needed.
 
 Plain `scan` checks working files, project agent settings and staged changes. For a separate home check use a disposable home with only synthetic settings. The `--home` option adds Claude settings, local settings and instructions under `.claude`, Codex config, hooks and instructions under `.codex`, and `.mcp.json` at the home root. Inspect skipped files even after exit 0. Exit 5 means a read or traversal failed. Correct the problem and retry.
+
+## Exact comparison in a disposable project
+
+Use a separate paired test profile, a disposable project and a copy of the sample vault. Set a test password field to a synthetic marker of at least 20 bytes and bind it to a template alias in the test project. Put the marker on line 2 of a working file, outside the template. Avoid shell history and use only synthetic data.
+
+1. From the registered project root run `oxidevault-cli scan --exact`. Check the client, folder, environment, file count, read budget and eligible count. Deny once and check that no report appears.
+2. Retry and choose **Allow once**. Find the relative file, line 2 and alias on the desktop. Check that neither the report nor the clipboard contains a value. Use **Copy report**, compare the clipboard with the displayed report and dismiss it. Check that the app clears its copy.
+3. Replace the marker with the same number of unrelated bytes. Repeat with one and then several matches in the same files. Compare terminal output, diagnostic output and exit status for each run, including `--json` runs. Expect the same receipt for equal coverage. Exit 0 means a valid receipt. Read the desktop report for findings.
+4. Confirm that Activity records the decision without matches. Lock the test vault and check that the report disappears. Close the app and remove the disposable profile, project and vault copy.
+
+For a named environment use `--exact --env NAME`. The comparison excludes staged blobs and additional home settings. If the selection exceeds the limits, use a smaller registered project and retry. Each attempt needs its own consent.

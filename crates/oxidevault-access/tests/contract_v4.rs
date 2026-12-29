@@ -13,9 +13,10 @@ use oxidevault_access::protocol::{
     ActivityOutcome, ActivityRow, ApprovalRow, BindingState, ClientPause, Code, DescribedKey, FillFields, Incoming,
     KeyKind, ListedAlias, ListedEnvironment, MAX_BUILD, MAX_FRAME, MAX_GRANT_USES, MAX_OVERVIEW_ACTIVITY,
     MAX_OVERVIEW_APPROVALS, MAX_OVERVIEW_BYTES, MAX_OVERVIEW_PROJECTS, MAX_PURPOSE, MAX_RETRY_AFTER, MAX_SCAN_BYTES,
-    MAX_SCAN_PATHS, MAX_WAITING, Masking, Operation, Outcome, PairingUse, ProjectState, Release, Reply, Request,
-    RequestKind, ResultBody, Role, Secret, SkipReason, SkippedFile, VERSION, VaultState, WaitingRequest, read_incoming,
-    read_reply, read_request, valid_build, valid_relative_path, write_reply, write_request, write_unsupported_version,
+    MAX_SCAN_PATH_BYTES, MAX_SCAN_PATHS, MAX_WAITING, Masking, Operation, Outcome, PairingUse, ProjectState, Release,
+    Reply, Request, RequestKind, ResultBody, Role, Secret, SkipReason, SkippedFile, VERSION, VaultState,
+    WaitingRequest, read_incoming, read_reply, read_request, valid_build, valid_relative_path, valid_scan_paths,
+    valid_scan_receipt, write_reply, write_request, write_unsupported_version,
 };
 use serde_json::{Value, json};
 
@@ -1323,6 +1324,83 @@ fn an_exact_scan_names_files_inside_the_project_and_never_a_match() -> io::Resul
         assert_eq!(keys(&wire["result"]["skipped"][0]), ["path", "reason"]);
     }
     Ok(())
+}
+
+#[test]
+fn exact_scan_bounds_the_encoded_array_and_both_envelopes() -> io::Result<()> {
+    assert_eq!(MAX_SCAN_PATH_BYTES, 32_768);
+    let id = "r".repeat(128);
+    let project = format!("/{}", "\"".repeat(4095));
+    let environment = "e".repeat(32);
+    for bytes in 32_767..=32_769 {
+        let mut paths: Vec<_> = (0..512).map(|i| format!("{i:03}é\"{}", "x".repeat(54))).collect();
+        paths[0].truncate(60 - (32_769 - bytes));
+        assert_eq!(serde_json::to_vec(&paths)?.len(), bytes);
+        let message = json!({"v": 4, "id": id, "op": "scan_exact",
+            "project": project, "environment": environment, "paths": paths});
+        assert_eq!(framed(&message).len(), 4 + bytes + 8423);
+        let request = Request::new(
+            &id,
+            Operation::ScanExact {
+                project: project.clone(),
+                environment: Some(environment.clone()),
+                paths: paths.clone(),
+            },
+        );
+        let skipped: Vec<_> = paths.iter().map(|path| skip(path, SkipReason::Unreadable)).collect();
+        if bytes > MAX_SCAN_PATH_BYTES {
+            assert!(request.is_err());
+            assert!(refused(&message));
+            assert!(!valid_scan_receipt(&paths, 0, &skipped));
+            let unchecked: Request = serde_json::from_value(message)?;
+            let mut wire = Vec::new();
+            assert!(write_request(&mut wire, &unchecked).is_err());
+            assert!(wire.is_empty());
+            continue;
+        }
+        let mut wire = Vec::new();
+        write_request(&mut wire, &request?)?;
+        assert_eq!(body(&wire), message);
+        read_request(&mut &wire[..])?;
+        assert!(valid_scan_receipt(&paths, 512, &[]));
+        assert!(valid_scan_receipt(&paths, 0, &skipped));
+        let reply = Reply::success(
+            &id,
+            ResultBody::Scanned {
+                examined: 0,
+                skipped,
+                not_compared: false,
+            },
+        )?;
+        wire.clear();
+        write_reply(&mut wire, &reply)?;
+        assert_eq!(wire.len(), 4 + bytes + 16_081);
+        assert!(wire.len() <= MAX_FRAME + 4);
+        read_reply(&mut &wire[..])?;
+    }
+    let too_many: Vec<_> = (0..513).map(|i| format!("{i:03}")).collect();
+    assert!(!valid_scan_paths(&too_many));
+    assert!(refused(
+        &json!({"v": 4, "id": id, "op": "scan_exact", "project": PROJECT, "paths": too_many})
+    ));
+    Ok(())
+}
+
+#[test]
+fn exact_scan_receipt_accounts_for_the_requested_set() {
+    let paths = ["a", "b", "c"].map(String::from);
+    let valid = |examined, names: &[&str]| {
+        let skipped: Vec<_> = names.iter().map(|name| skip(name, SkipReason::Binary)).collect();
+        valid_scan_receipt(&paths, examined, &skipped)
+    };
+    assert!(valid(1, &["a", "c"]));
+    assert!(!valid(1, &["a", "d"]));
+    assert!(!valid(1, &["a", "a"]));
+    assert!(!valid(1, &["c", "a"]));
+    assert!(!valid(0, &["a", "c"]));
+    assert!(!valid(2, &["a", "c"]));
+    assert!(!valid(u32::MAX, &["a"]));
+    assert!(!valid_scan_receipt(&[], 0, &[]));
 }
 
 #[test]

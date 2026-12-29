@@ -6,7 +6,10 @@
 //! is one more child of [`Panel::waiting_area`].
 
 use gpui::prelude::FluentBuilder as _;
-use gpui::{AnyElement, ClickEvent, Context, Div, IntoElement, ParentElement as _, Styled as _, div, px};
+use gpui::{
+    AnyElement, ClickEvent, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, px,
+};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::description_list::DescriptionList;
 use gpui_component::progress::Progress;
@@ -144,6 +147,9 @@ impl Panel {
                     .text_color(cx.theme().muted_foreground),
             );
         }
+        if count == 0 && (state.scanning || state.scan.is_some()) {
+            return None;
+        }
         if count == 0 {
             let (next, copy) = if state.projects.is_empty() {
                 (
@@ -173,6 +179,71 @@ impl Panel {
                         .child(format!("Waiting for you ({count})")),
                 ))
                 .child(body)
+                .into_any_element(),
+        )
+    }
+
+    /// Keep progress and the private report below all waiting decisions. Callbacks identify
+    /// the report by generation so they never retain its contents or copy a replacement.
+    pub(super) fn scan_area(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if !self.state.enabled || self.state.suspended {
+            return None;
+        }
+        if self.state.scanning {
+            return Some(
+                group("access-scan")
+                    .title("Scanning project files…")
+                    .child(tagged(
+                        "access-cancel-scan",
+                        Button::new("access-cancel-scan")
+                            .small()
+                            .label("Cancel scan")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(Action::CancelScan))),
+                    ))
+                    .into_any_element(),
+            );
+        }
+        let report = self.state.scan.as_ref()?;
+        let generation = report.generation;
+        self.copy_controls.borrow_mut().push("copy-scan-report".into());
+        Some(
+            group("access-scan")
+                .title("Exact scan results")
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(tagged(
+                            "access-dismiss-scan",
+                            Button::new(("access-dismiss-scan", generation))
+                                .small()
+                                .label("Dismiss")
+                                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Action::DismissScan(generation)))),
+                        ))
+                        .child(tagged(
+                            "copy-scan-report",
+                            Button::new(("copy-scan-report", generation))
+                                .small()
+                                .label("Copy report")
+                                .tooltip("Copy the report to the clipboard until dismissal, lock or timeout")
+                                .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
+                                    if !event.first_focus() {
+                                        cx.emit(Action::CopyScan(generation));
+                                    }
+                                })),
+                        )),
+                )
+                .child(
+                    div()
+                        .id(("scan-report", generation))
+                        .w_full()
+                        .max_h(px(192.))
+                        .overflow_scroll()
+                        .child(
+                            self.said("access-scan-report", report.text.clone())
+                                .text_sm()
+                                .whitespace_nowrap(),
+                        ),
+                )
                 .into_any_element(),
         )
     }
@@ -400,7 +471,10 @@ impl Panel {
         } else {
             body = body.children(request.details.iter().enumerate().map(|(index, text)| {
                 let shown = display_text(text);
-                if !request.choices.is_empty() && (index == 3 || (index == 1 && !text.starts_with("Form action:"))) {
+                if request.project.is_some()
+                    || (!request.choices.is_empty()
+                        && (index == 3 || (index == 1 && !text.starts_with("Form action:"))))
+                {
                     self.note(format!("approval-detail-{index}"), shown.clone());
                 }
                 div().text_sm().child(shown)

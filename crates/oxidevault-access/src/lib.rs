@@ -5,6 +5,8 @@ pub mod account;
 
 pub mod build_id;
 
+pub mod encoding;
+
 pub mod history;
 
 pub mod hooks;

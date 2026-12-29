@@ -44,6 +44,13 @@ pub const VERSION: u8 = 4;
 pub const MAX_BUILD: usize = 128;
 /// Most relative paths in one `scan_exact` request, and so in its answer.
 pub const MAX_SCAN_PATHS: usize = 512;
+/// Maximum compact JSON size of the complete paths array, including escaping.
+pub const MAX_SCAN_PATH_BYTES: usize = 32_768;
+
+// Even if every file is unreadable, each skipped object adds at most 31 bytes
+// to its quoted path. Allow 211 more for the v4 envelope, including a 128-byte
+// ID, three digits for examined and the longer boolean spelling.
+const _: () = assert!(MAX_SCAN_PATH_BYTES + 31 * MAX_SCAN_PATHS + 211 <= MAX_FRAME);
 /// Most bytes the desktop reads for one `scan_exact` request, counted on bytes read.
 /// The wire carries no content, so the desktop enforces this bound, not the decoder.
 pub const MAX_SCAN_BYTES: u64 = 16 * 1024 * 1024;
@@ -477,12 +484,7 @@ impl Operation {
                 project,
                 environment,
                 paths,
-            } => {
-                valid_path(project)
-                    && valid_scope(environment.as_deref())
-                    && (1..=MAX_SCAN_PATHS).contains(&paths.len())
-                    && valid_relative_list(paths)
-            }
+            } => valid_path(project) && valid_scope(environment.as_deref()) && valid_scan_paths(paths),
             Self::WorktreeOffer { folder } => valid_path(folder),
             // Both come from the requester and are shown on the card labelled as such.
             Self::GitCredential { host, path } => {
@@ -578,9 +580,24 @@ pub fn valid_relative_path(text: &str) -> bool {
             .all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
-// Ascending order makes each path appear once and gives one encoding per set.
-fn valid_relative_list(paths: &[String]) -> bool {
-    paths.iter().all(|path| valid_relative_path(path)) && paths.windows(2).all(|pair| pair[0] < pair[1])
+/// Whether one exact scan can carry these sorted, unique project-relative paths
+/// and return a receipt even when every file is skipped.
+#[must_use]
+pub fn valid_scan_paths(paths: &[String]) -> bool {
+    (1..=MAX_SCAN_PATHS).contains(&paths.len())
+        && paths.iter().all(|path| valid_relative_path(path))
+        && paths.windows(2).all(|pair| pair[0] < pair[1])
+        && encoded_len(&paths) <= MAX_SCAN_PATH_BYTES
+}
+
+/// Whether the receipt accounts for exactly the requested files. A standalone
+/// reply cannot establish membership or the expected total.
+#[must_use]
+pub fn valid_scan_receipt(paths: &[String], examined: u32, skipped: &[SkippedFile]) -> bool {
+    valid_scan_paths(paths)
+        && usize::try_from(examined).is_ok_and(|count| paths.len().checked_sub(skipped.len()) == Some(count))
+        && skipped.windows(2).all(|pair| pair[0].path < pair[1].path)
+        && skipped.iter().all(|file| paths.binary_search(&file.path).is_ok())
 }
 
 /// Whether the text is a host as a credential requester names it: a DNS name or a
@@ -644,7 +661,7 @@ impl Request {
     /// Construct a request that can be sent on the wire.
     ///
     /// # Errors
-    /// Returns an error for invalid ID, comparison code, project path or environment name.
+    /// Returns an error for an invalid ID or operation, including an oversized scan selection.
     pub fn new(id: &str, operation: Operation) -> io::Result<Self> {
         if !valid_id(id) || !operation.valid() {
             return Err(invalid());
@@ -2070,8 +2087,12 @@ pub fn write_unsupported_version(writer: &mut impl Write, id: &str, version: u32
 /// Send one request. On I/O failure discard the connection.
 ///
 /// # Errors
-/// Returns an error if the frame exceeds the protocol limit or writing fails.
+/// Returns an error for an invalid request, an oversized frame or a write failure.
 pub fn write_request(writer: &mut impl Write, request: &Request) -> io::Result<()> {
+    // Deserializing a Request directly can bypass its constructor.
+    if request.v != VERSION || !valid_id(&request.id) || !request.operation.valid() {
+        return Err(invalid());
+    }
     write_frame(writer, request)
 }
 

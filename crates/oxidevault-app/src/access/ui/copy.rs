@@ -1,6 +1,6 @@
 //! Copy actions of the local access screen.
 //!
-//! Every copy action is one [`CopyText`] value, and [`Panel::copy`] is the only place in the
+//! Every setup copy action is one [`CopyText`] value, and [`Panel::copy`] is the only place in the
 //! local access module that writes to the clipboard. The text is built from a fixed command
 //! and from names that were checked here: an environment name, a template key and an alias.
 //! No variant holds free text, so a field value, a pairing code or a pair token has no way in.

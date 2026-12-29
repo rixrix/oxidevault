@@ -621,13 +621,22 @@ fn settle(cx: &mut VisualTestContext) {
 
 /// Pair one terminal through the desktop controls and return its bearer.
 fn pair_terminal(ipc: &Path, label: &str, cx: &mut VisualTestContext) -> Bearer {
+    pair_terminal_for(ipc, label, None, cx)
+}
+
+fn pair_terminal_for(
+    ipc: &Path,
+    label: &str,
+    pairing_use: Option<protocol::PairingUse>,
+    cx: &mut VisualTestContext,
+) -> Bearer {
     click("access-pair-label", cx);
     cx.simulate_input(label);
     click("access-pair-terminal", cx);
     let peer = Peer::open(ipc);
     let Outcome::Success(ResultBody::PairCode { code }) = peer.exchange(
         Operation::PairBegin {
-            pairing_use: None,
+            pairing_use,
             role: Role::Terminal,
             label: None,
         },
@@ -838,4 +847,191 @@ fn one_pair_holds_one_pending_approval_across_its_connections_over_the_real_sock
         fs::read(&path).expect("vault after read-only operations"),
         fs::read(&source).expect("fixture")
     );
+}
+
+#[gpui::test]
+fn exact_scan_needs_one_decision_and_copies_only_the_current_report_until_dismissal_or_lock(cx: &mut TestAppContext) {
+    let _guard = PREFS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let temp = tempfile::Builder::new()
+        .prefix("ov-scan-")
+        .tempdir_in("/private/tmp")
+        .expect("isolated profile");
+    let profile = temp.path().join("profile");
+    let ipc = profile.join("ipc");
+    let path = temp.path().join("vault.kdbx");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kdbx/interop-sample.kdbx");
+    fs::copy(source, &path).expect("synthetic KDBX");
+    prefs::set_file_override(temp.path().join("prefs.conf"));
+    let project = temp.path().join("sample-project");
+    fs::create_dir(&project).expect("project");
+    fs::write(project.join(".env.oxidevault"), "SAMPLE={{scan_alias}}\n").expect("template");
+    let marker = "synthetic/scan 12345";
+    let file = "canary-file.txt";
+    let input = format!("first\n{marker}\nsynthetic%2Fscan%2012345\n");
+    fs::write(project.join(file), &input).expect("synthetic input");
+    let (app, cx) = open(path, profile.clone(), cx);
+    let session = app.read_with(cx, |app, _| app.session()).expect("session");
+    let title = session.update(cx, |s, cx| {
+        let id = s.results[0].id;
+        s.select(Some(id), cx);
+        let mut edit = oxidevault_core::EntryEdit::from(s.detail.as_ref().expect("fixture entry"));
+        edit.password = marker.to_owned().into();
+        let title = edit.title.clone();
+        s.execute(oxidevault_core::Command::UpdateEntry { id, edit }, cx)
+            .expect("set synthetic marker");
+        s.save(cx);
+        title
+    });
+    draw(cx);
+    assert!(session.read_with(cx, |s, _| !s.is_busy() && !s.is_dirty()));
+    cx.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(1600.)));
+    cx.dispatch_action(actions::LocalAccess);
+    click("access-enable", cx);
+    let bearer = pair_terminal_for(&ipc, "Synthetic scan terminal", Some(protocol::PairingUse::Agent), cx);
+    add_project(&project, None, cx);
+    bind("scan_alias", &title, "Password", cx);
+    let peer = Peer::terminal(&ipc, &bearer, cx);
+    assert!(matches!(
+        peer.exchange(
+            Operation::DoctorProbe {
+                project: None,
+                environment: None
+            },
+            cx
+        ),
+        Outcome::Success(ResultBody::Probe {
+            paired: true,
+            pairing_use: Some(protocol::PairingUse::Agent),
+            ..
+        })
+    ));
+    let request = |cx: &mut VisualTestContext| {
+        peer.send(Operation::ScanExact {
+            project: project.to_str().expect("test path").into(),
+            environment: None,
+            paths: vec![file.into()],
+        });
+        wait_for("access-allow", cx);
+        assert!(!shown("access-allow-for", cx));
+        assert!(!shown("access-scan-report", cx));
+        assert!(!shown("copy-scan-report", cx));
+        assert_eq!(
+            app.read_with(cx, |app, cx| app.access_text("access-allow-label", cx))
+                .as_deref(),
+            Some("Allow once")
+        );
+        let details = app.read_with(cx, |app, cx| app.access_texts("approval-detail-", cx));
+        assert!(details.iter().any(|(_, line)| line.contains("Synthetic scan terminal")));
+        assert!(details.iter().any(|(_, line)| line.contains("sample-project")));
+        for expected in [
+            "Environment: default (.env.oxidevault)",
+            "Files: 1",
+            "Read limit: 16 MiB",
+            "Eligible values: 1",
+            "Results stay on this desktop.",
+        ] {
+            assert!(details.iter().any(|(_, line)| line == expected), "missing {expected}");
+        }
+    };
+    let approve = |cx: &mut VisualTestContext| {
+        request(cx);
+        click("access-allow", cx);
+        assert!(matches!(
+            peer.next(cx),
+            Outcome::Success(ResultBody::Scanned { examined: 1, skipped, not_compared: false }) if skipped.is_empty()
+        ));
+        wait_for("access-scan-report", cx);
+        app.read_with(cx, |app, cx| app.access_text("access-scan-report", cx))
+            .expect("desktop report")
+    };
+    let clipboard = |cx: &mut VisualTestContext| {
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default()
+    };
+
+    request(cx);
+    click("access-deny", cx);
+    assert!(matches!(peer.next(cx), Outcome::Failure(Code::Denied)));
+    assert!(!shown("access-scan-report", cx) && clipboard(cx).is_empty());
+
+    let report = approve(cx);
+    for line in [2, 3] {
+        assert!(report.lines().any(|row| row == format!("{file}:{line} — scan_alias")));
+    }
+    assert!(!report.contains(marker) && !report.contains("synthetic%2F") && !report.contains("first"));
+    assert!(clipboard(cx).is_empty(), "display copies nothing");
+    click("copy-scan-report", cx);
+    assert!(clipboard(cx) == report, "only the report was copied");
+    let (notice, failed) = app.read_with(cx, OxideVault::access_notice).expect("copy confirmation");
+    assert!(!failed && !notice.contains(file) && !notice.contains("scan_alias") && !notice.contains(marker));
+    cx.background_executor.advance_clock(Duration::from_secs(31));
+    draw(cx);
+    assert!(clipboard(cx).is_empty(), "timed clear");
+    click("copy-scan-report", cx);
+    assert!(clipboard(cx) == report);
+    click("access-dismiss-scan", cx);
+    assert!(!shown("access-scan-report", cx) && !shown("copy-scan-report", cx) && clipboard(cx).is_empty());
+
+    // A later copy belongs to the user. Leaving the panel must forget the report
+    // without clearing that replacement or restoring the report on the next visit.
+    assert!(approve(cx) == report);
+    click("copy-scan-report", cx);
+    assert!(clipboard(cx) == report);
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("replacement".into()));
+    click("access-back", cx);
+    assert!(clipboard(cx) == "replacement");
+    cx.dispatch_action(actions::LocalAccess);
+    assert!(!shown("access-scan-report", cx) && !shown("copy-scan-report", cx));
+
+    // Exercise the installed command shape against this same desktop and disposable pairing.
+    oxidevault_access::credential::save(&profile, &bearer).expect("fixture pairing");
+    let cli = cli_binary(temp.path());
+    let blank = "x".repeat(marker.len());
+    for json in [false, true] {
+        let mut baseline = None;
+        for (a, b, hits) in [
+            (&*blank, &*blank, 0),
+            (marker, &*blank, 1),
+            (&*blank, marker, 1),
+            (marker, marker, 2),
+        ] {
+            fs::write(project.join(file), format!("{a}\n{b}\n")).unwrap();
+            let mut command = terminal(&cli, &profile, &project);
+            command.args(["scan", "--exact"]).stdout(Stdio::piped());
+            if json {
+                command.arg("--json");
+            }
+            let mut child = command.spawn().expect("exact scan");
+            wait_for("access-allow", cx);
+            click("access-allow", cx);
+            let status = finish_cli(&mut child, cx);
+            let out = child.wait_with_output().unwrap();
+            assert_eq!(status, Some(0));
+            assert!(!out.stdout.is_empty());
+            let receipt = (status, out.stdout, out.stderr);
+            assert!(baseline.get_or_insert_with(|| receipt.clone()) == &receipt);
+            wait_for("access-scan-report", cx);
+            let result = app
+                .read_with(cx, |app, cx| app.access_text("access-scan-report", cx))
+                .unwrap();
+            assert_eq!(result.matches("scan_alias").count(), hits);
+            for stream in [&receipt.1, &receipt.2] {
+                let text = String::from_utf8_lossy(stream);
+                assert!(!text.contains("scan_alias") && !text.contains(file) && !text.contains(marker));
+            }
+            click("access-dismiss-scan", cx);
+        }
+    }
+    oxidevault_access::credential::remove(&profile).expect("remove fixture pairing");
+
+    fs::write(project.join(file), "x".repeat(input.len())).expect("clean input");
+    let clean = approve(cx);
+    assert!(clean.contains("No matches in examined files.") && !clean.contains(file) && !clean.contains("scan_alias"));
+    click("copy-scan-report", cx);
+    assert!(!clean.is_empty() && clipboard(cx) == clean);
+    cx.dispatch_action(actions::Lock);
+    draw(cx);
+    assert!(app.read_with(cx, |app, _| app.session().is_none()));
+    assert!(!shown("access-scan-report", cx) && clipboard(cx).is_empty());
 }

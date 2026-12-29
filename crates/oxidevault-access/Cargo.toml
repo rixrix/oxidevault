@@ -8,6 +8,8 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+# Reuse the CLI encoders so desktop comparisons recognise the same forms.
+data-encoding.workspace = true
 unicode-width = "=0.2.3"
 serde.workspace = true
 serde_json.workspace = true

@@ -57,6 +57,9 @@ pub struct OxideVault {
     access: DesktopAccess,
     #[cfg(target_os = "macos")]
     access_panel: Option<Entity<local_ui::Panel>>,
+    /// Report and clipboard generations for the last explicit scan copy.
+    #[cfg(target_os = "macos")]
+    scan_copy: Option<(u64, u64)>,
     #[cfg(target_os = "macos")]
     access_subscription: Option<Subscription>,
     #[cfg(target_os = "macos")]
@@ -111,6 +114,8 @@ impl OxideVault {
             #[cfg(target_os = "macos")]
             access_panel: None,
             #[cfg(target_os = "macos")]
+            scan_copy: None,
+            #[cfg(target_os = "macos")]
             access_subscription: None,
             #[cfg(target_os = "macos")]
             access_generation: 0,
@@ -147,7 +152,8 @@ impl OxideVault {
             .detach();
         // Quitting ends every timed approval and wipes what a held one kept.
         #[cfg(target_os = "macos")]
-        cx.on_app_quit(|app, _| {
+        cx.on_app_quit(|app, cx| {
+            app.clear_scan_copy(cx);
             app.access.quit();
             async {}
         })
@@ -283,6 +289,7 @@ impl OxideVault {
                             this.notice = Some(reason.into());
                         }
                         this.access_notify.reset(&mut notify::System(cx));
+                        this.scan_copy = None;
                         this.access_panel = None;
                         this.access_subscription = None;
                         this.unlock_report.clear();
@@ -592,8 +599,8 @@ impl OxideVault {
 
     fn open_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(target_os = "macos")]
-        if self.access_panel.take().is_some() {
-            self.access_subscription = None;
+        if self.access_panel.is_some() {
+            self.close_access_panel(cx);
             let now = cx.background_executor().now();
             if let Some(session) = self.session()
                 && let Some(pending) = self.access.pending(now)
@@ -1252,11 +1259,25 @@ impl OxideVault {
         entity.update(cx, |session, _| session.entry_uses = uses);
     }
 
-    fn close_access_for_vault_action(&mut self, cx: &mut Context<Self>) -> Option<Entity<Shell>> {
-        self.access.suspend();
-        self.access_notify.reset(&mut notify::System(cx));
+    fn clear_scan_copy(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, clipboard)) = self.scan_copy.take()
+            && let Some(entity) = self.session()
+        {
+            entity.update(cx, |session, cx| session.finish_copy(clipboard, cx));
+        }
+    }
+
+    fn close_access_panel(&mut self, cx: &mut Context<Self>) {
+        self.access.cancel_scan();
+        self.clear_scan_copy(cx);
         self.access_panel = None;
         self.access_subscription = None;
+    }
+
+    fn close_access_for_vault_action(&mut self, cx: &mut Context<Self>) -> Option<Entity<Shell>> {
+        self.close_access_panel(cx);
+        self.access.suspend();
+        self.access_notify.reset(&mut notify::System(cx));
         cx.notify();
         self.shell()
     }
@@ -1389,6 +1410,12 @@ impl OxideVault {
             return state;
         };
         let session = entity.read(cx);
+        if state.enabled && !state.suspended && !session.is_covered() {
+            state.scanning = self.access.scanning();
+            if !state.scanning {
+                state.scan = self.access.scan_display();
+            }
+        }
         state.projects = self.access.projects(session);
         state.idle_minutes = session.idle_minutes;
         state.paused = state
@@ -1525,6 +1552,11 @@ impl OxideVault {
         }
         let query = panel.read(cx).query(cx);
         let state = self.access_state(&query, cx);
+        if let Some((copied, _)) = self.scan_copy
+            && state.scan.as_ref().is_none_or(|scan| scan.generation != copied)
+        {
+            self.clear_scan_copy(cx);
+        }
         self.access_refreshed = Some(cx.background_executor().now());
         panel.update(cx, |panel, cx| panel.set_state(state, cx));
     }
@@ -1723,13 +1755,42 @@ impl OxideVault {
                     let _ = self.access.decline_project(project.id, now);
                 }
                 self.sync_access_indicator(now, cx);
-                self.access_panel = None;
-                self.access_subscription = None;
+                self.close_access_panel(cx);
                 if let Some(shell) = self.shell() {
                     let focus = shell.read(cx).focus_handle().clone();
                     window.focus(&focus, cx);
                 }
                 cx.notify();
+                return;
+            }
+            Action::CancelScan => {
+                if self.access.scanning() {
+                    self.access.cancel_scan();
+                }
+                self.refresh_access_panel(cx);
+                return;
+            }
+            Action::DismissScan(generation) => {
+                self.access.dismiss_scan(*generation);
+                self.refresh_access_panel(cx);
+                return;
+            }
+            Action::CopyScan(generation) => {
+                if serving
+                    && self.access_panel.is_some()
+                    && !session.is_covered()
+                    && !self.access.scanning()
+                    && let Some(report) = self.access.scan_display()
+                    && report.generation == *generation
+                    && !report.text.is_empty()
+                {
+                    let clipboard = entity.update(cx, |session, cx| {
+                        session.copy_secret(report.text, "Scan report", cx);
+                        session.clipboard_generation()
+                    });
+                    self.scan_copy = Some((*generation, clipboard));
+                    self.show_access_result(Ok(Some("Copied the scan report.".into())), cx);
+                }
                 return;
             }
             Action::Refresh => {
@@ -2032,7 +2093,9 @@ fn attempted(action: &local_ui::Action) -> String {
             format!("set {label} to {}", local_ui::use_text(Some(*pairing_use)))
         }
         Action::ConfigureBrowser(browser, _) => format!("change the {} registration", browser.label()),
-        Action::Back | Action::Refresh => "finish this step".to_owned(),
+        Action::CancelScan | Action::DismissScan(_) | Action::CopyScan(_) | Action::Back | Action::Refresh => {
+            "finish this step".to_owned()
+        }
     }
 }
 
