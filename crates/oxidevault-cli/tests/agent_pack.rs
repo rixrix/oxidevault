@@ -122,7 +122,20 @@ fn the_instructions_are_short_and_neither_text_overstates_a_control() -> io::Res
     for rule in ["without their values", "The values are in the person's vault."] {
         assert!(!text.contains(rule) && !flat(&skill).contains(rule), "{rule}");
     }
-    for text in [&skill, &instructions] {
+    for (name, text) in [("skill", &skill), ("instructions", &instructions)] {
+        let guidance = flat(text);
+        for rule in [
+            "Esc or Ctrl-C can leave a background task running",
+            "Stop it explicitly in the tool's background jobs",
+            "verify that it ended",
+            "close the tool",
+            "paired client receives raw values",
+            "same account can act as that client",
+            "approved command can save or send them",
+            "Do not retry a denial",
+        ] {
+            assert!(guidance.contains(rule), "{name}: {rule}");
+        }
         assert!(text.ends_with('\n') && !text.contains('\r') && !text.contains("{{"));
         let lower = text.to_lowercase();
         for word in ["isolated", "prevents", "cannot leak", "hook", "secure enclave"] {

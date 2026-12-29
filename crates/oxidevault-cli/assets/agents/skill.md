@@ -9,12 +9,12 @@ This text comes from oxidevault-cli, build `@BUILD@`.
 
 The project's `.env.oxidevault` file names the keys a command needs. A key is either bound
 to the person's vault, and then its value is not in the file, or it is a literal, written in
-the file for anyone to read. `oxidevault-cli run` asks the person for the vault values and
+the file for anyone to read. `oxidevault-cli run` requests approval from the desktop and
 gives every key to one command. You never need to see a vault value.
 
 ## Steps
 
-1. Check that everything is ready, and pass on the build of this text:
+1. In the paired project folder, check readiness and pass on the build of this text:
 
    ```sh
    oxidevault-cli diagnose --skill-build @BUILD@
@@ -50,7 +50,7 @@ Stop and tell the person what the message says when:
 - the vault is locked, or local access is off or suspended
 - this client is paused or has made too many requests
 
-Do not ask again on your own, and do not look for another way to get the credential.
+Do not retry a denial or look for another way to get the credential.
 
 ## Rules
 
@@ -62,8 +62,9 @@ Do not ask again on your own, and do not look for another way to get the credent
   approval card shows the command and not what is inside its files.
 - Do not print, encode, split or save a value. Do not transform output to get around masking.
 - Do not rely on masking. Write commands that have no reason to print a value.
-- Stop a command that you no longer need, also one that was moved to the background. It keeps
-  its credential until it ends.
+- Stop a command that you no longer need. Esc or Ctrl-C can leave a background task running
+  with its credentials. Stop it explicitly in the tool's background jobs and verify that it
+  ended. If necessary, close the tool and check again.
 
 ## What protects the credential, and what does not
 
@@ -85,5 +86,6 @@ What masking does and does not do:
 - It does not cover a literal of the project's file, or anything the command writes to a
   file, a socket or a terminal that it opens itself.
 
-An approved command receives the real values. It can read, print and send them, and so can any
-program that it starts. Any program of the same account can ask as this client.
+The paired client receives raw values. Other programs under the same account can act as
+that client. The command receives the real values in its environment.
+An approved command can save or send them, as can programs it starts.

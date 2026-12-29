@@ -366,10 +366,13 @@ fn a_reader_that_stops_reading_does_not_delay_the_end() -> io::Result<()> {
 /// Whether a process of this number is still there. A process that was ended and not yet
 /// waited for by its parent counts as gone only once it is.
 fn alive(pid: &str) -> bool {
-    Command::new("/bin/kill")
-        .args(["-0", pid])
-        .output()
-        .is_ok_and(|done| done.status.success())
+    let pid = pid.parse::<i32>().expect("fixture process number");
+    assert!(pid > 1, "expected one fixture process");
+    match nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None) {
+        Ok(()) => true,
+        Err(nix::errno::Errno::ESRCH) => false,
+        Err(error) => panic!("could not check fixture process: {error}"),
+    }
 }
 
 /// Output cannot be written. The command itself ends at once, and a process that it left in
@@ -723,6 +726,172 @@ fn one_stream_kept_open(pairing_use: PairingUse, keeps: Keeps) -> io::Result<()>
         );
     }
     assert!(at("client-ended")? >= at("reads")?, "{case}: the client did not wait");
+    Ok(())
+}
+
+/// The command fills both output pipes. A writer outside the client's control keeps
+/// one open and adds a line after cutoff. Let that reader go first, while the other
+/// (now closed at its source) still holds the client in its final drain.
+#[test]
+fn a_late_writer_cannot_resume_when_the_other_stream_is_still_draining() -> io::Result<()> {
+    for (held, owed, close, destination) in [("out", "err", "2>/dev/null", "1"), ("err", "out", ">/dev/null", "2")] {
+        let setup = Setup::new()?;
+        let reader = |name| {
+            let delay = if name == owed { "/bin/sleep 1;" } else { "" };
+            format!(
+                "n=0; while [ ! -e attempted ] && [ $n -lt 120 ]; do /bin/sleep 0.05; n=$((n+1)); done; \
+                 if [ ! -e attempted ]; then : >{name}-timeout; fi; \
+                 {delay} /bin/cat >{name}"
+            )
+        };
+        let line = format!(
+            "{{ {{ \"$@\" 2>&3 3>&-; echo $? >status; }} | {{ exec 3>&-; {}; }}; }} 3>&1 | {{ {}; }}",
+            reader("out"),
+            reader("err")
+        );
+        let script = format!(
+            "say() {{ /usr/bin/head -c 70000 /dev/zero | /usr/bin/tr '\\0' x; echo; echo \"end $TEST_VALUE\"; }}; \
+             say; say >&2; \
+             (exec {close}; trap '' PIPE; /bin/sleep 3; echo AFTER-CUTOFF >&{destination}; \
+              if [ -e status ]; then : >already-ended; fi; : >attempted; \
+              n=0; while [ ! -e stop-writer ] && [ $n -lt 160 ]; do /bin/sleep 0.05; n=$((n+1)); done; \
+              if [ -e stop-writer ]; then : >stopped; fi) & \
+             echo $! >writer; exit 3"
+        );
+        let result = run_as(
+            &setup,
+            PairingUse::Person,
+            &redirected(&line),
+            &[],
+            &["/bin/sh", "-c", &script],
+        );
+        // Stop our outside writer even on a client error. The bounded loop also
+        // lets it exit on its own if the test process is interrupted.
+        fs::write(setup.project.join("stop-writer"), b"")?;
+        let read = |name: &str| fs::read_to_string(setup.project.join(name));
+        let writer = read("writer")?;
+        for _ in 0..40 {
+            if !alive(writer.trim()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!alive(writer.trim()), "fixture writer survived");
+        result?.done.assert_no_value();
+        assert!(setup.project.join("stopped").exists(), "writer hit its watchdog");
+        assert!(
+            setup.project.join("attempted").exists(),
+            "fixture writer did not attempt its late line"
+        );
+        for flag in ["out-timeout", "err-timeout", "already-ended"] {
+            assert!(
+                !setup.project.join(flag).try_exists()?,
+                "late line outside the barrier: {flag}"
+            );
+        }
+        assert_eq!(read("status")?, "3\n");
+        let late = read(held)?;
+        assert!(late.contains("xxxx") && !late.contains(MARKER));
+        assert!(!late.contains("AFTER-CUTOFF"), "resumed the abandoned {held} stream");
+        let drained = read(owed)?;
+        assert!(drained.contains(&format!("{}\nend [masked]\n", "x".repeat(70_000))));
+        assert!(!drained.contains(MARKER));
+    }
+    Ok(())
+}
+
+/// The writer goes away before the two-second cutoff, after the previous early
+/// read timeout. Its last line still belongs to the command.
+#[test]
+fn a_writer_closing_just_before_cutoff_keeps_its_last_line() -> io::Result<()> {
+    let setup = Setup::new()?;
+    let ran = person(
+        &setup,
+        &[],
+        "( /bin/sleep 1.85; echo \"final $TEST_VALUE\" ) 2>/dev/null & echo first",
+    )?;
+    assert_eq!(ran.done.code, Some(0));
+    assert_eq!(ran.done.stdout, "first\nfinal [masked]\n");
+    Ok(())
+}
+
+/// A cut is not EOF. The remaining bytes could be the beginning of the bound value.
+#[test]
+fn an_abandoned_stream_does_not_flush_a_partial_match() -> io::Result<()> {
+    let setup = Setup::new()?;
+    let ran = person(
+        &setup,
+        &[],
+        "printf 'ok SYNTHETIC_FI'; /bin/sleep 2.4 2>/dev/null & echo $! >writer",
+    )?;
+    assert!(gone_soon(fs::read_to_string(setup.project.join("writer"))?.trim()));
+    assert_eq!(ran.done.code, Some(0));
+    assert_eq!(ran.done.stdout, "ok ");
+    Ok(())
+}
+
+/// The harness drains stderr only after exit. A signal during cleanup must still
+/// finish the detached group even if the last output write has no space.
+#[test]
+fn an_interrupt_during_cleanup_with_full_stderr_reaps_the_group() -> io::Result<()> {
+    let setup = Setup::new()?;
+    // The helper inherits the client's output pipe, not the child's input to
+    // the masker. Wait for the group's TERM before checking write readiness.
+    let wrapper = redirected(
+        r#"
+        (n=0
+         while [ ! -e cleaning ] && [ $n -lt 100 ]; do /bin/sleep 0.05; n=$((n+1)); done
+         [ -e cleaning ] && /usr/bin/perl -e '
+            exit 1 unless -p STDERR;
+            for (1..40) {
+                my $w = "";
+                vec($w, fileno(STDERR), 1) = 1;
+                my $n = select(undef, $w, undef, 0);
+                exit 1 if !defined($n) || $n < 0;
+                exit 0 if $n == 0;
+                select(undef, undef, undef, 0.01);
+            }
+            exit 1;
+         ' && : >blocked
+        ) &
+        exec "$@"
+    "#,
+    );
+    let script = r#"
+        client=$PPID
+        (trap ': >cleaning' TERM
+         trap '' INT
+         : >ready
+         n=0
+         while [ ! -e blocked ] && [ $n -lt 100 ]; do /bin/sleep 0.05; n=$((n+1)); done
+         [ -e blocked ] || exit 1
+         : >signalled
+         kill -INT "$client"
+         exec /bin/sleep 8
+        ) &
+        echo $! >left
+        n=0
+        while [ ! -e ready ] && [ $n -lt 100 ]; do /bin/sleep 0.05; n=$((n+1)); done
+        [ -e ready ] || exit 1
+        /usr/bin/head -c 70000 /dev/zero >&2 && : >written
+        exit 3
+    "#;
+    let result = run_as(&setup, PairingUse::Agent, &wrapper, &[], &["/bin/sh", "-c", script]);
+    assert!(gone_soon(fs::read_to_string(setup.project.join("left"))?.trim()));
+    let ran = result?;
+    assert!(setup.project.join("written").exists(), "producer did not finish");
+    assert!(setup.project.join("blocked").exists(), "no backpressure during cleanup");
+    let signalled = fs::metadata(setup.project.join("signalled"))?.modified()?;
+    let elapsed = setup
+        .ended
+        .get()
+        .expect("client exit")
+        .duration_since(signalled)
+        .expect("interrupt precedes exit");
+    assert!(elapsed < Duration::from_millis(1600), "cleanup took {elapsed:?}");
+    assert!(ran.done.stderr.contains('\0'));
+    assert!(ran.done.signal == Some(INT) || ran.done.code == Some(128 + INT));
+    ran.done.assert_no_value();
     Ok(())
 }
 

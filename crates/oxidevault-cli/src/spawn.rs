@@ -37,7 +37,7 @@ use std::convert::Infallible;
 use std::ffi::CString;
 use std::fs::File;
 use std::io::{self, ErrorKind, IsTerminal as _, PipeReader, PipeWriter, Read as _, Write as _};
-use std::os::fd::{AsFd, AsRawFd as _, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd as _};
 use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
 use std::process;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -61,11 +61,7 @@ use crate::mask::{CHUNK, Filter, Forms};
 const NEW_SESSION: i32 = 0x0400;
 /// `POSIX_SPAWN_CLOEXEC_DEFAULT` of `spawn.h`: close every descriptor that no file action names.
 const CLOSE_OTHERS: i32 = 0x4000;
-/// How long to keep reading after the child has ended, for a background process that still
-/// holds the stream.
-const READ_ON: Duration = Duration::from_millis(1750);
-/// How long after the child has ended this process waits for such a stream at most. The
-/// time between the two is for writing what was read last.
+/// Both streams share one deadline measured from observed child exit.
 const CUTOFF: Duration = Duration::from_secs(2);
 /// How long a child that was told to end may take before it is ended.
 const END_AFTER: Duration = Duration::from_secs(2);
@@ -392,6 +388,9 @@ fn in_foreground() -> bool {
 #[derive(Default)]
 struct Progress {
     done: AtomicBool,
+    // A blocked write may return while the other stream is draining. Once abandoned,
+    // this copier must never read another chunk or flush its filter tail.
+    abandoned: AtomicBool,
 }
 
 /// One stream that is being copied, as the waiting thread sees it.
@@ -399,6 +398,8 @@ struct Copying {
     progress: Arc<Progress>,
     /// The end that the copying thread reads, to ask about and never to read.
     source: PipeReader,
+    /// Closing this end wakes the poll of an abandoned stream without changing the other.
+    cancel: PipeWriter,
 }
 
 impl Copying {
@@ -435,15 +436,37 @@ impl Drop for Done {
     }
 }
 
-/// Said when output was left unwritten, and only when that cannot block as well.
+/// Readiness is only a hint. Another writer can fill the pipe before our write.
+/// Use a separate descriptor without the global stderr lock or changing the shell's
+/// file status flags. The client exits even if the best-effort write never returns.
 fn say_dropped() {
-    let stderr = io::stderr();
+    let Ok(stderr) = duplicate(io::stderr()) else {
+        return;
+    };
     let mut ready = [PollFd::new(stderr.as_fd(), PollFlags::POLLOUT)];
-    if poll(&mut ready, PollTimeout::ZERO).is_ok_and(|count| count > 0) {
-        let _ = stderr.lock().write_all(
-            b"oxidevault-cli: the command ended and a process it left behind kept its output open.\n\
+    if !matches!(poll(&mut ready, PollTimeout::ZERO), Ok(1))
+        || !ready[0]
+            .revents()
+            .is_some_and(|flags| flags.contains(PollFlags::POLLOUT))
+    {
+        return;
+    }
+    write_notice(stderr);
+}
+
+fn write_notice(mut stderr: impl io::Write + Send + 'static) {
+    let (sent, done) = mpsc::channel();
+    if thread::Builder::new()
+        .spawn(move || {
+            let _ = stderr.write_all(
+                b"oxidevault-cli: the command ended and a process it left behind kept its output open.\n\
               Output that was still unread 2 seconds later was dropped.\n",
-        );
+            );
+            let _ = sent.send(());
+        })
+        .is_ok()
+    {
+        let _ = done.recv_timeout(Duration::from_millis(50));
     }
 }
 
@@ -482,18 +505,32 @@ fn duplicate(stream: impl AsFd) -> io::Result<File> {
     stream.as_fd().try_clone_to_owned().map(File::from)
 }
 
-/// Write everything, also to a stream that its owner set to non-blocking.
-fn write_all(to: &mut File, mut bytes: &[u8]) -> io::Result<()> {
-    while !bytes.is_empty() {
+/// The owner can abandon a stream at any time. Wake a blocked poll as well as
+/// checking between writes. A blocking write already in the kernel may finish.
+fn ready(fd: &impl AsFd, event: PollFlags, cancel: &PipeReader) -> io::Result<bool> {
+    let mut waiting = [
+        PollFd::new(fd.as_fd(), event),
+        PollFd::new(cancel.as_fd(), PollFlags::POLLIN),
+    ];
+    loop {
+        match poll(&mut waiting, PollTimeout::NONE) {
+            Ok(_) => return Ok(!waiting[1].any().unwrap_or(true)),
+            Err(Errno::EINTR) => {}
+            Err(err) => return Err(err.into()),
+        }
+    }
+}
+
+fn write_all(to: &mut File, mut bytes: &[u8], cancel: &PipeReader, progress: &Progress) -> io::Result<()> {
+    while !bytes.is_empty() && !progress.abandoned.load(Ordering::SeqCst) {
         match to.write(bytes) {
+            Err(_) if progress.abandoned.load(Ordering::SeqCst) => return Ok(()),
             Ok(0) => return Err(ErrorKind::WriteZero.into()),
             Ok(written) => bytes = &bytes[written..],
             Err(err) if err.kind() == ErrorKind::Interrupted => {}
             Err(err) if err.kind() == ErrorKind::WouldBlock => {
-                let mut ready = [PollFd::new(to.as_fd(), PollFlags::POLLOUT)];
-                match poll(&mut ready, PollTimeout::NONE) {
-                    Ok(_) | Err(Errno::EINTR) => {}
-                    Err(err) => return Err(err.into()),
+                if !ready(to, PollFlags::POLLOUT, cancel)? {
+                    return Ok(());
                 }
             }
             Err(err) => return Err(err),
@@ -502,77 +539,33 @@ fn write_all(to: &mut File, mut bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// Copy one stream through the filter until it ends. While another process can still write
-/// to it, the copying stops [`READ_ON`] after `ended` says that the child is gone, and what
-/// the pipe already holds then is still read, one pipe's worth at most. Once no process can
-/// write to it, the rest is read to the end, however long writing it takes.
-fn copy(mut from: PipeReader, ended: &PipeReader, mut to: File, forms: Arc<Forms>) -> io::Result<()> {
+/// Only natural EOF resolves a pending match. Cancellation discards any held
+/// prefix, even if a late writer closes the pipe while the sink is blocked.
+fn copy(
+    mut from: PipeReader,
+    cancel: &PipeReader,
+    mut to: File,
+    forms: Arc<Forms>,
+    progress: &Progress,
+) -> io::Result<()> {
     let mut filter = Filter::new(forms);
     let mut buffer = Zeroizing::new(vec![0; CHUNK]);
     let mut out = Zeroizing::new(Vec::with_capacity(CHUNK));
-    let mut deadline: Option<Instant> = None;
-    let mut last = CHUNK;
-    // No process holds the other end, so every read gives data or the end at once.
-    let mut closed = false;
-    loop {
-        let mut late = false;
-        if !closed {
-            let left = deadline.map(|end| end.saturating_duration_since(Instant::now()));
-            let timeout = match left {
-                None => PollTimeout::NONE,
-                // Rounded up, so a wait of less than a millisecond does not spin.
-                Some(left) => {
-                    PollTimeout::try_from(left.as_millis() + u128::from(!left.is_zero())).unwrap_or(PollTimeout::ZERO)
-                }
-            };
-            let (readable, over) = {
-                let mut waiting = [
-                    PollFd::new(from.as_fd(), PollFlags::POLLIN),
-                    PollFd::new(ended.as_fd(), PollFlags::POLLIN),
-                ];
-                let watched = if deadline.is_none() { 2 } else { 1 };
-                match poll(&mut waiting[..watched], timeout) {
-                    Ok(_) => {}
-                    Err(Errno::EINTR) => continue,
-                    Err(err) => return Err(err.into()),
-                }
-                closed = waiting[0]
-                    .revents()
-                    .is_some_and(|flags| flags.contains(PollFlags::POLLHUP));
-                let ready = |entry: &PollFd<'_>| entry.any().unwrap_or(true);
-                (ready(&waiting[0]), deadline.is_none() && ready(&waiting[1]))
-            };
-            if over {
-                deadline = Some(Instant::now() + READ_ON);
-            }
-            late = !closed && left.is_some_and(|left| left.is_zero());
-            if !readable {
-                if late {
-                    break;
-                }
-                continue;
-            }
-        }
-        let limit = if late { last } else { CHUNK };
-        let count = match from.read(&mut buffer[..limit]) {
-            Ok(0) => break,
+    while !progress.abandoned.load(Ordering::SeqCst) && ready(&from, PollFlags::POLLIN, cancel)? {
+        let count = match from.read(&mut buffer[..]) {
             Ok(count) => count,
             Err(err) if err.kind() == ErrorKind::Interrupted => continue,
             Err(err) => return Err(err),
         };
         out.clear();
-        filter.push(&buffer[..count], &mut out);
-        write_all(&mut to, &out)?;
-        if late {
-            last -= count;
-            if last == 0 {
-                break;
-            }
+        if count == 0 {
+            filter.finish(&mut out);
+            return write_all(&mut to, &out, cancel, progress);
         }
+        filter.push(&buffer[..count], &mut out);
+        write_all(&mut to, &out, cancel, progress)?;
     }
-    out.clear();
-    filter.finish(&mut out);
-    write_all(&mut to, &out)
+    Ok(())
 }
 
 /// One filtered stream: the end the child writes to, the end that is read, and the target.
@@ -624,10 +617,9 @@ pub(crate) fn start(program: &Prepared, form: Form, forms: Forms) -> io::Result<
             pipe(err, &[2])?;
         }
     }
-    let (ended, running) = io::pipe()?;
     let mut waits = Vec::with_capacity(streams.len());
     for stream in &streams {
-        waits.push((ended.try_clone()?, stream.from.try_clone()?));
+        waits.push((io::pipe()?, stream.from.try_clone()?));
     }
     // Made before the start, so a failure here starts nothing.
     let watch = Watch::new()?;
@@ -665,7 +657,7 @@ pub(crate) fn start(program: &Prepared, form: Form, forms: Forms) -> io::Result<
     let forms = Arc::new(forms);
     let mut copies = Vec::with_capacity(streams.len());
     let (tell, done) = mpsc::channel();
-    for (Stream { from, to }, (ended, source)) in streams.into_iter().zip(waits) {
+    for (Stream { from, to }, ((stop, cancel), source)) in streams.into_iter().zip(waits) {
         let forms = Arc::clone(&forms);
         let progress = Arc::new(Progress::default());
         let finished = Done {
@@ -678,11 +670,15 @@ pub(crate) fn start(program: &Prepared, form: Form, forms: Forms) -> io::Result<
             done: false,
         };
         let copying = thread::Builder::new().spawn(move || {
-            let _finished = finished;
-            guard.finish(&copy(from, &ended, to, forms));
+            guard.finish(&copy(from, &stop, to, forms, &finished.progress));
+            drop(finished);
         });
         if copying.is_ok() {
-            copies.push(Copying { progress, source });
+            copies.push(Copying {
+                progress,
+                source,
+                cancel,
+            });
         }
     }
     drop(tell);
@@ -700,7 +696,6 @@ pub(crate) fn start(program: &Prepared, form: Form, forms: Forms) -> io::Result<
         watch,
         copies,
         done,
-        alive: running.into(),
     })
 }
 
@@ -711,8 +706,6 @@ pub(crate) struct Running {
     copies: Vec<Copying>,
     /// One message for each copying thread that is done.
     done: mpsc::Receiver<()>,
-    /// Closing it tells each copying thread that the child has ended.
-    alive: OwnedFd,
 }
 
 impl Running {
@@ -731,10 +724,9 @@ impl Running {
             let _ = self.control.wait();
             return Ended::OutputFailed;
         }
-        self.control.exited();
-        drop(self.alive);
         let exited = Instant::now();
-        let mut given_up = Vec::new();
+        self.control.exited();
+        let mut dropped = false;
         // A thread sets its flag before it sends, so a message that is still to come follows
         // every flag that is not set here.
         while !self.copies.iter().all(Copying::is_done) {
@@ -743,17 +735,21 @@ impl Running {
                 Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => {
                     // Asked before the group is ended: after that no stream has a writer there.
-                    let owed: Vec<&Copying>;
-                    (given_up, owed) = self
-                        .copies
-                        .iter()
-                        .filter(|copy| !copy.is_done())
-                        .partition(|copy| copy.has_writer());
+                    let mut owed = Vec::new();
+                    for copy in self.copies.into_iter().filter(|copy| !copy.is_done()) {
+                        if copy.has_writer() {
+                            copy.progress.abandoned.store(true, Ordering::SeqCst);
+                            drop(copy.cancel);
+                            dropped = true;
+                        } else {
+                            owed.push(copy);
+                        }
+                    }
                     if !owed.is_empty() {
                         // The wait below lasts for as long as the reader likes.
                         self.control.end_left();
                     }
-                    while !owed.iter().all(|copy| copy.is_done()) {
+                    while !owed.iter().all(Copying::is_done) {
                         if self.done.recv().is_err() {
                             break;
                         }
@@ -767,8 +763,7 @@ impl Running {
         if self.control.failed() {
             return Ended::OutputFailed;
         }
-        // One that was given up may have been written after all while the other was waited for.
-        if given_up.iter().any(|copy| !copy.is_done()) {
+        if dropped {
             say_dropped();
         }
         match status {
@@ -790,6 +785,55 @@ mod tests {
         let control = Control::new(Pid::from_raw(i32::try_from(of.id()).expect("a number")), detached);
         control.hold().life = life;
         Arc::new(control)
+    }
+
+    /// Simulate a write that blocks just after a successful readiness probe.
+    /// Hold the sink until the bounded caller returns, then let the worker finish.
+    #[test]
+    fn a_stalled_notice_write_has_a_bounded_wait() {
+        struct Stalled {
+            started: mpsc::Sender<()>,
+            resume: mpsc::Receiver<()>,
+        }
+        impl io::Write for Stalled {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.started.send(()).expect("announce write");
+                self.resume.recv().expect("release sink");
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let (started, writing) = mpsc::channel();
+        let (release, resume) = mpsc::channel();
+        let (sent, returned) = mpsc::channel();
+        let caller = thread::spawn(move || {
+            write_notice(Stalled { started, resume });
+            let _ = sent.send(());
+        });
+        writing.recv_timeout(Duration::from_secs(2)).expect("write started");
+        let result = returned.recv_timeout(Duration::from_secs(1));
+        release.send(()).expect("writer still blocked");
+        caller.join().expect("notice caller");
+        result.expect("notice waited for the stalled write");
+    }
+
+    /// Another thread may already be blocked writing to stderr. Even with a writable
+    /// descriptor, waiting for its Rust lock must not stall command cleanup.
+    #[test]
+    fn the_dropped_output_notice_does_not_wait_for_the_stderr_lock() {
+        let (sent, received) = mpsc::channel();
+        let stderr = io::stderr().lock();
+        let worker = thread::spawn(move || {
+            say_dropped();
+            let _ = sent.send(());
+        });
+        let result = received.recv_timeout(Duration::from_secs(1));
+        drop(stderr);
+        worker.join().expect("notice thread");
+        result.expect("notice waited for stderr");
     }
 
     /// A process of this test stands for whatever was given the child's number after the

@@ -30,7 +30,7 @@
 
 OxideVault is an open-source credential manager written in [Rust](https://rust-lang.org/). Its [vault core](crates/oxidevault-core/) manages encrypted KDBX files independently of the user interface. The [GPUI](https://gpui.rs/) desktop app gives you access to passwords, one-time codes, notes and attachments. OxideVault works offline, requires no account or AI service and collects no analytics or telemetry.
 
-The same vault can serve the tools you work with. A terminal command, a coding agent or a browser asks the desktop app for a credential, and you approve each request on the desktop. The tool never receives the vault file or the master password. This part is a [preview on Apple silicon](#use-it-from-a-terminal-a-coding-agent-or-a-browser).
+The same vault can serve the tools you work with. A terminal command, a coding agent or a browser asks the desktop app for a credential, and you control approvals on the desktop. The tool never receives the vault file or the master password. This part is a [preview on Apple silicon](#use-it-from-a-terminal-a-coding-agent-or-a-browser).
 
 [KeePass](https://keepass.info/) introduced the [KDBX vault format](https://keepass.info/help/kb/kdbx.html). You can open an existing vault in OxideVault and keep using the same file with KeePass, KeePassXC and other compatible apps. See [vault compatibility](#vault-compatibility) for format limits.
 
@@ -177,13 +177,13 @@ Local access lets other programs on your Mac use a credential from the unlocked 
 
 ![A coding agent or terminal asks through the CLI and a browser asks through the extension. You allow or deny each request in the OxideVault desktop app. The vault stays with the app. An approved command gets its values for one run and an approved login is filled once.](docs/assets/local-access.svg)
 
-The vault file and the master password stay with the desktop app. A tool only ever receives what one approved request releases.
+For a terminal request, the paired client receives the raw values you approve. Other programs running under the same account can act as that client. Review the command and the files it runs before approving it.
 
 ![A run request in OxideVault: the program, its arguments, the project folder, the environment and which vault field each key receives, with Deny, Allow for… and Allow once.](docs/assets/local-access-request.png)
 
-- **Values go to one command.** `oxidevault-cli run -- <command>` starts the command with the values it needs in its environment. They are not written to disk and are not returned to the tool that asked.
+- **Command environment.** `oxidevault-cli run -- <command>` gives the command the approved values in its environment. The command and programs it starts can save or send them. CLI masking reduces accidental output. See the [agent walkthrough](fixtures/local-access/README.md#check-the-project-before-a-run) for its limits and how to stop background tasks.
 - **Approval names what runs.** The card shows the program, its arguments, the project folder, the environment and which vault field each key receives. A change to any of them asks again.
-- **Timed approval for long runs.** **Allow for…** approves that exact command for 15 minutes to 12 hours, so a coding agent can repeat it without a prompt each time. You can let it keep working after the vault locks. It then holds only the values of its own keys, and **Stop all** on the lock screen ends it without a password.
+- **Timed approval for long runs.** **Allow for…** approves that exact command for 15 minutes to 12 hours, so a coding agent can repeat it without a prompt each time. You can let it keep working after the vault locks. It then holds only the values of its own keys, and **Stop all** on the lock screen ends timed approvals without a password. Already running commands keep their values.
 - **One vault, many projects.** Each project folder declares the keys it needs in a `.env.oxidevault` file, with one file per environment. You bind each key to a vault field once, and a binding never applies outside its folder and environment.
 - **Browser fill.** Use the popup, a shortcut or the page context menu to request a fill. Choose a login and check the fields on the desktop. A separate user name or password step needs its own approval.
 - **A record of every request.** Pairings, approvals, denials and each use of a timed approval are listed under **Activity**.
