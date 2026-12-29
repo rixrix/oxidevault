@@ -245,9 +245,29 @@ fn pairing_requires_a_desktop_decision_and_lock_removes_the_endpoint(cx: &mut Te
     let sentinel = project.join("started");
     assert!(sentinel.exists());
     fs::remove_file(&sentinel).expect("reset sentinel");
-    let mut denied = start_cli(&cli, &profile, &project, &script);
+    let mut denied = terminal(&cli, &profile, &project)
+        .args(["run", "--", "/usr/bin/python3"])
+        .arg(&script)
+        .arg("long synthetic argument ".repeat(48))
+        .spawn()
+        .expect("request long command");
     wait_for("access-deny", cx);
+    for (width, height) in [(800., 600.), (960., 720.), (800., 600.)] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
+        draw(cx);
+        draw(cx);
+        assert_eq!(app.read_with(cx, OxideVault::access_pending_approvals), 1);
+        let screen = cx.debug_bounds("local-access-panel").expect("panel");
+        for selector in ["access-deny", "access-allow-for", "access-allow"] {
+            let button = cx.debug_bounds(selector).expect("decision");
+            assert!(
+                screen.contains(&button.origin) && screen.contains(&button.bottom_right()),
+                "{selector}: {button:?} in {screen:?}"
+            );
+        }
+    }
     click("access-deny", cx);
+    cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(1100.)));
     assert_ne!(finish_cli(&mut denied, cx), Some(0));
     assert!(!sentinel.exists());
     let mut changed = start_cli(&cli, &profile, &project, &script);

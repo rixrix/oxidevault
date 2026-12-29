@@ -9,7 +9,8 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, ElementId, Hsla, ParentElement as _, Rgba, SharedString, Styled as _, Window, div, px, rgb,
+    AnyElement, App, Div, ElementId, Hsla, InteractiveElement as _, ParentElement as _, Rgba, SharedString,
+    Styled as _, Window, div, px, rgb,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _, Theme, ThemeColor, h_flex, v_flex};
@@ -17,6 +18,33 @@ use gpui_component::{ActiveTheme as _, Icon, Sizable as _, Theme, ThemeColor, h_
 use crate::generator::Strength;
 use crate::icons::{Ph, icon};
 use crate::prefs::{Appearance, Prefs};
+
+/// Keep the thumb outside the scrolling content. GPUI reads the same offset and
+/// viewport used by wheel and keyboard scrolling, and hides an unneeded track.
+/// Change the track identity when filtering or resizing can hide overflow. A hidden GPUI thumb
+/// misses mouse-up and could otherwise keep dragging on the next gesture.
+pub(crate) fn pane_viewport(
+    name: &'static str,
+    window: &Window,
+    generation: usize,
+    handle: &(impl gpui_component::scroll::ScrollbarHandle + Clone),
+    content: impl gpui::IntoElement,
+) -> gpui::Div {
+    use gpui_component::scroll::{Scrollbar, ScrollbarMode};
+
+    let viewport = window.viewport_size();
+    let track = format!(
+        "{name}-{generation}-{}-{}",
+        f32::from(viewport.width),
+        f32::from(viewport.height)
+    );
+    gpui::div()
+        .relative()
+        .size_full()
+        .debug_selector(move || name.into())
+        .child(content)
+        .child(Scrollbar::vertical(handle).id(track).mode(ScrollbarMode::Always))
+}
 
 /// Every colour the app overrides, as 0xRRGGBB. One set per mode; the accent hue is a copper
 /// (`primary`, `accent`, `link`, `ring`), the greys are warm, and red, amber and green only
@@ -444,6 +472,26 @@ pub fn icon_button(id: impl Into<ElementId>, icon_name: Ph, label: impl Into<Sha
             panic!("icon control needs a named ID");
         };
         assert!(!label.trim().is_empty(), "missing accessible name for {kind}");
+        // An action repeated beside several rows needs a distinct, content-free name.
+        if let ElementId::NamedInteger(_, index) = &id {
+            let position = index + 1;
+            let action = match kind.as_ref() {
+                "attachment-remove" => "Remove attachment",
+                "save-attachment" => "Save attachment",
+                "field-remove" => "Remove custom field",
+                "field-protected" if label.starts_with("Unprotect") => "Unprotect custom field",
+                "field-protected" => "Protect custom field",
+                "copy-field" => "Copy custom field",
+                "reveal-field" if label.starts_with("Hide") => "Hide custom field",
+                "reveal-field" => "Show custom field",
+                "tag-remove" => "Remove tag",
+                _ => panic!("add repeated icon control to the inventory"),
+            };
+            assert!(
+                label.as_ref() == format!("{action} {position}"),
+                "ambiguous name for {kind}"
+            );
+        }
         ICON_CONTROLS.with_borrow_mut(|controls| controls.insert(kind.to_string()));
     }
     Button::new(id)

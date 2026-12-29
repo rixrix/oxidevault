@@ -80,6 +80,7 @@ enum Plan {
 }
 
 pub struct EntryDetailView {
+    scroll: gpui::ScrollHandle,
     session: Entity<Session>,
     detail: Option<EntryDetail>,
     editor: Option<Entity<EntryEditor>>,
@@ -148,6 +149,7 @@ impl EntryDetailView {
         cx.observe_in(&session, window, |this, _, window, cx| this.sync(window, cx))
             .detach();
         let mut this = Self {
+            scroll: gpui::ScrollHandle::new(),
             session,
             detail: None,
             editor: None,
@@ -190,6 +192,7 @@ impl EntryDetailView {
         };
         let old_id = self.detail.as_ref().map(|d| d.summary.id);
         if old_id != detail.as_ref().map(|d| d.summary.id) {
+            self.scroll.set_offset(gpui::Point::default());
             self.revealed.clear();
             self.totp = None;
         }
@@ -571,7 +574,7 @@ impl EntryDetailView {
             .into_any_element()
     }
 
-    fn render_read(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_read(&mut self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let Some(d) = self.detail.clone() else {
             return div().into_any_element();
         };
@@ -760,8 +763,8 @@ impl EntryDetailView {
         for (i, f) in d
             .custom_fields
             .iter()
+            .filter(|f| !is_managed_attribute(&f.name))
             .enumerate()
-            .filter(|(_, f)| !is_managed_attribute(&f.name))
         {
             let key = format!("field:{}", f.name);
             let visible = !f.protected || self.revealed.contains(&key);
@@ -773,22 +776,22 @@ impl EntryDetailView {
                     tool(
                         ElementId::NamedInteger("reveal-field".into(), i as u64),
                         if visible { Ph::EyeSlash } else { Ph::Eye },
-                        &format!("{} {}", if visible { "Hide" } else { "Show" }, f.name),
+                        &format!("{} custom field {}", if visible { "Hide" } else { "Show" }, i + 1),
                         (if visible { "Hide value" } else { "Show value" }).into(),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_reveal(key.clone(), cx)))
                     .into_any_element(),
                 );
             }
-            let (copy_value, copy_label) = (value.clone(), f.name.clone());
+            let copy_value = value.clone();
             buttons.push(
                 tool(
                     ElementId::NamedInteger("copy-field".into(), i as u64),
                     Ph::Copy,
-                    &format!("Copy {}", f.name),
+                    &format!("Copy custom field {}", i + 1),
                     "Copy value".into(),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| this.copy_value(copy_value.clone(), &copy_label, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.copy_value(copy_value.clone(), "Custom field", cx)))
                 .into_any_element(),
             );
             let shown = if visible {
@@ -844,6 +847,7 @@ impl EntryDetailView {
             .p_6()
             .gap_5()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .child(
                 h_flex()
                     .flex_shrink_0()
@@ -931,7 +935,7 @@ impl EntryDetailView {
                                 tool(
                                     ElementId::NamedInteger("save-attachment".into(), i as u64),
                                     Ph::DownloadSimple,
-                                    &format!("Save attachment {}", a.name),
+                                    &format!("Save attachment {}", i + 1),
                                     "Save attachment as…".into(),
                                 )
                                 .on_click(cx.listener(move |this, _, _, cx| this.save_attachment(id, &name, cx))),
@@ -1049,6 +1053,7 @@ impl EntryDetailView {
                     .pt_3()
                     .border_t_1()
                     .border_color(border)
+                    .debug_selector(|| "detail-footer".into())
                     .child(icon_sm(Ph::Clock, muted).size(gpui::px(14.)))
                     .child(div().text_xs().text_color(muted).child(footer))
                     .when(history_len > 0, |el| {
@@ -1067,7 +1072,14 @@ impl EntryDetailView {
             )
             .into_any_element();
         self.buttons = drawn.take();
-        read_view
+        crate::theme::pane_viewport(
+            "detail-viewport",
+            window,
+            self.session.read(cx).revision as usize,
+            &self.scroll,
+            read_view,
+        )
+        .into_any_element()
     }
 }
 
@@ -1107,7 +1119,7 @@ impl Render for EntryDetailView {
             .on_action(cx.listener(|this, _: &CopyPassword, _, cx| this.copy(true, cx)))
             .on_action(cx.listener(|this, _: &CopyTotp, _, cx| this.copy_totp(cx)))
             .on_action(cx.listener(|this, _: &EditEntry, _, cx| this.toggle_edit(cx)))
-            .child(self.render_read(cx))
+            .child(self.render_read(window, cx))
             .into_any_element()
     }
 }

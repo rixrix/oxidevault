@@ -13,7 +13,7 @@ use gpui_component::notification::{Notification, NotificationDelivery, Notificat
 use crate::session::Session;
 
 /// Keep a live region mounted without drawing a second copy of its text or taking up room.
-pub(crate) fn announcement(id: &'static str, message: SharedString) -> LiveRegion {
+pub(crate) fn announcement(id: impl Into<gpui::ElementId>, message: SharedString) -> LiveRegion {
     LiveRegion::new(id, message)
         .absolute()
         .size(gpui::px(1.))
@@ -24,12 +24,14 @@ pub(crate) fn announcement(id: &'static str, message: SharedString) -> LiveRegio
 pub(crate) enum Notice {
     Copy {
         message: SharedString,
+        spoken: SharedString,
         generation: u64,
         countdown: Entity<Countdown>,
     },
     CopyEnded,
     Result {
         message: SharedString,
+        spoken: Option<&'static str>,
         failed: bool,
     },
 }
@@ -66,6 +68,7 @@ impl Notifications {
         match notice {
             Notice::Copy {
                 message,
+                spoken,
                 generation,
                 countdown,
             } => {
@@ -93,15 +96,19 @@ impl Notifications {
                             .into_any_element()
                     });
                 Self::push(&mut self.copy, notification, window, cx);
-                message.clone()
+                spoken.clone()
             }
             Notice::CopyEnded => {
                 self.copy = None;
                 "Clipboard copy ended.".into()
             }
-            Notice::Result { message, failed } => {
+            Notice::Result {
+                message,
+                spoken,
+                failed,
+            } => {
                 self.result(message.clone(), *failed, None, window, cx);
-                message.clone()
+                spoken.map_or_else(|| message.clone(), SharedString::from)
             }
         }
     }

@@ -373,7 +373,7 @@ async fn choosing_copy_password_for_a_found_entry_uses_the_clipboard_timer(cx: &
     assert_eq!(session.read_with(cx, |s, _| s.selected), Some(id));
     assert_eq!(clipboard(cx), PASSWORD_MARKER);
     let status = app.read_with(cx, |a, _| a.last_announcement().expect("copy notice").to_owned());
-    assert_eq!(status, "Password copied from Zephyr Ledger.");
+    assert_eq!(status, "Password copied.");
     assert!(!status.contains(PASSWORD_MARKER));
     // The timer clears it, as for a click.
     cx.background_executor.advance_clock(std::time::Duration::from_secs(31));

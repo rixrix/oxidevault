@@ -76,6 +76,7 @@ struct CustomRow {
 }
 
 pub struct EntryEditor {
+    scroll: gpui::ScrollHandle,
     session: Entity<Session>,
     target: Target,
     /// What the form was filled from; "has changes" compares against it.
@@ -296,6 +297,7 @@ impl EntryEditor {
         let gen_separator = field(&passphrase.separator, window, cx);
 
         let mut this = Self {
+            scroll: gpui::ScrollHandle::new(),
             session,
             target,
             tags: base.tags.clone(),
@@ -1041,11 +1043,11 @@ impl EntryEditor {
                             icon_button(
                                 ElementId::NamedInteger("field-protected".into(), i as u64),
                                 if protected { Ph::Lock } else { Ph::LockOpen },
-                                if protected {
-                                    "Show custom field without protection"
-                                } else {
-                                    "Protect custom field"
-                                },
+                                format!(
+                                    "{} custom field {}",
+                                    if protected { "Unprotect" } else { "Protect" },
+                                    i + 1
+                                ),
                             )
                             .selected(protected)
                             .on_click(move |_, window, cx| {
@@ -1063,7 +1065,7 @@ impl EntryEditor {
                             icon_button(
                                 ElementId::NamedInteger("field-remove".into(), i as u64),
                                 Ph::X,
-                                "Remove field",
+                                format!("Remove custom field {}", i + 1),
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if i < this.custom.len() {
@@ -1103,18 +1105,19 @@ impl EntryEditor {
                 .items_center()
                 .child(Tag::secondary().child(tag.clone()))
                 .child(
-                    Button::new(ElementId::NamedInteger("tag-remove".into(), i as u64))
-                        .ghost()
-                        .xsmall()
-                        .icon(icon(Ph::X))
-                        .accessibility_label("Remove tag")
-                        .tooltip("Remove tag")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if i < this.tags.len() {
-                                this.tags.remove(i);
-                            }
-                            cx.notify();
-                        })),
+                    icon_button(
+                        ElementId::NamedInteger("tag-remove".into(), i as u64),
+                        Ph::X,
+                        format!("Remove tag {}", i + 1),
+                    )
+                    .xsmall()
+                    .tooltip("Remove tag")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if i < this.tags.len() {
+                            this.tags.remove(i);
+                        }
+                        cx.notify();
+                    })),
                 )
         });
         v_flex()
@@ -1156,7 +1159,7 @@ impl EntryEditor {
                     icon_button(
                         ElementId::NamedInteger("attachment-remove".into(), i as u64),
                         Ph::X,
-                        "Remove attachment",
+                        format!("Remove attachment {}", i + 1),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.remove_attachment(&name, cx))),
                 )
@@ -1212,7 +1215,7 @@ impl EntryEditor {
 }
 
 impl Render for EntryEditor {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (border, danger) = (theme.border, theme.danger);
         let is_new = matches!(self.target, Target::New { .. });
@@ -1310,10 +1313,11 @@ impl Render for EntryEditor {
         let attachments = self.render_attachments(cx);
         let group = self.render_group_picker(cx);
 
-        v_flex()
+        let content = v_flex()
             .id("entry-editor")
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .p_6()
             .gap_5()
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
@@ -1330,6 +1334,7 @@ impl Render for EntryEditor {
                     .border_b_1()
                     .border_color(border)
                     .items_center()
+                    .debug_selector(|| "editor-heading".into())
                     .child(icon_tile(if is_new { Ph::Plus } else { Ph::PencilSimple }, 36., cx))
                     .child(
                         div()
@@ -1389,9 +1394,12 @@ impl Render for EntryEditor {
                     )
                     .into_any_element(),
                     self.row("Attachments", attachments, cx).into_any_element(),
-                    self.row("Group", h_flex().child(group), cx).into_any_element(),
+                    self.row("Group", h_flex().child(group), cx)
+                        .debug_selector(|| "editor-group".into())
+                        .into_any_element(),
                 ],
                 cx,
-            ))
+            ));
+        crate::theme::pane_viewport("editor-viewport", window, 0, &self.scroll, content)
     }
 }

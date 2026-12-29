@@ -16,14 +16,15 @@ use gpui_component::progress::Progress;
 use gpui_component::table::TableRow;
 use gpui_component::{ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, h_flex, v_flex};
 
+use oxidevault_access::protocol::{PairingUse, Role};
+
 use super::copy::CopyText;
 use super::{
     Action, CardKey, Cells, Col, Panel, ProjectName, arguments_text, changed_text, compact_empty, display_text,
     environment_scope, group, masking_text, reserved_choice, table, tagged, use_text,
 };
-use crate::access::{ProjectRequest, PromptSummary, RunSummary};
+use crate::access::{ApprovalId, ProjectRequest, PromptSummary, RunSummary};
 use crate::theme::hint;
-use oxidevault_access::protocol::{PairingUse, Role};
 
 /// What the checkout row says about where it came from.
 const CHECKOUT_NOTE: &str = "Read from the project folder. Treat it as a hint, not a check.";
@@ -62,7 +63,75 @@ pub(super) fn pairing_use_text(pairing_use: PairingUse) -> &'static str {
 const COLS: [Col; 2] = [Col::flex(110.), Col::Flex { min: 160., grow: 2. }];
 const HEADS: [(&str, Col); 2] = [("Key", COLS[0]), ("Source", COLS[1])];
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct DecisionView {
+    request: ApprovalId,
+    button: usize,
+    size: gpui::Size<gpui::Pixels>,
+}
+
 impl Panel {
+    /// The click that foregrounds the window is never consent. GPUI also sends
+    /// keyboard clicks to a focused button after scrolling it out of view.
+    pub(super) fn approval_click(&self, event: &ClickEvent) -> bool {
+        match event {
+            ClickEvent::Keyboard(key) => {
+                let view = self.scroll.bounds();
+                view.contains(&key.bounds.origin) && view.contains(&key.bounds.bottom_right())
+            }
+            _ => !event.first_focus(),
+        }
+    }
+
+    pub(super) fn page_decision(&mut self, event: &gpui::KeyDownEvent, _: &mut gpui::Window, cx: &mut Context<Self>) {
+        // Leave a few lines of context between pages of a long command.
+        let page = self.scroll.bounds().size.height * 0.9;
+        let delta = match event.keystroke.key.as_str() {
+            "pageup" => page,
+            "pagedown" => -page,
+            _ => return,
+        };
+        let offset = self.scroll.offset();
+        self.scroll.set_offset(gpui::point(offset.x, offset.y + delta));
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// Reveal the focused decision once per focus or viewport change. A timer tick must
+    /// never pull someone back down while they scroll up to inspect the command.
+    fn decision_marker(&self, request: ApprovalId) -> impl IntoElement {
+        let buttons = [self.deny.clone(), self.allow_for.clone(), self.allow_once.clone()];
+        let previous = self.decision_view.clone();
+        let scroll = self.scroll.clone();
+        gpui::canvas(
+            move |bounds, window, _| {
+                let view = scroll.bounds();
+                let current = buttons
+                    .iter()
+                    .position(|button| button.is_focused(window))
+                    .map(|button| DecisionView {
+                        request,
+                        button,
+                        size: view.size,
+                    });
+                if previous.replace(current) == current || current.is_none() || view.size.height <= px(0.) {
+                    return;
+                }
+                let below = bounds.bottom() - view.bottom() + px(12.);
+                let above = bounds.top() - view.top() - px(12.);
+                let shift = below.max(px(0.)) + above.min(px(0.));
+                if shift != px(0.) {
+                    let offset = scroll.offset();
+                    scroll.set_offset(gpui::point(offset.x, offset.y - shift));
+                    window.refresh();
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full()
+    }
+
     /// How many requests wait for the person: the visible card, those behind it, the project
     /// requests and the folder in the picker.
     pub(super) fn waiting_count(&self) -> usize {
@@ -308,6 +377,8 @@ impl Panel {
     /// each key and where its value comes from. Every path, program and argument is shown
     /// whole, with control and bidirectional characters escaped.
     fn pending(&self, request: &PromptSummary, cx: &Context<Self>) -> Div {
+        use gpui::InteractiveElement as _;
+
         let id = request.id;
         let muted = cx.theme().muted_foreground;
         let selected = self
@@ -567,7 +638,10 @@ impl Panel {
                     }))
                     .child(
                         h_flex()
+                            .relative()
                             .gap_2()
+                            .on_key_down(cx.listener(Self::page_decision))
+                            .child(self.decision_marker(id))
                             .child(tagged(
                                 "access-deny",
                                 Button::new("access-deny")
@@ -586,12 +660,12 @@ impl Panel {
                                     tagged(
                                         "access-allow-for",
                                         Button::new("access-allow-for")
+                                            .track_focus(&self.allow_for)
                                             .label("Allow for…")
                                             .selected(timed_open)
                                             .disabled(guarded)
                                             .on_click(cx.listener(move |panel, event: &ClickEvent, window, cx| {
-                                                // The click that brought the window forward is not a choice.
-                                                if event.first_focus() {
+                                                if !panel.approval_click(event) {
                                                     return;
                                                 }
                                                 panel.toggle_timed(id, window, cx);
@@ -604,13 +678,13 @@ impl Panel {
                                 tagged(
                                     "access-allow",
                                     Button::new("access-allow")
+                                        .track_focus(&self.allow_once)
                                         .primary()
                                         .label(answer)
                                         // Greyed out while the guard runs. Deny stays available.
                                         .disabled(!chosen || guarded)
                                         .on_click(cx.listener(move |panel, event: &ClickEvent, _, cx| {
-                                            // The click that brought the window forward is not an answer.
-                                            if panel.state.allow_guarded || event.first_focus() {
+                                            if panel.state.allow_guarded || !panel.approval_click(event) {
                                                 return;
                                             }
                                             cx.emit(Action::Decide {
@@ -755,8 +829,8 @@ impl Panel {
                                     .label("Add")
                                     // Greyed out while the guard runs. Not now stays available.
                                     .disabled(guarded)
-                                    .on_click(cx.listener(move |panel, _, _, cx| {
-                                        if panel.state.add_guarded.contains(&id) {
+                                    .on_click(cx.listener(move |panel, event: &ClickEvent, _, cx| {
+                                        if panel.state.add_guarded.contains(&id) || !panel.approval_click(event) {
                                             return;
                                         }
                                         cx.emit(Action::ConfirmProject(id));

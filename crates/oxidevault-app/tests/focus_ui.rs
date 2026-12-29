@@ -141,6 +141,47 @@ async fn tab_stays_inside_the_change_key_dialog(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn change_key_actions_stay_reachable_after_validation_and_resize(cx: &mut TestAppContext) {
+    use gpui_component::{Theme, ThemeMode};
+    use oxidevault_app::dialogs::Prompt;
+
+    let _guard = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_dir, path) = scratch_vault();
+    let (app, cx) = open_app(path, cx);
+    let session = unlock(&app, FIXTURE_PASSWORD, cx).expect("unlocked");
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        cx.update(|_, cx| Theme::change(mode, None, cx));
+        session.update(cx, |s, cx| s.set_prompt(Some(Prompt::ChangeKey), cx));
+        cx.run_until_parked();
+        for (width, height) in [(800., 600.), (960., 720.), (1120., 720.), (800., 600.)] {
+            let size = gpui::size(gpui::px(width), gpui::px(height));
+            cx.simulate_resize(size);
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let ok = cx.debug_bounds("change-key-ok").expect("change master key");
+            cx.simulate_click(ok.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let view = gpui::Bounds::new(gpui::Point::default(), size);
+            let error = cx.debug_bounds("dialog-error").expect("empty form refused");
+            let cancel = cx.debug_bounds("change-key-cancel").expect("cancel");
+            let ok = cx.debug_bounds("change-key-ok").expect("change master key");
+            assert!(cancel.right() <= ok.left() && error.bottom() <= cancel.top());
+            for bounds in [cancel, ok, error] {
+                assert!(
+                    view.contains(&bounds.origin) && view.contains(&bounds.bottom_right()),
+                    "{bounds:?} in {view:?}"
+                );
+            }
+        }
+        // From the password, traverse reveal, confirmation and key file to Cancel.
+        traverse(cx, 4);
+        activate(cx);
+        cx.run_until_parked();
+        assert!(session.read_with(cx, |s, _| s.prompt.is_none()));
+    }
+}
+
+#[gpui::test]
 async fn tab_keeps_escape_working_in_the_palette_and_generator(cx: &mut TestAppContext) {
     let _guard = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (_dir, path) = scratch_vault();
@@ -238,4 +279,185 @@ async fn sidebar_group_disclosure_skips_hidden_children_without_changing_scope(c
         prefs::Prefs::load().tags_collapsed,
         "Tags immediately follows the collapsed group"
     );
+}
+
+#[gpui::test]
+async fn folder_startup_enter_activates_only_the_focused_button(cx: &mut TestAppContext) {
+    let _guard = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_dir, path) = scratch_vault();
+    let (app, cx) = open_app(path, cx);
+    let session = unlock(&app, FIXTURE_PASSWORD, cx).expect("unlocked");
+    for save in [false, true] {
+        cx.dispatch_action(actions::Preferences);
+        cx.run_until_parked();
+        // Three appearances, then Expanded and Collapsed.
+        cx.simulate_keystrokes("tab tab tab tab");
+        activate(cx);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("save-folders").is_some(), "selection is pending");
+        assert!(!prefs::Prefs::load().folders_collapsed);
+        // Four idle timers, four clipboard timers, two switches, cancel and save.
+        for _ in 0..if save { 12 } else { 11 } {
+            cx.simulate_keystrokes("tab");
+        }
+        activate(cx);
+        cx.run_until_parked();
+        assert!(session.read_with(cx, |s, _| s.prompt.is_none()), "closed");
+        assert_eq!(prefs::Prefs::load().folders_collapsed, save);
+    }
+}
+
+#[gpui::test]
+async fn preferences_returns_to_search_after_keyboard_dismissal(cx: &mut TestAppContext) {
+    let _guard = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_dir, path) = scratch_vault();
+    let (app, cx) = open_app(path, cx);
+    let session = unlock(&app, FIXTURE_PASSWORD, cx).expect("unlocked");
+    let search = cx.update(|w, cx| w.focused(cx).expect("initial search"));
+    cx.dispatch_action(actions::Preferences);
+    cx.run_until_parked();
+    traverse(cx, 4);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.update(|w, _| search.is_focused(w)));
+    cx.simulate_input("mail account");
+    cx.run_until_parked();
+    assert_eq!(session.read_with(cx, |s, _| s.results.len()), 1);
+    session.update(cx, Session::lock);
+    cx.run_until_parked();
+    assert!(!cx.update(|w, _| search.is_rendered(w)));
+    unlock(&app, FIXTURE_PASSWORD, cx).expect("unlock regained focus");
+}
+
+#[gpui::test]
+async fn sidebar_sibling_folders_keep_focus_and_independent_disclosure(cx: &mut TestAppContext) {
+    use oxidevault_core::{GroupId, GroupNode, SearchScope};
+
+    fn folder(children: Vec<GroupNode>) -> GroupNode {
+        GroupNode {
+            id: GroupId::new(),
+            name: "Same name".into(),
+            entry_count: 0,
+            is_recycle_bin: false,
+            children,
+        }
+    }
+    fn locate(cx: &mut VisualTestContext, selector: &'static str) -> gpui::Bounds<gpui::Pixels> {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.debug_bounds(selector).expect(selector)
+    }
+
+    let _guard = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_dir, path) = scratch_vault();
+    let (app, cx) = open_app(path, cx);
+    let session = unlock(&app, FIXTURE_PASSWORD, cx).expect("unlocked");
+    cx.simulate_resize(gpui::size(gpui::px(800.), gpui::px(600.)));
+    session.update(cx, |s, cx| {
+        s.tree = Some(folder(vec![
+            folder(vec![folder(vec![])]),
+            folder(vec![folder(vec![]), folder(vec![])]),
+        ]));
+        s.tags = vec!["synthetic".into()];
+        cx.notify();
+    });
+    let expanded = locate(cx, "tags-heading").top();
+    let first = locate(cx, "folder-toggle-1").center();
+    cx.simulate_click(first, gpui::Modifiers::none());
+    let one_hidden = locate(cx, "tags-heading").top();
+    assert!(one_hidden < expanded);
+    let second = locate(cx, "folder-toggle-2").center();
+    cx.simulate_click(second, gpui::Modifiers::none());
+    let both_hidden = locate(cx, "tags-heading").top();
+    assert!(both_hidden < one_hidden);
+    assert!(cx.debug_bounds("folder-depth-2").is_none());
+    let focused = cx.update(|window, cx| window.focused(cx).expect("collapsed disclosure"));
+    let tags = locate(cx, "tags-heading").center();
+    cx.simulate_click(tags, gpui::Modifiers::none());
+    session.update(cx, |_, cx| cx.notify());
+    assert_eq!(locate(cx, "tags-heading").top(), both_hidden);
+    assert!(prefs::Prefs::load().tags_collapsed);
+    cx.simulate_click(second, gpui::Modifiers::none());
+    assert_eq!(locate(cx, "tags-heading").top(), one_hidden);
+    cx.simulate_click(second, gpui::Modifiers::none());
+    assert_eq!(locate(cx, "tags-heading").top(), both_hidden);
+    assert!(cx.update(|window, _| focused.is_focused(window)));
+    activate(cx);
+    assert_eq!(locate(cx, "tags-heading").top(), one_hidden);
+    cx.simulate_keystrokes("tab");
+    assert!(!cx.update(|window, _| focused.is_focused(window)));
+    cx.simulate_click(second, gpui::Modifiers::none());
+    assert_eq!(locate(cx, "tags-heading").top(), both_hidden);
+    assert!(cx.update(|window, _| focused.is_focused(window)));
+    activate(cx);
+    assert_eq!(locate(cx, "tags-heading").top(), one_hidden);
+    cx.simulate_click(first, gpui::Modifiers::none());
+    assert_eq!(locate(cx, "tags-heading").top(), expanded);
+    assert!(prefs::Prefs::load().tags_collapsed);
+    assert!(!prefs::Prefs::load().folders_collapsed);
+    assert_eq!(session.read_with(cx, |s, _| s.scope.clone()), SearchScope::All);
+}
+
+#[gpui::test]
+async fn sidebar_tag_focus_stays_on_the_same_tag_after_insertion(cx: &mut TestAppContext) {
+    let _guard = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_dir, path) = scratch_vault();
+    let (app, cx) = open_app(path, cx);
+    let session = unlock(&app, FIXTURE_PASSWORD, cx).expect("unlocked");
+    session.update(cx, |s, cx| {
+        s.tags = vec!["blue".into(), "green".into()];
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-f shift-tab shift-tab shift-tab");
+    let original = cx.update(|window, cx| window.focused(cx).expect("last tag"));
+    session.update(cx, |s, cx| {
+        s.tags.insert(0, "amber".into());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.update(|window, _| original.is_focused(window)));
+    activate(cx);
+    cx.run_until_parked();
+    assert_eq!(
+        session.read_with(cx, |s, _| s.scope.clone()),
+        oxidevault_core::SearchScope::Tag("green".into())
+    );
+}
+
+#[gpui::test]
+async fn preferences_returns_to_shell_when_the_invoking_tag_disappears(cx: &mut TestAppContext) {
+    let _guard = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_dir, path) = scratch_vault();
+    let (app, cx) = open_app(path, cx);
+    let session = unlock(&app, FIXTURE_PASSWORD, cx).expect("unlocked");
+    let shell = app.read_with(cx, |app, cx| {
+        app.shell().expect("shell").read(cx).focus_handle().clone()
+    });
+    let search = cx.update(|window, cx| window.focused(cx).expect("initial search"));
+    session.update(cx, |s, cx| {
+        s.tags = vec!["blue".into(), "green".into()];
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-f shift-tab shift-tab shift-tab");
+    let tag = cx.update(|window, cx| window.focused(cx).expect("last tag"));
+    cx.dispatch_action(actions::Preferences);
+    cx.run_until_parked();
+    assert!(cx.update(|window, _| tag.is_rendered(window) && !tag.is_focused(window)));
+
+    session.update(cx, |s, cx| {
+        s.tags.retain(|tag| tag != "green");
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(!cx.update(|window, _| tag.is_rendered(window)));
+    assert!(session.read_with(cx, |s, _| s.prompt.is_some()));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(session.read_with(cx, |s, _| s.prompt.is_none()));
+    assert!(cx.update(|window, _| shell.is_focused(window)));
+    cx.simulate_keystrokes("cmd-f");
+    cx.run_until_parked();
+    assert!(cx.update(|window, _| search.is_focused(window)));
 }

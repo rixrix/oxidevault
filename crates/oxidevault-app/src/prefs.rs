@@ -72,6 +72,8 @@ pub struct Prefs {
     pub list_width: u32,
     /// The sidebar's tags section is folded away.
     pub tags_collapsed: bool,
+    /// Initial disclosure of nested folders, applied only on vault open.
+    pub folders_collapsed: bool,
 }
 
 impl Default for Prefs {
@@ -88,6 +90,7 @@ impl Default for Prefs {
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
             list_width: DEFAULT_LIST_WIDTH,
             tags_collapsed: false,
+            folders_collapsed: false,
         }
     }
 }
@@ -169,6 +172,7 @@ impl Prefs {
                         prefs.list_width = width;
                     }
                 }
+                Some(("folders_collapsed", v)) => prefs.folders_collapsed = v == "1",
                 Some(("tags_collapsed", v)) => prefs.tags_collapsed = v == "1",
                 _ => {}
             }
@@ -235,10 +239,11 @@ impl Prefs {
                 self.idle_minutes, self.clipboard_seconds
             )
             + &format!(
-                "sidebar_width={}\nlist_width={}\ntags_collapsed={}\n",
+                "sidebar_width={}\nlist_width={}\ntags_collapsed={}\nfolders_collapsed={}\n",
                 self.sidebar_width,
                 self.list_width,
-                u8::from(self.tags_collapsed)
+                u8::from(self.tags_collapsed),
+                u8::from(self.folders_collapsed)
             );
         // A short write must leave the previous timers and other preferences usable.
         let mut pending = NamedTempFile::new_in(dir)?;

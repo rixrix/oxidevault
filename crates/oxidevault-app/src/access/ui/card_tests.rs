@@ -815,8 +815,13 @@ fn a_new_card_puts_the_focus_on_deny_so_no_allow_control_keeps_it(cx: &mut TestA
 #[gpui::test]
 fn enter_on_a_fresh_card_denies_it(cx: &mut TestAppContext) {
     let (_, log, cx) = open(plain_run(), cx);
+    press_key("enter", cx);
+    assert_eq!(*log.borrow(), ["decide false"]);
+}
+
+fn press_key(key: &'static str, cx: &mut VisualTestContext) {
     // The button activates on the key going down and up, as the toolkit's own tests drive it.
-    let keystroke = gpui::Keystroke::parse("enter").expect("key");
+    let keystroke = gpui::Keystroke::parse(key).expect("key");
     cx.simulate_event(gpui::KeyDownEvent {
         keystroke: keystroke.clone(),
         is_held: false,
@@ -824,6 +829,123 @@ fn enter_on_a_fresh_card_denies_it(cx: &mut TestAppContext) {
     });
     cx.simulate_event(gpui::KeyUpEvent { keystroke });
     draw(cx);
+}
+
+#[gpui::test]
+fn offscreen_approval_requires_returning_to_the_button(cx: &mut TestAppContext) {
+    for timed in [false, true] {
+        let card = run_card(
+            "/synthetic/example",
+            &["long argument ".repeat(130).as_str()],
+            "/synthetic/project",
+        );
+        let (panel, log, cx) = open(waiting(card), cx);
+        cx.simulate_resize(gpui::size(gpui::px(800.), gpui::px(600.)));
+        draw(cx);
+        draw(cx);
+        let selector = if timed {
+            click("access-allow-for", cx);
+            click("access-lifetime-15m", cx);
+            "access-allow-for-confirm"
+        } else {
+            "access-allow"
+        };
+        assert!(cx.update(|window, cx| panel.read(cx).deny.is_focused(window)));
+        cx.simulate_keystrokes("tab tab");
+        draw(cx);
+        assert!(cx.update(|window, cx| panel.read(cx).allow_once.is_focused(window)));
+        if timed {
+            // Keep working after lock, four presets, Custom, then the timed confirmation.
+            assert!(shown("access-lifetime-selected-15m", cx));
+            cx.simulate_keystrokes("tab tab tab tab tab tab tab");
+            draw(cx);
+        }
+        let focused = cx.update(|window, cx| window.focused(cx).expect("approval focus"));
+        let view = cx.debug_bounds("local-access-panel").expect("screen");
+        cx.simulate_keystrokes("pageup");
+        draw(cx);
+        draw(cx);
+        assert!(cx.debug_bounds(selector).expect("offscreen action").top() > view.bottom());
+        for key in ["enter", "space"] {
+            press_key(key, cx);
+            assert!(log.borrow().is_empty(), "{selector} answered offscreen on {key}");
+        }
+        cx.simulate_keystrokes("pagedown");
+        draw(cx);
+        assert!(cx.update(|window, _| focused.is_focused(window)));
+        let action = cx.debug_bounds(selector).expect("visible action");
+        assert!(view.contains(&action.origin) && view.contains(&action.bottom_right()));
+        assert!(log.borrow().is_empty());
+        press_key("enter", cx);
+        assert_eq!(
+            *log.borrow(),
+            [if timed { "allow-for 900 false" } else { "decide true" }]
+        );
+    }
+}
+
+#[gpui::test]
+fn long_request_keeps_decisions_reachable_across_resizes(cx: &mut TestAppContext) {
+    use gpui_component::{Theme, ThemeMode};
+
+    let project = format!("/synthetic/{}", "long-project-name/".repeat(42));
+    let card = run_card(
+        "/synthetic/example",
+        &["a long argument ".repeat(50).as_str()],
+        &project,
+    );
+    let (panel, log, cx) = open(waiting(card), cx);
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        cx.update(|_, cx| Theme::change(mode, None, cx));
+        for (width, height) in [(800., 600.), (960., 720.), (1120., 720.)] {
+            cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
+            draw(cx);
+            draw(cx);
+            let view = cx.debug_bounds("local-access-panel").expect("screen");
+            let card = cx.debug_bounds("access-pending").expect("same request");
+            assert!(card.size.height > view.size.height);
+            assert_eq!(said(&panel, "approval-project", cx), Some(display_text(&project)));
+            let [deny, timed, once] = ["access-deny", "access-allow-for", "access-allow"].map(|selector| {
+                let button = cx.debug_bounds(selector).expect("decision");
+                assert!(
+                    view.contains(&button.origin) && view.contains(&button.bottom_right()),
+                    "{selector} {button:?} in {view:?}"
+                );
+                button
+            });
+            assert!(deny.right() <= timed.left() && timed.right() <= once.left());
+            assert!(cx.update(|window, cx| panel.read(cx).deny.is_focused(window)));
+            cx.simulate_keystrokes("tab");
+            assert!(cx.update(|window, cx| panel.read(cx).allow_for.is_focused(window)));
+            cx.simulate_keystrokes("tab");
+            assert!(cx.update(|window, cx| panel.read(cx).allow_once.is_focused(window)));
+            cx.simulate_keystrokes("shift-tab shift-tab");
+            assert!(cx.update(|window, cx| panel.read(cx).deny.is_focused(window)));
+            assert!(log.borrow().is_empty());
+        }
+    }
+    cx.simulate_resize(gpui::size(gpui::px(800.), gpui::px(600.)));
+    draw(cx);
+    draw(cx);
+    // Redrawing while reading must not pull the command back out of view.
+    let before = cx.debug_bounds("approval-program").expect("program");
+    cx.simulate_keystrokes("pageup");
+    draw(cx);
+    draw(cx);
+    assert!(cx.debug_bounds("approval-program").expect("program").top() > before.top());
+    cx.simulate_keystrokes("pagedown");
+    draw(cx);
+    cx.simulate_keystrokes("tab");
+    press_key("enter", cx);
+    assert!(shown("access-allow-for-open", cx));
+    cx.simulate_keystrokes("shift-tab");
+    click("access-allow-for", cx);
+    assert!(!shown("access-allow-for-open", cx));
+    click("access-allow-for", cx);
+    assert!(shown("access-allow-for-open", cx));
+    click("access-allow-for", cx);
+    assert!(log.borrow().is_empty());
+    press_key("enter", cx);
     assert_eq!(*log.borrow(), ["decide false"]);
 }
 
@@ -908,6 +1030,70 @@ fn card_buttons(cx: &mut VisualTestContext) -> Vec<gpui::Bounds<gpui::Pixels>> {
                 .unwrap_or_else(|| panic!("missing {selector}"))
         })
         .to_vec()
+}
+
+#[test]
+fn access_speech_omits_the_request_and_error_text() {
+    for (text, failed, expected) in [
+        ("Denied: synthetic marker.", false, "Request denied."),
+        ("Denied the request.", false, "Request denied."),
+        (
+            "Error synthetic marker",
+            true,
+            "Local access action failed. Review the message.",
+        ),
+        ("Enabled synthetic marker", false, "Local access updated."),
+    ] {
+        let notice = super::Notice {
+            text: text.into(),
+            failed,
+        };
+        assert_eq!(notice.spoken(), expected);
+        let crate::notify_ui::Notice::Result { spoken, .. } = notice.into_notification() else {
+            panic!("result")
+        };
+        assert_eq!(spoken, Some(expected));
+    }
+}
+
+#[gpui::test]
+fn access_announcements_change_once_per_decision_and_stay_quiet_during_countdown(cx: &mut TestAppContext) {
+    let (panel, _, cx) = open(settled_run(), cx);
+    let mut sequence = panel.read_with(cx, |panel, _| panel.notice_sequence);
+    for (failed, expected) in [
+        (false, "Request denied."),
+        (false, "Request denied."),
+        (true, "Local access action failed. Review the message."),
+    ] {
+        panel.update(cx, |panel, cx| {
+            panel.set_notice(
+                Some(Notice {
+                    text: "Denied: synthetic-private-label.".into(),
+                    failed,
+                }),
+                cx,
+            );
+        });
+        sequence += 1;
+        draw(cx);
+        for seconds in [15, 14, 13] {
+            let mut state = settled_run();
+            state.remaining = Some(Duration::from_secs(seconds));
+            panel.update(cx, |panel, cx| panel.set_state(state, cx));
+            draw(cx);
+            panel.read_with(cx, |panel, _| {
+                assert_eq!(panel.notice_sequence, sequence);
+                assert!(!panel.notice_pending);
+                assert_eq!(panel.notice.as_ref().expect("decision").spoken(), expected);
+            });
+        }
+    }
+    panel.update(cx, |panel, cx| panel.set_notice(None, cx));
+    draw(cx);
+    panel.read_with(cx, |panel, _| {
+        assert!(panel.notice.is_none());
+        assert_eq!(panel.notice_sequence, sequence);
+    });
 }
 
 /// [FR-32]: while a card is shown its buttons keep their bounds when a notice appears and
@@ -1324,6 +1510,89 @@ fn the_checkout_row_is_in_the_first_frame_of_its_card(cx: &mut TestAppContext) {
     draw(cx);
     assert_eq!(card_buttons(cx), before);
     assert!(shown("approval-checkout", cx));
+}
+
+#[gpui::test]
+fn pairing_comparison_is_unavailable_behind_a_cover_or_confirmation(cx: &mut TestAppContext) {
+    let (panel, log, cx) = open(
+        ViewState {
+            enabled: true,
+            pairing_code: Some("123456".into()),
+            ..Default::default()
+        },
+        cx,
+    );
+    let available = |cx: &VisualTestContext| panel.read_with(cx, |panel, _| panel.pairing_code().is_some());
+    assert!(available(cx));
+    // The idle cover preserves the panel without drawing another frame of it.
+    panel.update(cx, |panel, _| panel.covered = true);
+    assert!(!available(cx));
+    panel.update(cx, |panel, cx| {
+        panel.covered = false;
+        panel.request_removal(
+            Action::Revoke {
+                id: "sample-id".into(),
+                label: "sample".into(),
+            },
+            cx,
+        );
+    });
+    assert!(shown("access-confirm", cx));
+    assert!(!available(cx));
+    cx.simulate_keystrokes("escape");
+    assert!(!shown("access-confirm", cx));
+    assert!(available(cx));
+    assert!(log.borrow().is_empty());
+}
+
+#[gpui::test]
+fn pairing_comparison_requires_the_current_code_in_the_rendered_panel(cx: &mut TestAppContext) {
+    let state = |code: Option<&str>| ViewState {
+        enabled: true,
+        pairing_code: code.map(str::to_owned),
+        ..Default::default()
+    };
+    let (panel, _, cx) = open(state(Some("123456")), cx);
+    let matches =
+        |code: &str, cx: &VisualTestContext| panel.read_with(cx, |panel, _| panel.pairing_code() == Some(code));
+    assert!(shown("pairing-code", cx));
+    assert!(matches("123456", cx));
+    assert!(!matches("654321", cx));
+
+    // A matching code can still be in the tree while the panel clips the line.
+    let line = cx.debug_bounds("pairing-code").expect("comparison");
+    cx.simulate_resize(gpui::size(gpui::px(1100.), line.center().y));
+    draw(cx);
+    let view = cx.debug_bounds("local-access-panel").expect("screen");
+    let clipped = cx.debug_bounds("pairing-code").expect("comparison still in layout");
+    assert!(clipped.bottom() > view.bottom());
+    assert!(!matches("123456", cx));
+    cx.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(2600.)));
+    draw(cx);
+    assert!(matches("123456", cx));
+
+    // Once the guide is complete only the Clients tab draws the comparison.
+    panel.update(cx, |panel, cx| {
+        panel.setup_done = true;
+        panel.select_tab(Tab::Projects, cx);
+        cx.notify();
+    });
+    assert!(!shown("pairing-code", cx));
+    assert!(!matches("123456", cx));
+    panel.update(cx, |panel, cx| panel.select_tab(Tab::Clients, cx));
+    assert!(shown("pairing-code", cx));
+    assert!(matches("123456", cx));
+
+    panel.update(cx, |panel, cx| {
+        panel.set_state(state(Some("654321")), cx);
+        assert!(panel.pairing_code().is_none(), "replacement has not been drawn yet");
+    });
+    assert!(shown("pairing-code", cx));
+    assert!(!matches("123456", cx));
+    assert!(matches("654321", cx));
+    panel.update(cx, |panel, cx| panel.set_state(state(None), cx));
+    assert!(!shown("pairing-code", cx));
+    assert!(!matches("654321", cx));
 }
 
 /// [FR-34]: a pairing card says **Pair** and how long the pairing lasts, true of every

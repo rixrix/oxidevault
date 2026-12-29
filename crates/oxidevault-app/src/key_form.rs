@@ -212,7 +212,7 @@ impl Render for KeyForm {
                     .gap_2()
                     .items_center()
                     .child(label("Password"))
-                    .child(div().flex_1().child(Input::new(&self.password)))
+                    .child(div().flex_1().child(Input::new(&self.password).aria_label("New password")))
                     .child(
                         icon_button(
                             "key-reveal",
@@ -227,7 +227,7 @@ impl Render for KeyForm {
                     .gap_2()
                     .items_center()
                     .child(label("Confirm"))
-                    .child(div().flex_1().child(Input::new(&self.confirm)))
+                    .child(div().flex_1().child(Input::new(&self.confirm).aria_label("Confirm password")))
                     // Same width as the reveal button above, so the two boxes line up.
                     .child(div().w(px(28.)).flex_none()),
             )
@@ -255,7 +255,7 @@ impl Render for KeyForm {
                     )
                     .when(has_key_file, |row| {
                         row.child(
-                            Button::new("key-file-clear")
+                            Button::new("key-file-clear").accessibility_label("Clear key file")
                                 .ghost()
                                 .small()
                                 .icon(icon(Ph::X))
@@ -268,7 +268,7 @@ impl Render for KeyForm {
                     })
                     .child(
                         div().debug_selector(|| "key-file-choose".into()).child(
-                            Button::new("key-file-choose")
+                            Button::new("key-file-choose").accessibility_label("Choose key file")
                                 .small()
                                 .icon(icon(Ph::File))
                                 .label("Choose…")

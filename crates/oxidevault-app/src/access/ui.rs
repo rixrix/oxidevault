@@ -257,6 +257,26 @@ pub(crate) struct Notice {
     pub failed: bool,
 }
 
+impl Notice {
+    pub(crate) fn into_notification(self) -> crate::notify_ui::Notice {
+        crate::notify_ui::Notice::Result {
+            spoken: Some(self.spoken()),
+            message: self.text.into(),
+            failed: self.failed,
+        }
+    }
+
+    fn spoken(&self) -> &'static str {
+        if self.failed {
+            "Local access action failed. Review the message."
+        } else if self.text.starts_with("Denied:") || self.text == "Denied the request." {
+            "Request denied."
+        } else {
+            "Local access updated."
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Tab {
     Projects,
@@ -338,6 +358,7 @@ pub(crate) struct Panel {
     state: ViewState,
     notice: Option<Notice>,
     notice_pending: bool,
+    notice_sequence: u64,
     notifications: crate::notify_ui::Notifications,
     tab: Tab,
     opened: Option<ProjectKey>,
@@ -347,6 +368,9 @@ pub(crate) struct Panel {
     cancel_focus: FocusHandle,
     /// Names of the copy controls in the frame being drawn, so they can be enumerated.
     copy_controls: RefCell<Vec<String>>,
+    /// Track the whole comparison line inside the viewport without retaining its text.
+    #[cfg(any(test, debug_assertions))]
+    pairing_visible: Rc<Cell<bool>>,
     /// Text of the labelled facts in the frame being drawn, by selector.
     texts: RefCell<BTreeMap<String, String>>,
     /// Every control that can be disabled in the frame being drawn.
@@ -363,6 +387,9 @@ pub(crate) struct Panel {
     card_order: RefCell<Vec<CardKey>>,
     /// The keyboard focus of **Deny** on the visible card.
     deny: FocusHandle,
+    allow_for: FocusHandle,
+    allow_once: FocusHandle,
+    decision_view: Rc<Cell<Option<waiting::DecisionView>>>,
     /// Worktree and branch of the visible run card's folder, read once when the card appeared.
     checkout: Option<(ApprovalId, super::checkout::Checkout)>,
     /// The card whose folder has been read, whether or not it held a checkout, so a folder
@@ -784,6 +811,7 @@ impl Panel {
             state,
             notice: None,
             notice_pending: false,
+            notice_sequence: 0,
             notifications: Default::default(),
             tab: Tab::Projects,
             opened: None,
@@ -792,6 +820,8 @@ impl Panel {
             removal_focus: cx.focus_handle(),
             cancel_focus: cx.focus_handle(),
             copy_controls: RefCell::default(),
+            #[cfg(any(test, debug_assertions))]
+            pairing_visible: Rc::default(),
             texts: RefCell::default(),
             gates: RefCell::default(),
             track: None,
@@ -800,6 +830,9 @@ impl Panel {
             pinned_browsers: BTreeMap::new(),
             card_order: RefCell::default(),
             deny: cx.focus_handle(),
+            allow_for: cx.focus_handle(),
+            allow_once: cx.focus_handle(),
+            decision_view: Rc::default(),
             checkout: None,
             checkout_read: None,
             absent_open: false,
@@ -885,6 +918,10 @@ impl Panel {
     }
 
     pub(crate) fn set_state(&mut self, state: ViewState, cx: &mut Context<Self>) {
+        #[cfg(any(test, debug_assertions))]
+        if self.state.pairing_code != state.pairing_code {
+            self.pairing_visible.set(false);
+        }
         // The lifetime choices belong to one card. Another card, or none, starts clean, so the
         // last choice is never remembered.
         if self.timed.as_ref().is_some_and(|timed| {
@@ -922,13 +959,21 @@ impl Panel {
     pub(crate) fn set_notice(&mut self, notice: Option<Notice>, cx: &mut Context<Self>) {
         self.notice = notice;
         self.notice_pending = self.notice.is_some();
+        if self.notice_pending {
+            self.notice_sequence = self.notice_sequence.wrapping_add(1);
+        }
         if self.notice.is_none() {
             self.notifications = Default::default();
         }
         cx.notify();
     }
 
+    #[cfg(any(test, debug_assertions))]
     pub(crate) fn pairing_code(&self) -> Option<&str> {
+        // An idle cover can preserve the last frame. A confirmation draws over it.
+        if self.covered || self.removal.is_some() || !self.pairing_visible.get() {
+            return None;
+        }
         self.state.pairing_code.as_deref()
     }
 
@@ -1237,6 +1282,8 @@ impl Render for Panel {
                 window.focus(target, cx);
             }
         }
+        #[cfg(any(test, debug_assertions))]
+        self.pairing_visible.set(false);
         self.copy_controls.borrow_mut().clear();
         self.texts.borrow_mut().clear();
         self.gates.borrow_mut().clear();
@@ -1324,10 +1371,10 @@ impl Render for Panel {
             .child(screen)
             .child(gpui::deferred(self.notifications.layers().into_any_element()))
             .child(crate::notify_ui::announcement(
-                "access-announcement",
+                ("access-announcement", self.notice_sequence),
                 self.notice
                     .as_ref()
-                    .map(|notice| notice.text.clone().into())
+                    .map(|notice| notice.spoken().into())
                     .unwrap_or_default(),
             ))
             .when_some(self.removal.as_ref(), |el, removal| {

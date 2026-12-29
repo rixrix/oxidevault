@@ -97,6 +97,7 @@ pub struct OxideVault {
     /// Message carried across a screen change, e.g. "Locked."
     notice: Option<SharedString>,
     announcement: Option<SharedString>,
+    announcement_sequence: u64,
     notifications: Notifications,
     activity: Activity,
     keys: Keys,
@@ -142,6 +143,7 @@ impl OxideVault {
             about_focus: cx.focus_handle(),
             notice: None,
             announcement: None,
+            announcement_sequence: 0,
             notifications: Notifications::default(),
             activity: Activity::new(cx.background_executor().now(), system_sleep_clock()),
             keys: Keys::default(),
@@ -310,6 +312,7 @@ impl OxideVault {
                 }),
                 cx.subscribe_in(session, window, |this, session, notice: &Notice, window, cx| {
                     if this.covered.is_none() && this.session().as_ref() == Some(session) {
+                        this.announcement_sequence = this.announcement_sequence.wrapping_add(1);
                         this.announcement = Some(this.notifications.show(notice, session.downgrade(), window, cx));
                         cx.notify();
                     }
@@ -559,6 +562,12 @@ impl OxideVault {
         self.announcement.as_deref()
     }
 
+    /// Identity of the current live notification, for headless checks.
+    #[doc(hidden)]
+    pub fn announcement_sequence(&self) -> u64 {
+        self.announcement_sequence
+    }
+
     fn status(&self, cx: &Context<Self>) -> SharedString {
         let current = match &self.screen {
             Screen::Locked(view) => view.read(cx).status(),
@@ -749,7 +758,7 @@ impl Render for OxideVault {
             .child(gpui::deferred(self.notifications.layers().into_any_element()))
             .child(announcement("vault-status-announcement", self.status(cx)))
             .child(announcement(
-                "vault-notice-announcement",
+                ("vault-notice-announcement", self.announcement_sequence),
                 self.announcement.clone().unwrap_or_default(),
             ))
             .on_action(cx.listener(|this, _: &About, window, cx| this.open_about(window, cx)))
@@ -1573,7 +1582,7 @@ impl OxideVault {
         } else if let Some(notice) = notice
             && let Some(session) = self.session()
         {
-            session.update(cx, |session, cx| session.notify_result(notice.text, notice.failed, cx));
+            session.update(cx, |_, cx| cx.emit(notice.into_notification()));
         }
     }
 

@@ -2,6 +2,7 @@
 //!
 //! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-17] [DES-DESKTOP]
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{Context, Div, InteractiveElement as _, ParentElement as _, Styled as _, Window, div};
 use gpui_component::button::Button;
 use gpui_component::switch::Switch;
@@ -12,7 +13,13 @@ use crate::prefs::{Appearance, CLIPBOARD_SECONDS, IDLE_MINUTES};
 use crate::session::Session;
 use crate::theme::hint;
 
-pub(crate) fn controls(body: Div, session: &Session, cx: &Context<Dialogs>) -> Div {
+pub(crate) fn controls(
+    body: Div,
+    session: &Session,
+    folder_choice: Option<bool>,
+    first: &gpui::FocusHandle,
+    cx: &Context<Dialogs>,
+) -> Div {
     let prefs = crate::prefs::Prefs::load();
     body.child("Appearance")
         .child(h_flex().gap_1().children(Appearance::ALL.map(|appearance| {
@@ -21,6 +28,7 @@ pub(crate) fn controls(body: Div, session: &Session, cx: &Context<Dialogs>) -> D
                 .child(
                     Button::new(gpui::SharedString::from(format!("appearance-{}", appearance.key())))
                         .small()
+                        .when(appearance == Appearance::System, |button| button.track_focus(first))
                         .selected(appearance == prefs.appearance)
                         .label(appearance.label())
                         .on_click(cx.listener(move |dialog, _, window, cx| {
@@ -28,6 +36,27 @@ pub(crate) fn controls(body: Div, session: &Session, cx: &Context<Dialogs>) -> D
                         })),
                 )
         })))
+        .child(
+            h_flex().gap_2().items_center().child("Folders").children(
+                [
+                    (false, "Expanded", "folders-expanded"),
+                    (true, "Collapsed", "folders-collapsed"),
+                ]
+                .map(|(collapsed, label, id)| {
+                    div().debug_selector(move || id.into()).child(
+                        Button::new(id)
+                            .small()
+                            .label(label)
+                            .selected(folder_choice.unwrap_or(prefs.folders_collapsed) == collapsed)
+                            .on_click(cx.listener(move |dialog, _, _, cx| {
+                                dialog.folder_choice = (collapsed != prefs.folders_collapsed).then_some(collapsed);
+                                cx.notify();
+                            })),
+                    )
+                }),
+            ),
+        )
+        .child(hint("Applies next time you open a vault.", cx))
         .child("Lock after inactivity")
         .child(h_flex().gap_1().children(IDLE_MINUTES.map(|minutes| {
             div().debug_selector(move || format!("idle-{minutes}")).child(

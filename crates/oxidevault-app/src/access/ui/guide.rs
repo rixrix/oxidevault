@@ -323,12 +323,20 @@ impl Panel {
             })
             .child(self.guide_command("pair-command-line", "pair", pair, cx))
             .when_some(self.state.pairing_code.as_ref(), |el, code| {
-                el.child(
-                    tagged("pairing-code", format!("Pairing code: {code}"))
-                        .text_sm()
-                        .font_weight(gpui::FontWeight::SEMIBOLD),
-                )
-                .child(hint(
+                let line = tagged("pairing-code", format!("Pairing code: {code}"))
+                    .text_sm()
+                    .font_weight(gpui::FontWeight::SEMIBOLD);
+                #[cfg(any(test, debug_assertions))]
+                let line = {
+                    let visible = self.pairing_visible.clone();
+                    line.on_children_prepainted(move |children, window, _| {
+                        let view = window.content_mask().bounds;
+                        visible.set(matches!(children.as_slice(), [text] if !text.is_empty()
+                            && text.left() >= view.left() && text.top() >= view.top()
+                            && text.right() <= view.right() && text.bottom() <= view.bottom()));
+                    })
+                };
+                el.child(line).child(hint(
                     "Compare this code with the one the client shows before you allow the pair.",
                     cx,
                 ))

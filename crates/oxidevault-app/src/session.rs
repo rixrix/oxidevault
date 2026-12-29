@@ -1080,6 +1080,10 @@ impl Session {
         cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
         self.clipboard_generation += 1;
         let generation = self.clipboard_generation;
+        // Titles and custom field names are vault data. Keep them out of
+        // speech and suppress a visual title containing the copied value.
+        let title = title.filter(|name| !name.contains(value.as_str()));
+        let label = if label.contains(value.as_str()) { "Field" } else { label };
         self.last_copied = Some(SecretString::new(value));
         let seconds = self.clipboard_seconds;
         let countdown = cx.new(|_| Countdown(seconds));
@@ -1089,6 +1093,7 @@ impl Session {
         };
         cx.emit(Notice::Copy {
             message: message.into(),
+            spoken: format!("{label} copied.").into(),
             generation,
             countdown: countdown.clone(),
         });
@@ -1141,6 +1146,7 @@ impl Session {
     pub(crate) fn notify_result(&mut self, message: impl Into<SharedString>, failed: bool, cx: &mut Context<Self>) {
         cx.emit(Notice::Result {
             message: message.into(),
+            spoken: None,
             failed,
         });
         cx.notify();

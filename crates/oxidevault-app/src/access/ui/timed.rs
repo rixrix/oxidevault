@@ -195,6 +195,7 @@ impl Panel {
             .items_center()
             .flex_wrap()
             .debug_selector(|| "access-lifetime-row".into())
+            .on_key_down(cx.listener(Self::page_decision))
             .children(PRESETS.iter().enumerate().map(|(index, (key, label))| {
                 choice(
                     format!("access-lifetime-{key}"),
@@ -227,8 +228,7 @@ impl Panel {
                     .label(confirm_label)
                     .disabled(confirm_disabled)
                     .on_click(cx.listener(|panel, event: &ClickEvent, _, cx| {
-                        // The click that brought the window forward is not an answer.
-                        if !event.first_focus() {
+                        if panel.approval_click(event) {
                             panel.confirm_timed(cx);
                         }
                     })),
@@ -409,8 +409,7 @@ impl Panel {
     }
 
     fn pick_lifetime(&mut self, lifetime: Lifetime, event: &ClickEvent, cx: &mut Context<Self>) {
-        // The click that brought the window forward is not a choice.
-        if event.first_focus() {
+        if !self.approval_click(event) {
             return;
         }
         if let Some(timed) = &mut self.timed {

@@ -42,6 +42,7 @@ fn every_icon_only_control_has_an_accessible_name(cx: &mut TestAppContext) {
         let mut edit = EntryEdit::from(s.detail.as_ref().expect("selected"));
         edit.url = "https://example.test".into();
         edit.notes = "synthetic".into();
+        edit.tags = vec!["first".into(), "second".into()];
         s.execute(Command::UpdateEntry { id, edit }, cx).expect("update");
         id
     });
@@ -62,7 +63,9 @@ fn every_icon_only_control_has_an_accessible_name(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         editor.update(cx, |editor, cx| {
             editor.add_custom_field("sample", "synthetic", true, window, cx);
+            editor.add_custom_field("other", "synthetic", false, window, cx);
             editor.add_attachment_bytes("sample.bin".into(), vec![1], cx);
+            editor.add_attachment_bytes("other.bin".into(), vec![2], cx);
         });
     });
     draw(cx);
@@ -102,6 +105,7 @@ fn every_icon_only_control_has_an_accessible_name(cx: &mut TestAppContext) {
         "reveal-field",
         "reveal-pass",
         "save-attachment",
+        "tag-remove",
     ];
     theme::ICON_CONTROLS.with_borrow(|controls| {
         assert_eq!(controls.iter().map(String::as_str).collect::<Vec<_>>(), expected);

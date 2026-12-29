@@ -86,6 +86,8 @@ pub struct EntryList {
     session: Entity<Session>,
     search: Entity<InputState>,
     scroll: UniformListScrollHandle,
+    last_layout: Option<(gpui::Size<gpui::Pixels>, usize)>,
+    selected_row: Option<usize>,
     /// Focus for the rows, which are not fields: the navigation keys work while it is held.
     focus_handle: FocusHandle,
 }
@@ -115,6 +117,8 @@ impl EntryList {
             session,
             search,
             scroll: UniformListScrollHandle::new(),
+            last_layout: None,
+            selected_row: None,
             focus_handle: cx.focus_handle(),
         }
     }
@@ -221,8 +225,23 @@ fn avatar_letter(title: &str) -> Option<String> {
 }
 
 impl Render for EntryList {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let count = self.session.read(cx).results.len();
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let session = self.session.read(cx);
+        let count = session.results.len();
+        // Follow the selection only when layout changes. Ordinary scrolling and
+        // unrelated notifications must leave the user's chosen offset alone.
+        let layout = (window.viewport_size(), count);
+        let selected_row = session.selected.and_then(|id| {
+            self.selected_row
+                .filter(|&i| session.results.get(i).is_some_and(|item| item.id == id))
+                .or_else(|| session.results.iter().position(|item| item.id == id))
+        });
+        if (self.last_layout.replace(layout) != Some(layout) || self.selected_row != selected_row)
+            && let Some(index) = selected_row
+        {
+            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+        }
+        self.selected_row = selected_row;
         let writable = self.session.read(cx).is_writable();
         let theme = cx.theme();
         let (muted_fg, accent, accent_fg, hover, border, primary, on_primary) = (
@@ -256,7 +275,7 @@ impl Render for EntryList {
         } else {
             let session = self.session.clone();
             let list_focus = self.focus_handle.clone();
-            uniform_list("entries", count, move |range, _window, cx| {
+            let entries = uniform_list("entries", count, move |range, _window, cx| {
                 let s = session.read(cx);
                 let selected = s.selected;
                 let (in_bin, writable) = (s.scope == SearchScope::RecycleBin, s.is_writable());
@@ -287,6 +306,13 @@ impl Render for EntryList {
                         };
                         div()
                             .id(ElementId::NamedInteger("entry".into(), i as u64))
+                            .when(i == 0, |row| row.debug_selector(|| "first-entry-row".into()))
+                            .when(count > 2 && i == count / 2, |row| {
+                                row.debug_selector(|| "middle-entry-row".into())
+                            })
+                            .when(i > 0 && i + 1 == count, |row| {
+                                row.debug_selector(|| "last-entry-row".into())
+                            })
                             .h(px(ROW_HEIGHT))
                             .w_full()
                             .px_1()
@@ -378,8 +404,11 @@ impl Render for EntryList {
                     .collect()
             })
             .track_scroll(&self.scroll)
-            .flex_1()
-            .into_any_element()
+            .size_full();
+            crate::theme::pane_viewport("list-viewport", window, count, &self.scroll, entries)
+                .flex_1()
+                .min_h_0()
+                .into_any_element()
         };
 
         v_flex()
@@ -398,9 +427,11 @@ impl Render for EntryList {
                 }
             }))
             .child(
-                div()
-                    .p_2()
-                    .child(Input::new(&self.search).prefix(icon_sm(Ph::MagnifyingGlass, muted_fg))),
+                div().p_2().child(
+                    Input::new(&self.search)
+                        .aria_label("Search entries")
+                        .prefix(icon_sm(Ph::MagnifyingGlass, muted_fg)),
+                ),
             )
             .child(div().px_3().pb_1().text_xs().text_color(muted_fg).child(match count {
                 1 => "1 entry".to_string(),

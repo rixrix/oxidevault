@@ -49,7 +49,7 @@ pub(crate) fn password_row(input: &Entity<InputState>, cx: &App) -> gpui::Div {
         .gap_2()
         .items_center()
         .child(field_label("Password", cx))
-        .child(div().flex_1().child(Input::new(input)))
+        .child(div().flex_1().child(Input::new(input).aria_label("Password")))
 }
 
 /// The key file row of the unlock screen and of the cover. It shows the file's name only.
@@ -89,6 +89,7 @@ pub(crate) fn key_file_row(
         .when(has_key_file, |el| {
             el.child(
                 Button::new("clear-key-file")
+                    .accessibility_label("Clear key file")
                     .ghost()
                     .icon(icon(Ph::X))
                     .label("Clear")
@@ -98,6 +99,7 @@ pub(crate) fn key_file_row(
         })
         .child(
             Button::new("choose-key-file")
+                .accessibility_label("Choose key file")
                 .icon(icon(Ph::File))
                 .label("Choose…")
                 .disabled(busy)
@@ -519,9 +521,14 @@ impl UnlockView {
                     .gap_2()
                     .items_center()
                     .child(field_label("Vault", cx))
-                    .child(div().flex_1().child(Input::new(&self.path_input)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(Input::new(&self.path_input).aria_label("Vault file")),
+                    )
                     .child(
                         Button::new("choose-vault")
+                            .accessibility_label("Choose vault file")
                             .icon(icon(Ph::FolderOpen))
                             .label("Choose…")
                             .disabled(busy)
@@ -551,9 +558,14 @@ impl UnlockView {
                     .gap_2()
                     .items_center()
                     .child(field_label("File", cx))
-                    .child(div().flex_1().child(Input::new(&self.new_file_input)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(Input::new(&self.new_file_input).aria_label("New vault file")),
+                    )
                     .child(
                         Button::new("choose-new-file")
+                            .accessibility_label("Choose new vault file")
                             .icon(icon(Ph::FolderOpen))
                             .label("Choose…")
                             .disabled(busy)
@@ -561,11 +573,11 @@ impl UnlockView {
                     ),
             )
             .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(field_label("Name", cx))
-                    .child(div().flex_1().child(Input::new(&self.new_name_input))),
+                h_flex().gap_2().items_center().child(field_label("Name", cx)).child(
+                    div()
+                        .flex_1()
+                        .child(Input::new(&self.new_name_input).aria_label("Vault name")),
+                ),
             )
             .child(self.key_form.clone())
             .into_any_element()

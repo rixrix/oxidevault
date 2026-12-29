@@ -174,8 +174,11 @@ pub struct Dialogs {
     input: Entity<InputState>,
     focus: FocusHandle,
     shell_focus: FocusHandle,
+    first_preference: FocusHandle,
+    preference_invoker: Option<FocusHandle>,
     /// The prompt the current widgets were built for.
     shown: Option<Prompt>,
+    pub(crate) folder_choice: Option<bool>,
     error: Option<String>,
     history: Option<HistoryState>,
     /// The new-key form while the change-master-key dialog is open.
@@ -219,7 +222,10 @@ impl Dialogs {
             input,
             focus: cx.focus_handle(),
             shell_focus,
+            first_preference: cx.focus_handle(),
+            preference_invoker: None,
             shown: None,
+            folder_choice: None,
             error: None,
             history: None,
             key_form: None,
@@ -240,6 +246,7 @@ impl Dialogs {
             return;
         }
         self.shown = prompt.clone();
+        self.folder_choice = None;
         self.error = None;
         self.history = None;
         // Leaving the key dialog drops the form, and with it the typed passwords.
@@ -277,6 +284,10 @@ impl Dialogs {
                 self.import_view = Some(cx.new(|cx| ImportView::new(session, cx)));
                 window.focus(&self.focus, cx);
             }
+            Some(Prompt::Preferences) => {
+                self.preference_invoker = window.focused(cx);
+                window.focus(&self.first_preference, cx);
+            }
             Some(Prompt::VaultSettings) => self.open_settings(window, cx),
             Some(Prompt::VaultHealth) => {
                 let session = self.session.clone();
@@ -285,7 +296,11 @@ impl Dialogs {
             }
             Some(_) => window.focus(&self.focus, cx),
             None if self.session.read(cx).current_path().is_some() && self.focus.contains_focused(window, cx) => {
-                window.focus(&self.shell_focus, cx);
+                let invoker = self
+                    .preference_invoker
+                    .take()
+                    .filter(|handle| handle.is_rendered(window));
+                window.focus(invoker.as_ref().unwrap_or(&self.shell_focus), cx);
             }
             None => {}
         }
@@ -544,7 +559,15 @@ impl Dialogs {
                 }
             }
             Prompt::VaultSettings => self.apply_settings(cx),
-            Prompt::Preferences => self.close(cx),
+            Prompt::Preferences => {
+                if let Some(choice) = self.folder_choice {
+                    self.save_preferences(|prefs| prefs.folders_collapsed = choice, window, cx);
+                    if self.error.is_some() {
+                        return;
+                    }
+                }
+                self.close(cx);
+            }
             Prompt::ExportCsv => self.choose_export_file(window, cx),
             Prompt::MoveGroup { .. }
             | Prompt::MoveEntry { .. }
@@ -979,12 +1002,32 @@ impl Render for Dialogs {
                 );
             }
             Prompt::Preferences => {
-                body = crate::preferences_ui::controls(body, self.session.read(cx), cx);
+                body = crate::preferences_ui::controls(
+                    body,
+                    self.session.read(cx),
+                    self.folder_choice,
+                    &self.first_preference,
+                    cx,
+                );
                 buttons = buttons.child(
                     Button::new("preferences-done")
-                        .label("Done")
+                        .label(if self.folder_choice.is_some() {
+                            "Cancel folder change"
+                        } else {
+                            "Done"
+                        })
                         .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                 );
+                if self.folder_choice.is_some() {
+                    buttons = buttons.child(
+                        div().debug_selector(|| "save-folders".into()).child(
+                            Button::new("save-folders")
+                                .primary()
+                                .label("Save folders")
+                                .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx))),
+                        ),
+                    );
+                }
             }
             Prompt::VaultSettings => {
                 if let Some(form) = &self.settings_form {
@@ -1016,17 +1059,21 @@ impl Render for Dialogs {
                 }
                 buttons = buttons
                     .child(
-                        Button::new("cancel")
-                            .icon(icon(Ph::X))
-                            .label("Cancel")
-                            .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                        div().debug_selector(|| "change-key-cancel".into()).child(
+                            Button::new("cancel")
+                                .icon(icon(Ph::X))
+                                .label("Cancel")
+                                .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                        ),
                     )
                     .child(
-                        Button::new("ok")
-                            .primary()
-                            .icon(icon(Ph::Key))
-                            .label("Change master key")
-                            .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx))),
+                        div().debug_selector(|| "change-key-ok".into()).child(
+                            Button::new("ok")
+                                .primary()
+                                .icon(icon(Ph::Key))
+                                .label("Change master key")
+                                .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx))),
+                        ),
                     );
             }
             Prompt::History(id) => {
@@ -1158,7 +1205,9 @@ impl Render for Dialogs {
                         }
                         cx.stop_propagation();
                     }
-                    "enter" => {
+                    // Preferences buttons handle Enter on key-up. Accepting on
+                    // key-down could save a pending choice while cancelling.
+                    "enter" if this.shown != Some(Prompt::Preferences) => {
                         this.accept(window, cx);
                         cx.stop_propagation();
                     }

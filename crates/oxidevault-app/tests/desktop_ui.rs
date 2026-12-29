@@ -150,14 +150,7 @@ async fn pane_widths_start_from_the_stored_numbers(cx: &mut TestAppContext) {
     assert_eq!((sidebar.round(), list.round()), (260., 400.));
 }
 
-#[gpui::test]
-async fn a_dragged_divider_is_written_when_the_drag_ends_and_survives_a_restart(cx: &mut TestAppContext) {
-    let desk = scratch("interop-sample.kdbx", "");
-    let (app, cx) = open_app(desk.path.clone(), cx);
-    let (session, shell) = unlock(&app, cx);
-    let before = pane_widths(&shell, cx);
-    assert_eq!((before.0.round(), before.1.round()), (220., 320.), "the defaults");
-
+fn drag_sidebar(cx: &mut VisualTestContext, desk: &Desk) {
     let list = bounds(cx, "pane-list").expect("list pane");
     let stored_before_drag = std::fs::read_to_string(&desk.prefs).expect("file");
     let handle = point(list.left() - px(2.), px(300.));
@@ -181,6 +174,17 @@ async fn a_dragged_divider_is_written_when_the_drag_ends_and_survives_a_restart(
         Modifiers::none(),
     );
     cx.run_until_parked();
+}
+
+#[gpui::test]
+async fn a_dragged_divider_is_written_when_the_drag_ends_and_survives_a_restart(cx: &mut TestAppContext) {
+    let desk = scratch("interop-sample.kdbx", "");
+    let (app, cx) = open_app(desk.path.clone(), cx);
+    let (session, shell) = unlock(&app, cx);
+    let before = pane_widths(&shell, cx);
+    assert_eq!((before.0.round(), before.1.round()), (220., 320.), "the defaults");
+
+    drag_sidebar(cx, &desk);
     let after = pane_widths(&shell, cx);
     assert!(after.0 > before.0 + 50., "the sidebar grew: {after:?}");
     let stored = Prefs::load();
@@ -785,6 +789,14 @@ async fn every_field_row_has_a_named_copy_action_and_the_tooltips_carry_the_shor
         edit.username = "quill.user".into();
         edit.url = "https://ledger.example".into();
         edit.notes = NOTES_MARKER.into();
+        edit.custom_fields.insert(
+            0,
+            CustomField {
+                name: "KPXC_PASSKEY_USERNAME".into(),
+                value: SecretString::new("managed field".to_owned()),
+                protected: true,
+            },
+        );
         edit.custom_fields.push(CustomField {
             name: "api".into(),
             value: SecretString::new(FIELD_MARKER.to_string()),
@@ -802,9 +814,9 @@ async fn every_field_row_has_a_named_copy_action_and_the_tooltips_carry_the_shor
         "Copy URL",
         "Copy one-time code",
         "Copy notes",
-        "Copy api",
+        "Copy custom field 1",
         "Show password",
-        "Show api",
+        "Show custom field 1",
         "Open in browser",
     ] {
         assert!(names.contains(&expected), "{expected} is missing from {names:?}");
@@ -885,10 +897,512 @@ async fn a_smaller_window_keeps_the_detail_in_view_and_a_larger_one_restores_the
     cx.simulate_resize(gpui::size(px(1600.), px(800.)));
     assert_eq!(pane_widths(&shell, cx), (400., 560.));
     let stored = std::fs::read(&desk.prefs).ok();
-    for (window, wanted) in [(1200., (400., 440.)), (960., (360., 240.)), (1600., (400., 560.))] {
+    for (window, wanted) in [
+        (1200., (400., 440.)),
+        (960., (360., 240.)),
+        (801., (201., 240.)),
+        (800., (200., 240.)),
+        (1600., (400., 560.)),
+    ] {
         cx.simulate_resize(gpui::size(px(window), px(800.)));
         draw(cx);
         assert_eq!(pane_widths(&shell, cx), wanted, "in a window {window} wide");
     }
     assert_eq!(std::fs::read(&desk.prefs).ok(), stored, "nothing is written");
+}
+
+#[gpui::test]
+async fn compact_panes_keep_the_header_actions_and_detail_in_view(cx: &mut TestAppContext) {
+    let desk = scratch("interop-sample.kdbx", "sidebar_width=400\nlist_width=560\n");
+    let (app, cx) = open_app(desk.path.clone(), cx);
+    let _ = unlock(&app, cx);
+    for (width, height) in [(800., 600.), (801., 601.), (960., 720.), (1120., 720.)] {
+        cx.simulate_resize(gpui::size(px(width), px(height)));
+        let actions = bounds(cx, "header-actions").expect("save and lock");
+        let detail = bounds(cx, "pane-detail").expect("detail");
+        assert!(actions.right() <= px(width) && actions.bottom() <= detail.top());
+        assert!(
+            detail.right() <= px(width) && detail.bottom() <= px(height),
+            "{detail:?}"
+        );
+        assert!(detail.size.width >= px(360.));
+    }
+}
+
+fn drag_overflowing_rows(
+    cx: &mut VisualTestContext,
+    area: &'static str,
+    first: &'static str,
+    middle: &'static str,
+    last: &'static str,
+) {
+    let viewport = bounds(cx, area).expect(area);
+    let x = viewport.right() - px(7.);
+    let start = point(x, viewport.top() + px(12.));
+    let end = point(x, viewport.bottom() + px(40.));
+    assert_visible(cx, first, viewport);
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    for step in 1..20 {
+        let at = point(x, viewport.top() + viewport.size.height * (step as f32 / 20.));
+        cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+        if bounds(cx, middle).is_some_and(|r| r.top() >= viewport.top() && r.bottom() <= viewport.bottom()) {
+            break;
+        }
+    }
+    assert_visible(cx, middle, viewport);
+    cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(start, None, Modifiers::none());
+    assert_visible(cx, last, viewport);
+
+    // After releasing outside, a fresh drag from the bottom must reach the first row.
+    let bottom = point(x, viewport.bottom() - px(10.));
+    let top = point(x, viewport.top() - px(10.));
+    cx.simulate_mouse_down(bottom, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(top, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(top, MouseButton::Left, Modifiers::none());
+    assert_visible(cx, first, viewport);
+}
+
+#[gpui::test]
+async fn compact_scrollbar_drags_do_not_resize_panes_or_select_rows(cx: &mut TestAppContext) {
+    let desk = scratch("interop-sample.kdbx", "");
+    let (app, cx) = open_app(desk.path.clone(), cx);
+    let (session, shell) = unlock(&app, cx);
+    session.update(cx, |s, cx| {
+        let entry = s.results[0].clone();
+        s.results = (0..80)
+            .map(|i| {
+                let mut row = entry.clone();
+                row.id = EntryId::new();
+                row.title = format!("{i:02} {}", "long title ".repeat(12));
+                row
+            })
+            .collect();
+        s.tags = (0..80)
+            .map(|i| format!("tag-{i:02} {}", "long label ".repeat(12)))
+            .collect();
+        cx.notify();
+    });
+    for (width, height) in [(800., 600.), (960., 720.)] {
+        cx.simulate_resize(gpui::size(px(width), px(height)));
+        draw(cx);
+        let widths = pane_widths(&shell, cx);
+        for (area, first, middle, last) in [
+            (
+                "folder-viewport",
+                "tags-heading",
+                "middle-tag-row",
+                "last-folder-action",
+            ),
+            ("list-viewport", "first-entry-row", "middle-entry-row", "last-entry-row"),
+        ] {
+            drag_overflowing_rows(cx, area, first, middle, last);
+            assert_eq!(pane_widths(&shell, cx), widths);
+            assert!(session.read_with(cx, |s, _| s.selected.is_none()));
+        }
+    }
+    cx.simulate_resize(gpui::size(px(800.), px(600.)));
+    draw(cx);
+    cx.simulate_input("mail account");
+    draw(cx);
+    assert_eq!(session.read_with(cx, |s, _| s.results.len()), 1);
+    let only = bounds(cx, "first-entry-row").expect("single result");
+    let edge = bounds(cx, "list-viewport").expect("short list").right() - px(7.);
+    cx.simulate_click(point(edge, only.center().y), Modifiers::none());
+    draw(cx);
+    assert!(
+        session.read_with(cx, |s, _| s.selected == Some(s.results[0].id)),
+        "a short list leaves the edge clickable"
+    );
+    cx.simulate_resize(gpui::size(px(1120.), px(720.)));
+    let normal = pane_widths(&shell, cx);
+    drag_sidebar(cx, &desk);
+    assert!(pane_widths(&shell, cx).0 > normal.0 + 50.);
+    assert!(session.read_with(cx, |s, _| s.selected == Some(s.results[0].id)));
+}
+
+#[gpui::test]
+async fn compact_detail_scrolls_to_the_footer_and_resets_on_selection(cx: &mut TestAppContext) {
+    let desk = scratch("interop-sample.kdbx", "");
+    let (app, cx) = open_app(desk.path.clone(), cx);
+    let (session, _) = unlock(&app, cx);
+    let id = edit_first(&session, cx, |edit| {
+        edit.notes = "A long synthetic note\n".repeat(80);
+    });
+    session.update(cx, |s, cx| s.select(Some(id), cx));
+    for (width, height) in [(800., 600.), (960., 720.)] {
+        cx.simulate_resize(gpui::size(px(width), px(height)));
+        let area = bounds(cx, "detail-viewport").expect("detail pane");
+        let x = area.right() - px(6.);
+        let start = point(x, area.top() + px(10.));
+        let end = point(x, area.bottom() - px(1.));
+        let initial = bounds(cx, "detail-footer").expect("footer");
+        assert!(initial.bottom() > area.bottom());
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(point(x, area.center().y), Some(MouseButton::Left), Modifiers::none());
+        let middle = bounds(cx, "detail-footer").expect("footer");
+        assert!(area.bottom() < middle.bottom() && middle.bottom() < initial.bottom());
+        cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+        assert_visible(cx, "detail-footer", area);
+        session.update(cx, |s, cx| {
+            let other = s.results.iter().find(|e| e.id != id).expect("other").id;
+            s.select(Some(other), cx);
+        });
+        draw(cx);
+        session.update(cx, |s, cx| s.select(Some(id), cx));
+        assert_eq!(bounds(cx, "detail-footer"), Some(initial), "selection restores the top");
+    }
+}
+
+/// A filter can remove the thumb before the pointer is released. The next drag
+/// outside the list must not move the restored results.
+#[gpui::test]
+async fn compact_filter_interrupts_drag_and_resize_reveals_selection(cx: &mut TestAppContext) {
+    let desk = scratch("interop-sample.kdbx", "");
+    let (app, cx) = open_app(desk.path.clone(), cx);
+    let (session, shell) = unlock(&app, cx);
+    session.update(cx, |s, cx| {
+        let group = s.target_group().expect("group");
+        for n in 0..30 {
+            let edit = EntryEdit {
+                title: format!("Extra item {n:02}"),
+                ..EntryEdit::default()
+            };
+            s.execute(Command::CreateEntry { group, edit }, cx).expect("new entry");
+        }
+        s.select(None, cx);
+    });
+    cx.simulate_resize(gpui::size(px(1120.), px(900.)));
+    let area = bounds(cx, "list-viewport").expect("list");
+    let top = point(area.right() - px(6.), area.top() + px(10.));
+    cx.simulate_mouse_down(top, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(area.center(), Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(area.center(), MouseButton::Left, Modifiers::none());
+    assert!(bounds(cx, "first-entry-row").is_none_or(|r| r.top() < area.top()));
+    // Grab the thumb where the first drag left it.
+    let middle = point(top.x, area.center().y);
+    cx.simulate_mouse_down(middle, MouseButton::Left, Modifiers::none());
+    session.update(cx, |s, cx| s.set_query("mail account".into(), cx));
+    draw(cx);
+    assert_eq!(session.read_with(cx, |s, _| s.results.len()), 1);
+    cx.simulate_mouse_up(area.center(), MouseButton::Left, Modifiers::none());
+    session.update(cx, |s, cx| s.set_query(String::new(), cx));
+    draw(cx);
+    let outside = bounds(cx, "pane-detail").expect("empty detail");
+    cx.simulate_mouse_down(outside.center(), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(outside.bottom_right(), Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(outside.bottom_right(), MouseButton::Left, Modifiers::none());
+    assert_eq!(bounds(cx, "first-entry-row").expect("first row").top(), area.top());
+    cx.simulate_mouse_down(top, MouseButton::Left, Modifiers::none());
+    cx.simulate_resize(gpui::size(px(1120.), px(2400.)));
+    draw(cx);
+    cx.simulate_mouse_up(area.center(), MouseButton::Left, Modifiers::none());
+    cx.simulate_resize(gpui::size(px(1120.), px(900.)));
+    draw(cx);
+    cx.simulate_mouse_down(outside.center(), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(outside.bottom_right(), Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(outside.bottom_right(), MouseButton::Left, Modifiers::none());
+    assert_eq!(bounds(cx, "first-entry-row").expect("after resize").top(), area.top());
+    cx.simulate_event(gpui::ScrollEvent {
+        position: area.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-110.))),
+        ..Default::default()
+    });
+    draw(cx);
+    assert!(bounds(cx, "first-entry-row").is_none_or(|r| r.top() < area.top()));
+    let list = shell.read_with(cx, |s, _| s.list());
+    cx.update(|window, cx| window.focus(&list.read(cx).list_focus().clone(), cx));
+    cx.simulate_keystrokes("end");
+    draw(cx);
+    let selected = session.read_with(cx, |s, _| s.selected.expect("end selected"));
+    for (width, height) in [(1120., 900.), (800., 600.)] {
+        cx.simulate_resize(gpui::size(px(width), px(height)));
+        let view = bounds(cx, "list-viewport").expect("list");
+        let last = bounds(cx, "last-entry-row").expect("last row");
+        assert!(last.bottom() <= view.bottom() && last.top() >= view.top());
+        assert_eq!(session.read_with(cx, |s, _| s.selected), Some(selected));
+    }
+    // Simulate a replacement result set of the same length.
+    session.update(cx, |s, cx| {
+        s.results.reverse();
+        cx.notify();
+    });
+    let first = bounds(cx, "first-entry-row").expect("selection follows its new index");
+    assert_eq!(first.top(), bounds(cx, "list-viewport").expect("list").top());
+}
+
+#[test]
+fn folder_startup_pref_defaults_and_survives_partial_writes() {
+    let desk = scratch("interop-sample.kdbx", "tags_collapsed=1\n");
+    assert!(!Prefs::load().folders_collapsed);
+    for (raw, folded) in [("1", true), ("0", false), ("invalid", false), ("", false)] {
+        std::fs::write(&desk.prefs, format!("folders_collapsed={raw}\n")).expect("fixture");
+        Prefs::store_tags_collapsed(true);
+        Prefs::store_pane_widths(212., 308.);
+        let prefs = Prefs::load();
+        assert_eq!(prefs.folders_collapsed, folded);
+        assert!(prefs.tags_collapsed);
+        assert_eq!((prefs.sidebar_width, prefs.list_width), (212, 308));
+        let text = std::fs::read_to_string(&desk.prefs).expect("preferences");
+        let keys: Vec<_> = text.lines().filter(|line| line.starts_with("folder")).collect();
+        assert_eq!(keys, [format!("folders_collapsed={}", u8::from(folded))]);
+    }
+}
+
+#[gpui::test]
+async fn folder_startup_applies_on_reopen_and_survives_a_failed_save(cx: &mut TestAppContext) {
+    let desk = scratch("interop-sample.kdbx", "tags_collapsed=1\n");
+    let (app, cx) = open_app(desk.path.clone(), cx);
+    let (session, _) = unlock(&app, cx);
+    // Prepare the nested disposable vault before testing the preference.
+    let parent = session.read_with(cx, |s, _| {
+        s.tree
+            .as_ref()
+            .expect("tree")
+            .children
+            .iter()
+            .find(|g| !g.is_recycle_bin)
+            .expect("folder")
+            .id
+    });
+    session.update(cx, |s, cx| {
+        s.execute(
+            Command::CreateGroup {
+                parent,
+                name: "Nested synthetic marker".into(),
+            },
+            cx,
+        )
+        .expect("nested folder");
+        s.save(cx);
+    });
+    draw(cx);
+    assert!(!session.read_with(cx, |s, _| s.is_dirty()));
+    let baseline = std::fs::read(&desk.path).expect("vault bytes");
+    cx.simulate_resize(gpui::size(px(960.), px(720.)));
+    assert!(bounds(cx, "folder-depth-2").is_some());
+    click(cx, "header-settings");
+    click(cx, "folders-collapsed");
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(!Prefs::load().folders_collapsed);
+    click(cx, "header-settings");
+    click(cx, "folders-collapsed");
+    click(cx, "save-folders");
+    assert!(Prefs::load().folders_collapsed);
+    assert!(bounds(cx, "folder-depth-2").is_some(), "current tree remains open");
+    session.update(cx, Session::lock);
+    draw(cx);
+    let (reopened, shell) = unlock(&app, cx);
+    assert!(bounds(cx, "folder-depth-1").is_some());
+    assert!(bounds(cx, "folder-depth-2").is_none());
+    let sidebar = shell.read_with(cx, |s, _| s.sidebar());
+    assert!(sidebar.read_with(cx, |s, _| s.tags_collapsed()));
+    click(cx, "header-settings");
+    click(cx, "folders-expanded");
+    prefs::set_file_override(desk.prefs.join("unwritable"));
+    click(cx, "save-folders");
+    assert!(bounds(cx, "dialog-error").is_some());
+    prefs::set_file_override(desk.prefs.clone());
+    assert!(Prefs::load().folders_collapsed);
+    click(cx, "save-folders");
+    assert!(!Prefs::load().folders_collapsed);
+    reopened.update(cx, Session::lock);
+    draw(cx);
+    let _ = unlock(&app, cx);
+    assert!(bounds(cx, "folder-depth-2").is_some());
+    assert_eq!(std::fs::read(&desk.path).expect("unchanged vault"), baseline);
+    let text = std::fs::read_to_string(&desk.prefs).expect("settings");
+    assert!(!text.contains("Nested synthetic marker") && !text.contains(&parent.to_string()));
+}
+
+#[gpui::test]
+async fn repeated_copy_announces_once_per_action_without_title_or_countdown(cx: &mut TestAppContext) {
+    let desk = scratch("interop-sample.kdbx", "clipboard_seconds=10\n");
+    let (app, cx) = open_app(desk.path.clone(), cx);
+    let (session, shell) = unlock(&app, cx);
+    let id = edit_first(&session, cx, |edit| {
+        edit.title = TITLE_MARKER.into();
+        edit.password = SecretString::new(PASSWORD_MARKER.to_string());
+    });
+    session.update(cx, |s, cx| s.select(Some(id), cx));
+    draw(cx);
+    let detail = shell.read_with(cx, |s, _| s.detail());
+    let sequence = |cx: &mut VisualTestContext| app.read_with(cx, |a, _| a.announcement_sequence());
+    let start = sequence(cx);
+    for step in [1, 2] {
+        detail.update(cx, |d, cx| d.copy(true, cx));
+        draw(cx);
+        assert_eq!(sequence(cx), start + step);
+        app.read_with(cx, |a, _| assert!(a.last_announcement() == Some("Password copied.")));
+        cx.background_executor.advance_clock(Duration::from_secs(2));
+        draw(cx);
+        assert_eq!(sequence(cx), start + step);
+    }
+    cx.background_executor.advance_clock(Duration::from_secs(11));
+    draw(cx);
+    assert_eq!(sequence(cx), start + 3);
+    app.read_with(cx, |a, _| {
+        assert_eq!(a.last_announcement(), Some("Clipboard copy ended."));
+    });
+    assert!(clipboard(cx).is_empty());
+}
+
+#[gpui::test]
+async fn folder_startup_in_fresh_windows_does_not_store_folder_identity(cx: &mut TestAppContext) {
+    let desk = scratch("interop-sample.kdbx", "folders_collapsed=1\n");
+    let second = desk.path.with_file_name("second.kdbx");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kdbx/totp-sample.kdbx"),
+        &second,
+    )
+    .expect("second fixture");
+    let mut roots = Vec::new();
+    for path in [&desk.path, &second] {
+        let baseline = std::fs::read(path).expect("fixture");
+        let (app, view) = open_app(path.clone(), cx);
+        let (session, shell) = unlock(&app, view);
+        let root = session.read_with(view, |s, _| s.tree.as_ref().expect("tree").id);
+        roots.push(root);
+        view.simulate_resize(gpui::size(px(800.), px(600.)));
+        assert!(bounds(view, "folder-depth-0").is_some());
+        assert!(bounds(view, "folder-depth-2").is_none());
+        let sidebar = shell.read_with(view, |s, _| s.sidebar());
+        sidebar.update(view, oxidevault_app::sidebar::Sidebar::toggle_tags);
+        draw(view);
+        assert!(Prefs::load().folders_collapsed);
+        assert_eq!(baseline, std::fs::read(path).expect("unchanged"));
+        session.update(view, Session::lock);
+        draw(view);
+    }
+    assert_ne!(roots[0], roots[1]);
+    let saved = std::fs::read_to_string(&desk.prefs).expect("settings");
+    assert!(roots.iter().all(|id| !saved.contains(&id.to_string())));
+}
+
+fn assert_visible(cx: &mut VisualTestContext, selector: &'static str, view: gpui::Bounds<gpui::Pixels>) {
+    let item = bounds(cx, selector).expect(selector);
+    assert!(
+        item.size.width > px(0.)
+            && item.size.height > px(0.)
+            && item.left() >= view.left()
+            && item.right() <= view.right()
+            && item.top() >= view.top()
+            && item.bottom() <= view.bottom(),
+        "{selector}: {item:?} outside {view:?}"
+    );
+}
+
+#[gpui::test]
+async fn compact_editor_drag_reaches_group_and_returns_to_actions(cx: &mut TestAppContext) {
+    let desk = scratch("interop-sample.kdbx", "sidebar_width=400\nlist_width=560\n");
+    let (app, cx) = open_app(desk.path.clone(), cx);
+    let (session, shell) = unlock(&app, cx);
+    cx.dispatch_action(actions::NewEntry);
+    for (width, height) in [(800., 600.), (960., 720.)] {
+        cx.simulate_resize(gpui::size(px(width), px(height)));
+        let view = bounds(cx, "editor-viewport").expect("editor");
+        let widths = pane_widths(&shell, cx);
+        assert_visible(cx, "editor-heading", view);
+        assert_visible(cx, "password-field", view);
+        assert!(bounds(cx, "editor-group").expect("bottom row").bottom() > view.bottom());
+        let x = view.right() - px(6.);
+        let start = point(x, view.top() + px(10.));
+        let end = point(x, view.bottom() - px(10.));
+        for (from, to, row) in [(start, end, "editor-group"), (end, start, "editor-heading")] {
+            cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+            cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+            assert_visible(cx, row, view);
+            assert_eq!(pane_widths(&shell, cx), widths);
+        }
+    }
+    cx.simulate_keystrokes("escape");
+    assert!(bounds(cx, "editor-viewport").is_none());
+    assert!(!session.read_with(cx, |s, _| s.is_dirty()));
+}
+
+#[gpui::test]
+async fn compact_preferences_keep_the_retry_and_error_in_view(cx: &mut TestAppContext) {
+    let desk = scratch("interop-sample.kdbx", "");
+    let (app, cx) = open_app(desk.path.clone(), cx);
+    let _ = unlock(&app, cx);
+    for theme in ["appearance-dark", "appearance-light"] {
+        cx.simulate_resize(gpui::size(px(800.), px(600.)));
+        click(cx, "header-settings");
+        click(cx, theme);
+        click(cx, "folders-collapsed");
+        let view = gpui::Bounds::new(point(px(0.), px(0.)), gpui::size(px(800.), px(600.)));
+        assert_visible(cx, "save-folders", view);
+        prefs::set_file_override(desk.prefs.join("unwritable"));
+        click(cx, "save-folders");
+        prefs::set_file_override(desk.prefs.clone());
+        assert_visible(cx, "dialog-error", view);
+        assert_visible(cx, "save-folders", view);
+        cx.simulate_keystrokes("escape");
+        assert!(bounds(cx, "dialog-error").is_none());
+        assert!(!Prefs::load().folders_collapsed);
+    }
+}
+
+#[gpui::test]
+async fn compact_sidebar_reveals_the_keyboard_target_in_both_directions(cx: &mut TestAppContext) {
+    fn activate_focused(cx: &mut VisualTestContext) {
+        let key = gpui::Keystroke::parse("enter").expect("enter");
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: key.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(gpui::KeyUpEvent { keystroke: key });
+        draw(cx);
+    }
+
+    let desk = scratch("interop-sample.kdbx", "");
+    let (app, cx) = open_app(desk.path.clone(), cx);
+    let (session, _) = unlock(&app, cx);
+    cx.simulate_resize(gpui::size(px(800.), px(600.)));
+    session.update(cx, |s, cx| {
+        s.tags = (0..40).map(|i| format!("long-synthetic-tag-{i}")).collect();
+        cx.notify();
+    });
+    let view = bounds(cx, "folder-viewport").expect("sidebar");
+    assert!(bounds(cx, "last-folder-action").expect("New group").bottom() > view.bottom());
+    cx.simulate_keystrokes("cmd-f shift-tab shift-tab");
+    draw(cx);
+    assert_visible(cx, "last-folder-action", view);
+    let new_group = cx.update(|window, cx| window.focused(cx).expect("New group"));
+    cx.simulate_event(gpui::ScrollEvent {
+        position: view.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(220.))),
+        ..Default::default()
+    });
+    session.update(cx, |_, cx| cx.notify());
+    draw(cx);
+    assert!(bounds(cx, "last-folder-action").expect("manual scroll").bottom() > view.bottom());
+    for _ in 0..41 {
+        cx.simulate_keystrokes("shift-tab");
+    }
+    draw(cx);
+    assert_visible(cx, "tags-heading", view);
+    assert!(!cx.update(|window, _| new_group.is_focused(window)));
+    // Seeing the heading alone does not prove the correct control is focused.
+    for collapsed in [true, false] {
+        activate_focused(cx);
+        assert_eq!(Prefs::load().tags_collapsed, collapsed);
+    }
+    for _ in 0..41 {
+        cx.simulate_keystrokes("tab");
+    }
+    draw(cx);
+    assert_visible(cx, "last-folder-action", view);
+    assert!(cx.update(|window, _| new_group.is_focused(window)));
+    activate_focused(cx);
+    assert!(session.read_with(cx, |s, _| matches!(
+        s.prompt,
+        Some(oxidevault_app::dialogs::Prompt::NewGroup { .. })
+    )));
+    cx.simulate_keystrokes("escape");
 }
