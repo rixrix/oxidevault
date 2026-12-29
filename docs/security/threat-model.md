@@ -138,6 +138,12 @@ The overview has a separate refresh limit per pair. Polling neither consumes a g
 
 Use the [security policy](../../SECURITY.md) to report suspected vulnerabilities privately.
 
+## Offline hook input
+
+`oxidevault-cli scan --hook claude-code` and `oxidevault-cli scan --hook codex` accept one UTF-8 JSON object of up to 1 MiB. Both expect `PreToolUse`, tool name `Bash` and a string at `tool_input.command`. Metadata such as paths, descriptions and identifiers has no authority. The classifier applies the same 65,536-byte command limit as `scan --command`. Missing or duplicate required fields, unsupported commands and findings all produce the same refusal on stderr and exit 2. A clean check exits 0 silently.
+
+This is a check of the supplied input only. No host configuration is installed and no execution permission is granted. A host can skip the hook, continue on timeout or retain a proposed command even if execution is refused. Keep credentials out of prompts and command lines. Rotate a credential exposed in an input, even after refusal.
+
 ## Offline command check
 
 `oxidevault-cli scan --command` accepts one UTF-8 line of up to 65,536 bytes including any final newline. It checks the text locally without expanding or executing it, writing files, pairing or contacting the desktop or network. Reports use fixed descriptions and count arguments from 1, including the program. They omit the input. A shell or coding tool may already have recorded it.

@@ -17,19 +17,20 @@ pub(crate) enum Outcome {
 /// Even a terminal may deliver a multiline paste. Require EOF before declaring
 /// the first line clean, and stop at the first byte past the limit.
 pub(crate) fn read() -> Outcome {
-    let mut bytes = Zeroizing::new(Vec::with_capacity(LIMIT + 2));
-    if io::stdin()
-        .lock()
-        .take((LIMIT + 1) as u64)
-        .read_to_end(&mut bytes)
-        .is_err()
-    {
-        return Outcome::Uncheckable;
-    }
-    check(&bytes)
+    read_bounded(LIMIT).map_or(Outcome::Uncheckable, |bytes| check(&bytes))
 }
 
-fn check(bytes: &[u8]) -> Outcome {
+pub(super) fn read_bounded(limit: usize) -> Option<Zeroizing<Vec<u8>>> {
+    let mut bytes = Zeroizing::new(Vec::with_capacity(limit + 1));
+    io::stdin()
+        .lock()
+        .take((limit + 1) as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() <= limit).then_some(bytes)
+}
+
+pub(super) fn check(bytes: &[u8]) -> Outcome {
     if bytes.len() > LIMIT {
         return Outcome::Uncheckable;
     }

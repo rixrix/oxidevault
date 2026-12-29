@@ -7,6 +7,8 @@ pub mod build_id;
 
 pub mod history;
 
+pub mod hooks;
+
 pub mod matchers;
 
 pub mod template;

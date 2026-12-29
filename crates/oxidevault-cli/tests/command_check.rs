@@ -160,6 +160,15 @@ fn input_never_runs_or_expands() -> io::Result<()> {
 fn help_and_usage_do_not_need_a_pairing() -> io::Result<()> {
     let help = cli(&["scan", "--help"], b"", 0)?;
     assert!(help.contains("--command") && help.contains("--json"));
+    for expected in [
+        "oxidevault-cli scan --hook HOST",
+        "claude-code",
+        "codex",
+        "exit 2",
+        "session history",
+    ] {
+        assert!(help.contains(expected), "missing {expected}");
+    }
     cli(&["scan", "--command", "--Canary"], b"", 2)?;
     cli(&["scan"], b"", 2)?;
     cli(&["scan", "--json"], b"", 2)?;

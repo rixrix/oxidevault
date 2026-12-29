@@ -230,7 +230,8 @@ Example:
 
 Options:
   --command    Read one UTF-8 command from stdin, up to 65536 bytes
-  --json       Print one JSON document
+  --hook HOST  Read one offline hook event for claude-code or codex
+  --json       Print one JSON document (unavailable with --hook)
   -h, --help   Show this help
 
 Pipe the command or finish input with EOF (Ctrl-D on a new terminal line).
@@ -238,6 +239,14 @@ The check does not run the command, expand variables or contact the desktop.
 Arguments start at 1 for the program. Exit 6 means a finding or a command
 that could not be checked. Exit 0 only means no known pattern was found.
 Use oxidevault-cli run with bound values. Keep secrets out of shell history.
+
+Hook usage:
+  oxidevault-cli scan --hook HOST
+
+Send one PreToolUse Bash JSON event on stdin, up to 1 MiB.
+A clean check is silent. Refusals exit 2 and write
+one warning to stderr. The host may keep the input in session history.
+This checks only the supplied event and installs no hooks.
 
 Example:
   printf '%s\\n' 'git status' | oxidevault-cli scan --command

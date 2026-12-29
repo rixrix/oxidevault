@@ -78,7 +78,16 @@ fn parser() -> Parser {
 
 pub(super) fn completions(shell: Shell, out: &mut impl Write) -> Result<(), Failure> {
     let mut script = Vec::new();
-    clap_complete::generate(shell, &mut parser(), "oxidevault-cli", &mut script);
+    // Hook input is handled before ordinary argument parsing, including --help.
+    let mut commands = parser().mut_subcommand("scan", |scan| {
+        scan.arg(
+            Arg::new("hook")
+                .long("hook")
+                .value_parser(super::hook::HOSTS)
+                .conflicts_with_all(["command", "json"]),
+        )
+    });
+    clap_complete::generate(shell, &mut commands, "oxidevault-cli", &mut script);
     out.write_all(&script).map_err(|_| Failure::transport())
 }
 

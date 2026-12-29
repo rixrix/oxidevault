@@ -37,7 +37,10 @@ fn suggest_without_repeating_the_option_value() {
 fn all_shells_have_completions() {
     for shell in ["bash", "zsh", "fish"] {
         let out = cli().args(["completions", shell]).output().unwrap();
-        assert!(out.status.success() && String::from_utf8(out.stdout).unwrap().contains("status"));
+        assert!(out.status.success());
+        let script = String::from_utf8(out.stdout).unwrap();
+        let hook = if shell == "fish" { "-l hook" } else { "--hook" };
+        assert!(script.contains("status") && script.contains(hook), "{shell}");
     }
 }
 

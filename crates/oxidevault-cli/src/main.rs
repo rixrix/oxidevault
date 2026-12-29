@@ -7,6 +7,8 @@
 //! or input that could not be checked, 7 this client is paused by a rate limit or a cool-down
 //! and must wait.
 //!
+//! Hook input has its own convention. Any refusal exits 2 with one fixed warning.
+//!
 //! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-1] [FR-2] [FR-4] [FR-5] [FR-9] [FR-10] [FR-15] [FR-17] [DES-OUTPUT]
 //! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-4] [NFR-2] [DES-ERR] [DES-API]
 
@@ -20,6 +22,7 @@ mod describe;
 #[cfg(target_os = "macos")]
 mod diagnose;
 mod guide;
+mod hook;
 #[cfg(target_os = "macos")]
 mod interpreter;
 #[cfg(target_os = "macos")]
@@ -244,6 +247,9 @@ enum Command {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if let Some(status) = hook::dispatch(&args) {
+        return status;
+    }
     match args::parse(&args).and_then(dispatch) {
         Ok(code) => code,
         Err(err) => {

@@ -394,6 +394,17 @@ A version mismatch prints `this CLI speaks version 4 and the desktop speaks vers
 - Inside a coding tool's sandbox, a `OxideVault is not accepting requests` message prints the socket path. Allow it in the tool's settings.
 - When recording an attended result, note the build, macOS and browser versions, and each step where you hesitated. Leave out pairing codes, values and tokens.
 
+## Check a synthetic hook event offline
+
+In an empty folder, pipe each event to the CLI. Inspect the exit status immediately after each command. No coding tool, vault or installed hook is needed.
+
+```sh
+printf '%s\n' '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}' | oxidevault-cli scan --hook codex
+printf '%s\n' '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"demo --password=synthetic"}}' | oxidevault-cli scan --hook claude-code
+```
+
+The first exits 0 silently. The second exits 2 with one warning on stderr. Try the same events with the host names swapped. Expect the same outcomes. Neither command inside the JSON runs. This verifies the CLI response only. A live host can retain the input and controls whether it invokes a hook or respects its response.
+
 ## Check one command offline
 
 With the bundled CLI on your path, try these synthetic examples in any empty folder. The desktop can stay closed. The scanner reads one proposed command from standard input and never runs it. Keep real values out of your shell history.
