@@ -66,6 +66,8 @@ A browser fill releases the approved fields to the paired native host and extens
 
 The desktop records intent before delivery. A missing receipt leaves the outcome unknown. Locking, suspending and revoking invalidate outstanding authority, except for a grant marked to keep working, described below. A recipient can retain any value it already received.
 
+For a linked Git worktree, the desktop can suggest bindings after you add the destination folder. It checks the common Git directory, reciprocal worktree records, relative project path, environment and template bytes. A process running as the same user can edit Git metadata and project files. These checks select a candidate. Only a separate confirmation copies the binding references. Review both locations and the code you plan to run. The desktop rechecks the match at confirmation, but a branch label cannot guarantee what code will run later. Each checkout needs its own command approvals.
+
 `oxidevault-cli diagnose` and `describe` release no value and ask for no approval:
 
 - A process that has not paired can learn from the desktop its protocol version and its build, and nothing about the vault. A paired terminal also learns whether the vault is unlocked and whether a folder it names is added, paused or unreadable. A folder that is not added and one that does not exist get the same answer.

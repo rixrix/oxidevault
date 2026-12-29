@@ -40,7 +40,7 @@ pub(super) struct Pair {
     pub pairing_use: Option<PairingUse>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Binding {
     pub id: String,
@@ -574,6 +574,51 @@ impl Store {
         })
     }
 
+    /// Save the complete copy and its redacted outcome in one journal frame.
+    pub(super) fn worktree_result(
+        &mut self,
+        pair: &str,
+        environment: Option<String>,
+        outcome: &str,
+        copies: Vec<Binding>,
+    ) -> io::Result<()> {
+        if (outcome == "approved") == copies.is_empty()
+            || self.state.bindings.len() + copies.len() > 512
+            || copies.iter().enumerate().any(|(i, b)| {
+                self.state
+                    .bindings
+                    .iter()
+                    .chain(&copies[..i])
+                    .any(|old| old.id == b.id || old.same_identity(b))
+            })
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let event = Event {
+            vault: self.vault.clone(),
+            id: super::random_id(),
+            peer: pair.into(),
+            operation: "worktree".into(),
+            binding_ids: copies.iter().map(|b| b.id.clone()).collect(),
+            utc: jiff::Timestamp::now().to_string(),
+            outcome: outcome.into(),
+            receipt: None,
+            environment,
+            admin: None,
+            grant: None,
+            granted: false,
+        };
+        self.update(|state| {
+            for b in copies {
+                state
+                    .events
+                    .push(admin_event(&event.vault, AdminRecord::Bind(b.target())));
+                state.bindings.push(b);
+            }
+            state.events.push(event);
+        })
+    }
+
     /// Pin the provider identifiers learned on a workflow binding's first lookup. This is
     /// not an administrative action, so it writes no history record.
     pub(super) fn pin_destination(&mut self, id: &str, destination: (u64, u64)) -> io::Result<()> {
@@ -822,6 +867,7 @@ impl Store {
                     "launch" => HistoryOperation::Run,
                     "workflow" => HistoryOperation::WorkflowStatus,
                     "scan" => HistoryOperation::Scan,
+                    "worktree" => HistoryOperation::Worktree,
                     "fill" => HistoryOperation::Fill,
                     "pair" => HistoryOperation::PairRequest,
                     _ => HistoryOperation::Other,
@@ -829,6 +875,7 @@ impl Store {
                 let scope = match operation {
                     HistoryOperation::Fill => "One website".to_owned(),
                     HistoryOperation::Scan => "Project files".to_owned(),
+                    HistoryOperation::Worktree => "Worktree bindings".to_owned(),
                     HistoryOperation::PairRequest => "New client".to_owned(),
                     _ => {
                         let known: Vec<_> = e
@@ -1012,6 +1059,7 @@ pub(crate) enum HistoryOperation {
     Run,
     WorkflowStatus,
     Scan,
+    Worktree,
     Fill,
     /// A client asked to pair. The stored pair has its own `Admin(Pair)` row.
     PairRequest,
@@ -1025,10 +1073,11 @@ pub(crate) enum HistoryOperation {
 impl HistoryOperation {
     /// Every filterable operation, in display order.
     #[allow(dead_code, reason = "the project-first screen filters by these")]
-    pub(crate) const ALL: [Self; 13] = [
+    pub(crate) const ALL: [Self; 14] = [
         Self::Run,
         Self::WorkflowStatus,
         Self::Scan,
+        Self::Worktree,
         Self::Fill,
         Self::PairRequest,
         Self::Admin(AdminKind::Enable),
@@ -1046,6 +1095,7 @@ impl HistoryOperation {
             Self::Run => "run",
             Self::WorkflowStatus => "workflow status",
             Self::Scan => "project scan",
+            Self::Worktree => "copy bindings",
             Self::Fill => "fill",
             Self::PairRequest => "pair request",
             Self::Admin(kind) => kind.as_str(),

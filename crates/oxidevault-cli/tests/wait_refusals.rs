@@ -134,6 +134,28 @@ fn status_json_reports_a_wait_as_a_fault_with_the_status_of_the_code() -> io::Re
 }
 
 #[test]
+fn named_setup_stops_on_an_unsupported_peer_without_trying_unnamed_setup() -> io::Result<()> {
+    let setup = Setup::new()?;
+    // Both templates exist, so falling back to the unnamed one would be observable.
+    std::fs::write(
+        setup.project.join(".env.oxidevault.staging"),
+        "TEST_VALUE={{stage_token}}\n",
+    )?;
+    let requests = std::cell::Cell::new(0);
+    let done = setup.refused(&mut setup.cli(&["setup", "--env", "staging"]), |id| {
+        requests.set(requests.get() + 1);
+        refusal(id, "unsupported_version", &json!({"supported": 5}))
+    })?;
+    assert_refusal(
+        &done,
+        5,
+        "oxidevault-cli: this CLI speaks version 4 and the desktop speaks version 5",
+    );
+    assert_eq!(requests.get(), 1);
+    Ok(())
+}
+
+#[test]
 fn a_version_refusal_names_both_versions_when_the_desktop_states_its_own() -> io::Result<()> {
     let setup = Setup::new()?;
     for args in [&RUN[..], &["setup"][..]] {

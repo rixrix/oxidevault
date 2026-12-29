@@ -41,6 +41,8 @@ fn open(state: ViewState, cx: &mut TestAppContext) -> (Entity<Panel>, Log, &mut 
                     lifetime_secs, keep, ..
                 } => format!("allow-for {lifetime_secs} {keep}"),
                 Action::Decide { allow, .. } => format!("decide {allow}"),
+                Action::ConfirmProject(id) => format!("confirm {id}"),
+                Action::DeclineProject(id) => format!("decline {id}"),
                 Action::CancelScan => "cancel-scan".into(),
                 Action::CopyScan(generation) => format!("copy-scan {generation}"),
                 Action::DismissScan(generation) => format!("dismiss-scan {generation}"),
@@ -1127,6 +1129,7 @@ fn a_cards_buttons_keep_their_bounds_through_a_notice_a_second_card_and_the_guid
         let mut second = settled_run();
         second.behind = 2;
         second.project_requests = vec![ProjectRequest {
+            offer: None,
             id: 5,
             project: key("/synthetic/home/work/other"),
             client: "Synthetic terminal".into(),
@@ -1152,6 +1155,7 @@ fn a_later_approval_is_drawn_below_an_earlier_project_request(cx: &mut TestAppCo
         ..Default::default()
     };
     state.project_requests = vec![ProjectRequest {
+        offer: None,
         id: 5,
         project: key("/synthetic/home/work/other"),
         client: "Synthetic terminal".into(),
@@ -1162,6 +1166,7 @@ fn a_later_approval_is_drawn_below_an_earlier_project_request(cx: &mut TestAppCo
     let before = cx.debug_bounds("project-request-add-0").expect("add");
     let mut next = plain_run();
     next.project_requests = vec![ProjectRequest {
+        offer: None,
         id: 5,
         project: key("/synthetic/home/work/other"),
         client: "Synthetic terminal".into(),
@@ -1737,4 +1742,75 @@ fn exact_scan_controls_keep_pending_approvals_in_place_and_identify_the_visible_
     panel.update(cx, |panel, cx| panel.set_state(ViewState::default(), cx));
     assert!(said(&panel, "access-scan-report", cx).is_none());
     assert!(!shown("copy-scan-report", cx) && !shown("access-dismiss-scan", cx));
+}
+
+#[gpui::test]
+fn worktree_card_shows_both_branches_and_guards_copy_separately(cx: &mut TestAppContext) {
+    use crate::access::ProjectRequest;
+    use crate::access::checkout::{Checkout, Head};
+    use crate::access::worktree::{Mapping, Summary};
+    let state = |guarded: bool| ViewState {
+        enabled: true,
+        add_guarded: if guarded { vec![6] } else { vec![] },
+        project_requests: vec![ProjectRequest {
+            id: 6,
+            project: key("/synthetic/topic/web"),
+            client: "Synthetic terminal".into(),
+            remaining: Duration::from_secs(30),
+            offer: Some(Summary {
+                source: key("/synthetic/main/web"),
+                from: Checkout {
+                    worktree: None,
+                    head: Head::Branch("main".into()),
+                },
+                to: Checkout {
+                    worktree: Some("topic".into()),
+                    head: Head::Branch("next".into()),
+                },
+                rows: vec![Mapping {
+                    alias: "example".into(),
+                    title: "Test entry".into(),
+                    field: "Password".into(),
+                }],
+            }),
+        }],
+        ..Default::default()
+    };
+    let (panel, log, cx) = open(state(true), cx);
+    draw(cx);
+    assert!(cx.update(|window, cx| panel.read(cx).skip_copy.is_focused(window)));
+    press_key("enter", cx);
+    assert_eq!(log.borrow().as_slice(), ["decline 6"]);
+    log.borrow_mut().clear();
+    draw(cx);
+    assert!(
+        said(&panel, "worktree-source", cx)
+            .unwrap()
+            .contains("/synthetic/main/web")
+    );
+    assert!(said(&panel, "worktree-target", cx).unwrap().contains("branch next"));
+    assert_eq!(
+        said(&panel, "worktree-alias-0", cx).unwrap(),
+        "example → “Test entry” · Password"
+    );
+    click("project-request-add-0", cx);
+    assert!(log.borrow().is_empty());
+    click("project-request-decline-0", cx);
+    panel.update(cx, |panel, cx| panel.set_state(state(false), cx));
+    click("project-request-add-0", cx);
+    assert_eq!(&*log.borrow(), &["decline 6", "confirm 6"]);
+
+    assert!(
+        said(&panel, "worktree-warning", cx)
+            .unwrap()
+            .contains("approve a command")
+    );
+    log.borrow_mut().clear();
+    cx.update(|window, cx| window.focus(&panel.read(cx).skip_copy.clone(), cx));
+    draw(cx);
+    cx.simulate_keystrokes("tab");
+    draw(cx);
+    assert!(cx.update(|window, cx| panel.read(cx).confirm_copy.is_focused(window)));
+    press_key("enter", cx);
+    assert_eq!(log.borrow().as_slice(), ["confirm 6"]);
 }

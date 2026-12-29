@@ -1918,24 +1918,37 @@ impl OxideVault {
                         }
                     })
             }
-            Action::ConfirmProject(id) if serving => self.access.confirm_project(session, *id, now).map(|key| {
-                format!(
-                    "Added project {}. Bind its aliases below.",
-                    local_ui::project_label(&key)
-                )
-            }),
-            Action::DeclineProject(id) => {
-                let folder = self
+            Action::ConfirmProject(id) if serving => {
+                let copying = self
                     .access
                     .project_requests(now)
-                    .into_iter()
-                    .find(|request| request.id == *id)
-                    .map(|request| local_ui::project_label(&request.project));
-                self.access.decline_project(*id, now).map(|()| match folder {
-                    Some(folder) => {
-                        format!("Dismissed the request to add {folder}. Nothing was read from the folder.")
+                    .iter()
+                    .any(|r| r.id == *id && r.offer.is_some());
+                self.access.confirm_project(session, *id, now).map(|key| {
+                    let label = local_ui::project_label(&key);
+                    if copying {
+                        format!("Copied bindings to {label}. Command approval is still required.")
+                    } else if self
+                        .access
+                        .project_requests(now)
+                        .iter()
+                        .any(|r| r.project == key && r.offer.is_some())
+                    {
+                        format!("Added project {label}. Review the suggested bindings.")
+                    } else {
+                        format!("Added project {label}. Bind its aliases below.")
                     }
-                    None => "Dismissed the project request. Nothing was read from the folder.".to_owned(),
+                })
+            }
+            Action::DeclineProject(id) => {
+                let request = self.access.project_requests(now).into_iter().find(|r| r.id == *id);
+                self.access.decline_project(*id, now).map(|()| match request {
+                    Some(r) if r.offer.is_some() => "No bindings copied. You can bind aliases manually.".to_owned(),
+                    Some(r) => format!(
+                        "Dismissed the request to add {}. Nothing was read from the folder.",
+                        local_ui::project_label(&r.project)
+                    ),
+                    None => "Dismissed the project request.".to_owned(),
                 })
             }
             Action::AddProject { folder, environment } if serving => self

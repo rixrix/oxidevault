@@ -109,6 +109,16 @@ The project has two template files, `.env.oxidevault` and `.env.oxidevault.stagi
    oxidevault-cli status --all
    ```
 
+## Reuse bindings in a linked Git worktree
+
+In a second checkout, open the same project subfolder and run `oxidevault-cli setup` with the same environment as the first project. Use `setup --env preview` for the environment named `preview`. Leave off `--env` for an unnamed environment. A named `default` uses a separate template.
+
+1. Check the destination and choose **Add** to let the desktop read its template.
+2. If the desktop finds exactly one matching source, review both folders, branches, environment and alias mappings. Choose **Copy bindings** to reuse the entry references or **Not now** to bind manually. A declined copy leaves the new folder in **Projects**.
+3. Check that setup reports the expected aliases as ready. An approval for a command in the first checkout does not cover the same command in the second one. Later binding changes stay in the checkout where you made them.
+
+If no offer appears, bind manually. A different template, an incomplete set of command bindings, several matching sources or a broken Git link can prevent an offer. If another bound project in the same environment has unreadable or unsupported Git metadata, the desktop also leaves setup manual because it cannot confirm a unique match. If you remove a checkout, remove its missing project separately in **Projects** after checking its path.
+
 ## Check the project before a run
 
 Use **Terminal B** in `fixtures/local-access` with the profile, label and bindings from Part 2. For a coding agent, have the person choose agent use on the **Clients** tab before handing over the terminal. A new agent pairing can also start with `oxidevault-cli pair --agent` during a pairing window. Check the use on the desktop card before confirming.

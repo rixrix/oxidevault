@@ -389,6 +389,8 @@ pub(crate) struct Panel {
     deny: FocusHandle,
     allow_for: FocusHandle,
     allow_once: FocusHandle,
+    skip_copy: FocusHandle,
+    confirm_copy: FocusHandle,
     decision_view: Rc<Cell<Option<waiting::DecisionView>>>,
     /// Worktree and branch of the visible run card's folder, read once when the card appeared.
     checkout: Option<(ApprovalId, super::checkout::Checkout)>,
@@ -832,6 +834,8 @@ impl Panel {
             deny: cx.focus_handle(),
             allow_for: cx.focus_handle(),
             allow_once: cx.focus_handle(),
+            skip_copy: cx.focus_handle(),
+            confirm_copy: cx.focus_handle(),
             decision_view: Rc::default(),
             checkout: None,
             checkout_read: None,
@@ -917,6 +921,10 @@ impl Panel {
         }
     }
 
+    fn copy_ticket(state: &ViewState) -> Option<u64> {
+        state.project_requests.iter().find(|r| r.offer.is_some()).map(|r| r.id)
+    }
+
     pub(crate) fn set_state(&mut self, state: ViewState, cx: &mut Context<Self>) {
         #[cfg(any(test, debug_assertions))]
         if self.state.pairing_code != state.pairing_code {
@@ -935,7 +943,9 @@ impl Panel {
         if !state.suspended {
             self.paused_all = false;
         }
-        if self.state.pending.as_ref().map(|pending| pending.id) != state.pending.as_ref().map(|pending| pending.id) {
+        if self.state.pending.as_ref().map(|pending| pending.id) != state.pending.as_ref().map(|pending| pending.id)
+            || Self::copy_ticket(&self.state) != Self::copy_ticket(&state)
+        {
             self.refocus = true;
             self.literals_open = false;
         }
@@ -1276,6 +1286,9 @@ impl Render for Panel {
             if !(inside && self.typing(window, cx)) {
                 let target = if self.state.pending.is_some() {
                     &self.deny
+                } else if Self::copy_ticket(&self.state).is_some() {
+                    // Never inherit the Add button's affirmative focus.
+                    &self.skip_copy
                 } else {
                     &self.focus
                 };

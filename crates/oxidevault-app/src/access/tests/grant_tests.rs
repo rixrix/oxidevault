@@ -3541,3 +3541,18 @@ fn two_waiting_clients_are_answered_oldest_first_and_removing_one_cancels_both(c
         2
     );
 }
+
+#[gpui::test]
+fn worktree_copy_never_extends_a_timed_grant(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let target = worktree_tests::linked(&bench.desk, "topic");
+    bench.grant(&[ARGUMENT], 900, false, cx);
+    bench.settle(1, cx);
+    worktree_tests::add(&mut bench.desk, &target, None, cx);
+    let card = bench.desk.access.project_requests(Instant::now()).remove(0);
+    worktree_tests::confirm(&mut bench.desk, card.id, cx).unwrap();
+    assert_eq!(bench.desk.access.grants().len(), 1);
+    let op = run_op(&target, None, &bench.tool, &[ARGUMENT]);
+    let sent = bench.desk.send(1, op, cx);
+    assert!(bench.prompts(&sent, cx));
+}

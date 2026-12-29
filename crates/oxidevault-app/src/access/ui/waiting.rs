@@ -99,8 +99,11 @@ impl Panel {
 
     /// Reveal the focused decision once per focus or viewport change. A timer tick must
     /// never pull someone back down while they scroll up to inspect the command.
-    fn decision_marker(&self, request: ApprovalId) -> impl IntoElement {
-        let buttons = [self.deny.clone(), self.allow_for.clone(), self.allow_once.clone()];
+    fn decision_marker<const N: usize>(
+        &self,
+        request: ApprovalId,
+        buttons: [gpui::FocusHandle; N],
+    ) -> impl IntoElement {
         let previous = self.decision_view.clone();
         let scroll = self.scroll.clone();
         gpui::canvas(
@@ -641,7 +644,10 @@ impl Panel {
                             .relative()
                             .gap_2()
                             .on_key_down(cx.listener(Self::page_decision))
-                            .child(self.decision_marker(id))
+                            .child(self.decision_marker(
+                                id,
+                                [self.deny.clone(), self.allow_for.clone(), self.allow_once.clone()],
+                            ))
                             .child(tagged(
                                 "access-deny",
                                 Button::new("access-deny")
@@ -781,17 +787,32 @@ impl Panel {
         rows
     }
 
-    /// A terminal named a folder the desktop does not know. Nothing is read until Add.
+    /// Folder consent and reference copying use separate tickets and click guards.
     fn project_request(&self, index: usize, request: &ProjectRequest, cx: &Context<Self>) -> Div {
         let id = request.id;
         let guarded = self.state.add_guarded.contains(&id);
         let muted = cx.theme().muted_foreground;
         let seconds = request.remaining.as_secs();
+        let (title, action, note, guard) = if request.offer.is_some() {
+            (
+                "Copy bindings to this worktree?",
+                "Copy bindings",
+                format!("Choose “Not now” for manual setup. Expires in {seconds} s"),
+                "Available in a moment, so a stray click cannot copy bindings.",
+            )
+        } else {
+            (
+                "Add this project?",
+                "Add",
+                format!("Nothing in this folder is read until you add it. Expires in {seconds} s"),
+                "Available in a moment, so a stray click cannot add this project.",
+            )
+        };
         tagged(
             format!("project-request-{index}"),
             v_flex()
                 .gap_1()
-                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Add this project?"))
+                .child(self.said("project-request-title", title).font_weight(gpui::FontWeight::SEMIBOLD))
                 .child(div().text_sm().child(format!(
                     "Folder: {}",
                     display_text(&request.project.path.display().to_string())
@@ -806,16 +827,36 @@ impl Panel {
                         .text_color(muted)
                         .child(format!("Requested by: {}", display_text(&request.client))),
                 )
-                .child(div().text_sm().text_color(muted).child(format!(
-                    "Nothing in this folder is read until you add it. Expires in {seconds} s"
-                )))
+                .when_some(request.offer.as_ref(), |el, offer| {
+                    let path = display_text(&offer.source.path.display().to_string());
+                    let source = format!("From: {path} · {}", offer.from.text());
+                    let target = format!("To: {}", offer.to.text());
+                    let warning = "Code in this checkout can receive these values when you approve a command. Approvals and later binding changes stay separate.";
+                    el.child(self.said("worktree-source", source).text_sm())
+                        .child(self.said("worktree-target", target).text_sm())
+                        .children(offer.rows.iter().enumerate().map(|(i, row)| {
+                            let alias = display_text(&row.alias);
+                            let entry = display_text(&row.title);
+                            let field = display_text(&row.field);
+                            let mapping = format!("{alias} → “{entry}” · {field}");
+                            self.said(format!("worktree-alias-{i}"), mapping).text_sm()
+                        }))
+                        .child(self.said("worktree-warning", warning).text_sm())
+                })
+                .child(div().text_sm().text_color(muted).child(note))
                 .child(
                     h_flex()
                         .gap_2()
                         .pt_1()
+                        .when(request.offer.is_some(), |row| {
+                            row.relative()
+                                .on_key_down(cx.listener(Self::page_decision))
+                                .child(self.decision_marker(ApprovalId(id), [self.skip_copy.clone(), self.confirm_copy.clone()]))
+                        })
                         .child(tagged(
                             format!("project-request-decline-{index}"),
                             Button::new(("project-request-decline", index))
+                                .when(request.offer.is_some(), |b| b.track_focus(&self.skip_copy))
                                 .small()
                                 .label("Not now")
                                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(Action::DeclineProject(id)))),
@@ -824,9 +865,10 @@ impl Panel {
                             tagged(
                                 format!("project-request-add-{index}"),
                                 Button::new(("project-request-add", index))
+                                .when(request.offer.is_some(), |b| b.track_focus(&self.confirm_copy))
                                     .primary()
                                     .small()
-                                    .label("Add")
+                                    .label(action)
                                     // Greyed out while the guard runs. Not now stays available.
                                     .disabled(guarded)
                                     .on_click(cx.listener(move |panel, event: &ClickEvent, _, cx| {
@@ -844,7 +886,7 @@ impl Panel {
                 .children(self.gate(
                     &format!("project-request-add-{index}"),
                     guarded,
-                    "Available in a moment, so a stray click cannot add this project.",
+                    guard,
                     cx,
                 )),
         )

@@ -3,6 +3,7 @@
 mod checkout;
 mod exact;
 mod scan;
+mod worktree;
 pub(crate) use exact::ScanDisplay;
 mod grants;
 mod launch;
@@ -563,6 +564,7 @@ impl DesktopAccess {
         if let Some(server) = &self.server {
             server.invalidate();
         }
+        self.cancel_offers(|_| true);
         self.queue.invalidate();
         self.selected = None;
         self.enrollment = None;
@@ -1770,6 +1772,7 @@ impl DesktopAccess {
         if self.scan_job.as_ref().is_some_and(|job| job.route.connection == conn) {
             self.cancel_scan();
         }
+        self.cancel_offers(|ask| ask.route.connection == conn);
         self.peers.remove(&conn);
         self.queue.disconnect(conn);
         if self
@@ -1838,12 +1841,17 @@ impl DesktopAccess {
         }
         changed |= self.limiter.settle(now);
         let mut ignored = Vec::new();
+        let mut expired_offers = Vec::new();
         for id in self.queue.expire_with(now, |decision, shown| {
             // A card that waited behind others and was never seen says nothing about anyone.
             if shown {
                 ignored.push(decision.pair().to_owned());
             }
             if let Decision::Project(ask) = decision {
+                if ask.offer.is_some() {
+                    expired_offers.push((ask.pair.clone(), ask.key.environment.clone()));
+                    return;
+                }
                 self.declined
                     .insert(ask.pair.clone(), (ask.key.clone(), Code::Expired, now + DECLINED_QUIET));
             }
@@ -1853,6 +1861,11 @@ impl DesktopAccess {
                 let w = self.waiting.remove(i);
                 w.route.send(self.epoch(), Err(Code::Expired));
                 let _ = self.finish(&w.event, "expired", None);
+            }
+        }
+        for (pair, environment) in expired_offers {
+            if let Ok(store) = self.storage() {
+                let _ = store.worktree_result(&pair, environment, "expired", vec![]);
             }
         }
         for pair in ignored {
@@ -2006,6 +2019,7 @@ impl BindingProject {
 }
 
 struct ProjectAsk {
+    offer: Option<Box<worktree::Offer>>,
     route: Arc<Route>,
     pair: String,
     key: ProjectKey,
@@ -2020,9 +2034,10 @@ fn named_by_client(label: &str, client: Option<&str>) -> String {
     }
 }
 
-/// A paired terminal named a folder the desktop does not know. Nothing was read from it.
+/// A folder request, or a separate offer after folder consent.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ProjectRequest {
+    pub offer: Option<worktree::Summary>,
     pub id: u64,
     pub project: ProjectKey,
     /// Label of the pair that asked.
@@ -2245,6 +2260,7 @@ impl DesktopAccess {
         // A new request is a prompt, and a pair has one prompt at a time: it waits until
         // the pair's pending approval is answered or ends.
         let ask = ProjectAsk {
+            offer: None,
             route: route.clone(),
             pair: pair.to_owned(),
             key,
@@ -2357,6 +2373,7 @@ impl DesktopAccess {
             .map(|pair| named_by_client(&pair.label, pair.client.as_deref()))
             .unwrap_or_default();
         vec![ProjectRequest {
+            offer: ask.offer.as_ref().map(|offer| offer.summary.clone()),
             id: id.0,
             project,
             client,
@@ -2383,14 +2400,19 @@ impl DesktopAccess {
         Ok(ask)
     }
 
-    /// Drop a project request: the person's **Not now**. Nothing is read from the folder. For
-    /// [`DECLINED_QUIET`] the same pair asking for the same project receives `declined` with
-    /// the time left, and no card.
+    /// Decline a folder request or a later copy. Only a folder refusal starts
+    /// [`DECLINED_QUIET`]. Declining a copy keeps ordinary setup available.
     ///
     /// # Errors
     /// The request has expired or was already answered.
     pub(crate) fn decline_project(&mut self, id: u64, now: Instant) -> Result<(), String> {
         let ask = self.take_project_request(id, now)?;
+        if ask.offer.is_some() {
+            self.count_denial(Some(ask.pair.clone()), now);
+            return describe(self.storage())?
+                .worktree_result(&ask.pair, ask.key.environment, "denied", vec![])
+                .map_err(|_| "Could not record the declined offer.".into());
+        }
         self.declined
             .insert(ask.pair.clone(), (ask.key, Code::Declined, now + DECLINED_QUIET));
         // **Not now** refuses a card, as **Deny** does.
@@ -2398,14 +2420,23 @@ impl DesktopAccess {
         Ok(())
     }
 
-    /// Add the project of a request. This is the first moment the folder and its template
-    /// are read. The request is used up whether or not the project can be added.
+    /// Add the folder, or confirm a subsequent offer to copy bindings.
+    /// Only the first action permits reading the new folder. Each consumes its own ticket.
     ///
     /// # Errors
     /// The request is gone, the folder is missing or is not the path shown, the template
     /// is missing or invalid, or the store cannot be written.
     pub(crate) fn confirm_project(&mut self, s: &Session, id: u64, now: Instant) -> Result<ProjectKey, String> {
-        let ask = self.take_project_request(id, now)?;
+        let mut ask = self.take_project_request(id, now)?;
+        if let Some(offer) = ask.offer.take() {
+            if let Err(error) = self.copy_worktree(s, &ask, &offer, now) {
+                if let Ok(store) = self.storage() {
+                    let _ = store.worktree_result(&ask.pair, ask.key.environment, "failed", vec![]);
+                }
+                return Err(error);
+            }
+            return Ok(ask.key);
+        }
         self.limiter.allowed(&ask.pair);
         if !ask.route.peer_connected() || !self.peers.contains_key(&ask.route.connection) {
             return Err("The requesting terminal disconnected.".into());
@@ -2415,8 +2446,18 @@ impl DesktopAccess {
             // The user approved the path on screen, not the place a link leads to.
             return Err("The folder resolves to a different location. Run setup from the folder itself.".into());
         }
-        let key = self.add_known(s, ask.key)?;
+        let key = self.add_known(s, ask.key.clone())?;
         self.remember_project(&ask.pair, &key.path, key.environment.as_deref());
+        if let Some(offer) = self.worktree_offer(s, &key)
+            && self.limiter.admit(&ask.pair, now).is_ok()
+        {
+            ask.offer = Some(offer);
+            let pair = ask.pair.clone();
+            // The folder is already enrolled. A busy queue leaves ordinary setup available.
+            let _ = self
+                .queue
+                .enqueue(ask.route.connection, Some(&pair), Decision::Project(ask), now);
+        }
         Ok(key)
     }
 
@@ -2780,6 +2821,7 @@ impl DesktopAccess {
 
     /// Every terminal is paused: no card that already waits is shown either.
     fn end_waiting_terminals(&mut self, now: Instant) {
+        self.cancel_offers(|_| true);
         let ended: Vec<_> = self
             .queue
             .live(now)
@@ -2867,6 +2909,7 @@ impl DesktopAccess {
     /// Drop each folder that `pair` asked to add and that still waits. Such a request has no
     /// answer of its own: its client asks again, and is then told once that it was cancelled.
     fn cancel_project_asks(&mut self, pair: &str, now: Instant) {
+        self.cancel_offers(|ask| ask.pair == pair);
         let asked: Vec<_> = self
             .queue
             .live(now)
@@ -3112,6 +3155,9 @@ impl DesktopAccess {
             grant.terms.scope.project == key.path && grant.terms.scope.environment == key.environment
         });
         self.paused_projects.insert(key.clone());
+        self.cancel_offers(|ask| {
+            &ask.key == key || ask.offer.as_ref().is_some_and(|offer| &offer.summary.source == key)
+        });
         if self
             .scan_job
             .as_ref()
@@ -3926,6 +3972,7 @@ fn bounded(id: &str, body: ResultBody) -> Result<ResultBody, Code> {
 mod tests {
     mod exact_tests;
     mod grant_tests;
+    mod worktree_tests;
 
     use std::os::unix::net::UnixStream;
 

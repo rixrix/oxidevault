@@ -926,3 +926,60 @@ fn two_labelled_sessions_run_setup_at_once_and_neither_waits_on_the_other(cx: &m
     click("access-disable", desk.cx);
     drop(desk.temp);
 }
+
+/// The two clicks belong to different tickets. Only the second can make the real
+/// setup client ready, and removing a stale destination leaves the source alone.
+#[gpui::test]
+fn setup_copies_only_after_separate_worktree_consent(cx: &mut TestAppContext) {
+    let mut desk = desk(cx);
+    desk.pair();
+    let main = desk.project("main");
+    let other = desk.root.join("other");
+    git(&main, &["init", "--quiet", "-b", "main"]);
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "--orphan",
+            "-b",
+            "topic",
+            other.to_str().expect("fixture path"),
+        ],
+    );
+    fs::copy(main.join(".env.oxidevault"), other.join(".env.oxidevault")).unwrap();
+    let initial = desk.setup_default(&main);
+    assert_eq!(initial.code, Some(0));
+    initial.assert_no_value();
+
+    let mut setup = Running::start(&mut desk.terminal(&other, &["setup"]));
+    wait_for("project-request-0", desk.cx);
+    click("project-request-add-0", desk.cx);
+    assert!(shown("alias-state-db_user-not-bound", desk.cx));
+    assert!(shown("project-request-0", desk.cx));
+    assert!(setup.child.try_wait().expect("poll setup").is_none());
+    click("project-request-add-0", desk.cx);
+    let result = setup.finish(desk.cx);
+    result.assert_no_value();
+    assert_eq!(result.code, Some(0));
+    assert!(result.stderr.ends_with("Every alias is ready.\n"));
+    assert!(!shown("project-request-0", desk.cx));
+    for alias in ["db_user", "db_password", "api_token"] {
+        assert!(shown(named(format!("alias-state-{alias}-ready")), desk.cx));
+    }
+
+    fs::rename(&other, desk.root.join("moved")).unwrap();
+    click("access-tab-projects", desk.cx);
+    assert!(shown("project-state-folder-moved-or-missing", desk.cx));
+    click("project-remove", desk.cx);
+    click("access-confirm-cancel", desk.cx);
+    assert!(shown("project-state-folder-moved-or-missing", desk.cx));
+    confirm("project-remove", desk.cx);
+    let source = Running::start(&mut desk.terminal(&main, &["status", "--json"])).finish(desk.cx);
+    source.assert_no_value();
+    assert_eq!(source.code, Some(0));
+    let facts: serde_json::Value = serde_json::from_str(&source.stdout[0]).expect("source status");
+    assert_eq!(facts["ready"], true);
+    click("access-disable", desk.cx);
+    assert!(shown("access-status-off", desk.cx));
+}

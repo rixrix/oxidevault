@@ -1,7 +1,8 @@
 //! The worktree and branch of a project folder, for the request card.
 //!
-//! Read from the folder's own Git head and nothing else: no program runs, no object, ref or
-//! config file is opened, and no path is followed beyond what finds the head. Every file is
+//! The run card reads a Git head as a hint. A binding offer also checks the linked
+//! directory, common directory and return pointer. Neither runs a program or reads
+//! Git objects, refs or configuration. Every file is
 //! opened without following a final link, must be a regular file, and is read up to a small
 //! bound. A file that is missing, too large, not text or not in a known shape gives nothing,
 //! and so does a folder that is not a repository. The result is a hint the folder can change,
@@ -161,6 +162,96 @@ fn parse_head(bytes: &[u8]) -> Option<Head> {
     }
     let hex = matches!(line.len(), 40 | 64) && line.bytes().all(|byte| byte.is_ascii_hexdigit());
     hex.then(|| Head::Detached(line.chars().take(SHORT_HASH).collect()))
+}
+
+/// Identity used for a copy decision. The card's abbreviated detached hash alone
+/// cannot identify the head that the user reviewed.
+#[derive(Clone, Eq, PartialEq)]
+pub(super) struct Verified {
+    common: PathBuf,
+    admin: PathBuf,
+    relative: PathBuf,
+    head: Vec<u8>,
+    pub(super) checkout: Checkout,
+}
+
+impl Verified {
+    pub(super) fn matches(&self, other: &Self) -> bool {
+        self.common == other.common && self.admin != other.admin && self.relative == other.relative
+    }
+}
+
+fn pointer(admin: &Path, name: &str) -> Option<PathBuf> {
+    let bytes = bounded(&admin.join(name))?;
+    let line = std::str::from_utf8(&bytes).ok()?;
+    let line = line.strip_suffix('\n').unwrap_or(line);
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    if line.is_empty() || line.contains(['\r', '\n', '\0']) {
+        return None;
+    }
+    let path = admin.join(line);
+    if fs::symlink_metadata(&path).ok()?.is_symlink() {
+        return None;
+    }
+    path.canonicalize().ok()
+}
+
+/// Stop at the nearest checkout, even if its metadata is broken. The reciprocal
+/// records establish eligibility to show an offer, never permission to copy.
+pub(super) fn verified(project: &Path) -> Option<Verified> {
+    candidate(project).ok().flatten()
+}
+
+/// Missing folders and non-Git projects cannot compete. Broken or unreadable
+/// metadata in an enrolled project leaves uniqueness unknown.
+pub(super) fn candidate(project: &Path) -> Result<Option<Verified>, ()> {
+    match project.canonicalize() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Ok(path) if path == project && path.is_dir() => {}
+        _ => return Err(()),
+    }
+    for root in project.ancestors() {
+        let dot = root.join(".git");
+        match fs::symlink_metadata(&dot) {
+            Ok(meta) => return verify_at(project, root, dot, &meta).map(Some).ok_or(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(()),
+        }
+    }
+    Ok(None)
+}
+
+fn verify_at(project: &Path, root: &Path, dot: PathBuf, meta: &fs::Metadata) -> Option<Verified> {
+    let (common, admin, worktree) = if meta.is_dir() {
+        (dot.clone(), dot, None)
+    } else if meta.is_file() {
+        let (dir, name) = linked_gitdir(root, &dot)?;
+        let name = name?;
+        let admin = dir.canonicalize().ok()?;
+        let common = pointer(&admin, "commondir")?;
+        if common.file_name()? != ".git"
+            || !common.is_dir()
+            || admin != common.join("worktrees").join(&name)
+            || pointer(&admin, "gitdir")? != dot
+        {
+            return None;
+        }
+        (common, admin, Some(name))
+    } else {
+        return None;
+    };
+    let head = bounded(&admin.join("HEAD"))?;
+    let checkout = Checkout {
+        worktree,
+        head: parse_head(&head)?,
+    };
+    Some(Verified {
+        common,
+        admin,
+        relative: project.strip_prefix(root).ok()?.to_path_buf(),
+        head,
+        checkout,
+    })
 }
 
 #[cfg(test)]
@@ -393,5 +484,55 @@ mod tests {
             fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
         }
         assert!(read(&root).is_some());
+    }
+}
+
+#[cfg(test)]
+mod worktree_tests {
+    use super::*;
+
+    #[test]
+    fn reciprocal_links_follow_the_project_and_require_repair_after_a_move() {
+        for relative in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let base = temp.path().canonicalize().unwrap();
+            let main = base.join("main");
+            let other = base.join("other");
+            let admin = main.join(".git/worktrees/topic");
+            for root in [&main, &other] {
+                fs::create_dir_all(root.join("apps/web")).unwrap();
+            }
+            fs::create_dir_all(&admin).unwrap();
+            fs::write(main.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+            fs::write(admin.join("HEAD"), "ref: refs/heads/topic\n").unwrap();
+            fs::write(admin.join("commondir"), "../..\n").unwrap();
+            let path = if relative {
+                PathBuf::from("../main/.git/worktrees/topic")
+            } else {
+                admin.clone()
+            };
+            fs::write(other.join(".git"), format!("gitdir: {}\n", path.display())).unwrap();
+            assert!(matches!(candidate(&base), Ok(None)));
+            assert!(matches!(candidate(&base.join("missing")), Ok(None)));
+            let source = verified(&main.join("apps/web")).unwrap();
+            assert!(verified(&other).is_none());
+            let back = if relative {
+                PathBuf::from("../../../../other/.git")
+            } else {
+                other.join(".git")
+            };
+            fs::write(admin.join("gitdir"), back.as_os_str().as_encoded_bytes()).unwrap();
+            assert!(source.matches(&verified(&other.join("apps/web")).unwrap()));
+            assert!(!source.matches(&verified(&other.join("apps")).unwrap()));
+            let moved = base.join("moved");
+            fs::rename(&other, &moved).unwrap();
+            assert!(verified(&moved).is_none());
+            fs::write(admin.join("gitdir"), "../../../../moved/.git\n").unwrap();
+            assert!(source.matches(&verified(&moved.join("apps/web")).unwrap()));
+            fs::write(admin.join("commondir"), "..\n").unwrap();
+            assert!(verified(&moved).is_none());
+            fs::remove_dir_all(admin).unwrap();
+            assert!(verified(&moved).is_none());
+        }
     }
 }

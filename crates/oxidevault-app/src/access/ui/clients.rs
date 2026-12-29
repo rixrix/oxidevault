@@ -180,6 +180,7 @@ impl Panel {
                             | HistoryOperation::WorkflowStatus
                             | HistoryOperation::Fill
                             | HistoryOperation::Scan
+                            | HistoryOperation::Worktree
                     )
             })
             .map(|row| row.time.clone())
