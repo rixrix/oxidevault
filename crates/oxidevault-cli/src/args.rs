@@ -48,7 +48,8 @@ fn parser() -> Parser {
         .subcommand(Parser::new("describe").arg(env()).arg(flag("json")))
         .subcommand(
             Parser::new("scan")
-                .arg(flag("command").required(true))
+                .arg(flag("command").conflicts_with("home"))
+                .arg(flag("home"))
                 .arg(flag("json")),
         )
         .subcommand(Parser::new("projects").arg(flag("json")))
@@ -200,7 +201,11 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, Failure> {
             offline: m.get_flag("offline"),
             scope: scoped()?,
         },
-        "scan" => Command::Scan {
+        "scan" if m.get_flag("command") => Command::Scan {
+            json: m.get_flag("json"),
+        },
+        "scan" => Command::ScanFiles {
+            home: m.get_flag("home"),
             json: m.get_flag("json"),
         },
         "status" => Command::Status {

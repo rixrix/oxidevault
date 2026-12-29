@@ -200,7 +200,7 @@ Commands:
   diagnose   Check each step from this terminal to the project, with one next step
   describe   List each key of the template with its purpose and state
   check      Check the template and report each alias as ready or not bound
-  scan       Check one proposed command from standard input offline
+  scan       Check project files, staged changes or one command offline
   projects   List the projects bound in the open vault
   run        Run a command with the template's values after approval
   pair       Pair this terminal with OxideVault
@@ -226,15 +226,23 @@ Example:
         }
         Topic::Scan => {
             "Usage:
+  oxidevault-cli scan [--home] [--json]
   oxidevault-cli scan --command [--json]
 
+Check text in the current folder and its subfolders, including project agent
+settings and staged Git changes. Read up to 1 MiB per file. Report skips and
+one-based lines without excerpts. Git internals and links are skipped.
+Exit 0 means no findings in checked text, 6 means findings and 5 means an
+incomplete traversal. Container notes cover simple root .dockerignore rules.
+
 Options:
+  --home       Also check supported Claude and Codex settings and .mcp.json
   --command    Read one UTF-8 command from stdin, up to 65536 bytes
   --hook HOST  Read one offline hook event for claude-code or codex
   --json       Print one JSON document (unavailable with --hook)
   -h, --help   Show this help
 
-Pipe the command or finish input with EOF (Ctrl-D on a new terminal line).
+For --command, pipe input or finish with EOF (Ctrl-D on a new terminal line).
 The check does not run the command, expand variables or contact the desktop.
 Arguments start at 1 for the program. Exit 6 means a finding or a command
 that could not be checked. Exit 0 only means no known pattern was found.

@@ -149,3 +149,9 @@ This is a check of the supplied input only. No host configuration is installed a
 `oxidevault-cli scan --command` accepts one UTF-8 line of up to 65,536 bytes including any final newline. It checks the text locally without expanding or executing it, writing files, pairing or contacting the desktop or network. Reports use fixed descriptions and count arguments from 1, including the program. They omit the input. A shell or coding tool may already have recorded it.
 
 The check recognises some literal credentials and direct calls to the Git credential helper. Unrecognised secrets can pass. A clean result grants no approval. Treat malformed, unsupported or oversized input as unchecked and review it before proceeding.
+
+## Local file scan
+
+The CLI checks the current directory tree, including hidden and ignored working files, and separately reads staged changes under that directory from Git. Use it only in the project you intend to review. The optional `--home` adds a fixed list of settings and instructions. No vault, desktop or pairing is involved. Git reads raw staged objects with optional locks, replacement objects, external diffs, text conversion and lazy fetch disabled.
+
+Findings contain a source, relative location, line and category. Treat the report as private. Filenames can be sensitive even after escaping and pattern-based redaction. Skipped files and unsupported ignore syntax are coverage gaps. A clean scan cannot rule out a leak. The working directory and index can change between checks. Run on a stable checkout you trust, review pending changes yourself and rotate any exposed credentials.

@@ -30,6 +30,7 @@ mod mask;
 mod render;
 #[cfg(target_os = "macos")]
 mod run;
+mod scan;
 #[cfg(target_os = "macos")]
 mod spawn;
 #[cfg(target_os = "macos")]
@@ -235,6 +236,10 @@ enum Command {
         masking: Asked,
         child: Vec<OsString>,
     },
+    ScanFiles {
+        home: bool,
+        json: bool,
+    },
     Scan {
         json: bool,
     },
@@ -278,6 +283,7 @@ fn dispatch(command: Command) -> Result<ExitCode, Failure> {
             | Command::Watch
             | Command::Completions(_)
             | Command::Scan { .. }
+            | Command::ScanFiles { .. }
             | Command::AgentShow(_)
             | Command::Check { offline: true, .. }
     ) && let Err(failure) = client::select_label()
@@ -297,6 +303,11 @@ fn dispatch(command: Command) -> Result<ExitCode, Failure> {
     }
     let output = &mut io::stdout().lock();
     match command {
+        Command::ScanFiles { home, json } => {
+            return scan::run(home, json, output)
+                .map(ExitCode::from)
+                .map_err(|_| Failure::transport());
+        }
         Command::Scan { json } => {
             let result = command_check::read();
             writeln!(output, "{}", render::command_check(result, json)).map_err(|_| Failure::transport())?;

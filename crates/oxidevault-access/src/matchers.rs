@@ -149,9 +149,88 @@ pub fn find(words: &[&str]) -> Option<Finding> {
     None
 }
 
+/// Check a text line for literal patterns. Keep only distinct categories, never
+/// the matching bytes. This handles common assignments and headers, not a shell
+/// or complete configuration language.
+pub fn line_kinds(line: &str) -> Vec<Kind> {
+    let mut kinds = Vec::new();
+    let mut add = |kind| {
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    };
+    if token(line) {
+        add(Kind::Token);
+    }
+    let mut words = line.split_ascii_whitespace().peekable();
+    while let Some(word) = words.next() {
+        if url_password(word) {
+            add(Kind::UrlPassword);
+        }
+        if word.starts_with("--") {
+            let next = words.peek().copied().unwrap_or_default();
+            if let Some(finding) = find(&["command-name", word, next])
+                && finding.kind == Kind::PasswordFlag
+            {
+                add(Kind::PasswordFlag);
+            }
+        }
+    }
+    for (i, _) in line.match_indices(['=', ':']) {
+        let key = line[..i]
+            .trim_end_matches([' ', '\t', '\'', '"'])
+            .rsplit(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+            .next()
+            .unwrap_or_default();
+
+        let rest = line[i + 1..].trim_start();
+        let quoted = rest.starts_with(['\'', '"']);
+        let tail = rest.trim_start_matches(['\'', '"']);
+        let value = tail.split([' ', '\t', '\'', '"', ',', ';']).next().unwrap_or_default();
+        let flag = !quoted && matches!(value.trim_end_matches(['}', ']']), "null" | "true" | "false");
+        if secret_name(key) && literal(value) && !value.starts_with("{{") && !flag {
+            add(Kind::SecretAssignment);
+        }
+        if key.eq_ignore_ascii_case("authorization") {
+            let mut parts = tail.split_ascii_whitespace();
+            if parts.next().is_some_and(|scheme| {
+                ["bearer", "basic", "token"]
+                    .iter()
+                    .any(|s| scheme.eq_ignore_ascii_case(s))
+            }) && parts
+                .next()
+                .is_some_and(|v| literal(v.trim_end_matches(['\'', '"', ',', '}'])))
+            {
+                add(Kind::AuthorizationHeader);
+            }
+        }
+    }
+    kinds
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_distinguishes_quoted_values_and_config_flags() {
+        for flag in ["true", "false", "null"] {
+            assert_eq!(
+                line_kinds(&format!(r#"{{"PASSWORD":"{flag}"}}"#)),
+                [Kind::SecretAssignment]
+            );
+            assert!(line_kinds(&format!(r#"{{"PASSWORD":{flag}}}"#)).is_empty());
+        }
+        assert!(line_kinds("TOKEN={{sample}}").is_empty());
+        assert_eq!(
+            line_kinds("Authorization: Bearer synthetic"),
+            [Kind::AuthorizationHeader]
+        );
+        assert_eq!(
+            line_kinds("https://user:synthetic@example.invalid"),
+            [Kind::UrlPassword]
+        );
+    }
 
     #[test]
     fn assignments_require_a_secret_name_and_a_literal() {

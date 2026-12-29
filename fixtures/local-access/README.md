@@ -416,3 +416,9 @@ printf '%s\n' "demo 'unfinished" | oxidevault-cli scan --command --json
 ```
 
 Check `echo $?` immediately after each pipeline. The first reports a password flag at argument 2 and exits 6. The second returns `clean` and exits 0. It assumes the example program reads credentials from its environment. The third returns `uncheckable` and exits 6. Fix the quoting before checking again. Review the command yourself even after a clean result.
+
+## Check a disposable project offline
+
+Use an empty disposable Git project. In a new file, put `API_TOKEN=synthetic` on line 2. Stage that file in the disposable project and replace the working copy with ordinary text. Run `oxidevault-cli scan --json`. Expect one index finding on line 2, exit 6 and no excerpt. Restage the clean file and check for exit 0. No commit is needed.
+
+Plain `scan` checks working files, project agent settings and staged changes. For a separate home check use a disposable home with only synthetic settings. The `--home` option adds Claude settings, local settings and instructions under `.claude`, Codex config, hooks and instructions under `.codex`, and `.mcp.json` at the home root. Inspect skipped files even after exit 0. Exit 5 means a read or traversal failed. Correct the problem and retry.

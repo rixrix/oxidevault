@@ -546,8 +546,6 @@ mod terminal_tests {
 
 /// Only fixed words and the argument number reach either output format.
 pub(crate) fn command_check(outcome: crate::command_check::Outcome, json: bool) -> String {
-    use oxidevault_access::matchers::Kind;
-
     use crate::command_check::Outcome;
 
     const NEXT: &str = "Remove inline credentials and use oxidevault-cli run with a bound environment variable.";
@@ -558,14 +556,7 @@ pub(crate) fn command_check(outcome: crate::command_check::Outcome, json: bool) 
         Outcome::Uncheckable if json => serde_json::json!({"status":"uncheckable","next_step":RETRY}).to_string(),
         Outcome::Uncheckable => format!("Command could not be checked. {RETRY}"),
         Outcome::Found(finding) => {
-            let kind = match finding.kind {
-                Kind::AuthorizationHeader => "authorization_header",
-                Kind::UrlPassword => "url_password",
-                Kind::SecretAssignment => "secret_assignment",
-                Kind::PasswordFlag => "password_flag",
-                Kind::Token => "token",
-                Kind::GitHelper => "git_helper",
-            };
+            let kind = kind_name(finding.kind);
             let argument = finding.argument;
             if json {
                 serde_json::json!({"status":"finding","kind":kind,"argument":argument,"next_step":NEXT}).to_string()
@@ -573,5 +564,17 @@ pub(crate) fn command_check(outcome: crate::command_check::Outcome, json: bool) 
                 format!("Found {kind} at argument {argument}. {NEXT}")
             }
         }
+    }
+}
+
+pub(crate) fn kind_name(kind: oxidevault_access::matchers::Kind) -> &'static str {
+    use oxidevault_access::matchers::Kind;
+    match kind {
+        Kind::AuthorizationHeader => "authorization_header",
+        Kind::UrlPassword => "url_password",
+        Kind::SecretAssignment => "secret_assignment",
+        Kind::PasswordFlag => "password_flag",
+        Kind::Token => "token",
+        Kind::GitHelper => "git_helper",
     }
 }

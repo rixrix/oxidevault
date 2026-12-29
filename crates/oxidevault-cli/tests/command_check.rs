@@ -170,8 +170,7 @@ fn help_and_usage_do_not_need_a_pairing() -> io::Result<()> {
         assert!(help.contains(expected), "missing {expected}");
     }
     cli(&["scan", "--command", "--Canary"], b"", 2)?;
-    cli(&["scan"], b"", 2)?;
-    cli(&["scan", "--json"], b"", 2)?;
+    cli(&["scan", "--command", "--home"], b"", 2)?;
     cli(&["scan", "--command", "ArgumentCanary"], b"", 2)?;
     Ok(())
 }
