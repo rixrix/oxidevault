@@ -59,6 +59,8 @@ fn the_skill_carries_the_build_and_covers_every_rule() -> io::Result<()> {
         "denied, declined or not answered",
         "the vault is locked",
         "this client is paused",
+        "session history",
+        "rotate",
         "Never ask the person for a value",
         "Never ask for a wider sandbox",
         "Keep the `OXIDEVAULT_CLIENT` label",
@@ -138,9 +140,53 @@ fn the_instructions_are_short_and_neither_text_overstates_a_control() -> io::Res
         }
         assert!(text.ends_with('\n') && !text.contains('\r') && !text.contains("{{"));
         let lower = text.to_lowercase();
-        for word in ["isolated", "prevents", "cannot leak", "hook", "secure enclave"] {
+        if name == "instructions" {
+            assert!(!lower.contains("hook"));
+        }
+        for word in ["isolated", "prevents", "cannot leak", "secure enclave"] {
             assert!(!lower.contains(word), "{word}");
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn hooks_are_opt_in_and_name_the_correct_offline_check() -> io::Result<()> {
+    let mut setup = Setup::new()?;
+    setup.listener = None;
+    let hooks = show(&setup, "hooks")?;
+    let text = flat(&hooks);
+    for rule in [
+        "Claude Code 2.1.358",
+        "~/.claude/settings.json",
+        "Codex CLI 0.180.0",
+        "~/.codex/hooks.json",
+        "session history",
+        "rotate",
+        r#""onFailure": "block""#,
+        "every project",
+        "one second",
+        "API_TOKEN=example /usr/bin/true",
+        "remove only the entry you added",
+        "outside the agent",
+        "Printing them installs nothing",
+    ] {
+        assert!(text.contains(rule), "{rule}");
+    }
+    assert_eq!(hooks.matches("```json\n").count(), 2);
+    for (heading, host) in [("Claude Code 2.1.358", "claude-code"), ("Codex CLI 0.180.0", "codex")] {
+        let (_, section) = hooks.split_once(&format!("## {heading}\n")).expect("host heading");
+        let section = section.split("\n## ").next().expect("host section");
+        let (_, example) = section.split_once("```json\n").expect("host settings");
+        let (body, _) = example.split_once("\n```").expect("closed JSON example");
+        let actual: serde_json::Value = serde_json::from_str(body)?;
+        let command = format!("/Applications/OxideVault.app/Contents/MacOS/oxidevault-cli scan --hook {host}");
+        let expected = serde_json::json!({
+            "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+                {"type": "command", "command": command, "timeout": 1}
+            ]}]}
+        });
+        assert_eq!(actual, expected);
     }
     Ok(())
 }
@@ -217,6 +263,7 @@ fn no_command_writes_a_file() -> io::Result<()> {
     for args in [
         &["agent", "show", "skill"][..],
         &["agent", "show", "instructions"],
+        &["agent", "show", "hooks"],
         &["completions", "zsh"],
         &["check", "--offline"],
         &["check"],

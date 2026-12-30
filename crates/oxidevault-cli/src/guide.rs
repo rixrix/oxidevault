@@ -266,6 +266,7 @@ Send one PreToolUse Bash JSON event on stdin, up to 1 MiB.
 A clean check is silent. Refusals exit 2 and write
 one warning to stderr. The host may keep the input in session history.
 This checks only the supplied event and installs no hooks.
+For optional settings and their limits, run oxidevault-cli agent show hooks.
 
 Example:
   printf '%s\\n' 'git status' | oxidevault-cli scan --command
@@ -456,13 +457,16 @@ Example:
         }
         Topic::Agent => {
             "Usage:
-  oxidevault-cli agent show <skill | instructions>
+  oxidevault-cli agent show <skill | instructions | hooks>
   oxidevault-cli agent workflow-status --binding <alias> --ref <40-hex-sha>
 
 `show` prints a text for a coding agent and writes no file. The skill is named
 run-with-oxidevault. Keep it in your own skill folder, not in a project, where a change
 to the repository could rewrite it. The instructions are a few lines for a file that
 the agent already reads.
+
+`show hooks` prints optional Claude Code and Codex settings. It installs nothing.
+A command may remain in session history even when a hook blocks it.
 
 `workflow-status` asks for approval in OxideVault and returns only its result.
 

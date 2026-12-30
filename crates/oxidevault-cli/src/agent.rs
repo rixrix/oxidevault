@@ -19,16 +19,19 @@ pub(crate) enum Text {
     Skill,
     /// A few lines for a project's or a person's own instructions file.
     Instructions,
+    /// Optional user-level command checks for Claude Code and Codex.
+    Hooks,
 }
 
 impl Text {
-    /// The names on the command line. The command hooks are not offered yet.
-    pub(crate) const NAMES: [&str; 2] = ["skill", "instructions"];
+    /// The names on the command line.
+    pub(crate) const NAMES: [&str; 3] = ["skill", "instructions", "hooks"];
 
     pub(crate) fn named(name: &str) -> Option<Self> {
         match name {
             "skill" => Some(Self::Skill),
             "instructions" => Some(Self::Instructions),
+            "hooks" => Some(Self::Hooks),
             _ => None,
         }
     }
@@ -40,6 +43,7 @@ impl Text {
                 include_str!("../assets/agents/skill.md").replace(BUILD, &oxidevault_access::build_id::current())
             }
             Self::Instructions => include_str!("../assets/agents/instructions.md").to_owned(),
+            Self::Hooks => include_str!("../assets/agents/hooks.md").to_owned(),
         }
     }
 }

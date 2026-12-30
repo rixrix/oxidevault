@@ -258,7 +258,7 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, Failure> {
                     .get_one::<String>("text")
                     .and_then(|name| agent::Text::named(name))
                     .map(Command::AgentShow)
-                    .ok_or_else(|| Failure::usage(topic, "choose skill or instructions"));
+                    .ok_or_else(|| Failure::usage(topic, "choose skill, instructions or hooks"));
             }
             let op = m
                 .subcommand_matches("workflow-status")

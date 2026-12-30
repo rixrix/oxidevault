@@ -61,6 +61,8 @@ Do not retry a denial or look for another way to get the credential.
 - If you created or changed the command, or a file that it runs, say so before you run it. The
   approval card shows the command and not what is inside its files.
 - Do not print, encode, split or save a value. Do not transform output to get around masking.
+- A command blocked by a hook may already be in session history. If it contained a real
+  credential, tell the person to rotate it. Never repeat the command or the value.
 - Do not rely on masking. Write commands that have no reason to print a value.
 - Stop a command that you no longer need. Esc or Ctrl-C can leave a background task running
   with its credentials. Stop it explicitly in the tool's background jobs and verify that it

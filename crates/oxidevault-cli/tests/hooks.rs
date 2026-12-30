@@ -51,6 +51,8 @@ fn both_hosts_use_the_same_offline_guard_without_echo_or_execution() -> io::Resu
     for host in HOSTS {
         let args = ["scan", "--hook", host];
         check(&args, &event("git status"), true)?;
+        check(&args, &event("/usr/bin/true"), true)?;
+        check(&args, &event("API_TOKEN=example /usr/bin/true"), false)?;
         check(&args, &event("demo --password $PASSWORD"), true)?;
         check(&args, &event("touch SyntheticCanary"), true)?;
         check(&args, &event("demo --password=FlagCanary"), false)?;

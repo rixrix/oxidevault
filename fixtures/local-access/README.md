@@ -428,6 +428,8 @@ A version mismatch prints `this CLI speaks version 4 and the desktop speaks vers
 
 ## Check a synthetic hook event offline
 
+Run `oxidevault-cli agent show hooks` to inspect the optional user settings. Check the host names, absolute executable paths and one-second timeouts. Printing the examples should leave both profiles unchanged. Leave the examples uninstalled for this offline check.
+
 In an empty folder, pipe each event to the CLI. Inspect the exit status immediately after each command. No coding tool, vault or installed hook is needed.
 
 ```sh

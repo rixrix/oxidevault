@@ -213,7 +213,7 @@ fn unknown_input_fails_and_points_to_help() -> io::Result<()> {
         (&["agent"], "oxidevault-cli agent --help"),
         (&["agent", "other"], "oxidevault-cli agent --help"),
         (&["agent", "show"], "oxidevault-cli agent --help"),
-        (&["agent", "show", "hooks"], "oxidevault-cli agent --help"),
+        (&["agent", "show", "unknown"], "oxidevault-cli agent --help"),
         (&["agent", "show", "skill", "extra"], "oxidevault-cli agent --help"),
         (
             &["agent", "workflow-status", "--binding", "ci-status", "--ref", "0"],
