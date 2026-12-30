@@ -545,7 +545,7 @@ pub(crate) fn next_step(code: Code) -> Option<Guidance> {
         ),
         Code::Denied => Guidance::new("run this again and choose Allow once to let it proceed.")
             .note("The request was denied in OxideVault."),
-        Code::Cancelled => Guidance::new("run this again.").note("The request was cancelled before a decision."),
+        Code::Cancelled => Guidance::new("run this again.").note("The request was cancelled."),
         Code::Expired => Guidance::new("run this again and answer in OxideVault.")
             .note("The request was not answered in time. OxideVault may have been busy with another request."),
         Code::PlanChanged | Code::BindingChanged => Guidance::new("run this again.")

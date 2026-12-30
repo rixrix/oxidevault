@@ -247,6 +247,9 @@ fn scan_exact_never_retries_or_falls_back_after_refusal() -> io::Result<()> {
         assert_eq!(done.code, Some(status));
         assert!(done.stdout.is_empty());
         done.assert_no_value();
+        if code == Code::Cancelled {
+            assert!(done.stderr.contains("The request was cancelled."));
+        }
         if code == Code::ResultTooLarge {
             assert!(done.stderr.contains("16 MiB"));
         }
