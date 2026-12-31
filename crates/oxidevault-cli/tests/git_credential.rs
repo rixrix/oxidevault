@@ -195,7 +195,21 @@ fn setup_and_undo_share_only_the_repository_config() -> io::Result<()> {
     let host = "git.example.test:8443";
     let key = "credential.https://git.example.test:8443.helper";
     git(root.path(), &["init", "--template=", "-b", "main", "main"])?;
-    git(&main, &["worktree", "add", "--orphan", "-b", "topic", "../linked"])?;
+    // The system Git on older macOS runners needs a commit before worktree add.
+    git(
+        &main,
+        &[
+            "-c",
+            "user.name=Synthetic",
+            "-c",
+            "user.email=synthetic@example.com",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "fixture",
+        ],
+    )?;
+    git(&main, &["worktree", "add", "-b", "topic", "../linked"])?;
     git(&main, &["config", "extensions.worktreeConfig", "true"])?;
     std::fs::write(&global, "[include]\n    path = inherited\n")?;
     std::fs::write(

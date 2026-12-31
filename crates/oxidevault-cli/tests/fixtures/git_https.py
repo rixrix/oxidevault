@@ -75,7 +75,9 @@ def run(root):
 
     git("init", "--template=", "-b", "main", "main", cwd=root)
     git("init", "--template=", "--bare", "demo.git", cwd=root)
-    git("worktree", "add", "--orphan", "-b", "topic", str(linked), cwd=main)
+    git("-c", "user.name=Synthetic", "-c", "user.email=synthetic@example.com",
+        "commit", "--allow-empty", "-m", "fixture", cwd=main)
+    git("worktree", "add", "-b", "topic", str(linked), cwd=main)
     cert, key = root / "cert.pem", root / "key.pem"
     policy = root / "openssl.cnf"
     policy.write_text("[req]\ndistinguished_name=dn\nx509_extensions=ext\n"

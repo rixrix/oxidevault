@@ -936,17 +936,10 @@ fn setup_copies_only_after_separate_worktree_consent(cx: &mut TestAppContext) {
     let main = desk.project("main");
     let other = desk.root.join("other");
     git(&main, &["init", "--quiet", "-b", "main"]);
-    git(
-        &main,
-        &[
-            "worktree",
-            "add",
-            "--orphan",
-            "-b",
-            "topic",
-            other.to_str().expect("fixture path"),
-        ],
-    );
+    // Older system Git needs an existing commit to create a linked checkout.
+    git(&main, &["commit", "--quiet", "--allow-empty", "-m", "fixture"]);
+    let target = other.to_str().expect("fixture path");
+    git(&main, &["worktree", "add", "-b", "topic", target]);
     fs::copy(main.join(".env.oxidevault"), other.join(".env.oxidevault")).unwrap();
     let initial = desk.setup_default(&main);
     assert_eq!(initial.code, Some(0));
