@@ -21,6 +21,10 @@ mod command_check;
 mod describe;
 #[cfg(target_os = "macos")]
 mod diagnose;
+#[cfg(target_os = "macos")]
+mod git;
+#[cfg(target_os = "macos")]
+mod git_config;
 mod guide;
 mod hook;
 #[cfg(target_os = "macos")]
@@ -247,6 +251,13 @@ enum Command {
     Scan {
         json: bool,
     },
+    GitHelper {
+        get: bool,
+    },
+    GitConfig {
+        host: String,
+        setup: bool,
+    },
     AgentShow(agent::Text),
     WorkflowStatus {
         binding: String,
@@ -289,6 +300,8 @@ fn dispatch(command: Command) -> Result<ExitCode, Failure> {
             | Command::Scan { .. }
             | Command::ScanFiles { .. }
             | Command::AgentShow(_)
+            | Command::GitHelper { .. }
+            | Command::GitConfig { .. }
             | Command::Check { offline: true, .. }
     ) && let Err(failure) = client::select_label()
     {
@@ -323,6 +336,10 @@ fn dispatch(command: Command) -> Result<ExitCode, Failure> {
                 ExitCode::from(6)
             });
         }
+        #[cfg(target_os = "macos")]
+        Command::GitHelper { get } => git::helper(get, output),
+        #[cfg(target_os = "macos")]
+        Command::GitConfig { host, setup } => git_config::report(&host, setup, output),
         Command::Watch => watch::launch(),
         Command::Completions(shell) => args::completions(shell, output),
         Command::AgentShow(text) => agent::show(text, output),
@@ -380,6 +397,8 @@ fn dispatch(command: Command) -> Result<ExitCode, Failure> {
         // Local access is offered only where its transport is qualified.
         #[cfg(not(target_os = "macos"))]
         Command::ScanExact { .. }
+        | Command::GitHelper { .. }
+        | Command::GitConfig { .. }
         | Command::Status { .. }
         | Command::Diagnose { .. }
         | Command::Describe { .. }

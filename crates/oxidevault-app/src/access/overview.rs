@@ -50,24 +50,32 @@ impl DesktopAccess {
                     ..
                 } => (
                     RequestKind::Launch,
-                    &scope.project,
+                    Some(&scope.project),
                     scope.environment.clone(),
                     Some(requested_program.clone()),
                     Some(argv.clone()),
                 ),
                 Action::Scan(plan) => (
                     RequestKind::ScanExact,
-                    &plan.scope.project,
+                    Some(&plan.scope.project),
                     plan.scope.environment.clone(),
                     None,
                     None,
                 ),
-                Action::Workflow { binding, .. } => (RequestKind::WorkflowStatus, &binding.project, None, None, None),
+                Action::Workflow { binding, .. } => {
+                    (RequestKind::WorkflowStatus, Some(&binding.project), None, None, None)
+                }
+                // It names a host and no project. The overview states the kind only.
+                Action::GitCredential(_) => (RequestKind::GitCredential, None, None, None, None),
                 _ => return None,
+            };
+            let project = match project {
+                Some(path) => Some(path.to_str()?.to_owned()),
+                None => None,
             };
             Some(WaitingRequest {
                 kind,
-                project: Some(project.to_str()?.to_owned()),
+                project,
                 environment,
                 program,
                 argv,

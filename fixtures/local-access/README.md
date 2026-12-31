@@ -467,3 +467,17 @@ Use a separate paired test profile, a disposable project and a copy of the sampl
 4. Confirm that Activity records the decision without matches. Lock the test vault and check that the report disappears. Close the app and remove the disposable profile, project and vault copy.
 
 For a named environment use `--exact --env NAME`. The comparison excludes staged blobs and additional home settings. If the selection exceeds the limits, use a smaller registered project and retry. Each attempt needs its own consent.
+
+## Git over HTTPS
+
+Use a disposable repository and a paired test terminal. On **Clients**, verify that the terminal is listed as **person**. If its use is unset, choose **Set to person** only for your own terminal. On **Projects**, choose **Add Git host…** and enter the HTTPS host without a scheme or path. Include a port only if Git sends it. Pick a synthetic login and the field to use as its password. Save the binding.
+
+Run `oxidevault-cli git-credential setup git.example.test` from the repository, substituting your test host. This prints the shared configuration file, the affected checkouts and the commands for setup and undo. Review all of them. Apply the printed reset and helper together. Run `oxidevault-cli diagnose --git git.example.test` before use. If it cannot verify the order, undo the change before running Git. Repeat the diagnostic after any configuration change.
+
+Only approve a request you initiated. The program asking receives the credential and supplies the host and optional path. The path may be absent. Never print a helper response. Run the two undo commands before making other changes to that key, then remove the binding under **Git hosts**. Undo affects all linked checkouts.
+
+To exercise setup, a push and rollback without a vault, run the isolated fixture on macOS with Git, Python 3 and OpenSSL installed. It uses a temporary paired service and an HTTPS receiver on loopback.
+
+```sh
+cargo test --locked -p oxidevault-cli --test git_credential -- --ignored
+```

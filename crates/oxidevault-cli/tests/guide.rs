@@ -82,6 +82,7 @@ fn every_command_has_help_with_one_example() -> io::Result<()> {
         &["setup"],
         &["pair"],
         &["run"],
+        &["git-credential"],
         &["agent"],
         &["agent", "workflow-status"],
     ] {

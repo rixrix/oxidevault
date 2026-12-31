@@ -89,15 +89,14 @@ pub(crate) enum Recovery {
     },
 }
 
-/// One place where local access uses an entry: the alias of a project that is bound to one of
-/// its fields. It names fields and folders and never holds a value.
+/// A local access binding with no field value. Git hosts have no project.
 /// @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-17] [DES-MULTI]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EntryUse {
     pub entry: EntryId,
-    pub folder: PathBuf,
-    pub environment: Option<String>,
-    pub alias: String,
+    pub project: Option<(PathBuf, Option<String>)>,
+    /// The project alias or the exact Git host.
+    pub name: String,
     pub field: String,
 }
 
@@ -110,11 +109,14 @@ pub fn bound_entry_warning(title: &str, uses: &[&EntryUse], moving: bool) -> Str
         .iter()
         .take(3)
         .map(|used| {
-            let folder = used.folder.file_name().map_or_else(
-                || used.folder.display().to_string(),
+            let Some((path, _)) = &used.project else {
+                return format!("Git host {}", used.name.escape_debug());
+            };
+            let folder = path.file_name().map_or_else(
+                || path.display().to_string(),
                 |name| name.to_string_lossy().into_owned(),
             );
-            format!("{} in {}", used.alias, folder.escape_debug())
+            format!("{} in {}", used.name, folder.escape_debug())
         })
         .collect::<Vec<_>>()
         .join(", ");

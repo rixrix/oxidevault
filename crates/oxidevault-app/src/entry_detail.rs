@@ -957,19 +957,31 @@ impl EntryDetailView {
                     .iter()
                     .enumerate()
                     .map(|(i, used)| {
-                        let folder = used.folder.file_name().map_or_else(
-                            || used.folder.display().to_string(),
-                            |n| n.to_string_lossy().into_owned(),
-                        );
-                        let environment = used.environment.clone().unwrap_or_else(|| "default".to_owned());
+                        let Some((path, environment)) = &used.project else {
+                            return div()
+                                .px_4()
+                                .py_2()
+                                .text_sm()
+                                .debug_selector(move || format!("entry-use-{i}"))
+                                .child(format!(
+                                    "Git host {} · field {}",
+                                    used.name.escape_debug(),
+                                    used.field.escape_debug()
+                                ))
+                                .into_any_element();
+                        };
+                        let folder = path
+                            .file_name()
+                            .map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+                        let target = (path.clone(), environment.clone());
+                        let environment = environment.clone().unwrap_or_else(|| "default".to_owned());
                         let text = format!(
                             "{} in {} · {} · field {}",
-                            used.alias,
+                            used.name,
                             folder.escape_debug(),
                             environment,
                             used.field.escape_debug()
                         );
-                        let target = (used.folder.clone(), used.environment.clone());
                         h_flex()
                             .px_4()
                             .py_2()

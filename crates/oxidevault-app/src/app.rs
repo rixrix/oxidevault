@@ -1255,12 +1255,21 @@ impl OxideVault {
                     {
                         uses.push(crate::session::EntryUse {
                             entry,
-                            folder: row.project.path.clone(),
-                            environment: row.project.environment.clone(),
-                            alias: alias.alias,
+                            project: Some((row.project.path.clone(), row.project.environment.clone())),
+                            name: alias.alias,
                             field: bound.field,
                         });
                     }
+                }
+            }
+            for binding in self.access.git_hosts(session) {
+                if let Some(entry) = binding.entry {
+                    uses.push(crate::session::EntryUse {
+                        entry,
+                        project: None,
+                        name: binding.host,
+                        field: binding.field,
+                    });
                 }
             }
         }
@@ -1426,6 +1435,7 @@ impl OxideVault {
             }
         }
         state.projects = self.access.projects(session);
+        state.git_hosts = self.access.git_hosts(session);
         state.idle_minutes = session.idle_minutes;
         state.paused = state
             .projects
@@ -2003,6 +2013,24 @@ impl OxideVault {
                 .access
                 .unbind(binding)
                 .map(|()| format!("Removed the binding of {alias}.")),
+            Action::AddGitHost { host, entry, field } if serving => {
+                let result = self.access.bind_git_host(session, host, *entry, field);
+                if result.is_ok()
+                    && let Some(panel) = &self.access_panel
+                {
+                    panel.update(cx, local_ui::Panel::git_host_saved);
+                }
+                result.map(|()| {
+                    format!(
+                        "Added Git host {}. Every request for it asks you.",
+                        local_ui::display_text(host)
+                    )
+                })
+            }
+            Action::RemoveGitHost { id, host } => self
+                .access
+                .remove_git_host(id, now)
+                .map(|()| format!("Removed Git host {}.", local_ui::display_text(host))),
             Action::Revoke { id, label } => self
                 .access
                 .revoke_client(id)
@@ -2068,6 +2096,13 @@ fn decision_subject(request: &PromptSummary) -> Subject {
             local_ui::display_text(environment),
             local_ui::display_text(&run.recipient)
         ))
+    } else if let Some(git) = &request.git {
+        // The path stays on the card. A notice outlives it.
+        Subject::Other(format!(
+            "a Git credential for {} requested by {}",
+            local_ui::display_text(&git.host),
+            local_ui::display_text(&git.recipient)
+        ))
     } else if request.heading.starts_with("Pair this") {
         Subject::Pair(first)
     } else if request.heading.starts_with("Choose a login") {
@@ -2109,6 +2144,8 @@ fn attempted(action: &local_ui::Action) -> String {
         Action::RemoveProject(key) => format!("remove project {}", local_ui::project_label(key)),
         Action::Bind { alias, field, .. } => format!("bind {alias} to the field {}", local_ui::display_text(field)),
         Action::Unbind { alias, .. } => format!("remove the binding of {alias}"),
+        Action::AddGitHost { host, .. } => format!("add Git host {}", local_ui::display_text(host)),
+        Action::RemoveGitHost { host, .. } => format!("remove Git host {}", local_ui::display_text(host)),
         Action::Revoke { label, .. } => format!("revoke {label}"),
         Action::ResumeClient { label, .. } => format!("resume {label}"),
         Action::SetClientUse { label, pairing_use, .. } => {

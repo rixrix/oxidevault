@@ -3037,3 +3037,66 @@ fn a_bound_entry_lists_its_projects_and_warns_before_it_is_deleted_or_moved(cx: 
     session.update(cx, |s, cx| s.delete_entry(unbound, cx));
     assert!(!present(unbound, cx) && session.read_with(cx, |s, _| s.prompt.is_none()));
 }
+
+#[gpui::test]
+fn git_host_form_tracks_entry_use_until_removed(cx: &mut TestAppContext) {
+    let Desk {
+        _temp,
+        _guard,
+        profile,
+        app,
+        session,
+        cx,
+        ..
+    } = desk(None, cx);
+    click("access-enable", cx);
+    click("access-tab-projects", cx);
+    click("git-host-add", cx);
+    click("git-host-input", cx);
+    cx.simulate_input("git.example.test:8443");
+    draw(cx);
+    click("git-entry-0", cx);
+    draw(cx);
+    let gates = app.read_with(cx, OxideVault::access_gates);
+    let (_, disabled, reason) = gates.iter().find(|(name, _, _)| name == "git-save").expect("save gate");
+    assert!(!disabled, "{reason}");
+    click("git-save", cx);
+    assert!(shown("git-host-state-0-ready", cx));
+    session.read_with(cx, |s, _| {
+        assert_eq!(s.entry_uses.len(), 1);
+        let used = &s.entry_uses[0];
+        assert!(used.project.is_none());
+        let warning = oxidevault_app::session::bound_entry_warning("Synthetic", &[used], false);
+        assert!(warning.contains("Git host git.example.test:8443"));
+    });
+    click("access-tab-clients", cx);
+    let terminal = paired_terminal(&profile.join("ipc"), cx);
+    assert_eq!(text(&app, "client-use-0", cx).as_deref(), Some("person"));
+    let request = || Operation::GitCredential {
+        host: "git.example.test:8443".into(),
+        path: Some("team/repo".into()),
+    };
+    terminal.send(request());
+    wait_for("access-allow", cx);
+    assert_eq!(text(&app, "approval-use", cx).as_deref(), Some("person"));
+    assert!(shown("approval-git-path", cx) && !shown("access-allow-for", cx));
+    click("access-allow", cx);
+    let Outcome::Success(ResultBody::Credential {
+        username: Some(name),
+        password,
+    }) = terminal.next(cx)
+    else {
+        panic!("expected one synthetic login");
+    };
+    assert!(name.expose() == "synthetic-user" && password.expose() == MARKER);
+    terminal.send(request());
+    wait_for("access-deny", cx);
+    click("access-deny", cx);
+    assert!(matches!(terminal.next(cx), Outcome::Failure(Code::Denied)));
+    click("access-tab-projects", cx);
+    click("git-host-remove-0", cx);
+    click("access-confirm-ok", cx);
+    assert!(!shown("git-host-state-0-ready", cx));
+    assert!(session.read_with(cx, |s, _| s.entry_uses.is_empty()));
+    click("access-disable", cx);
+}

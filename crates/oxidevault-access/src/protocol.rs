@@ -611,9 +611,7 @@ fn valid_host(text: &str) -> bool {
         let Some((literal, after)) = rest.split_once(']') else {
             return false;
         };
-        let literal_ok =
-            literal.contains(':') && literal.bytes().all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.');
-        if !literal_ok {
+        if literal.parse::<std::net::Ipv6Addr>().is_err() {
             return false;
         }
         if after.is_empty() {
@@ -633,6 +631,7 @@ fn valid_host(text: &str) -> bool {
     named
         && port.is_none_or(|port| {
             (1..=5).contains(&port.len())
+                && !port.starts_with('0')
                 && port.bytes().all(|b| b.is_ascii_digit())
                 && port.parse::<u16>().is_ok_and(|n| n > 0)
         })

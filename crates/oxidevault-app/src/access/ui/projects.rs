@@ -33,7 +33,7 @@ use crate::access::{AliasRow, AliasState, BindingProject, BindingPurpose, Projec
 use crate::icons::{Ph, icon};
 use crate::theme::{card, hint, section_title};
 
-fn alias_tag(state: AliasState) -> Tag {
+pub(super) fn alias_tag(state: AliasState) -> Tag {
     match state {
         AliasState::Ready => Tag::success(),
         AliasState::Unbound => Tag::secondary(),
@@ -189,6 +189,7 @@ impl Panel {
     fn open_project(&mut self, key: ProjectKey, cx: &mut Context<Self>) {
         self.opened = Some(key);
         self.picker = None;
+        self.git_form = None;
         cx.emit(Action::Refresh);
         cx.notify();
     }
@@ -269,7 +270,11 @@ impl Panel {
         match (&self.opened, &self.picker) {
             (Some(key), Some(picker)) => self.picker_view(key, picker, cx).into_any_element(),
             (Some(key), None) => self.alias_list(key, cx).into_any_element(),
-            (None, _) => self.project_list(cx).into_any_element(),
+            (None, _) => v_flex()
+                .gap_4()
+                .child(self.project_list(cx))
+                .child(self.git_hosts(cx))
+                .into_any_element(),
         }
     }
 

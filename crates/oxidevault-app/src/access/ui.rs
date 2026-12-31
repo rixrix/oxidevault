@@ -6,7 +6,8 @@
 //! waiting and grants areas sit above the tabs, so a request can be answered from any tab.
 //!
 //! One file per area: `home` (header and tab bar), `waiting`, `grants`, `guide`, `projects`,
-//! `clients`, `browsers`, `activity`, and `copy` for setup commands. The session guards scan report copies.
+//! `git` (hosts and their card), `clients`, `browsers`, `activity`, and `copy` for setup commands.
+//! The session guards scan report copies.
 //!
 //! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-3] [FR-8] [FR-11] [FR-13] [FR-14] [FR-17] [NFR-6] [DES-FLOW] [DES-UX] [DES-SCREENS]
 
@@ -18,6 +19,7 @@ mod card_tests;
 mod clients;
 mod columns;
 mod copy;
+mod git;
 mod grants;
 mod guide;
 mod home;
@@ -57,8 +59,8 @@ use columns::{Cells, Col};
 
 use super::registration::{Browser, State as BrowserState};
 use super::{
-    AliasState, ApprovalId, BindingProject, BindingPurpose, ClientRow, GrantRow, HistoryOperation, HistoryRow,
-    PauseReason, ProjectAliases, ProjectKey, ProjectRequest, ProjectRow, ProjectState, PromptSummary,
+    AliasState, ApprovalId, BindingProject, BindingPurpose, ClientRow, GitHostRow, GrantRow, HistoryOperation,
+    HistoryRow, PauseReason, ProjectAliases, ProjectKey, ProjectRequest, ProjectRow, ProjectState, PromptSummary,
 };
 use crate::icons::{Ph, icon};
 use crate::theme::scrim;
@@ -117,6 +119,16 @@ pub(crate) enum Action {
     Unbind {
         binding: String,
         alias: String,
+    },
+    /// Let a field of an entry answer Git for a host of this vault.
+    AddGitHost {
+        host: String,
+        entry: EntryId,
+        field: String,
+    },
+    RemoveGitHost {
+        id: String,
+        host: String,
     },
     Revoke {
         id: String,
@@ -213,6 +225,8 @@ pub(crate) struct ViewState {
     pub add_guarded: Vec<u64>,
     pub pairing_code: Option<String>,
     pub projects: Vec<ProjectRow>,
+    /// Git hosts of this vault. Names and states only.
+    pub git_hosts: Vec<GitHostRow>,
     /// Aliases of [`Query::opened`].
     pub opened: Option<ProjectAliases>,
     /// Titles of the entries the open project's aliases are bound to, where the entry is active.
@@ -353,6 +367,12 @@ struct Picker {
     workflow: bool,
 }
 
+/// The form that adds a Git host. The host itself is in its own input.
+struct GitForm {
+    entry: Option<(EntryId, String)>,
+    field: String,
+}
+
 pub(crate) struct Panel {
     pub focus: FocusHandle,
     state: ViewState,
@@ -363,6 +383,7 @@ pub(crate) struct Panel {
     tab: Tab,
     opened: Option<ProjectKey>,
     picker: Option<Picker>,
+    git_form: Option<GitForm>,
     removal: Option<Removal>,
     removal_focus: FocusHandle,
     cancel_focus: FocusHandle,
@@ -429,6 +450,7 @@ pub(crate) struct Panel {
     owner: Entity<InputState>,
     repo: Entity<InputState>,
     workflow: Entity<InputState>,
+    git_host: Entity<InputState>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -798,9 +820,15 @@ impl Panel {
         let repo = input("Repository name");
         let workflow = input("Workflow file name");
         let custom_amount = input("Number");
+        let git_host = input("git.example.com");
         let subscription = cx.subscribe(&search, |panel: &mut Self, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) && panel.picker.is_some() {
+            if matches!(event, InputEvent::Change) && (panel.picker.is_some() || panel.git_form.is_some()) {
                 cx.emit(Action::Refresh);
+            }
+        });
+        let host = cx.subscribe(&git_host, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
             }
         });
         let amount = cx.subscribe(&custom_amount, |_, _, event: &InputEvent, cx| {
@@ -818,6 +846,7 @@ impl Panel {
             tab: Tab::Projects,
             opened: None,
             picker: None,
+            git_form: None,
             removal: None,
             removal_focus: cx.focus_handle(),
             cancel_focus: cx.focus_handle(),
@@ -859,7 +888,8 @@ impl Panel {
             owner,
             repo,
             workflow,
-            _subscriptions: vec![subscription, amount],
+            git_host,
+            _subscriptions: vec![subscription, amount, host],
         };
         panel.adopt_state();
         panel
@@ -905,18 +935,18 @@ impl Panel {
 
     /// What the desktop must look up for the next [`ViewState`].
     pub(crate) fn query(&self, cx: &gpui::App) -> Query {
+        // The alias picker and the Git host form choose an entry the same way. One is open.
+        let chosen = match (&self.picker, &self.git_form) {
+            (Some(picker), _) => Some(&picker.entry),
+            (None, Some(form)) => Some(&form.entry),
+            (None, None) => None,
+        };
         Query {
             opened: self.opened.clone(),
-            search: self
-                .picker
-                .as_ref()
-                .filter(|picker| picker.entry.is_none())
+            search: chosen
+                .filter(|entry| entry.is_none())
                 .map(|_| self.search.read(cx).value().to_string()),
-            entry: self
-                .picker
-                .as_ref()
-                .and_then(|picker| picker.entry.as_ref())
-                .map(|(id, _)| *id),
+            entry: chosen.and_then(Option::as_ref).map(|(id, _)| *id),
             suggest: self.picker.as_ref().map(|picker| picker.alias.clone()),
         }
     }
@@ -1004,10 +1034,10 @@ impl Panel {
             .map(|removal| (removal.title, removal.body.as_str(), removal.confirm))
     }
 
-    /// Follow the broker's focus hint: show this project's alias list. An open picker is
-    /// left alone, so a terminal cannot interrupt a binding the user is choosing.
+    /// Follow the broker's focus hint: show this project's alias list. An open picker or Git
+    /// host form is left alone, so a terminal cannot interrupt what the user is choosing.
     pub(crate) fn show_project(&mut self, key: ProjectKey, cx: &mut Context<Self>) {
-        if self.picker.is_some() {
+        if self.picker.is_some() || self.git_form.is_some() {
             return;
         }
         self.tab = Tab::Projects;
@@ -1018,6 +1048,12 @@ impl Panel {
     /// The binding was stored. Return to the alias list.
     pub(crate) fn binding_saved(&mut self, cx: &mut Context<Self>) {
         self.picker = None;
+        cx.notify();
+    }
+
+    /// The Git host was stored. Close its form.
+    pub(crate) fn git_host_saved(&mut self, cx: &mut Context<Self>) {
+        self.git_form = None;
         cx.notify();
     }
 
@@ -1088,6 +1124,23 @@ impl Panel {
                          The vault entry and the template file are not changed."
                     ),
                     "Unbind",
+                )
+            }
+            Action::RemoveGitHost { id, host } => {
+                let gives = state
+                    .git_hosts
+                    .iter()
+                    .find(|row| row.id == *id)
+                    .map(|row| format!(" with {}", git::source_text(&row.field, row.title.as_deref())))
+                    .unwrap_or_default();
+                (
+                    "Remove this Git host?",
+                    format!(
+                        "Git requests for {} will no longer be answered{gives}. The vault entry is not \
+                         changed.",
+                        display_text(host)
+                    ),
+                    "Remove Git host",
                 )
             }
             Action::RemoveProject(key) => {
@@ -1213,6 +1266,7 @@ impl Panel {
             &self.owner,
             &self.repo,
             &self.workflow,
+            &self.git_host,
         ]
         .into_iter()
         .any(|input| input.read(cx).focus_handle(cx).is_focused(window))
@@ -1230,6 +1284,10 @@ impl Panel {
     fn select_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         if tab != Tab::Browser {
             self.pinned_browsers.clear();
+        }
+        // The form is on the Projects tab only. Left open elsewhere it would take an Escape unseen.
+        if tab != Tab::Projects {
+            self.git_form = None;
         }
         self.tab = tab;
         cx.emit(Action::Refresh);
@@ -1251,8 +1309,9 @@ impl Panel {
             cx.emit(Action::CancelScan);
         } else if let Some(report) = &self.state.scan {
             cx.emit(Action::DismissScan(report.generation));
-        } else if self.adding.pop_front().is_some() || self.picker.take().is_some() {
-            // A folder waiting for a decision is dismissed without reading it, then the picker.
+        } else if self.adding.pop_front().is_some() || self.picker.take().is_some() || self.git_form.take().is_some() {
+            // A folder waiting for a decision is dismissed without reading it, then the picker
+            // or the Git host form.
             cx.notify();
         } else if self.tab == Tab::Projects && self.opened.take().is_some() {
             cx.emit(Action::Refresh);

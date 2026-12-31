@@ -181,6 +181,7 @@ impl Panel {
                             | HistoryOperation::Fill
                             | HistoryOperation::Scan
                             | HistoryOperation::Worktree
+                            | HistoryOperation::GitCredential
                     )
             })
             .map(|row| row.time.clone())

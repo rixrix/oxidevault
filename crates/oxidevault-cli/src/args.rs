@@ -40,7 +40,17 @@ fn parser() -> Parser {
                 .arg(flag("all").conflicts_with("env")),
         )
         .subcommand(
+            Parser::new("git-credential")
+                .arg(
+                    Arg::new("action")
+                        .required(true)
+                        .value_parser(["get", "store", "erase", "setup"]),
+                )
+                .arg(Arg::new("host")),
+        )
+        .subcommand(
             Parser::new("diagnose")
+                .arg(Arg::new("git").long("git").conflicts_with_all(["json", "skill-build"]))
                 .visible_alias("doctor")
                 .arg(flag("json"))
                 .arg(Arg::new("skill-build").long("skill-build")),
@@ -97,6 +107,9 @@ pub(super) fn completions(shell: Shell, out: &mut impl Write) -> Result<(), Fail
 // Never forward clap's formatted error. It can include a value supplied by the caller.
 fn usage(topic: Topic, error: &clap::Error) -> Failure {
     // Even an apparent option name can be a piece of the command pasted by mistake.
+    if matches!(topic, Topic::Git) {
+        return Failure::usage(topic, "invalid Git credential operation");
+    }
     if matches!(topic, Topic::Scan) {
         return Failure::usage(topic, "choose one scan mode. Only --exact accepts --env");
     }
@@ -153,6 +166,7 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, Failure> {
     };
     let topic = match command.to_str() {
         Some("--version") if rest.is_empty() => return Ok(Command::Version),
+        Some("git-credential") => Topic::Git,
         Some("check") => Topic::Check,
         Some("scan") => Topic::Scan,
         Some("status") => Topic::Status,
@@ -219,6 +233,27 @@ pub(super) fn parse(args: &[OsString]) -> Result<Command, Failure> {
             json: m.get_flag("json"),
             scope: scoped()?,
         },
+        "git-credential" => match (
+            m.get_one::<String>("action").map(String::as_str),
+            m.get_one::<String>("host"),
+        ) {
+            (Some("setup"), Some(host)) => Command::GitConfig {
+                host: host.clone(),
+                setup: true,
+            },
+            (Some("get"), None) => Command::GitHelper { get: true },
+            (Some("store" | "erase"), None) => Command::GitHelper { get: false },
+            _ => return Err(Failure::usage(topic, "only setup takes a host")),
+        },
+        "diagnose" if m.contains_id("git") => {
+            if separated {
+                return Err(Failure::usage(topic, "--git takes no program"));
+            }
+            Command::GitConfig {
+                host: m.get_one::<String>("git").cloned().unwrap_or_default(),
+                setup: false,
+            }
+        }
         "diagnose" => Command::Diagnose {
             json: m.get_flag("json"),
             skill_build: m.get_one::<String>("skill-build").cloned(),

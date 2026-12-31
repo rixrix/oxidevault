@@ -146,6 +146,7 @@ pub(crate) enum Topic {
     Check,
     Scan,
     Status,
+    Git,
     Diagnose,
     Describe,
     Projects,
@@ -166,6 +167,7 @@ impl Topic {
             Self::Check => "check ",
             Self::Scan => "scan ",
             Self::Status => "status ",
+            Self::Git => "git-credential ",
             Self::Diagnose => "diagnose ",
             Self::Describe => "describe ",
             Self::Projects => "projects ",
@@ -201,6 +203,7 @@ Commands:
   describe   List each key of the template with its purpose and state
   check      Check the template and report each alias as ready or not bound
   scan       Check files or a command offline, or ask for an exact desktop scan
+  git-credential  Serve Git over HTTPS or print reversible setup instructions
   projects   List the projects bound in the open vault
   run        Run a command with the template's values after approval
   pair       Pair this terminal with OxideVault
@@ -316,8 +319,33 @@ Example:
   oxidevault-cli status --json
 "
         }
+        Topic::Git => {
+            "Usage:
+  oxidevault-cli git-credential <get|store|erase>
+  oxidevault-cli git-credential setup <host[:port]>
+
+Check that Clients lists your terminal as a person. Bind an HTTPS host to an
+entry in the desktop. An explicit port is part of the binding.
+Setup prints instructions and undo steps. It changes no settings.
+Review the affected checkouts and run oxidevault-cli diagnose --git <host[:port]>
+after applying the change. Check again after any Git configuration changes.
+
+Git ends its request with a blank line or EOF. A person must approve each
+request. The requesting program receives the credential. The host and optional
+path come from the requester and cannot prove which operation is in progress.
+Denied and unbound requests return no fields. Git may try another helper.
+Store and erase discard their input. Never invoke get to display a credential.
+
+Options:
+  -h, --help   Show this help
+
+Example:
+  oxidevault-cli git-credential setup git.example.test
+"
+        }
         Topic::Diagnose => {
             "Usage:
+  oxidevault-cli diagnose --git <host[:port]>
   oxidevault-cli diagnose [--json] [--skill-build <id>] [-- <program>]
 
 Check each step from this terminal to the project: the desktop, the protocol, the
@@ -327,6 +355,7 @@ first failed check gives one next step. Prints no value and contacts no network 
 
 Options:
   --json               Print exactly one JSON document
+  --git <host[:port]>  Check only HTTPS helper order in this repository
   --skill-build <id>   Say whether a skill text with this build came from this CLI
   -- <program>         Also check that the program's interpreter can start in the
                        environment that `run` gives it. Nothing is started.

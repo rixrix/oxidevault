@@ -563,9 +563,8 @@ async fn move_to_group_is_in_the_menu_table_and_palette_and_warns_about_a_bound_
     session.update(cx, |s, _| {
         s.entry_uses = vec![EntryUse {
             entry: id,
-            folder: PathBuf::from("/synthetic/project"),
-            environment: None,
-            alias: "TOKEN".into(),
+            project: Some((PathBuf::from("/synthetic/project"), None)),
+            name: "TOKEN".into(),
             field: "password".into(),
         }];
     });

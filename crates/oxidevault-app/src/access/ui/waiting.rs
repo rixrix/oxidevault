@@ -542,6 +542,8 @@ impl Panel {
                             .font_weight(gpui::FontWeight::SEMIBOLD),
                     ),
             );
+        } else if let Some(git) = &request.git {
+            body = body.child(self.git_facts(git, cx));
         } else {
             body = body.children(request.details.iter().enumerate().map(|(index, text)| {
                 let shown = display_text(text);

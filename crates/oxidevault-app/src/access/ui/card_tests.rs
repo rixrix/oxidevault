@@ -51,6 +51,8 @@ fn open(state: ViewState, cx: &mut TestAppContext) -> (Entity<Panel>, Log, &mut 
                 Action::PauseProject(_) => "pause-project".to_owned(),
                 Action::ResumeProject(_) => "resume-project".to_owned(),
                 Action::Bind { alias, field, .. } => format!("bind {alias} {field}"),
+                Action::AddGitHost { host, field, .. } => format!("add-git-host {host} {field}"),
+                Action::RemoveGitHost { id, host } => format!("remove-git-host {id} {host}"),
                 Action::Resume => "resume".to_owned(),
                 _ => return,
             };
@@ -115,6 +117,7 @@ fn run_card(program: &str, arguments: &[&str], project: &str) -> PromptSummary {
         environment: None,
         pairing: None,
         pairing_use: None,
+        git: None,
         run: Some(RunSummary {
             program: program.into(),
             arguments: arguments.iter().map(|argument| (*argument).to_owned()).collect(),
@@ -164,6 +167,7 @@ fn other_cards() -> [PromptSummary; 3] {
         environment: None,
         pairing: None,
         pairing_use: None,
+        git: None,
         run: None,
     };
     let entry = entry_id;
@@ -536,6 +540,172 @@ fn each_grant_row_has_stop_and_every_string_on_it_is_a_name_a_time_or_a_count(cx
     assert!(shown("grant-stop-0", cx) && shown("grant-stop-1", cx));
     click("grant-stop-1", cx);
     assert_eq!(*log.borrow(), ["stop-grant"]);
+}
+
+fn git_card(path: Option<&str>) -> PromptSummary {
+    PromptSummary {
+        id: ApprovalId(11),
+        heading: "Give a Git credential once?".into(),
+        details: vec![],
+        choices: vec![],
+        project: None,
+        environment: None,
+        pairing: None,
+        pairing_use: None,
+        run: None,
+        git: Some(crate::access::GitSummary {
+            host: "Git.example.com:8443".into(),
+            path: path.map(str::to_owned),
+            entry: "Example\u{202e}Login".into(),
+            field: "Password".into(),
+            recipient: "Synthetic terminal (Terminal · 01234567)".into(),
+            pairing_use: Some(oxidevault_access::protocol::PairingUse::Person),
+        }),
+    }
+}
+
+/// [FR-10]: the card labels the host and the path as the requester's, names the source, says
+/// what it cannot verify and who receives the value, and offers no time.
+#[gpui::test]
+fn the_git_card_labels_what_the_requester_said_and_offers_one_answer_only(cx: &mut TestAppContext) {
+    let (panel, log, cx) = open(waiting(git_card(Some("synthetic-org/repo\u{2066}.git"))), cx);
+    let text = |selector: &str, cx: &VisualTestContext| said(&panel, selector, cx).unwrap_or_default();
+    assert_eq!(text("approval-git-host", cx), "Git.example.com:8443");
+    assert_eq!(text("approval-git-host-from", cx), "from the requester");
+    assert_eq!(text("approval-git-path-from", cx), "from the requester");
+    // Text that could reorder the card is escaped, the requester's and the vault's alike.
+    for selector in ["approval-git-path", "approval-git-source"] {
+        let shown = text(selector, cx);
+        assert!(oxidevault_access::protocol::displayable(&shown), "{shown}");
+        assert!(shown.contains("\\u{20"), "{shown}");
+    }
+    assert!(text("approval-git-source", cx).starts_with("Password of \u{201c}Example"));
+    assert!(text("approval-recipient", cx).starts_with("Synthetic terminal"));
+    assert_eq!(text("approval-use", cx), "person");
+    let disclosure = text("approval-disclosure", cx);
+    assert!(disclosure.contains("requester receives") && disclosure.contains("Any program"));
+    assert!(disclosure.contains("user name"));
+    let unverified = text("approval-git-unverified", cx);
+    for part in ["cannot verify", "operation", "repository"] {
+        assert!(unverified.contains(part), "{part}: {unverified}");
+    }
+    for absent in ["access-allow-for", "access-allow-for-panel", "access-keep"] {
+        assert!(!shown(absent, cx), "{absent}");
+    }
+    assert_eq!(text("access-allow-label", cx), "Allow once");
+    click("access-deny", cx);
+    click("access-allow", cx);
+    assert_eq!(*log.borrow(), ["decide false", "decide true"]);
+
+    // No path was sent, so the card has no repository row at all.
+    let (panel, _, cx) = open(waiting(git_card(None)), cx);
+    assert!(shown("approval-git-host", cx) && !shown("approval-git-path", cx));
+    assert!(said(&panel, "approval-git-path", cx).is_none());
+}
+
+fn git_state() -> ViewState {
+    let row = |id: &str, host: &str, title: Option<&str>, state: AliasState| GitHostRow {
+        entry: None,
+        id: id.into(),
+        host: host.into(),
+        field: "Password".into(),
+        title: title.map(str::to_owned),
+        state,
+    };
+    ViewState {
+        enabled: true,
+        git_hosts: vec![
+            row("g1", "git.example.com", Some("Example Login"), AliasState::Ready),
+            row("g2", "git.example.com:443", None, AliasState::EntryExpired),
+        ],
+        ..Default::default()
+    }
+}
+
+/// [FR-10]: each Git host is listed with its source and state, and is removed only after the
+/// confirmation that names it.
+#[gpui::test]
+fn a_git_host_is_listed_with_its_state_and_removed_after_a_confirmation(cx: &mut TestAppContext) {
+    let (panel, log, cx) = open(git_state(), cx);
+    assert_eq!(said(&panel, "git-host-0", cx).as_deref(), Some("git.example.com"));
+    assert_eq!(
+        said(&panel, "git-host-gives-0", cx).as_deref(),
+        Some("Password of \u{201c}Example Login\u{201d}")
+    );
+    assert_eq!(
+        said(&panel, "git-host-gives-1", cx).as_deref(),
+        Some("Password of an entry that is not available")
+    );
+    assert!(shown("git-host-state-0-ready", cx) && shown("git-host-state-1-entry-expired", cx));
+    click("git-host-remove-1", cx);
+    let body = panel.read_with(cx, |panel, _| panel.confirmation().map(|(_, body, _)| body.to_owned()));
+    assert!(body.is_some_and(|body| body.contains("git.example.com:443")));
+    click("access-confirm-cancel", cx);
+    assert!(log.borrow().is_empty(), "nothing is removed without the confirmation");
+    click("git-host-remove-1", cx);
+    click("access-confirm-ok", cx);
+    assert_eq!(*log.borrow(), ["remove-git-host g2 git.example.com:443"]);
+}
+
+/// [FR-10]: the form takes a host, an entry and a field, says what is missing, refuses a
+/// duplicate in any case and keeps a named port apart.
+#[gpui::test]
+fn the_git_host_form_says_what_is_missing_and_refuses_a_duplicate(cx: &mut TestAppContext) {
+    let (panel, log, cx) = open(git_state(), cx);
+    click("git-host-add", cx);
+    let host = |text: &'static str, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            panel.update(cx, |panel, cx| {
+                panel.git_host.update(cx, |input, cx| input.set_value(text, window, cx));
+                cx.notify();
+            });
+        });
+        draw(cx);
+        gate(&panel, "git-save", cx).expect("gate").reason
+    };
+    for text in [
+        "",
+        "https://git.example.net",
+        "git.example.net/path",
+        "git.example.net:0443",
+    ] {
+        assert!(host(text, cx).starts_with("Enter the host"), "{text}");
+    }
+    assert!(host("GIT.example.com", cx).contains("already"));
+    assert!(host("Git.example.com:8443", cx).contains("Choose an entry"));
+    // The query asks for matches, then for the fields of the chosen entry.
+    let query = |cx: &mut VisualTestContext| panel.read_with(cx, super::Panel::query);
+    assert_eq!(query(cx).search.as_deref(), Some(""));
+    let entry = entry_id(6);
+    let mut state = git_state();
+    state.matches = vec![(entry, "Example Login".into())];
+    panel.update(cx, |panel, cx| panel.set_state(state, cx));
+    click("git-entry-0", cx);
+    assert!(query(cx).search.is_none() && query(cx).entry == Some(entry));
+    assert!(
+        gate(&panel, "git-save", cx).expect("gate").disabled,
+        "no field is known yet"
+    );
+    let mut state = git_state();
+    state.fields = Some(Ok(vec![
+        "Password".into(),
+        "Synthetic token".into(),
+        "URL".into(),
+        "UserName".into(),
+    ]));
+    panel.update(cx, |panel, cx| panel.set_state(state, cx));
+    // The password is preselected. The user name and the address are not offered.
+    assert!(shown("git-field-selected-0", cx) && shown("git-field-1", cx));
+    assert!(!shown("git-field-2", cx) && !shown("git-field-3", cx));
+    click("git-field-1", cx);
+    assert!(!gate(&panel, "git-save", cx).expect("gate").disabled);
+    assert!(log.borrow().is_empty());
+    click("git-save", cx);
+    assert_eq!(*log.borrow(), ["add-git-host git.example.com:8443 Synthetic token"]);
+    // The form stays until the desktop stored the host.
+    assert!(shown("git-save", cx));
+    panel.update(cx, Panel::git_host_saved);
+    assert!(!shown("git-save", cx) && shown("git-host-add", cx));
 }
 
 fn bind_state(root: &str) -> ViewState {

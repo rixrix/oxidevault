@@ -1472,6 +1472,8 @@ fn a_git_credential_request_names_a_host_and_no_operation() -> io::Result<()> {
         ("[fd00::1]x", false),
         ("[]", false),
         ("[fd00::g]", false),
+        ("[1::2::3]", false),
+        ("git.example.test:0443", false),
         ("b\u{fc}cher.example", false),
         ("https://git.example.test", false),
     ] {

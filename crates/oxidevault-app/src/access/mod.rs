@@ -5,6 +5,7 @@ mod exact;
 mod scan;
 mod worktree;
 pub(crate) use exact::ScanDisplay;
+mod git;
 mod grants;
 mod launch;
 mod limiter;
@@ -18,6 +19,7 @@ mod store;
 pub(crate) mod ui;
 
 use crate::session::Session;
+pub(crate) use git::{GitHostRow, GitSummary};
 pub(crate) use grants::raw_monotonic;
 pub(crate) use limiter::PauseReason;
 pub(crate) use oxidevault_access::history::GrantEndReason;
@@ -73,6 +75,8 @@ pub(crate) struct PromptSummary {
     pub pairing: Option<Role>,
     /// The use a terminal pairing gets when the person confirms it.
     pub pairing_use: Option<PairingUse>,
+    /// The parts of a Git credential request. `None` for other requests.
+    pub git: Option<GitSummary>,
 }
 /// A login a fill may use. The user name is shown beside the title so two entries with one
 /// title can be told apart. The password is never read for the card.
@@ -192,6 +196,7 @@ enum Action {
         binding: Binding,
         revision: String,
     },
+    GitCredential(git::Plan),
 }
 impl Action {
     fn operation(&self) -> &'static str {
@@ -201,12 +206,15 @@ impl Action {
             Self::Fill { .. } => "fill",
             Self::Scan(_) => "scan",
             Self::Workflow { .. } => "workflow",
+            Self::GitCredential(_) => "git_credential",
         }
     }
     fn scope(&self) -> Vec<String> {
         match self {
             Self::Launch { bindings, .. } => bindings.iter().map(|b| b.id.clone()).collect(),
             Self::Workflow { binding, .. } => vec![binding.id.clone()],
+            // The binding only: neither the host nor the path the requester sent is recorded.
+            Self::GitCredential(git) => vec![git.binding.id.clone()],
             Self::Fill { origin, .. } => {
                 use sha2::Digest as _;
                 vec![data_encoding::HEXLOWER.encode(&sha2::Sha256::digest(origin.as_bytes()))]
@@ -946,6 +954,19 @@ impl DesktopAccess {
                     vec![],
                 )
             }
+            // The card draws the parts of `git` instead of plain lines.
+            Action::GitCredential(_) => ("Give a Git credential once?".into(), vec![], vec![]),
+        };
+        let git = match &p.action {
+            Action::GitCredential(git) => Some(GitSummary {
+                host: git.host.clone(),
+                path: git.path.clone(),
+                entry: git.title.clone(),
+                field: git.binding.field.clone(),
+                recipient: caller,
+                pairing_use: asking.and_then(|pair| pair.pairing_use),
+            }),
+            _ => None,
         };
         Some(PromptSummary {
             id,
@@ -963,6 +984,7 @@ impl DesktopAccess {
                 Action::Pair(.., pairing_use) => *pairing_use,
                 _ => None,
             },
+            git,
         })
     }
     pub(crate) fn choose_login(&mut self, id: ApprovalId, entry: EntryId) -> Result<(), String> {
@@ -1057,6 +1079,7 @@ impl DesktopAccess {
         };
         let w = self.waiting.remove(i);
         let choice = self.selected.take().filter(|(k, _)| *k == id).map(|(_, entry)| entry);
+        let git = matches!(plan.action, Action::GitCredential(_));
         let result =
             if !w.route.connected() || self.paused || s.access_service().is_none() || plan.revision != s.revision {
                 Err(Code::Cancelled)
@@ -1072,6 +1095,9 @@ impl DesktopAccess {
             Err(code) => {
                 w.route.send(self.epoch(), Err(code));
                 let _ = self.finish(&w.event, "failed", None);
+                if git {
+                    return Err(git::failure_text(code));
+                }
                 describe(Err(code))
             }
         }
@@ -1276,6 +1302,17 @@ impl DesktopAccess {
                 }
                 self.begin_scan(s, w, plan.peer, scan)?;
                 Ok(None)
+            }
+            Action::GitCredential(git) => {
+                // Every request asks. No timed approval can cover this one.
+                if grant.is_some() {
+                    return Err(Code::Denied);
+                }
+                let body = self.release_git(s, &w.route.id, &plan.peer, &git)?;
+                // The answer has no receipt, so the record says approved and not delivered. It
+                // is written before the value leaves.
+                self.finish(&w.event, "approved", None)?;
+                Ok(Some(body))
             }
             Action::Workflow { binding, revision } => {
                 let BindingPurpose::Workflow { owner, repo, workflow } = &binding.purpose else {
@@ -1674,6 +1711,15 @@ impl DesktopAccess {
                         let binding = self.binding(s, &project, None, &binding, false)?;
                         self.remember_project(&peer, &project, None);
                         self.enqueue(route, peer, s.revision, Action::Workflow { binding, revision }, now)?;
+                        Ok(None)
+                    }
+                    // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-10] [DES-SEC]
+                    Operation::GitCredential { host, path } if role == Role::Terminal => {
+                        // Before a host is looked up, so an agent learns nothing about which are bound.
+                        self.may_ask_git(&peer)?;
+                        self.admit(conn, Some(&peer))?;
+                        let plan = self.plan_git(s, host, path)?;
+                        self.enqueue(route, peer, s.revision, Action::GitCredential(plan), now)?;
                         Ok(None)
                     }
                     Operation::PrepareFill {
@@ -2151,10 +2197,15 @@ fn lexical_project(text: &str) -> Result<PathBuf, Code> {
 }
 
 fn field_state(svc: &VaultService, binding: &Binding) -> AliasState {
-    let Ok(entry) = field_id(binding) else {
+    entry_state(svc, field_id(binding).ok(), &binding.field)
+}
+
+/// Whether a stored entry and field can be used now. `None` is an identifier that cannot be read.
+fn entry_state(svc: &VaultService, entry: Option<EntryId>, field: &str) -> AliasState {
+    let Some(entry) = entry else {
         return AliasState::EntryMissing;
     };
-    match svc.check_access_field(entry, &binding.field, clock()) {
+    match svc.check_access_field(entry, field, clock()) {
         Ok(()) => AliasState::Ready,
         Err(AccessFieldError::EntryMissing) => AliasState::EntryMissing,
         Err(AccessFieldError::Recycled) => AliasState::EntryRecycled,
@@ -3971,6 +4022,7 @@ fn bounded(id: &str, body: ResultBody) -> Result<ResultBody, Code> {
 #[cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
 mod tests {
     mod exact_tests;
+    mod git_tests;
     mod grant_tests;
     mod worktree_tests;
 

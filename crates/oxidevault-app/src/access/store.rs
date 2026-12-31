@@ -91,6 +91,24 @@ pub(super) struct Project {
     pub environment: Option<String>,
 }
 
+/// The entry and field that answer Git for one host of one vault. It belongs to no project.
+///
+/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-10] [DES-DATA]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GitHost {
+    pub id: String,
+    pub vault_path: PathBuf,
+    pub vault_root: String,
+    /// Lower case, with `:port` only when a port was named. `host` and `host:443` differ.
+    pub host: String,
+    pub entry: String,
+    pub field: String,
+}
+
+/// Git hosts kept over all vaults.
+const MAX_GIT_HOSTS: usize = 128;
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Event {
@@ -172,6 +190,29 @@ fn admin_event(vault: &str, record: AdminRecord) -> Event {
     }
 }
 
+/// A Git host was added or removed on the desktop. The shared administrative records name a
+/// project and an alias, which a Git host has not, so these two are named by operation. The
+/// record holds the binding's identifier and never its host.
+const GIT_BIND: &str = "git_bind";
+const GIT_UNBIND: &str = "git_unbind";
+
+fn git_host_event(vault: &str, operation: &str, binding: &str) -> Event {
+    Event {
+        vault: vault.into(),
+        id: super::random_id(),
+        peer: DESKTOP.into(),
+        operation: operation.into(),
+        binding_ids: vec![binding.into()],
+        utc: jiff::Timestamp::now().to_string(),
+        outcome: DONE.into(),
+        receipt: None,
+        environment: None,
+        admin: None,
+        grant: None,
+        granted: false,
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct State {
@@ -181,6 +222,9 @@ pub(super) struct State {
     events: Vec<Event>,
     #[serde(default)]
     pub projects: Vec<Project>,
+    /// Left out while there is none, so a journal without Git hosts keeps its stored form.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub git_hosts: Vec<GitHost>,
 }
 
 impl Default for State {
@@ -191,6 +235,7 @@ impl Default for State {
             bindings: vec![],
             events: vec![],
             projects: vec![],
+            git_hosts: vec![],
         }
     }
 }
@@ -693,6 +738,51 @@ impl Store {
         })
     }
 
+    /// Whether this vault already has a credential for exactly this host and port.
+    pub(super) fn git_host_taken(&self, vault_path: &Path, vault_root: &str, host: &str) -> bool {
+        self.state
+            .git_hosts
+            .iter()
+            .any(|old| old.vault_path == vault_path && old.vault_root == vault_root && old.host == host)
+    }
+
+    /// Store a Git host with its record in one commit. An existing one is never replaced.
+    ///
+    /// # Errors
+    /// The vault has a credential for this host, the limit is reached, the host is not in its
+    /// stored form, or the journal cannot be written.
+    pub(super) fn bind_git_host(&mut self, git: GitHost) -> io::Result<()> {
+        if super::git::canonical_host(&git.host).as_ref() != Some(&git.host) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        if self.git_host_taken(&git.vault_path, &git.vault_root, &git.host) {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        if self.state.git_hosts.len() >= MAX_GIT_HOSTS {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let record = git_host_event(&self.vault, GIT_BIND, &git.id);
+        self.update(|s| {
+            s.git_hosts.push(git);
+            s.events.push(record);
+        })
+    }
+
+    /// Remove one Git host with its record in one commit.
+    ///
+    /// # Errors
+    /// The identifier is not a Git host, or the journal cannot be written.
+    pub(super) fn remove_git_host(&mut self, id: &str) -> io::Result<()> {
+        if !self.state.git_hosts.iter().any(|old| old.id == id) {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        let record = git_host_event(&self.vault, GIT_UNBIND, id);
+        self.update(|s| {
+            s.git_hosts.retain(|old| old.id != id);
+            s.events.push(record);
+        })
+    }
+
     pub(super) fn intent(
         &mut self,
         peer: &str,
@@ -840,7 +930,7 @@ impl Store {
                     .iter()
                     .find_map(|id| self.state.bindings.iter().find(|b| &b.id == id))
                     .map(|b| b.project.clone()),
-                (e.operation != "pair").then(|| e.peer.clone()),
+                (!matches!(e.operation.as_str(), "pair" | GIT_BIND | GIT_UNBIND)).then(|| e.peer.clone()),
             ),
         };
         let (operation, caller, scope, environment) = match &e.admin {
@@ -870,6 +960,9 @@ impl Store {
                     "worktree" => HistoryOperation::Worktree,
                     "fill" => HistoryOperation::Fill,
                     "pair" => HistoryOperation::PairRequest,
+                    "git_credential" => HistoryOperation::GitCredential,
+                    GIT_BIND => HistoryOperation::GitHostAdded,
+                    GIT_UNBIND => HistoryOperation::GitHostRemoved,
                     _ => HistoryOperation::Other,
                 };
                 let scope = match operation {
@@ -877,6 +970,14 @@ impl Store {
                     HistoryOperation::Scan => "Project files".to_owned(),
                     HistoryOperation::Worktree => "Worktree bindings".to_owned(),
                     HistoryOperation::PairRequest => "New client".to_owned(),
+                    // Resolved while the host is still bound. The record itself holds no host.
+                    HistoryOperation::GitCredential
+                    | HistoryOperation::GitHostAdded
+                    | HistoryOperation::GitHostRemoved => e
+                        .binding_ids
+                        .iter()
+                        .find_map(|id| self.state.git_hosts.iter().find(|git| &git.id == id))
+                        .map_or_else(|| "Removed Git host".to_owned(), |git| git.host.clone()),
                     _ => {
                         let known: Vec<_> = e
                             .binding_ids
@@ -893,10 +994,10 @@ impl Store {
                         }
                     }
                 };
-                let caller = if operation == HistoryOperation::PairRequest {
-                    "New client".to_owned()
-                } else {
-                    self.pair_name(&e.peer, None)
+                let caller = match operation {
+                    HistoryOperation::PairRequest => "New client".to_owned(),
+                    HistoryOperation::GitHostAdded | HistoryOperation::GitHostRemoved => "Desktop".to_owned(),
+                    _ => self.pair_name(&e.peer, None),
                 };
                 (operation, caller, scope, e.environment.clone())
             }
@@ -927,6 +1028,7 @@ impl Store {
                 let kind = match e.operation.as_str() {
                     "launch" => RequestKind::Launch,
                     "workflow" => RequestKind::WorkflowStatus,
+                    "git_credential" => RequestKind::GitCredential,
                     _ => return None,
                 };
                 let outcome = match e.outcome.as_str() {
@@ -937,16 +1039,22 @@ impl Store {
                     "cancelled" => ActivityOutcome::Cancelled,
                     _ => return None,
                 };
-                let binding = e
-                    .binding_ids
-                    .iter()
-                    .find_map(|id| self.state.bindings.iter().find(|b| &b.id == id))?;
+                // A Git credential request has no project, and the client learns no host here.
+                let project = if kind == RequestKind::GitCredential {
+                    None
+                } else {
+                    let binding = e
+                        .binding_ids
+                        .iter()
+                        .find_map(|id| self.state.bindings.iter().find(|b| &b.id == id))?;
+                    Some(binding.project.to_str()?.to_owned())
+                };
                 let time = u64::try_from(e.utc.parse::<jiff::Timestamp>().ok()?.as_second()).ok()?;
                 Some(ActivityRow {
                     kind,
                     outcome,
                     time,
-                    project: Some(binding.project.to_str()?.to_owned()),
+                    project,
                     environment: e.environment.clone(),
                 })
             })
@@ -982,14 +1090,15 @@ impl Store {
         rows
     }
 
-    /// When `pair` last made a request, in any vault: a run, a fill or a workflow status,
-    /// whatever its outcome. UTC, RFC 3339. `None` when the record holds none.
+    /// When `pair` last made a request, in any vault: a run, a fill, a workflow status or a Git
+    /// credential, whatever its outcome. UTC, RFC 3339. `None` when the record holds none.
     pub(super) fn last_request(&self, pair: &str) -> Option<String> {
+        let request = |operation: &str| matches!(operation, "launch" | "fill" | "workflow" | "git_credential");
         self.state
             .events
             .iter()
             .rev()
-            .find(|e| e.peer == pair && matches!(e.operation.as_str(), "launch" | "fill" | "workflow"))
+            .find(|e| e.peer == pair && request(&e.operation))
             .map(|e| e.utc.clone())
     }
 
@@ -1063,6 +1172,10 @@ pub(crate) enum HistoryOperation {
     Fill,
     /// A client asked to pair. The stored pair has its own `Admin(Pair)` row.
     PairRequest,
+    GitCredential,
+    /// The person let an entry answer Git for a host, or stopped that.
+    GitHostAdded,
+    GitHostRemoved,
     Admin(AdminKind),
     /// A grant was created, used or ended.
     Grant(GrantKind),
@@ -1073,13 +1186,16 @@ pub(crate) enum HistoryOperation {
 impl HistoryOperation {
     /// Every filterable operation, in display order.
     #[allow(dead_code, reason = "the project-first screen filters by these")]
-    pub(crate) const ALL: [Self; 14] = [
+    pub(crate) const ALL: [Self; 17] = [
         Self::Run,
         Self::WorkflowStatus,
         Self::Scan,
         Self::Worktree,
         Self::Fill,
+        Self::GitCredential,
         Self::PairRequest,
+        Self::GitHostAdded,
+        Self::GitHostRemoved,
         Self::Admin(AdminKind::Enable),
         Self::Admin(AdminKind::Disable),
         Self::Admin(AdminKind::Pair),
@@ -1098,6 +1214,9 @@ impl HistoryOperation {
             Self::Worktree => "copy bindings",
             Self::Fill => "fill",
             Self::PairRequest => "pair request",
+            Self::GitCredential => "git credential",
+            Self::GitHostAdded => "add git host",
+            Self::GitHostRemoved => "remove git host",
             Self::Admin(kind) => kind.as_str(),
             Self::Grant(kind) => kind.as_str(),
             Self::Other => "other",
@@ -1531,6 +1650,104 @@ mod tests {
             rows.iter()
                 .any(|row| row.operation == HistoryOperation::Grant(GrantKind::GrantEnded))
         );
+    }
+
+    fn git_host(vault: &str, host: &str) -> GitHost {
+        GitHost {
+            id: super::super::random_id(),
+            vault_path: PathBuf::from(vault),
+            vault_root: "synthetic-root".into(),
+            host: host.into(),
+            entry: "synthetic-entry".into(),
+            field: "Password".into(),
+        }
+    }
+
+    /// [FR-10] One credential for each host and port of a vault, kept across a reopen.
+    #[test]
+    fn a_git_host_is_unique_in_its_vault_and_survives_a_reopen() {
+        const VAULT: &str = "/synthetic/a.kdbx";
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open(root.path()).unwrap();
+        store.admin(AdminRecord::Enable {}).unwrap();
+        // Without a Git host the stored form has no member for them.
+        assert!(!fs::read_to_string(&store.path).unwrap().contains("git_hosts"));
+        let first = git_host(VAULT, "git.example.com");
+        store.bind_git_host(first.clone()).unwrap();
+        let refused = store.bind_git_host(git_host(VAULT, "git.example.com")).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        // A host that is not in its stored form could shadow another, so it never gets in.
+        for text in ["Git.example.com", "git.example.com:0443", "https://git.example.com", ""] {
+            let refused = store.bind_git_host(git_host(VAULT, text)).unwrap_err();
+            assert_eq!(refused.kind(), io::ErrorKind::InvalidInput, "{text}");
+        }
+        store.bind_git_host(git_host(VAULT, "git.example.com:443")).unwrap();
+        store
+            .bind_git_host(git_host("/synthetic/b.kdbx", "git.example.com"))
+            .unwrap();
+        drop(store);
+        let mut reopened = Store::open(root.path()).unwrap();
+        assert_eq!(reopened.state.git_hosts.len(), 3);
+        assert!(reopened.state.git_hosts[0] == first);
+        // Neither the pair and binding removal nor a second removal touches it.
+        assert!(reopened.revoke(&first.id).is_err());
+        reopened.remove_git_host(&first.id).unwrap();
+        assert_eq!(
+            reopened.remove_git_host(&first.id).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        drop(reopened);
+        let reopened = Store::open(root.path()).unwrap();
+        assert_eq!(reopened.state.git_hosts.len(), 2);
+        let rows = reopened.history_rows();
+        assert_eq!(rows[0].operation, HistoryOperation::GitHostRemoved);
+        assert_eq!(rows[0].scope, "Removed Git host");
+        // No history record holds a host, only the bindings do.
+        let state = lines(&reopened).pop().unwrap();
+        assert!(!state["events"].to_string().contains("example.com"));
+    }
+
+    #[test]
+    fn a_failed_write_adds_and_removes_no_git_host() {
+        const VAULT: &str = "/synthetic/a.kdbx";
+        for removing in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let mut store = Store::open(root.path()).unwrap();
+            let kept = git_host(VAULT, "kept.example.com");
+            store.bind_git_host(kept.clone()).unwrap();
+            store.interrupt = Some(WriteStage::Synced);
+            let result = if removing {
+                store.remove_git_host(&kept.id)
+            } else {
+                store.bind_git_host(git_host(VAULT, "dropped.example.com"))
+            };
+            assert!(result.is_err());
+            drop(store);
+            let reopened = Store::open(root.path()).unwrap();
+            assert!(reopened.state.git_hosts == [kept]);
+        }
+    }
+
+    #[test]
+    fn an_unanswered_git_request_reads_as_unknown_after_a_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open(root.path()).unwrap();
+        let pair = store
+            .add_pair(Role::Terminal, "Terminal", "synthetic-git-pair")
+            .unwrap();
+        let host = git_host("/synthetic/a.kdbx", "git.example.com");
+        store.bind_git_host(host.clone()).unwrap();
+        store
+            .intent(&pair, "git_credential", vec![host.id.clone()], None)
+            .unwrap();
+        assert!(store.last_request(&pair).is_some());
+        drop(store);
+        let reopened = Store::open(root.path()).unwrap();
+        let rows = reopened.history_rows();
+        assert_eq!(rows[0].operation, HistoryOperation::GitCredential);
+        assert_eq!(rows[0].outcome, HistoryOutcome::Unknown);
+        assert_eq!(rows[0].scope, "git.example.com");
+        assert!(reopened.recent_activity(&pair).is_empty());
     }
 
     #[test]
