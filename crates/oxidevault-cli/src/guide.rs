@@ -573,8 +573,9 @@ pub(crate) fn next_step(code: Code) -> Option<Guidance> {
             "answer a waiting request in OxideVault, then run this again. It holds one request per client \
              and eight in total.",
         ),
-        Code::Denied => Guidance::new("run this again and choose Allow once to let it proceed.")
-            .note("The request was denied in OxideVault."),
+        Code::Denied => {
+            Guidance::new("stop here. Do not retry the denied request.").note("The request was denied in OxideVault.")
+        }
         Code::Cancelled => Guidance::new("run this again.").note("The request was cancelled."),
         Code::Expired => Guidance::new("run this again and answer in OxideVault.")
             .note("The request was not answered in time. OxideVault may have been busy with another request."),

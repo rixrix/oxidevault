@@ -584,7 +584,7 @@ fn every_terminal_state_names_its_next_step_and_keeps_its_status() -> io::Result
             Code::Denied,
             4,
             "denied",
-            "The request was denied in OxideVault.\nNext: run this again",
+            "The request was denied in OxideVault.\nNext: stop here. Do not retry the denied request.\n",
         ),
         (
             Code::Expired,
