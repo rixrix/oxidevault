@@ -5,7 +5,7 @@ commands for common credential patterns. A clean result leaves the tool's normal
 permissions in place. A finding or unreadable event returns exit 2 with a warning.
 
 A blocked command may already be in session history. If it contained a real credential,
-rotate it. Use `oxidevault-cli run -- <command>` with bound values instead of typing them.
+rotate it. Use `oxidevault-cli run --mask -- <command>` with bound values instead of typing them.
 
 ## Before enabling a hook
 

@@ -139,6 +139,8 @@ Look for the literal `APP_MODE` and three ready vault keys, `DEMO_USER`, `DEMO_T
 
 The paired client receives raw values on approval. Another program under the same account can act as that client. The approved command and its children can save or send values. By default the CLI masks bound values on captured streams and on both streams for an agent pairing. Masking reduces accidental output. It can miss transformed values and does not cover project literals or files the command writes.
 
+For coding agents, use `oxidevault-cli run --mask -- <command>`. The explicit option also starts a worker that ends the command's process group if the tool kills the launcher. A command that leaves the group can keep running. Killing the worker itself can also leave the command running.
+
 Esc or Ctrl-C can leave a background task running with its credentials. Stop it explicitly in the tool's background jobs and verify that it ended. If necessary, close the tool and check again.
 
 ## Part 4: An approved run

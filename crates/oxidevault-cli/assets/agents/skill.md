@@ -36,8 +36,12 @@ gives every key to one command. You never need to see a vault value.
    up to two minutes:
 
    ```sh
-   oxidevault-cli run -- <command> [args...]
+   oxidevault-cli run --mask -- <command> [args...]
    ```
+
+   Use the explicit `--mask` option. It starts a worker that can stop the command's
+   group if the tool kills the launcher. A separate session or a killed worker can
+   still leave a process running. Avoid commands that start independent services.
 
    The exit status is the command's own. If the request itself is refused, the message starts
    with `oxidevault-cli:`.

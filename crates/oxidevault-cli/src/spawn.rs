@@ -4,7 +4,8 @@
 //! A detached child gets a session of its own, so it has no controlling terminal and none
 //! on its standard streams. It is not isolated in any other way. A program that opens a
 //! terminal by its device name can still write to it, and a signal that cannot be caught
-//! ends this process and not the child.
+//! ends this process and not the child. With explicit `--mask` this process is a worker.
+//! It watches the launcher so killing the launcher still ends the group.
 //!
 //! # Whose process a signal reaches
 //!
@@ -56,6 +57,8 @@ use nix::unistd::{Pid, execve, getpgrp, tcgetpgrp};
 use zeroize::Zeroizing;
 
 use crate::mask::{CHUNK, Filter, Forms};
+
+pub(crate) mod launcher;
 
 /// `POSIX_SPAWN_SETSID` of `spawn.h`: start the child in a new session.
 const NEW_SESSION: i32 = 0x0400;
@@ -576,7 +579,12 @@ struct Stream {
 
 /// Start `program` as a child of this process. On an error nothing was started and the
 /// caller may still report it. The returned value must be waited for.
-pub(crate) fn start(program: &Prepared, form: Form, forms: Forms) -> io::Result<Running> {
+pub(crate) fn start(
+    program: &Prepared,
+    form: Form,
+    forms: Forms,
+    launcher: Option<&launcher::Launcher>,
+) -> io::Result<Running> {
     let detached = form == Form::Detached;
     let (take_out, take_err) = match form {
         Form::Detached => (true, true),
@@ -634,6 +642,7 @@ pub(crate) fn start(program: &Prepared, form: Form, forms: Forms) -> io::Result<
     // reset: a caller may ignore another one on purpose, as `nohup` does.
     attributes.set_sigdefault(&[Signal::SIGPIPE].into_iter().collect())?;
     // From here a signal waits for the thread that forwards it. Until here it ended this process.
+    let registration = launcher.map(launcher::Launcher::before_start).transpose()?;
     let before = forwarded().thread_swap_mask(SigmaskHow::SIG_BLOCK)?;
     let started = attributes.set_sigmask(&before).and_then(|()| {
         posix_spawn(
@@ -654,6 +663,9 @@ pub(crate) fn start(program: &Prepared, form: Form, forms: Forms) -> io::Result<
     drop(write_ends);
 
     let control = Arc::new(Control::new(child, detached));
+    if let Some(mut held) = registration {
+        *held = Some(Arc::clone(&control));
+    }
     let forms = Arc::new(forms);
     let mut copies = Vec::with_capacity(streams.len());
     let (tell, done) = mpsc::channel();

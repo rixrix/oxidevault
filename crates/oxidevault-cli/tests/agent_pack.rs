@@ -50,7 +50,7 @@ fn the_skill_carries_the_build_and_covers_every_rule() -> io::Result<()> {
     let steps = [
         "oxidevault-cli diagnose",
         "oxidevault-cli describe",
-        "oxidevault-cli run --",
+        "oxidevault-cli run --mask --",
     ];
     let places: Vec<_> = steps.map(|step| skill.find(step).expect("a step")).into();
     assert!(places.is_sorted(), "diagnose, then describe, then run");
@@ -109,7 +109,7 @@ fn the_instructions_are_short_and_neither_text_overstates_a_control() -> io::Res
     for rule in [
         "`oxidevault-cli diagnose`",
         "`oxidevault-cli describe`",
-        "`oxidevault-cli run -- <command>`",
+        "`oxidevault-cli run --mask -- <command>`",
         "These lines are advisory",
         "enforced by the desktop",
         "That catches accidents only",

@@ -284,6 +284,10 @@ fn unbound(client: &mut Client, project: &str, scope: &Scope, aliases: &[&str]) 
 }
 
 pub(crate) fn launch(args: &[OsString], scope: &Scope, asked: Asked) -> Result<(), Failure> {
+    let launcher = (asked == Asked::Mask)
+        .then(spawn::launcher::supervise)
+        .transpose()
+        .map_err(|_| Failure::transport())?;
     // The shared parser has already refused a reserved key. Check again before anything
     // is resolved or sent, so this command cannot start with one if a reader changes.
     let (template, template_stamp) = read_stamped(scope)?;
@@ -391,7 +395,7 @@ pub(crate) fn launch(args: &[OsString], scope: &Scope, asked: Asked) -> Result<(
     // means that nothing was started, in either form.
     let started = prepared.and_then(|program| match form.zip(forms) {
         None => program.replace().map(|never| match never {}),
-        Some((form, forms)) => spawn::start(&program, form, forms),
+        Some((form, forms)) => spawn::start(&program, form, forms, launcher.as_deref()),
     });
     let running = match started {
         Ok(running) => running,

@@ -473,7 +473,8 @@ program that transforms a value or writes it to a file.
 
 Options, placed before the -- separator:
   --env <name>   Read .env.oxidevault.<name> and use that environment's bindings.
-  --mask         Mask both streams and give the command no terminal
+  --mask         Mask both streams and give the command no terminal.
+                 A worker stops the command group if the launcher dies.
   --no-mask      Mask nothing. Refused for a pairing that an agent uses.
   -h, --help     Show this help
 

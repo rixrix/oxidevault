@@ -276,7 +276,11 @@ fn statuses_and_signals_of_the_child_pass_through() -> io::Result<()> {
         // The default action, although this process's runtime ignores a broken pipe.
         ("kill -PIPE $$; echo survived", Some(128 + PIPE), None),
     ] {
-        for ran in [person(&setup, &[], script)?, agent(&setup, script)?] {
+        for ran in [
+            person(&setup, &[], script)?,
+            agent(&setup, script)?,
+            person(&setup, &["--mask"], script)?,
+        ] {
             assert_eq!((ran.done.code, ran.done.signal), (code, signal), "{script}");
             assert_eq!(ran.done.stdout, "", "{script}");
         }
@@ -373,6 +377,118 @@ fn alive(pid: &str) -> bool {
         Err(nix::errno::Errno::ESRCH) => false,
         Err(error) => panic!("could not check fixture process: {error}"),
     }
+}
+
+/// A successful supervised request still has one approval, preserves the exit
+/// status and keeps both streams masked.
+#[test]
+fn a_supervised_agent_run_masks_both_streams_and_preserves_status() -> io::Result<()> {
+    let setup = Setup::new()?;
+    let script = r#"echo "out $TEST_VALUE"; echo "err $TEST_VALUE" >&2; exit 23"#;
+    let ran = run_as(
+        &setup,
+        PairingUse::Agent,
+        PLAIN,
+        &["--mask"],
+        &["/bin/sh", "-c", script],
+    )?;
+    assert_eq!(ran.stated, [Masking::Full]);
+    assert_eq!(ran.done.code, Some(23));
+    assert_eq!(ran.done.stdout, "out [masked]\n");
+    assert!(ran.done.stderr.ends_with("err [masked]\n"));
+    ran.done.assert_no_value();
+    Ok(())
+}
+
+/// Losing the launcher before approval closes the pending request. The broker
+/// keeps its end open until it sees EOF, so its own disconnect cannot cause a pass.
+#[test]
+fn losing_the_launcher_cancels_the_pending_request() -> io::Result<()> {
+    use oxidevault_access::protocol::{Reply, read_request, write_reply};
+    use std::io::Read as _;
+
+    let setup = Setup::new()?;
+    let wrapper = redirected(r#"echo $$ >pid; exec "$@""#);
+    let mut cmd = command(&setup, &wrapper, &["--mask"], &["/usr/bin/touch", "started"]);
+    let mut cancelled = false;
+    let done = setup.drive(&mut cmd, b"", |stream| {
+        let login = read_request(stream)?;
+        assert!(matches!(login.operation(), Operation::Authenticate { .. }));
+        write_reply(stream, &Reply::success(login.id(), harness::session())?)?;
+        let request = read_request(stream)?;
+        assert!(matches!(request.operation(), Operation::Launch { .. }));
+        let pid = fs::read_to_string(setup.project.join("pid"))?;
+        let sent = Command::new("/bin/kill").args(["-KILL", pid.trim()]).status()?;
+        assert!(sent.success());
+        stream.set_read_timeout(Some(Duration::from_secs(4)))?;
+        assert_eq!(stream.read(&mut [0])?, 0);
+        cancelled = true;
+        Ok(())
+    })?;
+    assert!(cancelled);
+    assert_eq!(done.signal, Some(KILL));
+    assert!(!setup.project.join("started").exists());
+    done.assert_no_value();
+    Ok(())
+}
+
+/// A host can kill the CLI without letting it forward a signal. Neither member of
+/// this group writes output or accepts TERM. Both have their own finite safety bound.
+#[test]
+fn a_killed_masked_launcher_leaves_no_silent_group() -> io::Result<()> {
+    let setup = Setup::new()?;
+    let wrapper = [
+        "/bin/sh",
+        "-c",
+        r#"
+        "$@" &
+        launcher=$!
+        n=0
+        while [ "$n" -lt 100 ]; do
+            n=$((n+1))
+            if [ -s ready ] && [ -s leader ] && [ -s leaf ]; then
+                touch stopped
+                kill -KILL "$launcher" || exit 2
+                wait "$launcher"
+                exit 0
+            fi
+            /bin/sleep 0.05
+        done
+        exit 1
+    "#,
+        "fixture",
+    ];
+    let script = r#"
+        trap '' TERM
+        echo $$ >leader
+        (trap '' TERM; echo ready >ready; exec /bin/sleep 9) &
+        echo $! >leaf
+        exec /bin/sleep 9
+    "#;
+    let ran = run_as(
+        &setup,
+        PairingUse::Agent,
+        &wrapper,
+        &["--mask"],
+        &["/bin/sh", "-c", script],
+    )?;
+    ran.done.assert_no_value();
+    assert_eq!(ran.done.code, Some(0));
+    let since = fs::metadata(setup.project.join("stopped"))?.modified()?;
+    let leader = fs::read_to_string(setup.project.join("leader"))?;
+    let leaf = fs::read_to_string(setup.project.join("leaf"))?;
+    while alive(leader.trim()) || alive(leaf.trim()) {
+        assert!(
+            since.elapsed().expect("clock") < Duration::from_secs(5),
+            "silent group survived"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        since.elapsed().expect("clock") < Duration::from_secs(5),
+        "cleanup exceeded deadline"
+    );
+    Ok(())
 }
 
 /// Output cannot be written. The command itself ends at once, and a process that it left in
