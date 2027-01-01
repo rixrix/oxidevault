@@ -5167,7 +5167,7 @@ dependencies = [
 
 [[package]]
 name = "oxidevault-access"
-version = "0.2.6"
+version = "0.9.0"
 dependencies = [
  "data-encoding",
  "nix",
@@ -5181,7 +5181,7 @@ dependencies = [
 
 [[package]]
 name = "oxidevault-app"
-version = "0.2.6"
+version = "0.9.0"
 dependencies = [
  "block2 0.6.2",
  "data-encoding",
@@ -5209,7 +5209,7 @@ dependencies = [
 
 [[package]]
 name = "oxidevault-cli"
-version = "0.2.6"
+version = "0.9.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -5224,7 +5224,7 @@ dependencies = [
 
 [[package]]
 name = "oxidevault-core"
-version = "0.2.6"
+version = "0.9.0"
 dependencies = [
  "chrono",
  "csv",
@@ -5245,7 +5245,7 @@ dependencies = [
 
 [[package]]
 name = "oxidevault-native-host"
-version = "0.2.6"
+version = "0.9.0"
 dependencies = [
  "oxidevault-access",
  "serde_json",
@@ -5255,7 +5255,7 @@ dependencies = [
 
 [[package]]
 name = "oxidevault-tools"
-version = "0.2.6"
+version = "0.9.0"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",
@@ -5264,7 +5264,7 @@ dependencies = [
 
 [[package]]
 name = "oxidevault-tui"
-version = "0.2.6"
+version = "0.9.0"
 dependencies = [
  "crossterm",
  "insta",
