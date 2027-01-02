@@ -1,4 +1,6 @@
 #!/bin/sh
+# @see docs/specs/300-local-access/spec.md [FR-1]
+# @see docs/specs/300-local-access/design.md [DES-OVR]
 # Single entry point for the attended local-access run against the bundled development app.
 # It prints commands, step names and exit codes. It never prints a vault value, a token or a
 # pairing code. Use synthetic data only. See README.md in this folder.

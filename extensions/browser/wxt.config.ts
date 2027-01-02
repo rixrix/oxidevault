@@ -1,3 +1,5 @@
+// @see docs/specs/430-browser-fill/spec.md [FR-1] [FR-2] [NFR-1]
+// @see docs/specs/430-browser-fill/design.md [DES-OVR]
 import { defineConfig } from "wxt";
 
 // The build runs in Node. Declare the one global it reads instead of adding a types package.

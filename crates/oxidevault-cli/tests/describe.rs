@@ -1,6 +1,6 @@
 //! `describe` against a scripted desktop. Every value is synthetic.
-//!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-6] [NFR-1] [DES-API]
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
 
 #![cfg(target_os = "macos")]
 
@@ -42,6 +42,8 @@ fn document(done: &Done) -> serde_json::Value {
     serde_json::from_str(done.stdout.trim_end()).expect("stdout is one JSON document")
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
 #[test]
 fn the_keys_are_listed_with_kind_alias_purpose_and_state() -> io::Result<()> {
     let setup = Setup::new()?;

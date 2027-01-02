@@ -1,3 +1,5 @@
+// @see docs/specs/430-browser-fill/spec.md [FR-4] [FR-5] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-DELIVERY]
 // Browser adapters for the leak matrix. Each gives leak.mjs the same small set of actions
 // and captures, so the scenarios, the scanner and the controls are one piece of code.
 //
@@ -9,6 +11,8 @@ import { FIXTURE_HTML } from "./leak.mjs";
 
 const site = { html: FIXTURE_HTML, count: 3 };
 
+// @see docs/specs/430-browser-fill/spec.md [FR-4] [FR-5] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-DELIVERY]
 export async function withChromiumDriver({ nativeHost, accessRoot }, test) {
   await withBrowser(
     { nativeHost, accessRoot, site },
@@ -130,6 +134,8 @@ async function watchAddonConsole(id) {
   return JSON.stringify(true);
 }
 
+// @see docs/specs/430-browser-fill/spec.md [FR-4] [FR-5] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-DELIVERY]
 export async function withFirefoxDriver(firefox, { nativeHost, accessRoot, parent }, test) {
   await withFirefox(
     firefox,

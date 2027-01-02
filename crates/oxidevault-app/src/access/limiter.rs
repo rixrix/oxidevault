@@ -8,8 +8,8 @@
 //! Three rules pause: a client denied three times in a row, a client whose cards ran out
 //! unanswered three times in a row, and every terminal client together after six denials in
 //! ten minutes. A client that switches labels meets the shared rate and the shared denials.
-//!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-9] [DES-SEC] [DES-DATA]
+// @see docs/specs/320-approvals/spec.md [FR-5]
+// @see docs/specs/320-approvals/design.md [DES-LIMIT]
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -132,6 +132,8 @@ impl Limiter {
         own.into_iter().chain(all).max_by_key(|(_, until)| *until)
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-5]
+    // @see docs/specs/320-approvals/design.md [DES-LIMIT]
     /// Count one request, or say how long its client has to wait. A refused request uses up
     /// nothing, so one busy client cannot spend what the others share.
     pub(super) fn admit(&mut self, pair: &str, now: Instant) -> Result<(), (Code, Duration)> {
@@ -265,6 +267,8 @@ mod tests {
         (code, wait.as_secs())
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-5]
+    // @see docs/specs/320-approvals/design.md [DES-LIMIT]
     #[test]
     fn a_client_has_its_own_rate_and_a_refusal_uses_up_nothing() {
         let start = Instant::now();

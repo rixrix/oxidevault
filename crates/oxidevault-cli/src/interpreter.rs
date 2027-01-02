@@ -3,8 +3,8 @@
 //!
 //! The check never reports a fault on doubt. A program that is not a script, a line that
 //! cannot be read and a form that is not recognised each report none.
-//!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-5] [FR-8] [DES-SEC] [DES-ERR]
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-5] [FR-6] [NFR-2]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-RUN]
 
 use std::fs;
 use std::io::{ErrorKind, Read as _};
@@ -69,6 +69,8 @@ fn env_target<'a>(words: impl Iterator<Item = &'a str>) -> Option<&'a str> {
     None
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-5] [FR-6] [NFR-2]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-RUN]
 /// The interpreter that `program` needs and that cannot start with `search` as the search
 /// path. `None` when there is no fault to report.
 pub(crate) fn missing(program: &Path, search: &str) -> Option<String> {

@@ -1,5 +1,6 @@
 //! An authenticated terminal can observe its own requests without occupying its approval slot.
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-27] [DES-SEC]
+// @see docs/specs/300-local-access/spec.md [FR-4] [NFR-1]
+// @see docs/specs/300-local-access/design.md [DES-STATUS]
 
 use std::path::Path;
 use std::time::Instant;
@@ -23,6 +24,8 @@ impl DesktopAccess {
         }
     }
 
+    // @see docs/specs/300-local-access/spec.md [FR-4]
+    // @see docs/specs/300-local-access/design.md [DES-STATUS]
     pub(super) fn overview(&mut self, s: &Session, pair: &str, now: Instant) -> Result<ResultBody, Code> {
         let (_, path, root) = vault(s)?;
         if self.vault_scope.as_ref().is_none_or(|(p, r)| p != &path || *r != root) {
@@ -102,7 +105,8 @@ impl DesktopAccess {
             .map(|keys| self.listed_projects(s, Some(keys)))
             .unwrap_or_default();
         let recent = self.store.as_ref().ok_or(Code::Unavailable)?.recent_activity(pair);
-        // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-9] [DES-API]
+        // @see docs/specs/320-approvals/spec.md [FR-5]
+        // @see docs/specs/320-approvals/design.md [DES-LIMIT]
         let paused = self.limiter.paused(pair, now).map(|(_, until)| ClientPause {
             seconds_left: Some(retry_seconds(until.saturating_duration_since(now))),
         });

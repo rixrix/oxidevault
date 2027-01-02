@@ -1,6 +1,6 @@
 //! Entry operations.
-//!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-4] [FR-5] [FR-6] [DES-API]
+//! @see docs/specs/120-entries/spec.md [FR-1]
+//! @see docs/specs/120-entries/design.md [DES-OVR]
 
 use chrono::NaiveDateTime;
 use keepass::db::{EntryRef, Icon, Times, Value, fields};
@@ -43,6 +43,8 @@ pub(crate) fn from_timestamp(t: Timestamp) -> Option<NaiveDateTime> {
     chrono::DateTime::from_timestamp(t, 0).map(|d| d.naive_utc())
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [NFR-1]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 pub(crate) fn has_passkey(entry: &EntryRef<'_>) -> bool {
     entry.fields.contains_key(PASSKEY_FIELD)
 }
@@ -103,6 +105,8 @@ fn access_value<'a>(entry: &'a EntryRef<'_>, name: &str) -> Result<&'a Value<Str
     entry.fields.get(name).ok_or(AccessFieldError::FieldMissing)
 }
 
+// @see docs/specs/310-project-bindings/spec.md [FR-3]
+// @see docs/specs/310-project-bindings/design.md [DES-BIND]
 pub(crate) fn access_field_names(vault: &Vault, id: EntryId, at: Timestamp) -> Result<Vec<String>, AccessFieldError> {
     let entry = access_entry(vault, id, at)?;
     let mut names: Vec<_> = entry
@@ -115,6 +119,8 @@ pub(crate) fn access_field_names(vault: &Vault, id: EntryId, at: Timestamp) -> R
     Ok(names)
 }
 
+// @see docs/specs/310-project-bindings/spec.md [FR-3]
+// @see docs/specs/310-project-bindings/design.md [DES-BIND]
 pub(crate) fn check_access_field(
     vault: &Vault,
     id: EntryId,
@@ -125,6 +131,8 @@ pub(crate) fn check_access_field(
     access_value(&entry, name).map(|_| ())
 }
 
+// @see docs/specs/310-project-bindings/spec.md [FR-3]
+// @see docs/specs/310-project-bindings/design.md [DES-BIND]
 pub(crate) fn access_field_len(
     vault: &Vault,
     id: EntryId,
@@ -135,6 +143,8 @@ pub(crate) fn access_field_len(
     Ok(access_value(&entry, name)?.get().len())
 }
 
+// @see docs/specs/310-project-bindings/spec.md [FR-3]
+// @see docs/specs/310-project-bindings/design.md [DES-BIND]
 pub(crate) fn read_access_field(
     vault: &Vault,
     id: EntryId,
@@ -146,6 +156,8 @@ pub(crate) fn read_access_field(
     Ok(AccessFieldValue(Zeroizing::new(value.get().clone())))
 }
 
+// @see docs/specs/310-project-bindings/spec.md [FR-3]
+// @see docs/specs/310-project-bindings/design.md [DES-BIND]
 pub(crate) fn access_candidates(vault: &Vault, at: Timestamp) -> Vec<AccessCandidate> {
     search::active_ids(vault)
         .into_iter()
@@ -158,6 +170,8 @@ pub(crate) fn access_candidates(vault: &Vault, at: Timestamp) -> Vec<AccessCandi
         .collect()
 }
 
+// @see docs/specs/120-entries/spec.md [FR-1]
+// @see docs/specs/120-entries/design.md [DES-OVR]
 pub(crate) fn detail(vault: &Vault, id: EntryId) -> Option<EntryDetail> {
     let entry = vault.db.entry(id)?;
     let mut custom_fields: Vec<CustomField> = entry
@@ -195,6 +209,8 @@ pub(crate) fn detail(vault: &Vault, id: EntryId) -> Option<EntryDetail> {
     })
 }
 
+// @see docs/specs/120-entries/spec.md [FR-1]
+// @see docs/specs/120-entries/design.md [DES-OVR]
 fn validate(edit: &EntryEdit) -> Result<(), VaultError> {
     let mut seen = std::collections::HashSet::new();
     for field in &edit.custom_fields {
@@ -211,6 +227,8 @@ fn validate(edit: &EntryEdit) -> Result<(), VaultError> {
     Ok(())
 }
 
+// @see docs/specs/120-entries/spec.md [FR-1]
+// @see docs/specs/120-entries/design.md [DES-OVR]
 /// Replace the entry's editable data. The previous version goes into the entry's history and
 /// the modification time is updated, as KeePassXC does. Returns `false` if nothing differed.
 pub(crate) fn update(vault: &mut Vault, id: EntryId, edit: &EntryEdit) -> Result<bool, VaultError> {
@@ -310,6 +328,8 @@ fn relocate(vault: &mut Vault, id: EntryId, to: GroupId) -> Result<(), VaultErro
     Ok(())
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 /// Permanently remove an entry and record a deleted object, as KeePassXC does.
 pub(crate) fn remove_permanently(vault: &mut Vault, id: EntryId) -> Result<(), VaultError> {
     let entry = vault.db.entry_mut(id).ok_or(VaultError::EntryNotFound)?;
@@ -318,10 +338,11 @@ pub(crate) fn remove_permanently(vault: &mut Vault, id: EntryId) -> Result<(), V
     Ok(())
 }
 
+// @see docs/specs/120-entries/spec.md [FR-1]
+// @see docs/specs/120-entries/design.md [DES-OVR]
 /// Add a new entry to `group` with a fresh id and creation/modification times, as KeePassXC
 /// does. All five standard fields are written; only the password is protected.
 ///
-/// @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-4]
 pub(crate) fn create(vault: &mut Vault, group: GroupId, edit: &EntryEdit) -> Result<EntryId, VaultError> {
     validate(edit)?;
     let expiry = edit.expires.and_then(from_timestamp);
@@ -362,10 +383,11 @@ pub(crate) fn create(vault: &mut Vault, group: GroupId, edit: &EntryEdit) -> Res
     Ok(id)
 }
 
+// @see docs/specs/120-entries/spec.md [FR-1]
+// @see docs/specs/120-entries/design.md [DES-OVR]
 /// Add a new entry with its TOTP and attachments as one change. Everything is checked before
 /// the first write, so an invalid TOTP secret or attachment creates nothing.
 ///
-/// @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-7] [DES-API]
 pub(crate) fn create_full(
     vault: &mut Vault,
     group: GroupId,
@@ -404,12 +426,13 @@ pub(crate) fn create_full(
     Ok(id)
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 /// Clone an entry into the same group the way KeePassXC's Clone dialog does by default: new id,
 /// times reset (creation, modification, access, location), title suffixed " - Clone", every
 /// other piece of data copied. Not copied: history (the `keepass` crate cannot re-id history
 /// items), previous-parent.
 ///
-/// @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-4]
 pub(crate) fn duplicate(vault: &mut Vault, id: EntryId) -> Result<EntryId, VaultError> {
     let src = vault.db.entry(id).ok_or(VaultError::EntryNotFound)?;
     let parent = src.parent().id();
@@ -485,10 +508,11 @@ pub(crate) fn duplicate(vault: &mut Vault, id: EntryId) -> Result<EntryId, Vault
     Ok(new_id)
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 /// Move an entry to another group. Updates `LocationChanged` and the previous-parent group.
 /// Returns `false` if it is already there.
 ///
-/// @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-4]
 pub(crate) fn move_to(vault: &mut Vault, id: EntryId, to: GroupId) -> Result<bool, VaultError> {
     let current = vault.db.entry(id).ok_or(VaultError::EntryNotFound)?.parent().id();
     if vault.db.group(to).is_none() {
@@ -502,10 +526,11 @@ pub(crate) fn move_to(vault: &mut Vault, id: EntryId, to: GroupId) -> Result<boo
     Ok(true)
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 /// Recycle the entry, or delete it permanently (recording a deleted object) if it is already in
 /// the recycle bin or the bin is disabled, as KeePassXC does.
 ///
-/// @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-5]
 pub(crate) fn delete(vault: &mut Vault, id: EntryId) -> Result<bool, VaultError> {
     let parent = vault.db.entry(id).ok_or(VaultError::EntryNotFound)?.parent().id();
     if groups::bin_enabled(vault) && !groups::in_recycle_bin(vault, parent) {
@@ -518,10 +543,11 @@ pub(crate) fn delete(vault: &mut Vault, id: EntryId) -> Result<bool, VaultError>
     Ok(true)
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 /// Move an entry out of the recycle bin to its previous group if that still exists and is not
 /// in the bin, else to the root. Returns `false` if the entry is not in the bin.
 ///
-/// @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-5]
 pub(crate) fn restore(vault: &mut Vault, id: EntryId) -> Result<bool, VaultError> {
     let entry = vault.db.entry(id).ok_or(VaultError::EntryNotFound)?;
     if !groups::in_recycle_bin(vault, entry.parent().id()) {

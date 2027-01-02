@@ -1,3 +1,4 @@
+// OxideVault · rixrix/oxidevault · OVLT-4F564C54
 //! OxideVault vault core.
 //!
 //! Unlocks KDBX vaults, and reads and edits them through one command interface
@@ -6,9 +7,8 @@
 //!
 //! This crate has no UI dependencies. KDBX parsing, crypto and serialisation come from the
 //! [`keepass`] crate; this crate adds no cryptography of its own.
-//!
-//! @see docs/specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md [DES-ARCH]
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [DES-ARCH]
+//! @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+//! @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 
 #![cfg_attr(not(test), deny(clippy::expect_used, clippy::panic))]
 

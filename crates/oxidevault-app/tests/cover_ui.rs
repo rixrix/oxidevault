@@ -6,7 +6,10 @@
 //! records every line of text the window lays out, and compare all of them with what the cover
 //! may show. Pictures are not recorded.
 //!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP] [DES-TEST]
+//! @see docs/specs/230-session-safeguards/spec.md [FR-2] [FR-3]
+//! @see docs/specs/230-session-safeguards/design.md [DES-COVER]
+//! @see docs/specs/230-session-safeguards/spec.md [FR-1] [FR-2]
+//! @see docs/specs/230-session-safeguards/design.md [DES-OVR]
 // The clock these tests move can be replaced in debug builds only.
 #![cfg(debug_assertions)]
 
@@ -338,6 +341,8 @@ fn dispatch(def: &actions::ActionDef, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+// @see docs/specs/230-session-safeguards/spec.md [FR-2] [FR-3]
+// @see docs/specs/230-session-safeguards/design.md [DES-COVER]
 #[gpui::test]
 fn an_open_draft_is_covered_and_comes_back_as_it_was(cx: &mut TestAppContext) {
     let mut rig = Rig::new(cx);
@@ -552,6 +557,8 @@ fn an_attachment_picker_open_at_the_idle_time_writes_nothing(cx: &mut TestAppCon
     assert_eq!(std::fs::read(&target).expect("attachment"), b"synthetic attachment");
 }
 
+// @see docs/specs/230-session-safeguards/spec.md [FR-2] [FR-3]
+// @see docs/specs/230-session-safeguards/design.md [DES-COVER]
 #[gpui::test]
 fn wrong_answers_keep_the_cover_and_wait_longer_each_time(cx: &mut TestAppContext) {
     let mut rig = Rig::new(cx);
@@ -621,6 +628,8 @@ fn a_missing_or_extra_key_file_is_a_wrong_answer(cx: &mut TestAppContext) {
     drop(reopen(&rig.path, FIXTURE_PASSWORD));
 }
 
+// @see docs/specs/230-session-safeguards/spec.md [FR-1] [FR-2]
+// @see docs/specs/230-session-safeguards/design.md [DES-OVR]
 /// Asleep: the clock that counts sleep moves and no timer runs. Each first event after the wake
 /// hides the vault and does nothing else.
 #[gpui::test]
@@ -859,6 +868,8 @@ fn auto_save_does_not_write_at_the_idle_time(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read(&rig.path).expect("vault"), rig.original);
 }
 
+// @see docs/specs/230-session-safeguards/spec.md [FR-4] [FR-5]
+// @see docs/specs/230-session-safeguards/design.md [DES-CLIP]
 #[gpui::test]
 fn the_clipboard_is_cleared_on_its_own_timer_behind_the_cover(cx: &mut TestAppContext) {
     let mut rig = Rig::new(cx);
@@ -995,6 +1006,8 @@ fn no_hidden_form_takes_a_file_from_an_old_picker(cx: &mut TestAppContext) {
     assert_eq!(attached(&mut rig), before + 1);
 }
 
+// @see docs/specs/230-session-safeguards/spec.md [FR-2] [FR-3]
+// @see docs/specs/230-session-safeguards/design.md [DES-COVER]
 /// The save dialog for a copy of conflicting edits is open at the idle time. Its answer neither
 /// applies the open draft nor writes a file.
 #[gpui::test]

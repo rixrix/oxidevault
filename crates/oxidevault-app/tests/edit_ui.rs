@@ -2,8 +2,10 @@
 //! Native file pickers can't be driven headlessly; the logic under them (`add_attachment_bytes`,
 //! `browser_url`) is tested directly.
 //!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-3] [FR-4] [FR-5] [FR-6] [FR-7] [FR-8] [FR-12] [FR-14] [NFR-6]
-//! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-4] [FR-5] [FR-6] [DES-UI]
+//! @see docs/specs/120-entries/spec.md [FR-1]
+//! @see docs/specs/120-entries/design.md [DES-OVR]
+//! @see docs/specs/200-desktop-shell/spec.md [FR-3] [FR-4]
+//! @see docs/specs/200-desktop-shell/design.md [DES-EDIT]
 
 use std::path::{Path, PathBuf};
 
@@ -274,6 +276,8 @@ async fn delete_removes_from_list_and_recycle_bin_offers_undo(cx: &mut TestAppCo
     );
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 #[gpui::test]
 async fn recycle_bin_delete_restore_and_permanent_confirm(cx: &mut TestAppContext) {
     let (_dir, path, _guard) = scratch_vault_from("recycle-bin-sample.kdbx");
@@ -366,6 +370,8 @@ async fn group_create_and_rename_through_dialog(cx: &mut TestAppContext) {
     }));
 }
 
+// @see docs/specs/120-entries/spec.md [FR-3] [FR-4]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 #[gpui::test]
 async fn history_lists_views_and_restores(cx: &mut TestAppContext) {
     let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
@@ -460,6 +466,8 @@ async fn open_editor_with_changes_counts_as_unsaved_and_save_applies_it(cx: &mut
     assert!(!shell.read_with(cx, oxidevault_app::shell::Shell::has_unsaved));
 }
 
+// @see docs/specs/220-preferences/spec.md [FR-1] [FR-2] [FR-5]
+// @see docs/specs/220-preferences/design.md [DES-WRITE]
 #[gpui::test]
 async fn auto_save_writes_after_each_change(cx: &mut TestAppContext) {
     let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
@@ -479,6 +487,8 @@ async fn auto_save_writes_after_each_change(cx: &mut TestAppContext) {
     assert!(!session.read_with(cx, |s, _| s.is_dirty()), "saved without asking");
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-1]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OVR]
 #[test]
 fn generator_honours_length_and_classes() {
     for length in [4, 12, 20, 64, 128] {
@@ -572,6 +582,8 @@ async fn done_applies_everything_as_one_write(cx: &mut TestAppContext) {
     assert!(d.attachments.iter().any(|a| a.name == "batched.bin"));
 }
 
+// @see docs/specs/200-desktop-shell/spec.md [FR-3] [FR-4]
+// @see docs/specs/200-desktop-shell/design.md [DES-EDIT]
 #[gpui::test]
 async fn done_with_one_failing_step_applies_nothing_and_shows_the_error(cx: &mut TestAppContext) {
     let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
@@ -855,6 +867,8 @@ async fn list_rows_mark_totp_and_passkey_entries(cx: &mut TestAppContext) {
 
 // ---- generator ----
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-1]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OVR]
 #[test]
 fn passphrases_use_the_requested_word_count_separator_and_capitals() {
     let words: std::collections::HashSet<&str> = generator::word_list().iter().copied().collect();
@@ -1034,6 +1048,8 @@ const PASSKEY_FIELDS: [&str; 3] = [
     "KPXC_PASSKEY_USERNAME",
 ];
 
+// @see docs/specs/130-generation-and-totp/spec.md [NFR-1]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 #[gpui::test]
 async fn passkey_attributes_are_hidden_in_the_editor_but_kept_on_done_and_save(cx: &mut TestAppContext) {
     let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
@@ -1099,6 +1115,8 @@ async fn a_custom_field_may_not_take_a_passkey_name(cx: &mut TestAppContext) {
     assert!(editor.update(cx, EntryEditor::done).is_err());
 }
 
+// @see docs/specs/150-vault-health/spec.md [FR-1]
+// @see docs/specs/150-vault-health/design.md [DES-OVR]
 #[gpui::test]
 async fn vault_health_opens_a_finding_without_losing_editor_changes(cx: &mut TestAppContext) {
     let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
@@ -1411,6 +1429,8 @@ fn choose_recovery_path(path: Option<PathBuf>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-4]
+// @see docs/specs/110-kdbx-storage/design.md [DES-RECOVERY]
 #[gpui::test]
 async fn recovery_manual_save_keeps_both_versions_and_reopens_original_explicitly(cx: &mut TestAppContext) {
     let (dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
@@ -1546,6 +1566,8 @@ fn elapse(seconds: u64, cx: &VisualTestContext) {
     cx.run_until_parked();
 }
 
+// @see docs/specs/220-preferences/spec.md [FR-1] [FR-2] [FR-5]
+// @see docs/specs/220-preferences/design.md [DES-WRITE]
 #[gpui::test]
 async fn security_timers_persist_and_drive_idle_lock_and_clipboard(cx: &mut TestAppContext) {
     let (dir, path, _guard) = scratch_vault_from("kdbx31-minimal.kdbx");
@@ -1856,6 +1878,8 @@ async fn quit_closes_the_local_access_screen_to_ask(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("footer-health").is_some(), "the vault is back");
 }
 
+// @see docs/specs/200-desktop-shell/spec.md [FR-3] [FR-4]
+// @see docs/specs/200-desktop-shell/design.md [DES-EDIT]
 #[gpui::test]
 async fn quit_is_called_off_when_the_save_conflicts(cx: &mut TestAppContext) {
     let (_dir, path, _guard) = scratch_vault_from("interop-sample.kdbx");
@@ -1871,6 +1895,8 @@ async fn quit_is_called_off_when_the_save_conflicts(cx: &mut TestAppContext) {
     assert_eq!(title_on_disk(&path, id), "External edit");
 }
 
+// @see docs/specs/200-desktop-shell/spec.md [FR-3] [FR-4]
+// @see docs/specs/200-desktop-shell/design.md [DES-EDIT]
 #[cfg(unix)]
 #[gpui::test]
 async fn quit_is_called_off_when_the_save_fails(cx: &mut TestAppContext) {

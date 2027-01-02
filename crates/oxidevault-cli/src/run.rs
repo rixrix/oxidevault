@@ -5,9 +5,8 @@
 //!
 //! The masking level is worked out once, before the request. After the answer nothing less
 //! is done, and an agent's pairing always gets the fullest level.
-//!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-4] [FR-18] [DES-RUN] [DES-GRANT]
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-LAUNCH] [DES-API] [DES-SEC]
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-5] [FR-6] [NFR-2]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-RUN] [DES-MASK]
 
 use std::collections::BTreeMap;
 use std::env;
@@ -127,6 +126,8 @@ fn private_temporary_folder(value: &OsString, uid: u32) -> bool {
         && fs::metadata(path).is_ok_and(|meta| meta.is_dir() && meta.uid() == uid && meta.mode() & 0o022 == 0)
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-5] [FR-6] [NFR-2]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-RUN]
 /// Build the environment of the child, and of the child only: the fixed search path, the
 /// home folder of the effective user from the account database, the caller variables that
 /// pass their checks, then the approved template assignments. A template assignment
@@ -206,6 +207,8 @@ fn level(asked: Asked, stdout_terminal: bool, stderr_terminal: bool) -> Masking 
     }
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-6] [NFR-2]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-MASK]
 /// The level to apply after the answer. The desktop alone says whose pairing this is.
 fn applied(stated: Masking, pairing_use: PairingUse) -> Masking {
     match pairing_use {
@@ -283,6 +286,8 @@ fn unbound(client: &mut Client, project: &str, scope: &Scope, aliases: &[&str]) 
     Failure::remote(Code::MissingBinding).with_next(guide::missing(named, scope.environment.as_deref()))
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-5] [FR-6] [NFR-2]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-RUN]
 pub(crate) fn launch(args: &[OsString], scope: &Scope, asked: Asked) -> Result<(), Failure> {
     let launcher = (asked == Asked::Mask)
         .then(spawn::launcher::supervise)

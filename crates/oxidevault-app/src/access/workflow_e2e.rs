@@ -1,4 +1,9 @@
 //! The real terminal, desktop window and broker with a process-local, synthetic GitHub transport.
+// @see docs/specs/320-approvals/spec.md [FR-6]
+// @see docs/specs/320-approvals/design.md [DES-SCOPE]
+// @see docs/specs/410-agent-tools/spec.md [FR-6]
+// @see docs/specs/410-agent-tools/design.md [DES-LOOKUP]
+
 #[path = "../../tests/support/access_ui.rs"]
 mod access_ui;
 #[path = "../../tests/support/cli.rs"]
@@ -49,6 +54,8 @@ fn result(mut child: Child, cx: &mut VisualTestContext) -> Output {
     let _ = child.wait();
     panic!("terminal did not return");
 }
+// @see docs/specs/320-approvals/spec.md [FR-6]
+// @see docs/specs/320-approvals/design.md [DES-SCOPE]
 #[gpui::test]
 fn workflow_status_e2e(cx: &mut TestAppContext) {
     let temp = tempfile::Builder::new()

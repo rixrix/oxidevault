@@ -1,6 +1,10 @@
 //! Owner-private, bounded journal for pair digests, bindings and delivery receipts.
 //! Each complete, synced line is a versioned state transaction. Compaction replaces the
 //! file atomically. Raw pair credentials and vault fields never belong in this store.
+// @see docs/specs/300-local-access/spec.md [FR-5] [NFR-1]
+// @see docs/specs/300-local-access/design.md [DES-STORE]
+// @see docs/specs/310-project-bindings/spec.md [FR-3]
+// @see docs/specs/310-project-bindings/design.md [DES-BIND]
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
@@ -32,10 +36,10 @@ pub(super) struct Pair {
     /// labels existed and for a client that sent none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client: Option<String>,
+    // @see docs/specs/300-local-access/spec.md [FR-2]
+    // @see docs/specs/300-local-access/design.md [DES-PAIR]
     /// Who works through this pairing, as the person confirmed it. Absent for a pair stored
     /// before the use existed, which counts as a person's and is shown as not set.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-DATA]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pairing_use: Option<PairingUse>,
 }
@@ -91,9 +95,9 @@ pub(super) struct Project {
     pub environment: Option<String>,
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-6]
+// @see docs/specs/320-approvals/design.md [DES-SCOPE]
 /// The entry and field that answer Git for one host of one vault. It belongs to no project.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-10] [DES-DATA]
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct GitHost {
@@ -439,6 +443,8 @@ impl Store {
         Ok(store)
     }
 
+    // @see docs/specs/300-local-access/spec.md [FR-5] [NFR-1]
+    // @see docs/specs/300-local-access/design.md [DES-STORE]
     fn update(&mut self, update: impl FnOnce(&mut State)) -> io::Result<()> {
         if !self.writable {
             return Err(io::ErrorKind::PermissionDenied.into());
@@ -581,6 +587,8 @@ impl Store {
         self.writable
     }
 
+    // @see docs/specs/300-local-access/spec.md [FR-2]
+    // @see docs/specs/300-local-access/design.md [DES-PAIR]
     pub(super) fn authenticate(&self, role: Role, token: &str) -> Option<String> {
         let digest: [u8; 32] = Sha256::digest(token.as_bytes()).into();
         self.state
@@ -619,6 +627,8 @@ impl Store {
         })
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-4]
+    // @see docs/specs/310-project-bindings/design.md [DES-COPY]
     /// Save the complete copy and its redacted outcome in one journal frame.
     pub(super) fn worktree_result(
         &mut self,
@@ -715,6 +725,8 @@ impl Store {
         self.update(|s| s.projects.push(project))
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-3]
+    // @see docs/specs/310-project-bindings/design.md [DES-BIND]
     /// Forget a project and remove its bindings, each with an `unbind` record, in one commit.
     /// A project with a binding stays known, so the bindings cannot outlive it.
     pub(super) fn remove_project(&mut self, project: &Project) -> io::Result<()> {
@@ -783,6 +795,8 @@ impl Store {
         })
     }
 
+    // @see docs/specs/300-local-access/spec.md [FR-5] [NFR-1]
+    // @see docs/specs/300-local-access/design.md [DES-STORE]
     pub(super) fn intent(
         &mut self,
         peer: &str,
@@ -854,6 +868,8 @@ impl Store {
         self.update(|s| s.events.push(event))
     }
 
+    // @see docs/specs/300-local-access/spec.md [FR-5] [NFR-1]
+    // @see docs/specs/300-local-access/design.md [DES-STORE]
     pub(super) fn finish(&mut self, id: &str, outcome: &str, receipt: Option<&str>) -> io::Result<()> {
         if !self.state.events.iter().any(|e| e.id == id) {
             return Err(io::ErrorKind::NotFound.into());
@@ -1592,10 +1608,10 @@ mod tests {
     /// run and grant records.
     const SPRINT_09_JOURNAL: &str = include_str!("fixtures/policy-sprint-09.log");
 
-    /// [NFR-2] A journal written by the Sprint 09 build opens unchanged: pairs and bindings load
+    // @see docs/specs/300-local-access/spec.md [FR-5]
+    // @see docs/specs/300-local-access/design.md [DES-STORE]
+    /// A journal written by the Sprint 09 build opens unchanged: pairs and bindings load
     /// intact, the state reads back to the same bytes, and a save writes it back without loss.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-DATA]
     #[test]
     fn a_journal_written_by_the_sprint_09_build_opens_unchanged() {
         let root = tempfile::tempdir().unwrap();
@@ -1663,7 +1679,9 @@ mod tests {
         }
     }
 
-    /// [FR-10] One credential for each host and port of a vault, kept across a reopen.
+    // @see docs/specs/420-git-helper/spec.md [FR-3]
+    // @see docs/specs/420-git-helper/design.md [DES-REPLY]
+    /// One credential for each host and port of a vault, kept across a reopen.
     #[test]
     fn a_git_host_is_unique_in_its_vault_and_survives_a_reopen() {
         const VAULT: &str = "/synthetic/a.kdbx";
@@ -1887,6 +1905,8 @@ mod tests {
         assert!(text.iter().all(|line| line.contains("Z · Desktop · ")));
     }
 
+    // @see docs/specs/300-local-access/spec.md [FR-5] [NFR-1]
+    // @see docs/specs/300-local-access/design.md [DES-STORE]
     #[test]
     fn a_failed_write_leaves_neither_the_change_nor_its_record() {
         type Action = fn(&mut Store, &str, &str) -> bool;
@@ -1970,6 +1990,8 @@ mod tests {
         assert_eq!(Store::open(root.path()).unwrap().state.events.len(), 500);
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-3]
+    // @see docs/specs/310-project-bindings/design.md [DES-BIND]
     #[test]
     fn removing_a_project_removes_its_bindings_in_one_write() {
         let root = tempfile::tempdir().unwrap();
@@ -1999,7 +2021,9 @@ mod tests {
         assert!(Store::open(root.path()).unwrap().state.projects.is_empty());
     }
 
-    /// [FR-34]: a client's last request is the newest request record of that client in any
+    // @see docs/specs/300-local-access/spec.md [FR-5]
+    // @see docs/specs/300-local-access/design.md [DES-STORE]
+    /// A client's last request is the newest request record of that client in any
     /// vault, and the record says from when it is complete once a budget has been trimmed.
     #[test]
     fn the_last_request_and_the_start_of_a_complete_record_come_from_the_events() {

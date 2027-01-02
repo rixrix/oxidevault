@@ -31,8 +31,8 @@
 //! is ended [`END_AFTER`] later, before this process ends. A process that left the group,
 //! for a session or a group of its own, is not reached. Nothing of this applies to an
 //! attached child, whose group is the caller's.
-//!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-LAUNCH] [DES-SEC] [DES-ERR]
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-6] [NFR-2]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-MASK]
 
 use std::convert::Infallible;
 use std::ffi::CString;
@@ -577,6 +577,8 @@ struct Stream {
     to: File,
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-6] [NFR-2]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-MASK]
 /// Start `program` as a child of this process. On an error nothing was started and the
 /// caller may still report it. The returned value must be waited for.
 pub(crate) fn start(

@@ -4,7 +4,10 @@
 //! The scripted tests of the terminal client never close a connection the way the desktop
 //! does on a policy change. These tests bind through the screen while `setup` is polling.
 //!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-8] [FR-9] [FR-10]
+//! @see docs/specs/310-project-bindings/spec.md [FR-2]
+//! @see docs/specs/310-project-bindings/design.md [DES-ADD]
+//! @see docs/specs/310-project-bindings/spec.md [FR-4]
+//! @see docs/specs/310-project-bindings/design.md [DES-COPY]
 #![cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
 
 use std::fs;
@@ -681,10 +684,10 @@ fn assert_describes_sample(desk: &mut Desk<'_>, folder: &Path, state: &str) {
     }
 }
 
-/// [FR-6] The walkthrough project in a repository with a second linked worktree. Both hold the
+// @see docs/specs/310-project-bindings/spec.md [FR-2]
+// @see docs/specs/310-project-bindings/design.md [DES-ADD]
+/// The walkthrough project in a repository with a second linked worktree. Both hold the
 /// same committed template, and each folder is ready only after it was bound itself.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-6] [NFR-1]
 #[gpui::test]
 fn describe_lists_the_sample_project_and_each_linked_worktree_is_bound_on_its_own(cx: &mut TestAppContext) {
     let mut desk = desk(cx);
@@ -868,10 +871,10 @@ fn a_second_desktop_is_refused_and_a_revoked_terminal_is_told_to_pair(cx: &mut T
     drop(desk.temp);
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-3]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-PAIR]
 /// Two sessions, each under its own client label, run `setup` in two new folders at the
 /// same time. Each is its own client, so neither is told to wait for the other's request.
-///
-/// @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-17] [DES-MULTI]
 #[gpui::test]
 fn two_labelled_sessions_run_setup_at_once_and_neither_waits_on_the_other(cx: &mut TestAppContext) {
     let mut desk = desk(cx);
@@ -927,6 +930,8 @@ fn two_labelled_sessions_run_setup_at_once_and_neither_waits_on_the_other(cx: &m
     drop(desk.temp);
 }
 
+// @see docs/specs/310-project-bindings/spec.md [FR-4]
+// @see docs/specs/310-project-bindings/design.md [DES-COPY]
 /// The two clicks belong to different tickets. Only the second can make the real
 /// setup client ready, and removing a stale destination leaves the source alone.
 #[gpui::test]

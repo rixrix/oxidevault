@@ -1,4 +1,6 @@
 //! Guard all terminal state, including partial setup and unwinding.
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-7] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-WATCH]
 use crossterm::{
     cursor::Show,
     event::{DisableBracketedPaste, EnableBracketedPaste},
@@ -30,6 +32,8 @@ impl Screen {
         Ok(guard)
     }
 }
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-7] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-WATCH]
 fn restore() {
     if !ACTIVE.swap(false, Ordering::AcqRel) {
         return;

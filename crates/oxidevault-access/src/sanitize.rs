@@ -1,4 +1,9 @@
 //! Plain text suitable for a single terminal cell. Never interpret external ANSI sequences.
+// @see docs/specs/300-local-access/spec.md [FR-4] [NFR-1]
+// @see docs/specs/300-local-access/design.md [DES-STATUS]
+
+// @see docs/specs/300-local-access/spec.md [FR-4] [NFR-1]
+// @see docs/specs/300-local-access/design.md [DES-STATUS]
 #[must_use]
 pub fn single_line(input: &str) -> String {
     let mut out = String::with_capacity(input.len());

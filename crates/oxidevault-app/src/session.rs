@@ -3,12 +3,12 @@
 //! Panes hold an `Entity<Session>`, observe it, and call its methods. They never own vault
 //! data themselves, so each pane can be developed and replaced independently.
 //!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-13] [DES-ARCH]
-//! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-2] [FR-3] [FR-4] [FR-5] [DES-API]
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [FR-4] [FR-5] [FR-6] [FR-8] [DES-UI]
-//! @see docs/specs/900-sprint/07-save-conflict-recovery/07-save-conflict-recovery.md [FR-1] [FR-3] [DES-SESSION]
-//! @see docs/specs/900-sprint/08-security-timers/08-security-timers.md [FR-3] [DES-TIMERS]
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
+//! @see docs/specs/200-desktop-shell/spec.md [FR-1]
+//! @see docs/specs/200-desktop-shell/design.md [DES-OVR]
+//! @see docs/specs/230-session-safeguards/spec.md [FR-2] [FR-3]
+//! @see docs/specs/230-session-safeguards/design.md [DES-COVER]
+//! @see docs/specs/230-session-safeguards/spec.md [FR-4] [FR-5]
+//! @see docs/specs/230-session-safeguards/design.md [DES-CLIP]
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -61,11 +61,11 @@ pub enum SessionEvent {
 /// The answer to [`Session::check_credentials`]. True means the window is no longer covered.
 pub(crate) struct CredentialsChecked(pub(crate) bool);
 
+// @see docs/specs/230-session-safeguards/spec.md [FR-2] [FR-3]
+// @see docs/specs/230-session-safeguards/design.md [DES-COVER]
 /// Where the vault is while the window is covered. [`Session::service`] is empty for all of that
 /// time, so every command, save, export and settings change is refused by the same check that
 /// refuses them during a save, also when it comes from a file picker that was open before.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
 enum Cover {
     /// The window is not covered.
     Off,
@@ -78,8 +78,10 @@ enum Cover {
     },
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-4]
+// @see docs/specs/110-kdbx-storage/design.md [DES-RECOVERY]
 /// Recovery belongs to this unlocked session. Only the copied revision can be left without
-/// another unsaved-changes decision. [FR-3] [DES-SESSION]
+/// another unsaved-changes decision.
 pub(crate) enum Recovery {
     Needed,
     Copied {
@@ -89,8 +91,9 @@ pub(crate) enum Recovery {
     },
 }
 
+// @see docs/specs/310-project-bindings/spec.md [FR-3]
+// @see docs/specs/310-project-bindings/design.md [DES-BIND]
 /// A local access binding with no field value. Git hosts have no project.
-/// @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-17] [DES-MULTI]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EntryUse {
     pub entry: EntryId,
@@ -297,6 +300,8 @@ impl Session {
         }
     }
 
+    // @see docs/specs/150-vault-health/spec.md [FR-1]
+    // @see docs/specs/150-vault-health/design.md [DES-OVR]
     pub(crate) fn health_scan(&self) -> Option<oxidevault_core::HealthScan> {
         self.service
             .as_ref()
@@ -318,6 +323,8 @@ impl Session {
         !matches!(self.cover, Cover::Off)
     }
 
+    // @see docs/specs/230-session-safeguards/spec.md [FR-2] [FR-3]
+    // @see docs/specs/230-session-safeguards/design.md [DES-COVER]
     /// Cover the vault after the idle time. Only [`Session::check_credentials`] undoes this.
     pub(crate) fn cover(&mut self, cx: &mut Context<Self>) {
         if self.is_covered() {
@@ -330,6 +337,8 @@ impl Session {
         cx.notify();
     }
 
+    // @see docs/specs/230-session-safeguards/spec.md [FR-2] [FR-3]
+    // @see docs/specs/230-session-safeguards/design.md [DES-COVER]
     /// Compare credentials with the covered vault on a background thread, and uncover it if they
     /// are its own. Emits [`CredentialsChecked`]. Returns false, without a check, when a save,
     /// an upgrade or another check has the vault.
@@ -374,6 +383,8 @@ impl Session {
         true
     }
 
+    // @see docs/specs/230-session-safeguards/spec.md [FR-2] [FR-3]
+    // @see docs/specs/230-session-safeguards/design.md [DES-COVER]
     /// The key file to offer on the cover: the one remembered for this vault, as on the unlock
     /// screen. `None` without a password in the vault's credentials, because the key file alone
     /// would then open it for anyone. A file from an unsaved master-key change is not offered: it
@@ -458,6 +469,10 @@ impl Session {
         }
     }
 
+    // @see docs/specs/200-desktop-shell/spec.md [FR-1]
+    // @see docs/specs/200-desktop-shell/design.md [DES-OVR]
+    // @see docs/specs/210-search-and-navigation/spec.md [FR-1]
+    // @see docs/specs/210-search-and-navigation/design.md [DES-OVR]
     fn reload(&mut self) {
         let Some(service) = self.service.as_mut() else { return };
         let list = Command::List {
@@ -497,6 +512,8 @@ impl Session {
         }
     }
 
+    // @see docs/specs/210-search-and-navigation/spec.md [FR-3] [FR-4]
+    // @see docs/specs/210-search-and-navigation/design.md [DES-PALETTE]
     /// [`Session::request_select`], showing every group first when the list does not hold the
     /// entry. Otherwise it would be open in the detail and missing from the list.
     pub(crate) fn request_show(&mut self, id: EntryId, cx: &mut Context<Self>) {
@@ -506,6 +523,8 @@ impl Session {
         self.request_select(id, cx);
     }
 
+    // @see docs/specs/210-search-and-navigation/spec.md [FR-1]
+    // @see docs/specs/210-search-and-navigation/design.md [DES-OVR]
     pub fn set_query(&mut self, query: String, cx: &mut Context<Self>) {
         if self.query != query {
             self.query = query;
@@ -514,6 +533,8 @@ impl Session {
         }
     }
 
+    // @see docs/specs/210-search-and-navigation/spec.md [FR-1]
+    // @see docs/specs/210-search-and-navigation/design.md [DES-OVR]
     pub fn set_scope(&mut self, scope: SearchScope, cx: &mut Context<Self>) {
         if self.scope != scope {
             self.scope = scope;
@@ -536,6 +557,8 @@ impl Session {
         self.start_save(None, cx);
     }
 
+    // @see docs/specs/200-desktop-shell/spec.md [FR-3] [FR-4]
+    // @see docs/specs/200-desktop-shell/design.md [DES-EDIT]
     /// Save, then lock if (and only if) the save succeeded.
     pub(crate) fn save_then_leave(&mut self, next: SessionEvent, cx: &mut Context<Self>) {
         if self.saving {
@@ -551,6 +574,8 @@ impl Session {
         self.held_service().map(VaultService::path)
     }
 
+    // @see docs/specs/110-kdbx-storage/spec.md [FR-2] [FR-3]
+    // @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
     fn start_save(&mut self, next: Option<SessionEvent>, cx: &mut Context<Self>) {
         if self.saving {
             return;
@@ -614,6 +639,8 @@ impl Session {
         self.pending_key_file.is_some()
     }
 
+    // @see docs/specs/110-kdbx-storage/spec.md [FR-4]
+    // @see docs/specs/110-kdbx-storage/design.md [DES-RECOVERY]
     /// Save a snapshot without acknowledging the original save, its checkpoint or a pending leave.
     pub(crate) fn save_recovery_copy(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if self.recovery.is_none() || self.is_busy() {
@@ -743,6 +770,8 @@ impl Session {
         Ok(changed)
     }
 
+    // @see docs/specs/140-import-export/spec.md [FR-2] [FR-3]
+    // @see docs/specs/140-import-export/design.md [DES-APPLY]
     /// Apply an import plan under `into`, in memory only. On success the status shows counts
     /// only and "Discard import" is offered until the next save. All or nothing.
     pub fn import_plan(
@@ -800,6 +829,8 @@ impl Session {
         cx.notify();
     }
 
+    // @see docs/specs/140-import-export/spec.md [FR-4]
+    // @see docs/specs/140-import-export/design.md [DES-CSV]
     /// Write the vault as plaintext CSV to `path`, which must not exist. The status shows the
     /// file name and a count, nothing from the vault.
     pub fn export_csv(&mut self, path: &Path, cx: &mut Context<Self>) -> Result<usize, VaultError> {
@@ -819,6 +850,8 @@ impl Session {
         Ok(count)
     }
 
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
     /// Replace the master password and/or key file. It takes effect at the next save; until
     /// then the file on disk still opens with the old key. The error, if any, is for the caller
     /// (the dialog) to show.
@@ -839,6 +872,8 @@ impl Session {
         Ok(())
     }
 
+    // @see docs/specs/220-preferences/spec.md [FR-1] [FR-2] [FR-5]
+    // @see docs/specs/220-preferences/design.md [DES-WRITE]
     /// Auto-save runs after the current batch of commands (the editor sends several in a row).
     fn schedule_auto_save(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
@@ -866,6 +901,8 @@ impl Session {
         cx.notify();
     }
 
+    // @see docs/specs/220-preferences/spec.md [FR-1] [FR-2] [FR-5]
+    // @see docs/specs/220-preferences/design.md [DES-WRITE]
     pub(crate) fn apply_preferences(&mut self, prefs: &Prefs, cx: &mut Context<Self>) {
         self.idle_minutes = prefs.idle_minutes;
         self.clipboard_seconds = prefs.clipboard_seconds;
@@ -883,6 +920,8 @@ impl Session {
         self.leave(SessionEvent::Locked, cx);
     }
 
+    // @see docs/specs/200-desktop-shell/spec.md [FR-3] [FR-4]
+    // @see docs/specs/200-desktop-shell/design.md [DES-EDIT]
     pub(crate) fn leave(&mut self, next: SessionEvent, cx: &mut Context<Self>) {
         // A key file on a disk that does not answer can hold a check for ever. A check writes
         // nothing, so quitting does not wait for it: the vault ends with the process.
@@ -973,6 +1012,8 @@ impl Session {
         }
     }
 
+    // @see docs/specs/120-entries/spec.md [FR-2]
+    // @see docs/specs/120-entries/design.md [DES-TREE]
     /// The delete flow after any warning about bindings.
     pub fn delete_entry_checked(&mut self, id: EntryId, cx: &mut Context<Self>) {
         // Ask first whenever the delete would be permanent: the entry is already in the bin,
@@ -1071,6 +1112,8 @@ impl Session {
         self.copy_entry_value(value, label, None, cx);
     }
 
+    // @see docs/specs/230-session-safeguards/spec.md [FR-4] [FR-5]
+    // @see docs/specs/230-session-safeguards/design.md [DES-CLIP]
     pub(crate) fn copy_entry_value(&mut self, value: String, label: &str, title: Option<&str>, cx: &mut Context<Self>) {
         if self.is_covered() {
             return;
@@ -1137,6 +1180,8 @@ impl Session {
         self.clipboard_generation
     }
 
+    // @see docs/specs/230-session-safeguards/spec.md [FR-4] [FR-5]
+    // @see docs/specs/230-session-safeguards/design.md [DES-CLIP]
     pub(crate) fn finish_copy(&mut self, generation: u64, cx: &mut Context<Self>) {
         if self.clipboard_generation == generation && self.last_copied.is_some() {
             self.clipboard_generation += 1;
@@ -1154,6 +1199,8 @@ impl Session {
         cx.notify();
     }
 
+    // @see docs/specs/230-session-safeguards/spec.md [FR-4] [FR-5]
+    // @see docs/specs/230-session-safeguards/design.md [DES-CLIP]
     /// Clear the clipboard if it still holds the last value we copied. Returns true if cleared.
     fn clear_clipboard_now(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(copied) = self.last_copied.take() else {

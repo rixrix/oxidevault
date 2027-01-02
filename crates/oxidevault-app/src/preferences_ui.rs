@@ -1,6 +1,9 @@
 //! App preference controls and persistence for the Preferences screen.
 //!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-17] [DES-DESKTOP]
+//! @see docs/specs/220-preferences/spec.md [FR-1] [FR-2] [FR-5]
+//! @see docs/specs/220-preferences/design.md [DES-WRITE]
+//! @see docs/specs/220-preferences/spec.md [FR-3] [FR-5]
+//! @see docs/specs/220-preferences/design.md [DES-LAYOUT]
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{Context, Div, InteractiveElement as _, ParentElement as _, Styled as _, Window, div};
@@ -13,6 +16,8 @@ use crate::prefs::{Appearance, CLIPBOARD_SECONDS, IDLE_MINUTES};
 use crate::session::Session;
 use crate::theme::hint;
 
+// @see docs/specs/220-preferences/spec.md [FR-1] [FR-2] [FR-5]
+// @see docs/specs/220-preferences/design.md [DES-WRITE]
 pub(crate) fn controls(
     body: Div,
     session: &Session,

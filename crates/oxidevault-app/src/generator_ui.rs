@@ -12,7 +12,10 @@
 //! [`Session::copy_secret`], so it uses the same clipboard timer and the same countdown as any other
 //! copy. The drawn text is a copy held by the text system, which this code cannot wipe.
 //!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-16] [NFR-6] [DES-DESKTOP]
+//! @see docs/specs/200-desktop-shell/spec.md [FR-5]
+//! @see docs/specs/200-desktop-shell/design.md [DES-GEN]
+//! @see docs/specs/130-generation-and-totp/spec.md [FR-1]
+//! @see docs/specs/130-generation-and-totp/design.md [DES-OVR]
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
@@ -147,6 +150,8 @@ impl GeneratorPanel {
         Some((Strength::from_bits(bits), bits, detail))
     }
 
+    // @see docs/specs/200-desktop-shell/spec.md [FR-5]
+    // @see docs/specs/200-desktop-shell/design.md [DES-GEN]
     /// Open the panel with fresh defaults and a first value, unless the vault is locked, covered
     /// or showing a dialog.
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -193,6 +198,8 @@ impl GeneratorPanel {
         }
     }
 
+    // @see docs/specs/200-desktop-shell/spec.md [FR-5]
+    // @see docs/specs/200-desktop-shell/design.md [DES-GEN]
     /// Drop the value and close, without touching focus.
     fn reset(&mut self, cx: &mut Context<Self>) {
         self.open = false;
@@ -201,6 +208,8 @@ impl GeneratorPanel {
         cx.notify();
     }
 
+    // @see docs/specs/200-desktop-shell/spec.md [FR-5]
+    // @see docs/specs/200-desktop-shell/design.md [DES-GEN]
     /// Make a new value from the current options.
     pub fn regenerate(&mut self, cx: &mut Context<Self>) {
         self.value = match self.kind {
@@ -236,6 +245,8 @@ impl GeneratorPanel {
         });
     }
 
+    // @see docs/specs/230-session-safeguards/spec.md [FR-4] [FR-5]
+    // @see docs/specs/230-session-safeguards/design.md [DES-CLIP]
     /// Copy the value through the session's clipboard timer. The panel stays open.
     pub fn copy(&mut self, cx: &mut Context<Self>) {
         let Some(value) = self.value.as_ref().map(|value| value.to_string()) else {

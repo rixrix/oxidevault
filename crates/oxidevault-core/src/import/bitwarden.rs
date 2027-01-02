@@ -5,8 +5,8 @@
 //! notes, cards and identities become entries. The first URI is the entry's URL and further
 //! ones become custom fields. Skipped, each with a warning: item types other than the four
 //! above, linked custom fields, password history and passkeys.
-//!
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-1] [NFR-2] [NFR-3]
+//! @see docs/specs/140-import-export/spec.md [FR-1]
+//! @see docs/specs/140-import-export/design.md [DES-OVR]
 
 use std::collections::HashMap;
 
@@ -168,6 +168,8 @@ struct Identity {
     license_number: Option<SecretString>,
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 /// True if the JSON looks like a Bitwarden export: an object with `items` or `folders`.
 pub(super) fn detect(bytes: &[u8]) -> bool {
     #[derive(Deserialize)]
@@ -188,6 +190,8 @@ fn collection_ids<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>,
     Ok(list::<_, Option<String>>(d)?.into_iter().flatten().collect())
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 pub(super) fn read(bytes: &[u8]) -> Result<Parsed, ImportError> {
     let export: Export = parse_json(bytes)?;
     if export.encrypted {

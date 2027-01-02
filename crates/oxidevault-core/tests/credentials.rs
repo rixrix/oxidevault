@@ -1,8 +1,7 @@
 //! Unlocking with a key file, alone or with a password; every key-file format KeePassXC reads.
 //! The fixtures were written by keepassxc-cli (see fixtures/README.md).
-//!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-2] [DES-SEC]
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
+//! @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+//! @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 
 mod common;
 
@@ -54,6 +53,8 @@ const KEY_ONLY: &[(&str, &str)] = &[
     ("keyfile-arbitrary.kdbx", "arbitrary.txt"),
 ];
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 #[test]
 fn every_key_file_format_unlocks_stays_writable_and_survives_a_save() {
     for (vault, key_file) in KEY_ONLY {
@@ -84,6 +85,8 @@ fn every_key_file_format_unlocks_stays_writable_and_survives_a_save() {
     }
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 #[test]
 fn password_and_key_file_together_unlock_and_both_are_required() {
     let (_dir, path) = scratch_copy("keyfile-xml2-password.kdbx");
@@ -112,6 +115,8 @@ fn password_and_key_file_together_unlock_and_both_are_required() {
     assert!(service.is_writable(), "{:?}", service.preservation());
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 #[test]
 fn a_wrong_key_file_or_an_extra_password_is_wrong_password() {
     let (_dir, path) = scratch_copy("keyfile-xml2.kdbx");
@@ -127,6 +132,8 @@ fn a_wrong_key_file_or_an_extra_password_is_wrong_password() {
     assert!(matches!(err, UnlockError::WrongPassword), "{err:?}");
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 #[test]
 fn a_missing_unreadable_or_empty_key_file_is_a_key_file_error() {
     let (dir, path) = scratch_copy("keyfile-xml2.kdbx");
@@ -149,6 +156,8 @@ fn a_missing_unreadable_or_empty_key_file_is_a_key_file_error() {
     assert!(matches!(err, UnlockError::KeyFile { .. }), "{err:?}");
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 #[test]
 fn key_material_never_appears_in_errors_or_debug_output() {
     let (dir, path) = scratch_copy("keyfile-arbitrary.kdbx");
@@ -165,6 +174,8 @@ fn key_material_never_appears_in_errors_or_debug_output() {
     assert!(!text.contains("arbitrary synthetic key file"), "{text}");
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 #[test]
 fn key_file_content_is_read_when_unlocking_not_just_the_path() {
     // Same path, different content afterwards: the key is what the file holds at unlock time.
@@ -186,6 +197,8 @@ fn assert_refused(service: &VaultService, given: Credentials, what: &str) {
     assert_eq!(err.to_string(), "Wrong password or key file.", "{what}");
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 #[test]
 fn an_open_vault_accepts_only_its_own_password_and_key_file() {
     // Both parts.
@@ -244,6 +257,8 @@ fn an_open_vault_accepts_only_its_own_password_and_key_file() {
     assert_refused(&service, Credentials::password(password("")), "empty password");
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 #[test]
 fn checking_an_open_vault_reads_no_vault_file_and_changes_nothing() {
     let (dir, path) = scratch_copy("interop-sample.kdbx");
@@ -288,6 +303,8 @@ fn checking_an_open_vault_reads_no_vault_file_and_changes_nothing() {
     assert_eq!(first_entry(&mut service).title, "Example Login draft");
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 /// A changed master key that is not saved yet: the open vault's current credentials count.
 #[test]
 fn an_unsaved_key_change_is_what_an_open_vault_accepts() {
@@ -309,6 +326,8 @@ fn an_unsaved_key_change_is_what_an_open_vault_accepts() {
     assert_refused(&service, old(), "the old credentials after a save");
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 /// Whether a password is part of the credentials, also after a change that is not saved yet.
 #[test]
 fn an_open_vault_says_whether_a_password_protects_it() {
@@ -331,6 +350,8 @@ fn an_open_vault_says_whether_a_password_protects_it() {
 /// The largest key file that is read, as `credentials.rs` states it.
 const LARGEST_KEY_FILE: u64 = 64 * 1024 * 1024;
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 #[test]
 fn a_key_file_over_the_size_limit_is_refused() {
     let (dir, path) = scratch_copy("keyfile-xml2.kdbx");
@@ -347,6 +368,8 @@ fn a_key_file_over_the_size_limit_is_refused() {
     assert!(matches!(err, UnlockError::WrongPassword), "{err:?}");
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 /// Opening a named pipe waits for a writer, which never comes. The answer must not wait for it.
 #[cfg(unix)]
 #[test]

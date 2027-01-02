@@ -4,6 +4,8 @@
 //! [dependencies]
 //! serde_json = "1"
 //! ```
+//! @see docs/specs/500-desktop-distribution/spec.md [FR-1]
+//! @see docs/specs/500-desktop-distribution/design.md [DES-PACKAGE]
 #![forbid(unsafe_code)]
 #![allow(clippy::print_stdout, reason = "Print the resulting bundle path")]
 
@@ -50,6 +52,8 @@ fn valid_build_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b".-_".contains(&byte))
 }
 
+// @see docs/specs/500-desktop-distribution/spec.md [FR-1]
+// @see docs/specs/500-desktop-distribution/design.md [DES-PACKAGE]
 fn build(work: &Path, dev: bool) -> Result<()> {
     let build_id = match env::var("OV_BUILD_ID") {
         Ok(id) if !dev => id,
@@ -200,6 +204,8 @@ fn tree(root: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
     Ok(found)
 }
 
+// @see docs/specs/500-desktop-distribution/spec.md [FR-3]
+// @see docs/specs/500-desktop-distribution/design.md [DES-PACKAGE]
 fn stage_extension(root: &Path, resources: &Path, version: &str) -> Result<()> {
     let output = root.join(EXTENSION).join(".output");
     if !fs::symlink_metadata(&output)?.is_dir() {
@@ -233,6 +239,8 @@ fn stage_extension(root: &Path, resources: &Path, version: &str) -> Result<()> {
     Ok(())
 }
 
+// @see docs/specs/500-desktop-distribution/spec.md [FR-1]
+// @see docs/specs/500-desktop-distribution/design.md [DES-PACKAGE]
 fn install(work: &Path, destination: &Path, dev: bool) -> Result<()> {
     let previous = work.join("previous.app");
     if destination.try_exists()? {
@@ -451,6 +459,8 @@ mod tests {
         }
     }
 
+    // @see docs/specs/500-desktop-distribution/spec.md [FR-1]
+    // @see docs/specs/500-desktop-distribution/design.md [DES-PACKAGE]
     #[test]
     fn packages_built_extension_targets_with_matching_version() -> Result<()> {
         let repository = Path::new(env!("CARGO_MANIFEST_DIR"))

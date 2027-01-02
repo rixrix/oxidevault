@@ -1,5 +1,7 @@
 //! Check the names passed to the button toolkit, including controls inside dialogs.
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-19] [DES-TEST]
+//!
+//! @see docs/specs/200-desktop-shell/spec.md [NFR-1]
+//! @see docs/specs/200-desktop-shell/design.md [DES-PANES]
 
 use std::path::Path;
 
@@ -19,6 +21,8 @@ fn draw(cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
+// @see docs/specs/200-desktop-shell/spec.md [NFR-1]
+// @see docs/specs/200-desktop-shell/design.md [DES-PANES]
 #[gpui::test]
 fn every_icon_only_control_has_an_accessible_name(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().expect("scratch space");

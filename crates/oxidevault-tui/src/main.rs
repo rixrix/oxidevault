@@ -1,5 +1,7 @@
+// OxideVault · rixrix/oxidevault · OVLT-4F564C54
 //! Read-only local access monitor. Only the desktop can decide a request.
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-27] [DES-TUI]
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-7] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-WATCH]
 mod terminal;
 mod view;
 
@@ -20,6 +22,8 @@ use std::{
 };
 use view::{Action, Model};
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-7] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-WATCH]
 #[cfg(target_os = "macos")]
 fn poll(label: Option<&str>) -> Result<ResultBody, Code> {
     use oxidevault_access::{
@@ -42,6 +46,8 @@ fn poll(label: Option<&str>) -> Result<ResultBody, Code> {
         _ => Err(Code::Unavailable),
     }
 }
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-7] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-WATCH]
 #[cfg(not(target_os = "macos"))]
 fn poll(_: Option<&str>) -> Result<ResultBody, Code> {
     Err(Code::Unavailable)

@@ -5,7 +5,8 @@
 //! it in memory (it reaches the file at the next save). Bounds are checked here for a clear
 //! message and again by the core.
 //!
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-5] [FR-6] [DES-UI]
+//! @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+//! @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
 
 use std::time::{Duration, Instant};
 
@@ -94,6 +95,8 @@ pub enum SettingsFormEvent {
     Submit,
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
 /// How long one key derivation takes on this machine, or `None` if it can't be measured (AES-KDF,
 /// or costs the Argon2 implementation rejects). Run it off the UI thread: Strong takes seconds.
 pub fn estimate_unlock(kdf: &KdfSettings) -> Option<Duration> {
@@ -299,6 +302,8 @@ impl SettingsForm {
         Ok(kdf)
     }
 
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
     /// The settings the form describes, or what is wrong with them.
     pub fn settings(&self, cx: &App) -> Result<VaultSettings, String> {
         let name = Self::text(&self.name, cx);

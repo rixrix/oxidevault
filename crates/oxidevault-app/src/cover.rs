@@ -5,7 +5,8 @@
 //! a field or a status line from the session. It cannot uncover the vault itself: that happens
 //! in `Session::check_credentials`, and only for the right credentials.
 //!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
+//! @see docs/specs/230-session-safeguards/spec.md [FR-2] [FR-3] [NFR-1]
+//! @see docs/specs/230-session-safeguards/design.md [DES-COVER]
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -30,6 +31,8 @@ const LONGEST_DELAY: Duration = Duration::from_secs(30);
 /// How long an answer that nobody submits stays in the fields after the last input.
 const FORGET_AFTER: Duration = Duration::from_secs(30);
 
+// @see docs/specs/230-session-safeguards/spec.md [FR-2] [FR-3]
+// @see docs/specs/230-session-safeguards/design.md [DES-COVER]
 /// The wait after the given number of wrong answers in a row: 1, 2, 4, 8, 16, then 30 seconds.
 fn retry_delay(wrong: u32) -> Duration {
     let doublings = wrong.saturating_sub(1).min(5);
@@ -130,6 +133,8 @@ impl CoverView {
         (!left.is_zero()).then(|| left.as_millis().div_ceil(1000) as u64)
     }
 
+    // @see docs/specs/230-session-safeguards/spec.md [FR-2] [FR-3]
+    // @see docs/specs/230-session-safeguards/design.md [DES-COVER]
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let taken = !self.checking && self.wait_left(cx).is_none();
         let credentials = taken.then(|| typed_credentials(&self.password, self.key_file.clone(), cx));
@@ -144,6 +149,8 @@ impl CoverView {
         cx.notify();
     }
 
+    // @see docs/specs/230-session-safeguards/spec.md [FR-2] [FR-3]
+    // @see docs/specs/230-session-safeguards/design.md [DES-COVER]
     /// The answer changed. Without more input it is forgotten after a while, so a person who
     /// walks away from a half finished answer leaves nothing that opens the vault.
     fn forget_later(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -158,6 +165,8 @@ impl CoverView {
         }));
     }
 
+    // @see docs/specs/230-session-safeguards/spec.md [FR-2] [FR-3]
+    // @see docs/specs/230-session-safeguards/design.md [DES-COVER]
     fn finish(&mut self, accepted: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.checking = false;
         self.refused = !accepted;

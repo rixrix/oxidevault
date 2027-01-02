@@ -1,7 +1,7 @@
 //! `diagnose` in each state it can report, against a scripted desktop on the real
 //! transport. Every value is synthetic.
-//!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-5] [NFR-1] [DES-UI] [DES-ERR]
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
 
 #![cfg(target_os = "macos")]
 
@@ -51,7 +51,9 @@ fn states(setup: &Setup, args: &[&str], vault: VaultState, project: Option<Proje
     })
 }
 
-/// [FR-9]: a paused client can still ask for its state, and learns why it has to wait.
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
+/// A paused client can still ask for its state, and learns why it has to wait.
 #[test]
 fn a_paused_client_learns_that_it_is_paused_and_for_how_long() -> io::Result<()> {
     let setup = Setup::new()?;
@@ -117,6 +119,8 @@ fn an_overview_that_stays_busy_is_not_reported_as_ready() -> io::Result<()> {
     Ok(())
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
 /// The pairing was accepted, and then the desktop's answer calls this client unpaired and
 /// names no vault state. No check of the vault, the project or the aliases was made.
 #[test]

@@ -3,8 +3,8 @@
 //! Storage precedence follows KeePassXC: `TOTP Settings` (+ `TOTP Seed`) first, then `otp`,
 //! then the KeePass 2 `TimeOtp-*` attributes. Defaults are 30 s, 6 digits, SHA-1. Time is always
 //! injected by the caller. Secrets and codes never appear in errors or `Debug` output.
-//!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-9] [DES-API] [DES-DEC] [DES-SEC]
+//! @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+//! @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 
 use data_encoding::{BASE64, BASE64_NOPAD, Encoding, HEXLOWER_PERMISSIVE, Specification};
 use hmac::{Hmac, Mac};
@@ -278,6 +278,8 @@ fn kp2_secret(entry: &keepass::db::EntryRef<'_>) -> Option<Zeroizing<Vec<u8>>> {
     get(KP2_SECRET).map(|v| Zeroizing::new(v.as_bytes().to_vec()))
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 fn settings_of(vault: &Vault, id: EntryId) -> Option<Settings> {
     let entry = vault.db.entry(id)?;
     if entry.fields.contains_key(ATTR_SETTINGS) {
@@ -322,6 +324,8 @@ fn hmac_of(algorithm: Algorithm, key: &[u8], msg: &[u8]) -> Vec<u8> {
     }
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 fn generate(s: &Settings, at_unix: u64) -> TotpCode {
     let counter = at_unix / u64::from(s.step);
     let mac = hmac_of(s.algorithm, &s.secret, &counter.to_be_bytes());
@@ -352,6 +356,8 @@ fn generate(s: &Settings, at_unix: u64) -> TotpCode {
     TotpCode { code, seconds_left }
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 /// Settings of the entry's TOTP, if it has one that can be parsed.
 pub(crate) fn info(vault: &Vault, id: EntryId) -> Option<TotpInfo> {
     settings_of(vault, id).map(|s| TotpInfo {
@@ -361,6 +367,8 @@ pub(crate) fn info(vault: &Vault, id: EntryId) -> Option<TotpInfo> {
     })
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 pub(crate) fn code(vault: &Vault, id: EntryId, at_unix: u64) -> Result<TotpCode, VaultError> {
     vault.db.entry(id).ok_or(VaultError::EntryNotFound)?;
     let s = settings_of(vault, id)
@@ -398,6 +406,8 @@ fn write_url(s: &Settings, title: &str, username: &str) -> String {
     url
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-3]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 /// Parse the user's input: an `otpauth://` URL or a bare base32 secret.
 fn parse_input(otpauth_or_secret: &str) -> Result<Settings, VaultError> {
     let input = otpauth_or_secret.trim();
@@ -411,12 +421,16 @@ fn parse_input(otpauth_or_secret: &str) -> Result<Settings, VaultError> {
     })
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-3]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 /// The `otp` attribute value for a new entry, or an error if the input isn't a usable TOTP
 /// secret. Lets callers check the input before they change anything.
 pub(crate) fn otp_value(otpauth_or_secret: &str, title: &str, username: &str) -> Result<String, VaultError> {
     Ok(write_url(&parse_input(otpauth_or_secret)?, title, username))
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-4]
+// @see docs/specs/140-import-export/design.md [DES-CSV]
 /// The entry's TOTP as an `otpauth://` URL, whatever format it is stored in.
 pub(crate) fn export_url(vault: &Vault, id: EntryId) -> Option<SecretString> {
     let settings = settings_of(vault, id)?;
@@ -428,6 +442,8 @@ pub(crate) fn export_url(vault: &Vault, id: EntryId) -> Option<SecretString> {
     )))
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-3]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 pub(crate) fn set(vault: &mut Vault, id: EntryId, otpauth_or_secret: &str) -> Result<bool, VaultError> {
     let settings = parse_input(otpauth_or_secret)?;
     let entry = vault.db.entry(id).ok_or(VaultError::EntryNotFound)?;
@@ -456,6 +472,8 @@ pub(crate) fn set(vault: &mut Vault, id: EntryId, otpauth_or_secret: &str) -> Re
     Ok(true)
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-3]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 /// Removes `otp`, `TOTP Seed` and `TOTP Settings`, as KeePassXC's "remove TOTP" does. KeePass 2
 /// `TimeOtp-*` attributes are left alone, as in KeePassXC.
 pub(crate) fn remove(vault: &mut Vault, id: EntryId) -> Result<bool, VaultError> {

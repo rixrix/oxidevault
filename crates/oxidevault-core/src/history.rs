@@ -3,8 +3,8 @@
 //! Restoring copies a version's data onto the entry and files the replaced current version
 //! into history, which is what KeePassXC's "restore" does (it loads the version into the edit
 //! form, and saving the form records the old current state as a new history item).
-//!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-8] [DES-API]
+//! @see docs/specs/120-entries/spec.md [FR-3]
+//! @see docs/specs/120-entries/design.md [DES-HISTORY]
 
 use std::collections::BTreeMap;
 
@@ -31,6 +31,8 @@ fn not_found() -> VaultError {
     VaultError::InvalidOperation("That history version doesn't exist.".into())
 }
 
+// @see docs/specs/120-entries/spec.md [FR-3]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 pub(crate) fn list(vault: &Vault, id: EntryId) -> Result<Vec<HistoryItem>, VaultError> {
     let entry = vault.db.entry(id).ok_or(VaultError::EntryNotFound)?;
     let count = entry.history.as_ref().map_or(0, |h| h.get_entries().len());
@@ -46,6 +48,8 @@ pub(crate) fn list(vault: &Vault, id: EntryId) -> Result<Vec<HistoryItem>, Vault
         .collect())
 }
 
+// @see docs/specs/120-entries/spec.md [FR-3]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 pub(crate) fn version(vault: &Vault, id: EntryId, index: usize) -> Result<EntryDetail, VaultError> {
     let entry = vault.db.entry(id).ok_or(VaultError::EntryNotFound)?;
     let v = entry.historical(index).ok_or_else(not_found)?;
@@ -101,6 +105,8 @@ struct Snapshot {
     quality_check: bool,
 }
 
+// @see docs/specs/120-entries/spec.md [FR-3]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 fn snapshot(e: &EntryRef<'_>) -> Snapshot {
     Snapshot {
         fields: e.fields.clone(),
@@ -136,6 +142,8 @@ fn same(a: &Snapshot, b: &Snapshot) -> bool {
         && a.quality_check == b.quality_check
 }
 
+// @see docs/specs/120-entries/spec.md [FR-3]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 /// Make a history version's data current. The replaced current version goes into history and
 /// the modification time is set. Returns `false` if the entry already has exactly that data.
 pub(crate) fn restore(vault: &mut Vault, id: EntryId, index: usize) -> Result<bool, VaultError> {

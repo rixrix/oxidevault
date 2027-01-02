@@ -5,7 +5,10 @@
 //! probes under `tests/probes/` record key names and compare values by digest, so no
 //! value reaches a file, a stream or this test's output.
 //!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-4] [NFR-2] [DES-RUN]
+//! @see docs/specs/400-cli-and-terminal/spec.md [FR-5]
+//! @see docs/specs/400-cli-and-terminal/design.md [DES-RUN]
+//! @see docs/specs/320-approvals/spec.md [FR-2]
+//! @see docs/specs/320-approvals/design.md [DES-RELEASE]
 #![cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
 
 use std::collections::BTreeSet;
@@ -360,6 +363,8 @@ fn an_approved_child_receives_the_baseline_and_the_template_keys_and_the_caller_
     desk.end();
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-5]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-RUN]
 #[gpui::test]
 fn a_child_on_a_terminal_reads_a_line_receives_ctrl_c_and_returns_its_status(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
@@ -431,10 +436,10 @@ fn a_child_on_a_terminal_reads_a_line_receives_ctrl_c_and_returns_its_status(cx:
     desk.end();
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 /// The real client, the real screen and a timed approval: the same command runs again
 /// with no card, and one changed argument asks again.
-///
-/// @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-18] [DES-GRANT]
 #[gpui::test]
 fn a_timed_approval_covers_the_same_command_and_a_changed_argument_asks_again(cx: &mut TestAppContext) {
     let mut desk = Desk::new(cx);
@@ -503,7 +508,9 @@ fn a_timed_approval_covers_the_same_command_and_a_changed_argument_asks_again(cx
     desk.end();
 }
 
-/// [FR-27] Watch a real request from a second connection of the same enrollment.
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-7]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-WATCH]
+/// Watch a real request from a second connection of the same enrollment.
 /// The terminal transcript stays in memory and is never included in a failure.
 #[gpui::test]
 fn watch_tracks_a_request_and_the_desktop_decision(cx: &mut TestAppContext) {

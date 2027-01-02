@@ -378,7 +378,7 @@ Keep real vaults, passwords, key files, exports and raw logs out of the agent co
 
 Start with the [contributor guide](CONTRIBUTING.md) for Git hooks, checks and VS Code debugging. The [blueprint](docs/specs/00-blueprint/blueprint.md) describes the architecture. See the [changelog](CHANGELOG.md) for shipped changes.
 
-The [AgenticFlowX specifications](docs/specs/) record requirements, design decisions and verification results.
+Browse the [feature specifications and designs](docs/specs/README.md) for current behaviour, platform limits and links to source and tests. The [published sprint records](docs/specs/900-sprint/) preserve earlier decisions.
 
 ## Acknowledgements
 

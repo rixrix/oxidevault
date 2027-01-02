@@ -1,6 +1,6 @@
 //! Entry create, duplicate, move, delete and restore through the command interface.
-//!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-4] [FR-5]
+//! @see docs/specs/120-entries/spec.md [FR-1]
+//! @see docs/specs/120-entries/design.md [DES-OVR]
 
 mod common;
 
@@ -83,6 +83,8 @@ fn entry_id(service: &mut VaultService, title: &str) -> EntryId {
         .id
 }
 
+// @see docs/specs/120-entries/spec.md [FR-1]
+// @see docs/specs/120-entries/design.md [DES-OVR]
 fn detail(service: &mut VaultService, id: EntryId) -> EntryDetail {
     match service.execute(Command::Entry(id)).expect("entry") {
         Outcome::Entry(d) => *d,
@@ -134,6 +136,8 @@ fn close_to_now(t: Option<chrono::NaiveDateTime>) -> bool {
     t.is_some_and(|t| (now() - t).num_seconds().abs() < 120)
 }
 
+// @see docs/specs/120-entries/spec.md [FR-1]
+// @see docs/specs/120-entries/design.md [DES-OVR]
 #[test]
 fn create_entry_round_trips_with_fresh_id_and_times() {
     let (_dir, path) = scratch_copy("interop-sample.kdbx");
@@ -202,6 +206,8 @@ fn create_entry_round_trips_with_fresh_id_and_times() {
     );
 }
 
+// @see docs/specs/120-entries/spec.md [FR-1]
+// @see docs/specs/120-entries/design.md [DES-OVR]
 #[test]
 fn create_entry_refuses_unknown_group_and_bad_fields() {
     let mut service = unlock(&fixture("interop-sample.kdbx"));
@@ -228,6 +234,8 @@ fn create_entry_refuses_unknown_group_and_bad_fields() {
     assert!(!service.is_dirty());
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 #[test]
 fn duplicate_copies_data_with_new_id_clone_title_and_no_history() {
     let (_dir, path) = scratch_copy("interop-sample.kdbx");
@@ -261,6 +269,8 @@ fn duplicate_copies_data_with_new_id_clone_title_and_no_history() {
     assert!(close_to_now(times.creation) && close_to_now(times.last_modification));
 }
 
+// @see docs/specs/120-entries/spec.md [FR-1]
+// @see docs/specs/120-entries/design.md [DES-OVR]
 #[test]
 fn move_entry_updates_location_and_previous_parent() {
     let (_dir, path) = scratch_copy("interop-sample.kdbx");
@@ -299,6 +309,8 @@ fn move_entry_updates_location_and_previous_parent() {
     );
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 /// Known limitation (see the phase report): `keepass` 0.18.5 leaves the history versions of a
 /// moved entry pointing at its old group, while a re-read puts them under the new one, so the
 /// save-time read-back comparison fails and the save is refused (the file stays untouched).
@@ -324,6 +336,8 @@ fn move_and_recycle_entry_with_history_can_be_saved() {
     assert_eq!(titles(&list_in(&mut service, SearchScope::RecycleBin, "")), ["Edited"]);
 }
 
+// @see docs/specs/120-entries/spec.md [FR-1]
+// @see docs/specs/120-entries/design.md [DES-OVR]
 #[test]
 fn move_entry_refuses_unknown_ids() {
     let mut service = unlock(&fixture("interop-sample.kdbx"));
@@ -356,6 +370,8 @@ fn move_entry_refuses_unknown_ids() {
     assert!(!service.is_dirty());
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 #[test]
 fn delete_with_recycle_bin_disabled_is_permanent_and_recorded() {
     let (_dir, path) = scratch_copy("interop-sample.kdbx");
@@ -377,6 +393,8 @@ fn delete_with_recycle_bin_disabled_is_permanent_and_recorded() {
     assert!(raw.recycle_bin().is_none(), "no bin is created when disabled");
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 #[test]
 fn delete_with_recycle_bin_enabled_recycles_then_deletes_permanently() {
     let (_dir, path) = vault_with_recycle_bin();
@@ -423,6 +441,8 @@ fn delete_with_recycle_bin_enabled_recycles_then_deletes_permanently() {
     assert!(raw.deleted_objects.contains_key(&id.uuid()));
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 #[test]
 fn restore_falls_back_to_root_when_the_previous_group_is_gone() {
     let (_dir, path) = vault_with_recycle_bin();
@@ -453,6 +473,8 @@ fn restore_falls_back_to_root_when_the_previous_group_is_gone() {
     assert!(raw_db(&path).deleted_objects.contains_key(&work.uuid()));
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 #[test]
 fn restore_goes_back_to_the_previous_group_when_it_still_exists() {
     let (_dir, path) = vault_with_recycle_bin();
@@ -468,6 +490,8 @@ fn restore_goes_back_to_the_previous_group_when_it_still_exists() {
     assert!(list_in(&mut service, SearchScope::RecycleBin, "").is_empty());
 }
 
+// @see docs/specs/120-entries/spec.md [FR-1]
+// @see docs/specs/120-entries/design.md [DES-OVR]
 #[test]
 fn debug_output_of_entry_commands_has_no_secrets() {
     let edit = EntryEdit {

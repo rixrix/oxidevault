@@ -10,9 +10,8 @@
 //! first; passkeys are only marked) but travel with every update untouched. Expiry is picked
 //! from a calendar.
 //!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-4] [FR-6] [FR-7] [FR-9] [FR-14] [DES-UI] [DES-ERR]
-//! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-4] [FR-5] [DES-UI]
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-7] [FR-8] [FR-9] [DES-UI]
+//! @see docs/specs/120-entries/spec.md [FR-1]
+//! @see docs/specs/120-entries/design.md [DES-OVR]
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -162,17 +161,23 @@ pub fn is_totp_attribute(name: &str) -> bool {
     matches!(name, "otp" | "TOTP Seed" | "TOTP Settings") || name.starts_with("TimeOtp-")
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [NFR-1]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 /// True for the attributes that store a passkey (`KPEX_PASSKEY_*`, `KPXC_PASSKEY_USERNAME`).
 /// They are never shown or edited, and travel with every update untouched.
 pub fn is_passkey_attribute(name: &str) -> bool {
     name.starts_with("KPEX_PASSKEY_") || name == "KPXC_PASSKEY_USERNAME"
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [NFR-1]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 /// True for attributes the editor owns or hides: TOTP (edited in the TOTP row) and passkeys.
 pub fn is_managed_attribute(name: &str) -> bool {
     is_totp_attribute(name) || is_passkey_attribute(name)
 }
 
+// @see docs/specs/120-entries/spec.md [FR-1]
+// @see docs/specs/120-entries/design.md [DES-OVR]
 fn visible_fields(edit: &EntryEdit) -> impl Iterator<Item = &CustomField> {
     edit.custom_fields.iter().filter(|f| !is_managed_attribute(&f.name))
 }
@@ -493,6 +498,8 @@ impl EntryEditor {
         commands
     }
 
+    // @see docs/specs/120-entries/spec.md [FR-1]
+    // @see docs/specs/120-entries/design.md [DES-OVR]
     /// Run `commands` as one batch: all apply or none do.
     fn run_batch(&mut self, commands: Vec<Command>, cx: &mut Context<Self>) -> Result<Vec<Outcome>, String> {
         match self.session.update(cx, |s, cx| s.execute(Command::Batch(commands), cx)) {
@@ -531,6 +538,8 @@ impl EntryEditor {
         }
     }
 
+    // @see docs/specs/120-entries/spec.md [FR-1]
+    // @see docs/specs/120-entries/design.md [DES-OVR]
     /// Push the form into the session, keeping the editor open. A new entry is created in one
     /// atomic step; changes to an existing one go in one batch. If a step fails, nothing of
     /// this apply is kept.
@@ -583,6 +592,8 @@ impl EntryEditor {
         self.group_path = detail.summary.group_path.clone();
     }
 
+    // @see docs/specs/120-entries/spec.md [FR-1]
+    // @see docs/specs/120-entries/design.md [DES-OVR]
     /// Apply and close.
     pub fn done(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         self.apply(cx)?;
@@ -664,6 +675,8 @@ impl EntryEditor {
         self.tag_input.update(cx, |input, cx| input.set_value("", window, cx));
     }
 
+    // @see docs/specs/120-entries/spec.md [FR-3] [FR-4]
+    // @see docs/specs/120-entries/design.md [DES-HISTORY]
     /// Queue a file for attachment (written to the entry on Done).
     pub fn add_attachment_bytes(&mut self, name: String, data: Vec<u8>, cx: &mut Context<Self>) {
         if name.trim().is_empty() {
@@ -686,6 +699,8 @@ impl EntryEditor {
         cx.notify();
     }
 
+    // @see docs/specs/130-generation-and-totp/spec.md [FR-2] [FR-3]
+    // @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
     /// Queue setting or replacing the TOTP from a pasted `otpauth://` URL or secret.
     pub fn set_totp(&mut self, text: &str, cx: &mut Context<Self>) {
         let text = text.trim();
@@ -699,6 +714,8 @@ impl EntryEditor {
         cx.notify();
     }
 
+    // @see docs/specs/130-generation-and-totp/spec.md [FR-2] [FR-3]
+    // @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
     pub fn remove_totp(&mut self, cx: &mut Context<Self>) {
         self.totp_action = if self.has_totp { Some(TotpAction::Remove) } else { None };
         self.totp_open = false;
@@ -754,6 +771,8 @@ impl EntryEditor {
         self.passphrase.capitalise = capitalise;
     }
 
+    // @see docs/specs/130-generation-and-totp/spec.md [FR-1]
+    // @see docs/specs/130-generation-and-totp/design.md [DES-OVR]
     /// Fill the password field from the generator options (a password or a passphrase).
     pub fn generate_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.read_generator_inputs(cx);

@@ -1,5 +1,8 @@
+// OxideVault · rixrix/oxidevault · OVLT-4F564C54
 //! A browser launches one host per native port. Validate the calling extension and limit
 //! messages to browser operations. Pairing and authorization still belong to the desktop broker.
+// @see docs/specs/430-browser-fill/spec.md [NFR-1] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-HOST]
 
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
@@ -17,6 +20,8 @@ fn invalid() -> io::Error {
     io::ErrorKind::InvalidData.into()
 }
 
+// @see docs/specs/430-browser-fill/spec.md [NFR-1] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-HOST]
 /// Accept the two launch forms and nothing else. `arguments` excludes the program name.
 ///
 /// Chromium passes the calling origin first. On Windows it may add one window handle
@@ -39,6 +44,8 @@ fn caller_allowed(arguments: &[OsString]) -> bool {
     }
 }
 
+// @see docs/specs/430-browser-fill/spec.md [NFR-1] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-HOST]
 /// Browser framing uses host byte order. The shared protocol has a fixed little-endian prefix.
 fn read_native(input: &mut impl Read) -> io::Result<Incoming> {
     let mut prefix = [0; 4];
@@ -95,10 +102,11 @@ enum Expected {
     Login,
 }
 
+// @see docs/specs/430-browser-fill/spec.md [NFR-1] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-HOST]
 /// Whether the desktop's outcome is a kind that the request allows. A failure always is.
 /// The build a `Session` carries is passed on to the browser as it is, and nothing else.
 ///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-API]
 #[cfg(any(target_os = "macos", test))]
 fn admits(kind: Expected, outcome: &protocol::Outcome) -> bool {
     use protocol::{Outcome, ResultBody};
@@ -114,6 +122,8 @@ fn admits(kind: Expected, outcome: &protocol::Outcome) -> bool {
     )
 }
 
+// @see docs/specs/430-browser-fill/spec.md [NFR-1] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-HOST]
 fn expected(operation: &Operation) -> Option<Expected> {
     match operation {
         // The label is a display hint only. Older clients omit it.
@@ -168,6 +178,8 @@ mod desktop {
         }
     }
 
+    // @see docs/specs/430-browser-fill/spec.md [NFR-1] [NFR-2]
+    // @see docs/specs/430-browser-fill/design.md [DES-HOST]
     pub(super) fn bridge(first: Request, first_kind: Expected) -> io::Result<()> {
         let root = env::var_os("OXIDEVAULT_ACCESS_DIR")
             .map(PathBuf::from)

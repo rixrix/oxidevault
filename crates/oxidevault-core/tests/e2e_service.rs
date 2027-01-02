@@ -2,8 +2,8 @@
 //! unlock → create → edit → attach → TOTP → move → delete → restore → history → save → lock →
 //! reopen → verify. KeePassXC's view of the same operations is checked by
 //! `crates/oxidevault-core/tests/support/interop-roundtrip.sh`.
-//!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [NFR-6] [DES-TEST]
+//! @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+//! @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 
 mod common;
 
@@ -45,6 +45,8 @@ fn tree(s: &mut VaultService) -> GroupNode {
     }
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 #[test]
 fn full_acceptance_flow() {
     // Recycle bin enabled, written by KeePassXC.
@@ -188,7 +190,9 @@ fn full_acceptance_flow() {
     }
 }
 
-/// NFR-5: a 5,000-entry vault stays quick to list and search. Needs
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
+/// A 5,000-entry vault stays quick to list and search. Needs
 /// `scripts/make-fixtures.rs --large` first (the vault is not committed).
 #[test]
 #[ignore = "needs tmp-vaults/large.kdbx from scripts/make-fixtures.rs --large"]

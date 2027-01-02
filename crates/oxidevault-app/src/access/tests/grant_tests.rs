@@ -1,7 +1,7 @@
 //! Broker tests for approvals for a limited time, client labels and project listing.
 //! Values are compared by digest and never printed.
-//!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-18] [DES-GRANT]
+// @see docs/specs/320-approvals/spec.md [FR-3] [FR-4] [NFR-1]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -629,6 +629,8 @@ fn a_use_under_a_grant_respects_the_pending_slot_of_its_pair(cx: &mut TestAppCon
     assert_eq!(granted(covered(&bench.run(2, &[ARGUMENT], cx))), 2);
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-LOCK]
 #[gpui::test]
 fn while_locked_only_the_exact_plan_of_a_marked_grant_is_served(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);
@@ -855,6 +857,8 @@ fn idle_suspension_serves_only_a_marked_grant_and_unlocking_another_vault_ends_i
     assert_eq!(bench.ended(), ["vault_switched"]);
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-2]
+// @see docs/specs/320-approvals/design.md [DES-RELEASE]
 #[gpui::test]
 fn a_failed_history_write_refuses_the_use_and_ends_the_grant(cx: &mut TestAppContext) {
     // `passing`: journal writes that still succeed. 0 fails the intent, 1 the grant's use record.
@@ -981,7 +985,7 @@ fn no_grant_state_reaches_a_file_and_a_restart_leaves_no_grant(cx: &mut TestAppC
     bench.grant(&[ARGUMENT], 900, true, cx);
     scan("created");
     // The grant's salt in each form a file or a debug line could hold it. The entry
-    // revisions it keys cannot be read out at all, and print as a placeholder. [FR-2]
+    // revisions it keys cannot be read out at all, and print as a placeholder.
     let grant = bench.desk.access.grants.iter().next().expect("grant");
     let salt = [
         data_encoding::HEXLOWER.encode(&grant.terms.salt),
@@ -1576,6 +1580,8 @@ fn a_connection_with_an_unacknowledged_release_is_refused_until_it_acknowledges(
     assert_eq!(granted(covered(&next)), 3);
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-LOCK]
 #[gpui::test]
 fn after_unlock_a_held_value_that_no_longer_matches_the_vault_is_never_served(cx: &mut TestAppContext) {
     // The field changes while the grant is held and local access has not been rejoined.
@@ -1729,11 +1735,11 @@ fn activating_the_window_starts_the_guard_again_in_the_broker_and_a_foreign_vaul
 
 // ---- Grant clock, entry change and user switch ------------------------------------------
 
-/// [FR-1] A lifetime is elapsed time on the injected raw clock. The wall clock reaches a
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
+/// A lifetime is elapsed time on the injected raw clock. The wall clock reaches a
 /// grant as the end it shows, so moving that end as a wall clock set back or forward must
 /// change nothing about when the grant ends.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-1] [DES-SEC]
 #[gpui::test]
 fn a_grant_ends_after_its_elapsed_time_whatever_the_wall_clock_shows(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);
@@ -1774,7 +1780,9 @@ fn failing_clock(bench: &mut Bench) -> Arc<AtomicU64> {
     millis
 }
 
-/// [FR-1] [DES-ERR] A failed read ends each grant it was asked about, recorded as expired,
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
+/// A failed read ends each grant it was asked about, recorded as expired,
 /// and the desktop is told. No grant starts without a reading, and a reading that goes back
 /// counts as failed.
 #[gpui::test]
@@ -1856,11 +1864,11 @@ fn root_group(bench: &Bench, cx: &mut TestAppContext) -> oxidevault_core::GroupI
 /// Stored in a field no binding reads. It must not reach the journal or history.
 const UNBOUND_MARKER: &str = "synthetic-unbound-marker-64";
 
-/// [FR-2] Every change to a covered entry ends its grant before the next request is answered,
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
+/// Every change to a covered entry ends its grant before the next request is answered,
 /// with no save, tick or vault action in between, and the end is recorded. A request made
 /// after the change asks again, or is refused when the entry is gone.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-SEC]
 #[gpui::test]
 fn any_change_to_a_covered_entry_ends_its_grant_before_the_next_answer(cx: &mut TestAppContext) {
     type Change = fn(&Bench, oxidevault_core::GroupId, &mut TestAppContext);
@@ -1955,7 +1963,9 @@ fn any_change_to_a_covered_entry_ends_its_grant_before_the_next_answer(cx: &mut 
     }
 }
 
-/// [FR-2] A change elsewhere in the vault, or a rename of the covered entry's group, which the
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
+/// A change elsewhere in the vault, or a rename of the covered entry's group, which the
 /// revision leaves out, keeps the grant.
 #[gpui::test]
 fn a_change_outside_the_covered_entries_keeps_the_grant(cx: &mut TestAppContext) {
@@ -1989,7 +1999,9 @@ fn reopen(bench: &Bench, cx: &mut TestAppContext) -> Entity<Session> {
     cx.new(|cx| Session::new(service, cx))
 }
 
-/// [FR-2] A grant marked to keep working: while the vault is locked its entries cannot be read,
+// @see docs/specs/320-approvals/spec.md [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-LOCK]
+/// A grant marked to keep working: while the vault is locked its entries cannot be read,
 /// and that alone ends nothing. A reopen of the unchanged file keeps it. A reopen after the
 /// file was changed elsewhere ends it before anything is served.
 #[gpui::test]
@@ -2046,7 +2058,9 @@ fn a_held_grant_is_compared_with_the_reopened_vault_before_any_release(cx: &mut 
     );
 }
 
-/// [FR-2] Idle suspension leaves the vault open. A held grant is compared with it before a
+// @see docs/specs/320-approvals/spec.md [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-LOCK]
+/// Idle suspension leaves the vault open. A held grant is compared with it before a
 /// request is served from the holder, and on the broker's regular look.
 #[gpui::test]
 fn a_held_grant_is_compared_with_the_vault_during_idle_suspension(cx: &mut TestAppContext) {
@@ -2083,13 +2097,13 @@ fn begin_save(bench: &Bench, cx: &mut TestAppContext) {
     assert!(busy, "the save holds the vault service");
 }
 
-/// [FR-2] [DES-SEC] [DES-ERR] A save during idle suspension is an internal pause, not a change.
+// @see docs/specs/320-approvals/spec.md [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-LOCK]
+/// A save during idle suspension is an internal pause, not a change.
 /// The desktop does not freeze the broker for it, because it is already suspended, so the
 /// vault is out of the session while the broker looks. No grant ends for that. Nothing is
 /// released under a grant until a comparison has been made, and an entry changed before or
 /// during the save ends its grant at the first look after it, before any value leaves.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-SEC] [DES-ERR]
 #[gpui::test]
 fn a_save_during_idle_suspension_ends_no_grant_and_releases_nothing_until_compared(cx: &mut TestAppContext) {
     for changed in [false, true] {
@@ -2158,10 +2172,10 @@ fn a_save_during_idle_suspension_ends_no_grant_and_releases_nothing_until_compar
     }
 }
 
-/// [FR-2] [DES-SEC] A look skipped for a save does not count as a comparison. With nothing
+// @see docs/specs/320-approvals/spec.md [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-LOCK]
+/// A look skipped for a save does not count as a comparison. With nothing
 /// else changed, the first look after the save still compares and finds what moved during it.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-SEC]
 #[gpui::test]
 fn a_look_skipped_during_a_save_is_not_recorded_as_a_comparison(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);
@@ -2203,13 +2217,13 @@ fn untouched(bench: &mut Bench) -> (Vec<Vec<u8>>, Vec<HistoryOperation>, usize, 
     )
 }
 
-/// [NFR-2] [DES-API] [DES-SEC] Unsupported requests and single-field fills while locked or
+// @see docs/specs/320-approvals/spec.md [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-LOCK]
+/// Unsupported requests and single-field fills while locked or
 /// idle-suspended are refused with no side effect: no card, ticket, notification,
 /// grant or history row, and not one byte written. The code says why, in each state of the
 /// vault. `describe` and `doctor_probe` are answered, with no side effect either. An
 /// unauthenticated peer learns the version and the build, and nothing about the vault.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-API] [DES-SEC]
 #[gpui::test]
 fn unsupported_requests_and_unavailable_fills_have_no_side_effect(cx: &mut TestAppContext) {
     let project = |bench: &Bench| bench.desk.project.to_str().expect("test path").to_owned();
@@ -2332,12 +2346,12 @@ fn unsupported_requests_and_unavailable_fills_have_no_side_effect(cx: &mut TestA
     }
 }
 
-/// [DES-SEC] The bound folder is replaced by a symbolic link after the approval. The link leads
+// @see docs/specs/310-project-bindings/spec.md [FR-5]
+// @see docs/specs/310-project-bindings/design.md [DES-RUN]
+/// The bound folder is replaced by a symbolic link after the approval. The link leads
 /// to a folder that holds the same template, so only the folder's identity tells them apart.
 /// Nothing is served under the grant, with the vault open or locked, and the grant ends at
 /// the next look with the reason it is recorded for a changed project input.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-3] [DES-SEC]
 #[gpui::test]
 fn a_bound_folder_replaced_by_a_symbolic_link_is_not_served_under_the_grant(cx: &mut TestAppContext) {
     // `keep`: the grant is marked to keep working. `lock`: the vault is locked at the request.
@@ -2398,12 +2412,12 @@ fn a_bound_folder_replaced_by_a_symbolic_link_is_not_served_under_the_grant(cx: 
     }
 }
 
-/// [FR-1] [NFR-3] [DES-SEC] A request under a grant marked to keep working arrives while the
+// @see docs/specs/320-approvals/spec.md [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-LOCK]
+/// A request under a grant marked to keep working arrives while the
 /// vault is locked. One millisecond before the end it is served, and the grant is untouched.
 /// At the end itself it is refused, nothing is released or counted, and the request itself ends
 /// the grant, recorded as expired, with no tick in between.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-1] [NFR-3] [DES-SEC]
 #[gpui::test]
 fn a_request_at_the_exact_end_of_a_grant_while_locked_is_refused_and_ends_it(cx: &mut TestAppContext) {
     // The grant starts at the clock's 1 000 ms and lasts 900 s.
@@ -2439,12 +2453,12 @@ fn a_request_at_the_exact_end_of_a_grant_while_locked_is_refused_and_ends_it(cx:
     }
 }
 
-/// [FR-1] [NFR-3] [DES-SEC] The use cap is enforced by real requests, with the counter never set by
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
+/// The use cap is enforced by real requests, with the counter never set by
 /// the test: a grant of 15 minutes allows 100 uses, the approved one included. Each is served
 /// and counted, the last one ends the grant, and the next request is refused. Unlocked the
 /// request asks again. Locked it is answered `locked` and releases nothing.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-1] [NFR-3] [DES-SEC]
 #[gpui::test]
 fn the_use_cap_is_enforced_by_real_requests_unlocked_and_locked(cx: &mut TestAppContext) {
     for lock in [false, true] {
@@ -2503,11 +2517,11 @@ fn the_use_cap_is_enforced_by_real_requests_unlocked_and_locked(cx: &mut TestApp
     }
 }
 
-/// [DES-SEC] The project is the canonical directory. A symbolic link to the bound folder is the
+// @see docs/specs/310-project-bindings/spec.md [FR-5]
+// @see docs/specs/310-project-bindings/design.md [DES-RUN]
+/// The project is the canonical directory. A symbolic link to the bound folder is the
 /// same project: the request is served under the grant as one use, and what the desktop
 /// records names the real folder and never the link.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-3] [DES-SEC]
 #[gpui::test]
 fn an_alias_of_the_same_directory_is_the_same_project(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);
@@ -2545,11 +2559,11 @@ fn runs_outcome(rows: &[HistoryRow]) -> Option<HistoryOutcome> {
         .map(|row| row.outcome)
 }
 
-/// [DES-SEC] A link to a different directory that holds a byte-identical template is another
+// @see docs/specs/310-project-bindings/spec.md [FR-5]
+// @see docs/specs/310-project-bindings/design.md [DES-RUN]
+/// A link to a different directory that holds a byte-identical template is another
 /// project. The same command is not served under the grant, nothing is released or counted,
 /// and the folder, which is not registered, is refused.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-3] [DES-SEC]
 #[gpui::test]
 fn a_look_alike_directory_behind_a_link_is_not_the_bound_project(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);
@@ -2577,7 +2591,9 @@ fn a_look_alike_directory_behind_a_link_is_not_the_bound_project(cx: &mut TestAp
     assert_eq!(bench.desk.access.grants().len(), 1, "the grant is untouched");
 }
 
-/// [DES-ERR] An entry change ends the grant even when its end cannot be recorded.
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
+/// An entry change ends the grant even when its end cannot be recorded.
 #[gpui::test]
 fn an_entry_change_ends_the_grant_when_history_cannot_record_the_end(cx: &mut TestAppContext) {
     for keep in [false, true] {
@@ -2605,11 +2621,11 @@ fn console(bench: &mut Bench) -> Arc<std::sync::Mutex<Option<u32>>> {
     owner
 }
 
-/// [FR-3] On the recheck, a console owned by another user, or one whose owner cannot be read,
+// @see docs/specs/320-approvals/spec.md [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-LOCK]
+/// On the recheck, a console owned by another user, or one whose owner cannot be read,
 /// ends every grant with `logout`, closes the endpoint and tells the desktop. Switching back
 /// opens nothing: only **Turn on** does.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-3] [DES-SEC]
 #[gpui::test]
 fn a_user_switch_ends_every_grant_and_local_access_stays_off(cx: &mut TestAppContext) {
     let own = nix::unistd::geteuid().as_raw();
@@ -2677,7 +2693,9 @@ fn compare_now(bench: &mut Bench, cx: &mut TestAppContext) -> bool {
         .read_with(cx, |s, _| access.compare_after_change(s, Instant::now()))
 }
 
-/// [FR-32]: after an edit or a delete the app made, an approval whose entry changed ends at
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
+/// After an edit or a delete the app made, an approval whose entry changed ends at
 /// once, with no tick and no request, and the notice names the project and the reason and
 /// holds no value.
 #[gpui::test]
@@ -2714,7 +2732,9 @@ fn a_change_the_app_made_ends_the_covering_approval_at_once_and_says_why(cx: &mu
     }
 }
 
-/// [FR-32]: a change to another entry ends nothing and says nothing, and the approval still
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
+/// A change to another entry ends nothing and says nothing, and the approval still
 /// covers the next request.
 #[gpui::test]
 fn a_change_to_an_entry_no_approval_covers_keeps_the_approval_and_makes_no_notice(cx: &mut TestAppContext) {
@@ -2829,7 +2849,9 @@ fn send_at(bench: &mut Bench, connection: u64, level: Masking, cx: &mut TestAppC
     bench.desk.send(connection, op, cx)
 }
 
-/// What the approved row covers, written out from the table in `[DES-API]`.
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
+/// What the approved row covers, by approved masking level.
 fn covered_by(approved: Masking) -> &'static [Masking] {
     use Masking::{Captured, Full, Off, Stderr, Stdout, Terminal};
     match approved {
@@ -2852,7 +2874,9 @@ fn approve_at(bench: &mut Bench, connection: u64, level: Masking, cx: &mut TestA
     sent
 }
 
-/// [FR-8]: a timed approval never covers a run with less protection than the one approved,
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
+/// A timed approval never covers a run with less protection than the one approved,
 /// with the vault open, while local access is idle, with the vault locked and right after an
 /// unlock. All 36 pairs of levels.
 #[gpui::test]
@@ -2955,7 +2979,9 @@ fn set_use(bench: &mut Bench, pair: &str, pairing_use: PairingUse) {
         .expect("set the use");
 }
 
-/// [FR-8]: an agent's pairing always masks. Its request for no masking is refused before any
+// @see docs/specs/300-local-access/spec.md [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
+/// An agent's pairing always masks. Its request for no masking is refused before any
 /// approval is looked for and shows no card, and a locked desktop still says only `locked`.
 #[gpui::test]
 fn an_agents_request_for_no_masking_is_refused_with_no_card(cx: &mut TestAppContext) {
@@ -3006,7 +3032,9 @@ fn an_agents_request_for_no_masking_is_refused_with_no_card(cx: &mut TestAppCont
     assert!(bench.desk.access.waiting.is_empty());
 }
 
-/// [FR-8]: the same command under another label asks again, whatever the use of either.
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
+/// The same command under another label asks again, whatever the use of either.
 #[gpui::test]
 fn an_approval_never_crosses_between_a_persons_and_an_agents_label(cx: &mut TestAppContext) {
     for (first, second) in [
@@ -3028,7 +3056,9 @@ fn an_approval_never_crosses_between_a_persons_and_an_agents_label(cx: &mut Test
     }
 }
 
-/// [FR-8]: changing the use ends the client's approvals and cancels its waiting request. No
+// @see docs/specs/300-local-access/spec.md [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
+/// Changing the use ends the client's approvals and cancels its waiting request. No
 /// other client is touched.
 #[gpui::test]
 fn changing_the_use_ends_its_approvals_and_cancels_its_waiting_request(cx: &mut TestAppContext) {
@@ -3085,7 +3115,9 @@ fn changing_the_use_ends_its_approvals_and_cancels_its_waiting_request(cx: &mut 
     }
 }
 
-/// [FR-8]: a folder that waits to be added was asked for under the old use, so it is cancelled
+// @see docs/specs/300-local-access/spec.md [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
+/// A folder that waits to be added was asked for under the old use, so it is cancelled
 /// too, with one outcome, and another client's request stays.
 #[gpui::test]
 fn changing_the_use_cancels_a_folder_that_waits_to_be_added(cx: &mut TestAppContext) {
@@ -3122,7 +3154,9 @@ fn changing_the_use_cancels_a_folder_that_waits_to_be_added(cx: &mut TestAppCont
     }
 }
 
-/// [FR-8]: the person confirms the use on the pairing card, the pair keeps it, and the
+// @see docs/specs/300-local-access/spec.md [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
+/// The person confirms the use on the pairing card, the pair keeps it, and the
 /// desktop states it to that pair only.
 #[gpui::test]
 fn the_use_is_confirmed_at_pairing_and_stated_by_the_probe(cx: &mut TestAppContext) {
@@ -3245,7 +3279,9 @@ fn kinds(bench: &Bench, kind: AdminKind) -> usize {
     bench.desk.intents(HistoryOperation::Admin(kind))
 }
 
-/// [FR-9]: over the rate there is no card, and no value either under a timed approval, with
+// @see docs/specs/320-approvals/spec.md [FR-5]
+// @see docs/specs/320-approvals/design.md [DES-LIMIT]
+/// Over the rate there is no card, and no value either under a timed approval, with
 /// the vault open and locked. State requests stay free.
 #[gpui::test]
 fn over_the_rate_a_client_gets_no_card_and_no_value(cx: &mut TestAppContext) {
@@ -3293,7 +3329,9 @@ fn over_the_rate_a_client_gets_no_card_and_no_value(cx: &mut TestAppContext) {
     assert_eq!(bench.uses().len(), uses);
 }
 
-/// [FR-9]: `setup`, `status`, `diagnose` and `watch` all at once, each once a second for
+// @see docs/specs/320-approvals/spec.md [FR-5]
+// @see docs/specs/320-approvals/design.md [DES-LIMIT]
+/// `setup`, `status`, `diagnose` and `watch` all at once, each once a second for
 /// three minutes, never meet the limit.
 #[gpui::test]
 fn asking_for_state_at_a_normal_pace_never_meets_the_limit(cx: &mut TestAppContext) {
@@ -3328,7 +3366,9 @@ fn asking_for_state_at_a_normal_pace_never_meets_the_limit(cx: &mut TestAppConte
     }
 }
 
-/// [FR-9]: two labels that take turns meet the shared rate.
+// @see docs/specs/320-approvals/spec.md [FR-5]
+// @see docs/specs/320-approvals/design.md [DES-LIMIT]
+/// Two labels that take turns meet the shared rate.
 #[gpui::test]
 fn two_labels_together_meet_the_shared_rate(cx: &mut TestAppContext) {
     let mut bench = limited(cx);
@@ -3349,7 +3389,9 @@ fn two_labels_together_meet_the_shared_rate(cx: &mut TestAppContext) {
     assert_eq!(waits(&show(&mut bench, 4, cx)), Some((Code::ClientLimited, 60)));
 }
 
-/// [FR-9]: three denials in a row pause that client only, also under a timed approval, until
+// @see docs/specs/320-approvals/spec.md [FR-5]
+// @see docs/specs/320-approvals/design.md [DES-LIMIT]
+/// Three denials in a row pause that client only, also under a timed approval, until
 /// the person resumes it. Both are recorded.
 #[gpui::test]
 fn three_denials_pause_one_client_until_the_person_resumes_it(cx: &mut TestAppContext) {
@@ -3402,7 +3444,9 @@ fn three_denials_pause_one_client_until_the_person_resumes_it(cx: &mut TestAppCo
     assert!(covered(&bench.desk.send_at(2, op, now, cx)).is_some());
 }
 
-/// [FR-9]: six denials in ten minutes pause every terminal client. A card that already waits
+// @see docs/specs/320-approvals/spec.md [FR-5]
+// @see docs/specs/320-approvals/design.md [DES-LIMIT]
+/// Six denials in ten minutes pause every terminal client. A card that already waits
 /// is answered, not shown, and each client is resumed by itself.
 #[gpui::test]
 fn six_denials_across_clients_pause_every_terminal(cx: &mut TestAppContext) {
@@ -3456,7 +3500,9 @@ fn six_denials_across_clients_pause_every_terminal(cx: &mut TestAppContext) {
     assert!(matches!(ask(&mut bench, 4, now + limiter::PAUSE, cx).result, Ok(None)));
 }
 
-/// [FR-9]: cards that were shown and ran out pause their client. One that ran out behind
+// @see docs/specs/320-approvals/spec.md [FR-5]
+// @see docs/specs/320-approvals/design.md [DES-LIMIT]
+/// Cards that were shown and ran out pause their client. One that ran out behind
 /// others, unseen, counts for nothing, and neither is a denial.
 #[gpui::test]
 fn only_shown_cards_that_run_out_pause_until_the_person_is_back(cx: &mut TestAppContext) {
@@ -3502,7 +3548,9 @@ fn only_shown_cards_that_run_out_pause_until_the_person_is_back(cx: &mut TestApp
     round(&mut bench, true, &mut now, cx);
 }
 
-/// [FR-9]: two clients wait together, oldest first, each with its own outcome. Removing one
+// @see docs/specs/320-approvals/spec.md [FR-5]
+// @see docs/specs/320-approvals/design.md [DES-LIMIT]
+/// Two clients wait together, oldest first, each with its own outcome. Removing one
 /// ends every connection, so the other's request is cancelled and can be made again.
 #[gpui::test]
 fn two_waiting_clients_are_answered_oldest_first_and_removing_one_cancels_both(cx: &mut TestAppContext) {

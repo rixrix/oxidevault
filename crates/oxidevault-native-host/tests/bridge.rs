@@ -1,4 +1,6 @@
 //! Subprocess coverage for caller filtering, bounded framing and the verified macOS broker.
+// @see docs/specs/430-browser-fill/spec.md [NFR-1] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-HOST]
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -46,6 +48,8 @@ fn response(child: &mut Child) -> Value {
     serde_json::from_slice(&body).expect("valid native reply")
 }
 
+// @see docs/specs/430-browser-fill/spec.md [NFR-1] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-HOST]
 #[test]
 fn wrong_extension_and_oversized_frames_never_produce_diagnostics_or_payloads() {
     let root = tempfile::tempdir().unwrap();
@@ -165,6 +169,8 @@ fn another_protocol_version_is_refused_in_native_framing() {
     }
 }
 
+// @see docs/specs/430-browser-fill/spec.md [NFR-1] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-HOST]
 #[cfg(target_os = "macos")]
 #[test]
 fn browser_sequence_uses_one_connection_and_disconnect_closes_a_pending_approval() {

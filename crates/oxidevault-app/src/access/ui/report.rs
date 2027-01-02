@@ -3,8 +3,8 @@
 //! One row for each timed approval that kept working: the command, how many times it ran, the
 //! first and last time, and why it ended when it has. The rows are built from the desktop's own
 //! record, which names commands, counts and times and never holds a field value.
-//!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-18] [DES-SCREENS] [DES-GRANT]
+// @see docs/specs/320-approvals/spec.md [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-LOCK]
 
 use std::path::Path;
 

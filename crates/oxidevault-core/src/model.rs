@@ -1,7 +1,7 @@
 //! Plain data types shared by the vault service and its clients (UI, future CLI and bridge).
 //! No UI types, no closures. `Debug` output never contains secret values.
-//!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-13] [DES-DATA]
+//! @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+//! @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 
 use std::fmt;
 use std::path::PathBuf;
@@ -101,7 +101,8 @@ pub enum AccessFieldError {
 /// entry content. Equality runs in constant time. The digest is never printed and cannot be
 /// read out, so it stays in process memory.
 ///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-SEC]
+/// @see docs/specs/320-approvals/spec.md [FR-3]
+/// @see docs/specs/320-approvals/design.md [DES-GRANT]
 #[derive(Clone, PartialEq, Eq)]
 pub struct AccessRevision(pub(crate) hmac::digest::CtOutput<sha2::Sha256>);
 
@@ -118,7 +119,8 @@ impl fmt::Debug for AccessRevision {
 
 /// Why an entry revision could not be computed. Any of these ends an approval.
 ///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-SEC]
+/// @see docs/specs/320-approvals/spec.md [FR-3]
+/// @see docs/specs/320-approvals/design.md [DES-GRANT]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum AccessRevisionError {
     /// The salt is shorter than [`AccessRevision::MIN_SALT_LEN`].
@@ -273,7 +275,7 @@ impl fmt::Debug for EntryEdit {
     }
 }
 
-/// Sprint 1 edit of the five standard fields only; other data is left alone.
+/// Edit only the five standard fields and leave other data intact.
 #[derive(Clone, Default)]
 pub struct LoginEdit {
     pub title: String,

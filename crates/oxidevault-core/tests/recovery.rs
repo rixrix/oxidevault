@@ -1,5 +1,6 @@
 //! Verified recovery after a detected conflict, including the independent-reader interop gate.
-//! @see docs/specs/900-sprint/07-save-conflict-recovery/07-save-conflict-recovery.md [FR-2] [FR-3] [DES-TEST]
+//! @see docs/specs/110-kdbx-storage/spec.md [FR-4]
+//! @see docs/specs/110-kdbx-storage/design.md [DES-RECOVERY]
 
 mod common;
 
@@ -46,6 +47,8 @@ fn assert_conflict(vault: &mut VaultService) {
     ));
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-4]
+// @see docs/specs/110-kdbx-storage/design.md [DES-RECOVERY]
 #[test]
 fn recovery_keeps_source_backup_checkpoint_and_pending_credentials() {
     let (dir, source) = scratch_copy("interop-sample.kdbx");
@@ -89,6 +92,8 @@ fn recovery_keeps_source_backup_checkpoint_and_pending_credentials() {
     assert_eq!(entries.len(), 1);
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-4]
+// @see docs/specs/110-kdbx-storage/design.md [DES-RECOVERY]
 #[test]
 fn recovery_refuses_read_only_reserved_occupied_and_missing_parent_then_retries() {
     let (dir, source) = scratch_copy("interop-sample.kdbx");
@@ -137,6 +142,8 @@ fn recovery_refuses_read_only_reserved_occupied_and_missing_parent_then_retries(
     open(&fresh);
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-4]
+// @see docs/specs/110-kdbx-storage/design.md [DES-RECOVERY]
 #[test]
 fn recovery_writers_racing_for_one_destination_publish_only_one_copy() {
     let (dir, source) = scratch_copy("interop-sample.kdbx");
@@ -155,10 +162,14 @@ fn recovery_writers_racing_for_one_destination_publish_only_one_copy() {
     open(&target);
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-4]
+// @see docs/specs/110-kdbx-storage/design.md [DES-RECOVERY]
 /// The interop gate runs this case with an independently installed KDBX reader.
 #[test]
 #[ignore = "requires keepassxc-cli; exercised by scripts/check.rs --interop"]
 fn recovery_reopens_both_writers_in_independent_reader() {
+    // @see docs/specs/110-kdbx-storage/spec.md [FR-4]
+    // @see docs/specs/110-kdbx-storage/design.md [DES-RECOVERY]
     fn cli(path: &Path, operation: &str, before_path: &[&str], after_path: &[&str]) -> Vec<u8> {
         let mut child = Process::new("keepassxc-cli")
             .arg(operation)

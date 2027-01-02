@@ -3,8 +3,10 @@
 //!
 //! A Git host belongs to the open vault and to no project, so it has its own area. The person
 //! types the host, chooses an entry by title and one of its fields by name. No value is shown.
-//!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-10] [DES-UI]
+// @see docs/specs/320-approvals/spec.md [FR-6]
+// @see docs/specs/320-approvals/design.md [DES-SCOPE]
+// @see docs/specs/420-git-helper/spec.md [FR-3]
+// @see docs/specs/420-git-helper/design.md [DES-REPLY]
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{

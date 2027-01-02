@@ -1,7 +1,7 @@
 //! Importers (Bitwarden JSON, 1PUX, LastPass CSV, KeePassXC CSV, generic CSV), hostile inputs,
 //! applying a plan to a vault, and the CSV export.
-//!
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-1] [FR-2] [FR-3] [FR-4] [NFR-2] [NFR-3] [NFR-5]
+//! @see docs/specs/140-import-export/spec.md [FR-1]
+//! @see docs/specs/140-import-export/design.md [DES-OVR]
 
 mod common;
 
@@ -129,6 +129,8 @@ fn onepux_json(document_id: &str, file_name: &str) -> String {
 
 // ---- detection ----
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn every_sample_is_detected_by_content() {
     let expected = [
@@ -143,6 +145,8 @@ fn every_sample_is_detected_by_content() {
     }
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn detection_goes_by_content_not_by_file_name() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -154,6 +158,8 @@ fn detection_goes_by_content_not_by_file_name() {
     assert_eq!(detect_format(&renamed).expect("detect"), ImportFormat::OnePassword1pux);
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn csv_headers_are_returned_for_column_mapping() {
     let headers = csv_headers(&sample("generic-sample.csv")).expect("headers");
@@ -165,6 +171,8 @@ fn csv_headers_are_returned_for_column_mapping() {
 
 // ---- Bitwarden ----
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn bitwarden_sample_becomes_the_expected_entries() {
     let plan = plan("bitwarden-sample.json", ImportFormat::BitwardenJson);
@@ -197,6 +205,8 @@ fn bitwarden_sample_becomes_the_expected_entries() {
     assert_eq!(field(identity, "City"), Some(("Exampleville", false)));
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn bitwarden_odd_values_are_kept_safely() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -247,6 +257,8 @@ fn bitwarden_odd_values_are_kept_safely() {
     assert!(!text.contains("!!! ???") && !text.contains("hist-secret-9"));
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn deep_folder_nesting_is_folded() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -260,6 +272,8 @@ fn deep_folder_nesting_is_folded() {
 
 // ---- 1Password ----
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn onepux_sample_becomes_the_expected_entries() {
     let plan = plan("onepassword-sample.1pux", ImportFormat::OnePassword1pux);
@@ -302,6 +316,8 @@ fn onepux_sample_becomes_the_expected_entries() {
     assert_eq!(field(card, "expiry date"), Some(("2031/04", false)));
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn onepux_unknown_category_and_missing_attachment_are_warnings() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -321,6 +337,8 @@ fn onepux_unknown_category_and_missing_attachment_are_warnings() {
 
 // ---- CSV ----
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn lastpass_sample_becomes_the_expected_entries() {
     let plan = plan("lastpass-sample.csv", ImportFormat::LastPassCsv);
@@ -341,6 +359,8 @@ fn lastpass_sample_becomes_the_expected_entries() {
     assert_eq!(unnamed.group_path, ["Reading"]);
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn keepassxc_sample_becomes_the_expected_entries() {
     let plan = plan("keepassxc-sample.csv", ImportFormat::KeePassXcCsv);
@@ -356,6 +376,8 @@ fn keepassxc_sample_becomes_the_expected_entries() {
     assert_eq!(entry(&plan, "Tracker").group_path, ["Work", "Projects"]);
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn keepassxc_csv_warns_when_metadata_cannot_be_imported() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -375,6 +397,8 @@ fn keepassxc_csv_warns_when_metadata_cannot_be_imported() {
     );
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn generic_csv_uses_the_column_mapping() {
     let mapping = CsvMapping {
@@ -404,6 +428,8 @@ fn generic_csv_uses_the_column_mapping() {
     assert_eq!(entry(&plan, "Example Wiki").edit.username, "");
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn generic_csv_needs_a_valid_mapping() {
     let none = read_export(&sample("generic-sample.csv"), ImportFormat::GenericCsv, None);
@@ -416,6 +442,8 @@ fn generic_csv_needs_a_valid_mapping() {
     assert!(matches!(bad, Err(ImportError::Malformed(_))));
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn csv_handles_a_bom_ragged_rows_and_blank_lines() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -428,7 +456,7 @@ fn csv_handles_a_bom_ragged_rows_and_blank_lines() {
     assert_eq!(entry(&plan, "b.example").edit.username, "u2");
 }
 
-// ---- hostile and malformed input (NFR-3) ----
+// ---- hostile and malformed input ----
 
 fn assert_error_hides(error: &ImportError, secrets: &[&str]) {
     let shown = format!("{error} {error:?}");
@@ -437,6 +465,8 @@ fn assert_error_hides(error: &ImportError, secrets: &[&str]) {
     }
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn a_file_over_64_mib_is_refused_before_it_is_read() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -458,6 +488,8 @@ fn a_file_over_64_mib_is_refused_before_it_is_read() {
     }
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn a_zip_bomb_is_refused_without_inflating_it() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -470,6 +502,8 @@ fn a_zip_bomb_is_refused_without_inflating_it() {
     assert!(matches!(result, Err(ImportError::TooLarge(_))), "{result:?}");
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn a_zip_entry_whose_header_lies_about_its_size_is_refused() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -493,6 +527,8 @@ fn a_zip_entry_whose_header_lies_about_its_size_is_refused() {
     assert!(result.is_err(), "a lying size must not import: {result:?}");
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn zip_names_with_path_traversal_are_only_lookup_keys() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -523,6 +559,8 @@ fn zip_names_with_path_traversal_are_only_lookup_keys() {
     assert!(!dir.path().join("outside.txt").exists() && !dir.path().join("escape").exists());
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn an_attachment_over_16_mib_is_skipped_with_a_warning() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -540,6 +578,8 @@ fn an_attachment_over_16_mib_is_skipped_with_a_warning() {
     );
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn a_zip_with_too_many_entries_is_refused() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -556,6 +596,8 @@ fn a_zip_with_too_many_entries_is_refused() {
     assert!(matches!(result, Err(ImportError::TooLarge(_))), "{result:?}");
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn more_than_100_000_items_are_refused() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -574,6 +616,8 @@ fn more_than_100_000_items_are_refused() {
     assert!(matches!(result, Err(ImportError::TooLarge(_))), "{result:?}");
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn deeply_nested_json_is_an_error_not_a_stack_overflow() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -600,6 +644,8 @@ fn deeply_nested_json_is_an_error_not_a_stack_overflow() {
     assert!(read_export(&hollow, ImportFormat::BitwardenJson, None).is_err());
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn truncated_empty_binary_and_wrong_format_files_are_errors() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -639,6 +685,8 @@ fn truncated_empty_binary_and_wrong_format_files_are_errors() {
     assert!(read_export(&sample("lastpass-sample.csv"), ImportFormat::KeePassXcCsv, None).is_err());
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn a_directory_or_missing_path_is_an_error() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -646,6 +694,8 @@ fn a_directory_or_missing_path_is_an_error() {
     assert!(detect_format(&dir.path().join("missing.json")).is_err());
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn csv_that_is_not_utf8_is_refused() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -658,6 +708,8 @@ fn csv_that_is_not_utf8_is_refused() {
     assert!(matches!(result, Err(ImportError::Malformed(_))), "{result:?}");
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn an_encrypted_bitwarden_export_is_refused() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -670,6 +722,8 @@ fn an_encrypted_bitwarden_export_is_refused() {
     assert!(matches!(result, Err(ImportError::Malformed(_))), "{result:?}");
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn errors_and_warnings_never_contain_field_values() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -697,6 +751,8 @@ fn errors_and_warnings_never_contain_field_values() {
 
 // ---- applying a plan ----
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn importing_bitwarden_builds_groups_entries_fields_and_totp() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -752,6 +808,8 @@ fn importing_bitwarden_builds_groups_entries_fields_and_totp() {
     );
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn importing_1pux_keeps_attachments_byte_for_byte_through_save_and_reopen() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -784,6 +842,8 @@ fn importing_1pux_keeps_attachments_byte_for_byte_through_save_and_reopen() {
     assert!(site.totp.is_some());
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-2]
+// @see docs/specs/140-import-export/design.md [DES-APPLY]
 #[test]
 fn a_second_import_reuses_existing_groups_and_the_target_group_is_honoured() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -809,6 +869,8 @@ fn a_second_import_reuses_existing_groups_and_the_target_group_is_honoured() {
     assert!(list(&mut service).iter().all(|e| e.group_path[0] == "Inbox"));
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn previewing_then_cancelling_leaves_the_vault_untouched_and_clean() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -828,6 +890,8 @@ fn previewing_then_cancelling_leaves_the_vault_untouched_and_clean() {
     assert_eq!(fs::read(service.path()).expect("read"), before);
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-2]
+// @see docs/specs/140-import-export/design.md [DES-APPLY]
 #[test]
 fn a_failing_import_changes_nothing() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -865,6 +929,8 @@ fn a_failing_import_changes_nothing() {
     assert_eq!(format!("{:?}", tree(&mut service)), tree_before);
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn import_refuses_bad_destinations_read_only_vaults_and_oversize_plans() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -922,6 +988,8 @@ fn import_refuses_bad_destinations_read_only_vaults_and_oversize_plans() {
     assert!(matches!(old.import(&p, old_root), Err(VaultError::ReadOnly)));
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 #[test]
 fn imports_never_reuse_the_recycle_bin_as_a_destination_group() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -971,6 +1039,8 @@ fn rows(s: &mut VaultService) -> Vec<String> {
     rows
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-4]
+// @see docs/specs/140-import-export/design.md [DES-CSV]
 #[test]
 fn csv_export_then_import_reproduces_the_entries() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1014,6 +1084,8 @@ fn csv_export_then_import_reproduces_the_entries() {
     );
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-4]
+// @see docs/specs/140-import-export/design.md [DES-CSV]
 #[test]
 fn csv_export_refuses_existing_paths_skips_the_recycle_bin_and_cleans_up() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1057,6 +1129,8 @@ fn csv_export_refuses_existing_paths_skips_the_recycle_bin_and_cleans_up() {
     assert!(text.starts_with("\"Group\",\"Title\",\"Username\",\"Password\",\"URL\",\"Notes\",\"TOTP\""));
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-4]
+// @see docs/specs/140-import-export/design.md [DES-CSV]
 #[test]
 fn csv_export_works_on_a_read_only_vault() {
     let (_dir, path) = scratch_copy("kdbx31-minimal.kdbx");
@@ -1075,6 +1149,8 @@ fn snapshot_of(s: &mut VaultService) -> (GroupNode, Vec<String>) {
     (tree(s), titles)
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-3]
+// @see docs/specs/140-import-export/design.md [DES-APPLY]
 #[test]
 fn restore_checkpoint_undoes_an_import_on_a_clean_vault() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1095,6 +1171,8 @@ fn restore_checkpoint_undoes_an_import_on_a_clean_vault() {
     assert!(!service.has_checkpoint(), "the checkpoint is used up");
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-3]
+// @see docs/specs/140-import-export/design.md [DES-APPLY]
 #[test]
 fn restore_checkpoint_keeps_earlier_unsaved_edits_and_the_dirty_flag() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1117,6 +1195,8 @@ fn restore_checkpoint_keeps_earlier_unsaved_edits_and_the_dirty_flag() {
     assert!(service.is_dirty(), "the earlier edit is still unsaved");
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-3]
+// @see docs/specs/140-import-export/design.md [DES-APPLY]
 #[test]
 fn save_clears_the_checkpoint() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1131,6 +1211,8 @@ fn save_clears_the_checkpoint() {
     assert!(service.restore_checkpoint().is_err());
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-3]
+// @see docs/specs/140-import-export/design.md [DES-APPLY]
 #[test]
 fn restore_without_a_checkpoint_is_an_error_and_changes_nothing() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1142,6 +1224,8 @@ fn restore_without_a_checkpoint_is_an_error_and_changes_nothing() {
     assert!(!service.is_dirty());
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-3]
+// @see docs/specs/140-import-export/design.md [DES-APPLY]
 #[test]
 fn a_manual_checkpoint_is_replaced_by_the_next_one() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1167,6 +1251,8 @@ fn a_manual_checkpoint_is_replaced_by_the_next_one() {
     assert!(service.restore_checkpoint().is_err());
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn declared_groups_survive_group_only_import_discard_and_save_in_the_chosen_destination() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1217,6 +1303,8 @@ fn declared_groups_survive_group_only_import_discard_and_save_in_the_chosen_dest
     assert!(list(&mut service).is_empty());
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn bitwarden_collection_placement_is_preserved_or_reported() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1251,6 +1339,8 @@ fn bitwarden_collection_placement_is_preserved_or_reported() {
     assert_eq!(plan.warnings.len(), 3);
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn additional_urls_archived_state_and_colliding_fields_survive_save_and_reopen() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1295,6 +1385,8 @@ fn additional_urls_archived_state_and_colliding_fields_survive_save_and_reopen()
     assert!(archived.summary.tags.contains(&"Archived".into()) && archived.summary.tags.contains(&"Work".into()));
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[test]
 fn excess_declared_groups_are_refused_even_without_any_items() {
     let dir = tempfile::tempdir().expect("tempdir");

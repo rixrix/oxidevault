@@ -1,4 +1,9 @@
 //! Read-only password findings and vault statistics.
+//!
+//! @see docs/specs/150-vault-health/spec.md [FR-1]
+//! @see docs/specs/150-vault-health/design.md [DES-OVR]
+//! @see docs/specs/150-vault-health/spec.md [FR-2] [FR-3]
+//! @see docs/specs/150-vault-health/design.md [DES-SCORE]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -154,6 +159,8 @@ impl HealthView {
         view
     }
 
+    // @see docs/specs/150-vault-health/spec.md [FR-2] [FR-3]
+    // @see docs/specs/150-vault-health/design.md [DES-SCORE]
     fn refresh(&mut self, cx: &mut Context<Self>) {
         if matches!(self.scan, Scan::Running) {
             return;
@@ -182,6 +189,8 @@ impl HealthView {
         cx.notify();
     }
 
+    // @see docs/specs/150-vault-health/spec.md [FR-1]
+    // @see docs/specs/150-vault-health/design.md [DES-OVR]
     fn open_entry(&self, id: EntryId, cx: &mut Context<Self>) {
         self.session.update(cx, |session, cx| {
             session.set_prompt(None, cx);

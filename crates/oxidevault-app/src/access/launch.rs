@@ -1,4 +1,7 @@
 //! Prepare and recheck the exact project inputs named in a terminal release.
+// @see docs/specs/310-project-bindings/spec.md [FR-5]
+// @see docs/specs/310-project-bindings/design.md [DES-RUN]
+
 use oxidevault_access::protocol::Code;
 use oxidevault_access::template::{MAX_BYTES, Template, file_name, forbidden_key, open_file};
 use sha2::{Digest as _, Sha256};
@@ -59,6 +62,8 @@ pub(super) struct Scope {
 }
 
 impl Scope {
+    // @see docs/specs/310-project-bindings/spec.md [FR-5]
+    // @see docs/specs/310-project-bindings/design.md [DES-RUN]
     /// Freeze the inputs when the request arrives. `project` is already canonical.
     pub(super) fn prepare(project: PathBuf, environment: Option<String>) -> Result<(Self, Template), Code> {
         let (parsed, digest) = template(&project, environment.as_deref())?;
@@ -74,6 +79,8 @@ impl Scope {
         ))
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-5]
+    // @see docs/specs/310-project-bindings/design.md [DES-RUN]
     /// Before release, read the same environment's template again and require the folder
     /// and bytes that were approved.
     pub(super) fn recheck(&self) -> Result<Template, Code> {
@@ -105,10 +112,10 @@ pub(super) struct Identity {
     changed: (i64, i64),
 }
 impl Identity {
+    // @see docs/specs/320-approvals/spec.md [FR-3]
+    // @see docs/specs/320-approvals/design.md [DES-GRANT]
     /// The seconds since the file's status last changed, when that is within the last 24
     /// hours. A time after `now` counts as this moment: a clock that moved hides no change.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-UI]
     pub(super) fn changed_lately(&self, now: i64) -> Option<u64> {
         const DAY: u64 = 24 * 60 * 60;
         let ago = u64::try_from(now.saturating_sub(self.changed.0)).unwrap_or(0);
@@ -158,6 +165,8 @@ mod tests {
         }
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-5]
+    // @see docs/specs/310-project-bindings/design.md [DES-RUN]
     #[test]
     fn an_approved_plan_for_one_environment_cannot_release_for_another() {
         let temp = tempfile::tempdir().expect("project");

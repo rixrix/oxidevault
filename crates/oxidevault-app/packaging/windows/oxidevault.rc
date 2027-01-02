@@ -1,3 +1,5 @@
+// @see docs/specs/500-desktop-distribution/spec.md [FR-1]
+// @see docs/specs/500-desktop-distribution/design.md [DES-PACKAGE]
 #include "oxidevault-version.h"
 
 // GPUI loads the icon group with ID 1 from the executable.

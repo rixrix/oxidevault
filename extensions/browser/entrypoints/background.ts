@@ -1,3 +1,6 @@
+// OxideVault · rixrix/oxidevault · OVLT-4F564C54
+// @see docs/specs/430-browser-fill/spec.md [FR-1] [FR-2] [FR-3] [FR-4] [FR-5] [NFR-1] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-OVR] [DES-GESTURE] [DES-FORM] [DES-DELIVERY]
 import { browser } from "wxt/browser";
 import { defineBackground } from "wxt/utils/define-background";
 import {
@@ -69,8 +72,9 @@ async function bearer(): Promise<string | null> {
   return validBearer(pairBearer) ? pairBearer : null;
 }
 
-// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-21] [FR-22] [DES-EXT]
 const subscribers = new Set<(report: PopupState) => void>();
+// @see docs/specs/430-browser-fill/spec.md [FR-2] [FR-5] [NFR-1]
+// @see docs/specs/430-browser-fill/design.md [DES-GESTURE]
 function publish(): void {
   if (!subscribers.size) return;
   void state().catch(() => ({ paired: false, phase: "storage_unavailable" }))
@@ -138,6 +142,8 @@ async function state(): Promise<PopupState> {
   };
 }
 
+// @see docs/specs/430-browser-fill/spec.md [FR-1] [FR-2] [NFR-1]
+// @see docs/specs/430-browser-fill/design.md [DES-OVR]
 async function pair(): Promise<void> {
   const ctx = begin("pair_waiting");
   try {
@@ -154,6 +160,8 @@ async function pair(): Promise<void> {
   }
 }
 
+// @see docs/specs/430-browser-fill/spec.md [FR-1] [FR-2] [NFR-1]
+// @see docs/specs/430-browser-fill/design.md [DES-OVR]
 async function confirm(): Promise<void> {
   const ctx = operation;
   if (ctx?.phase !== "compare" || ctx.code === undefined) return;
@@ -172,6 +180,8 @@ async function confirm(): Promise<void> {
   }
 }
 
+// @see docs/specs/430-browser-fill/spec.md [FR-3] [FR-4] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-FORM]
 async function inject(
   target: Target,
   step: FormStep,
@@ -192,6 +202,8 @@ async function inject(
 }
 
 type GestureTab = { id?: number; windowId?: number; url?: string };
+// @see docs/specs/430-browser-fill/spec.md [FR-4] [FR-5] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-DELIVERY]
 async function fill(tab: GestureTab, gesture = false): Promise<void> {
   const ctx = begin("checking", gesture);
   let redeemSent = false;
@@ -316,6 +328,8 @@ async function fill(tab: GestureTab, gesture = false): Promise<void> {
   }
 }
 
+// @see docs/specs/430-browser-fill/spec.md [FR-2] [FR-5] [NFR-1]
+// @see docs/specs/430-browser-fill/design.md [DES-GESTURE]
 async function handle(op: PopupOp, phase: unknown, tab?: GestureTab): Promise<PopupState> {
   switch (op) {
     case "open":
@@ -363,6 +377,8 @@ async function handle(op: PopupOp, phase: unknown, tab?: GestureTab): Promise<Po
   return state();
 }
 
+// @see docs/specs/430-browser-fill/spec.md [FR-2] [FR-5] [NFR-1]
+// @see docs/specs/430-browser-fill/design.md [DES-GESTURE]
 /** End a fill that waits for the desktop when the tab it read can no longer be the target. */
 function leaveApproval(changed: (ctx: Operation) => boolean): void {
   const ctx = operation;

@@ -1,2 +1,4 @@
 #!/bin/sh
+# @see docs/specs/500-desktop-distribution/spec.md [NFR-1]
+# @see docs/specs/500-desktop-distribution/design.md [DES-OVR]
 exec rust-script scripts/check.rs --interop-only

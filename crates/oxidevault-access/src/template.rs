@@ -1,7 +1,7 @@
 //! Bounded parser for the project-local `.env.oxidevault` file, and the naming rule
 //! for its per-environment variants.
-//!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-2] [DES-TEMPLATE]
+// @see docs/specs/310-project-bindings/spec.md [FR-1] [NFR-1]
+// @see docs/specs/310-project-bindings/design.md [DES-OVR]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -55,6 +55,8 @@ pub fn valid_client_label(label: &str) -> bool {
     valid_environment(label)
 }
 
+// @see docs/specs/310-project-bindings/spec.md [FR-1] [NFR-1]
+// @see docs/specs/310-project-bindings/design.md [DES-OVR]
 /// Template file name for an environment: `.env.oxidevault` when absent, otherwise
 /// `.env.oxidevault.<name>`. Returns `None` for an invalid name, so a caller cannot
 /// build a path from one.
@@ -157,12 +159,12 @@ fn assignment(text: &str) -> bool {
     valid_identifier(key) || exported.is_some_and(|key| valid_identifier(key.trim_start()))
 }
 
+// @see docs/specs/310-project-bindings/spec.md [FR-1] [NFR-1]
+// @see docs/specs/310-project-bindings/design.md [DES-OVR]
 /// The purpose a comment line gives the key below it: its text without the marks, cleaned
 /// and cut to the protocol's length. A commented-out assignment gives none, because it can
 /// hold a value that was once pasted there. It is looked for before and after the cleaning,
 /// which can join or uncover its parts.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-6] [NFR-1]
 fn purpose(line: &str) -> Option<String> {
     let clean: String = sanitize::single_line(line)
         .chars()
@@ -224,6 +226,8 @@ impl Template {
         Self::parse(std::str::from_utf8(&bytes).map_err(|_| TemplateError::Encoding)?)
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-1] [NFR-1]
+    // @see docs/specs/310-project-bindings/design.md [DES-OVR]
     /// Parse without expanding or resolving any secret.
     ///
     /// # Errors
@@ -337,6 +341,8 @@ const RESERVED_PREFIX: &str = "DYLD_";
 /// Also reserved where the platform itself reads them.
 const RESERVED_WINDOWS: [&str; 3] = ["SystemRoot", "PATHEXT", "ComSpec"];
 
+// @see docs/specs/310-project-bindings/spec.md [FR-1] [NFR-1]
+// @see docs/specs/310-project-bindings/design.md [DES-OVR]
 /// Whether a template may not set `key`, because the key redirects how a program, a
 /// library or an interpreter's startup code is found.
 ///

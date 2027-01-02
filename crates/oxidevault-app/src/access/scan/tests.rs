@@ -1,3 +1,8 @@
+// @see docs/specs/320-approvals/spec.md [FR-6] [NFR-1]
+// @see docs/specs/320-approvals/design.md [DES-SCOPE]
+// @see docs/specs/410-agent-tools/spec.md [FR-5]
+// @see docs/specs/410-agent-tools/design.md [DES-EXACT]
+
 use std::fs;
 use std::io::{self, Cursor, Write as _};
 use std::os::unix::fs::symlink;

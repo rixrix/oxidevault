@@ -1,11 +1,11 @@
+// OxideVault · rixrix/oxidevault · OVLT-4F564C54
 //! OxideVault desktop app (GPUI).
 //!
 //! All vault access goes through `oxidevault_core::VaultService` via [`session::Session`];
 //! this crate never touches the KDBX library directly.
 //!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [DES-ARCH] [DES-UI]
-//! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [DES-UI]
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [DES-UI]
+//! @see docs/specs/200-desktop-shell/spec.md [FR-1]
+//! @see docs/specs/200-desktop-shell/design.md [DES-OVR]
 
 #![cfg_attr(not(test), deny(clippy::expect_used, clippy::panic))]
 

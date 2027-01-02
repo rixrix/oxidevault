@@ -1,4 +1,6 @@
 //! Inspect staged changes by object ID, independent of the working copy.
+// @see docs/specs/410-agent-tools/spec.md [FR-4] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-FILES]
 
 use std::ffi::OsStr;
 use std::fs;
@@ -10,6 +12,8 @@ use zeroize::Zeroizing;
 
 use super::{LIMIT, Report};
 
+// @see docs/specs/410-agent-tools/spec.md [FR-4] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-FILES]
 pub(super) fn visit(root: &Path, report: &mut Report) {
     // A linked worktree uses a regular file. Distinguish an absent repository
     // from a broken one, where omitting the index could hide staged changes.
@@ -24,6 +28,8 @@ pub(super) fn visit(root: &Path, report: &mut Report) {
     }
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-4] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-FILES]
 fn changes(root: &Path, report: &mut Report) -> io::Result<()> {
     // --cached also works before the first commit. Treat renames as deletion
     // plus addition so a move into this subtree always checks the new path.

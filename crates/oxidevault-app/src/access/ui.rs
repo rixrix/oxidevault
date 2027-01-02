@@ -1,15 +1,19 @@
 //! Attended controls for the unlocked desktop. Only metadata reaches this view: names of
 //! projects, aliases, entries and fields. It never receives a field value.
 //!
-//! The screen follows [DES-SCREENS]: a status header with counts, the waiting and grants
+//! The screen has a status header with counts, the waiting and grants
 //! areas, the setup guide while setup is open, then four tabs with a table each. The
 //! waiting and grants areas sit above the tabs, so a request can be answered from any tab.
 //!
 //! One file per area: `home` (header and tab bar), `waiting`, `grants`, `guide`, `projects`,
 //! `git` (hosts and their card), `clients`, `browsers`, `activity`, and `copy` for setup commands.
 //! The session guards scan report copies.
-//!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-3] [FR-8] [FR-11] [FR-13] [FR-14] [FR-17] [NFR-6] [DES-FLOW] [DES-UX] [DES-SCREENS]
+// @see docs/specs/300-local-access/spec.md [FR-1]
+// @see docs/specs/300-local-access/design.md [DES-OVR]
+// @see docs/specs/310-project-bindings/spec.md [FR-3]
+// @see docs/specs/310-project-bindings/design.md [DES-BIND]
+// @see docs/specs/320-approvals/spec.md [FR-1]
+// @see docs/specs/320-approvals/design.md [DES-OVR]
 
 mod activity;
 mod bind;
@@ -148,10 +152,10 @@ pub(crate) enum Action {
     ConfigureBrowser(Browser, bool),
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
 /// How the output of a run is protected, as a card and an approval row say it. It is what
 /// the client states, so no text says that the desktop masks anything.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-UI]
 pub(crate) fn masking_text(masking: Masking) -> &'static str {
     match masking {
         Masking::Off => "Output is not masked",
@@ -170,9 +174,9 @@ pub(crate) fn use_text(pairing_use: Option<PairingUse>) -> &'static str {
     }
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-5]
+// @see docs/specs/320-approvals/design.md [DES-LIMIT]
 /// Why a client is paused, and for how long still.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-9] [DES-UI]
 pub(crate) fn pause_text(reason: PauseReason, remaining: Duration) -> String {
     let why = match reason {
         PauseReason::Denied => "3 requests denied in a row",
@@ -895,10 +899,10 @@ impl Panel {
         panel
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-1]
+    // @see docs/specs/320-approvals/design.md [DES-OVR]
     /// What follows from a new state, whoever set it: the checkout of a new run card, the one
     /// login of a fill card, and whether setup has been completed.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-20] [FR-32] [DES-DESKTOP]
     fn adopt_state(&mut self) {
         let pending = self.state.pending.as_ref();
         match pending {
@@ -1330,12 +1334,13 @@ impl Render for Panel {
         // or Space on a card that has just arrived can only refuse. A text field the person is
         // typing in keeps the focus: taking it would send their next characters to a button.
         // The card is then answered with the pointer or by Tab, and the guard still holds.
-        // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-20] [DES-DESKTOP]
+        // @see docs/specs/320-approvals/spec.md [FR-1]
+        // @see docs/specs/320-approvals/design.md [DES-OVR]
         // A field that is no longer drawn can still be the window's focus. Only a field inside
         // the screen counts as typing, so a stale one never leaves the screen without focus.
         let inside = self.focus.contains_focused(window, cx);
         // The confirmation is a sibling of the screen. Keep focus on its controls
-        // even when a request arrives, then restore Deny when it closes. [FR-19]
+        // even when a request arrives, then restore Deny when it closes.
         if self.removal.is_some() {
             if !self.removal_focus.contains_focused(window, cx) {
                 window.focus(&self.cancel_focus, cx);
@@ -1388,7 +1393,8 @@ impl Render for Panel {
         // Requests and grants stay above the tabs, so they can be answered from every tab.
         // Nothing that comes and goes sits above the cards: a notice, a grant or the guide
         // appearing never moves a button of a card. Notices are drawn on a separate layer.
-        // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-32] [DES-DESKTOP]
+        // @see docs/specs/320-approvals/spec.md [FR-1]
+        // @see docs/specs/320-approvals/design.md [DES-OVR]
         content = content
             .children(self.waiting_area(cx))
             .children(self.scan_area(cx))

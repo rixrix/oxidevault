@@ -1,9 +1,13 @@
 //! The account the process runs as, read from the system's user database.
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 
 use std::path::PathBuf;
 
 use nix::unistd::{Uid, User, geteuid};
 
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 /// The home folder of the effective user, from the password database and never from the
 /// environment. `None` when the lookup fails, the user is unknown or the folder is not
 /// an absolute path.

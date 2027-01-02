@@ -1,4 +1,6 @@
 //! Offline checks of one proposed command. All markers and command arguments are synthetic.
+// @see docs/specs/410-agent-tools/spec.md [FR-2] [FR-3] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-COMMAND]
 
 use std::fs;
 use std::io::{self, Write as _};
@@ -56,6 +58,8 @@ fn uncheckable(input: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-2] [FR-3] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-COMMAND]
 #[test]
 fn findings_name_the_argument_without_repeating_it() -> io::Result<()> {
     for (input, kind, argument) in [
@@ -149,6 +153,8 @@ fn one_bounded_utf8_line_including_the_optional_newline() -> io::Result<()> {
     Ok(())
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-2] [FR-3] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-COMMAND]
 #[test]
 fn input_never_runs_or_expands() -> io::Result<()> {
     clean(b"/usr/bin/touch FileCanary")?;

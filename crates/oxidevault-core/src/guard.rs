@@ -16,8 +16,8 @@
 //!
 //! The probe uses a 1-round AES-KDF so it doesn't repeat the vault's slow KDF. The probe output
 //! only ever exists in zeroised memory; it is never written to disk.
-//!
-//! @see docs/specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md [FR-7] [DES-PRES]
+//! @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+//! @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -85,11 +85,15 @@ impl fmt::Display for PreservationIssue {
     }
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 /// Run the preservation check for a freshly unlocked, unmodified vault.
 pub(crate) fn check(original: &[u8], key: &dyn Fn() -> DatabaseKey, db: &Database) -> Preservation {
     check_with(original, key, db, false)
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 /// Run the preservation check for a KDBX 3 vault that has been upgraded in memory (`db` is
 /// already KDBX 4, `original` is the KDBX 3 file). Identical to [`check`] except for the one
 /// structural difference between the formats that is safe to accept; see [`FORMAT_ONLY`].
@@ -117,6 +121,8 @@ fn check_with(original: &[u8], key: &dyn Fn() -> DatabaseKey, db: &Database, upg
     }
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 fn probe(
     original: &[u8],
     key: &dyn Fn() -> DatabaseKey,
@@ -167,8 +173,7 @@ const IGNORED: &[&str] = &[
     "KeePassFile/Meta/HeaderHash", // KDBX 3 integrity hash, recomputed on every write
 ];
 
-/// The one subtree allowed to disappear when a KDBX 3 vault is upgraded to KDBX 4 (open
-/// question 1 of sprint 03).
+/// The one subtree allowed to disappear when a KDBX 3 vault is upgraded to KDBX 4.
 ///
 /// KDBX 3 keeps attachment bytes in the inner XML under `Meta/Binaries`, and entries point at
 /// them with `Ref` ids. KDBX 4 moves the bytes to the binary pool in the file's inner header,
@@ -193,6 +198,8 @@ struct Canon {
     orders: BTreeMap<String, Vec<String>>,
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 /// Compare two inner XML documents. Exposed to the crate for unit tests.
 pub(crate) fn compare_xml(original: &[u8], rewritten: &[u8]) -> Result<Vec<PreservationIssue>, String> {
     compare_xml_with(original, rewritten, values_equal)

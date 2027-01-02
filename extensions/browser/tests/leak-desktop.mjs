@@ -1,3 +1,5 @@
+// @see docs/specs/430-browser-fill/spec.md [FR-4] [FR-5] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-DELIVERY]
 // The leak matrix for one browser against the real desktop. Spawned by the GPUI integration
 // test, which owns the desktop window: stdin and stdout are the coordination pipe between
 // the two. Fixture values and the comparison code travel only through this private pipe.

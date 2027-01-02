@@ -1,3 +1,5 @@
+// @see docs/specs/430-browser-fill/spec.md [FR-4] [FR-5] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-DELIVERY]
 // Step-by-step Firefox driver for an attended run against the real desktop app. The steps and
 // output match desktop-steps.mjs. Start it with FIREFOX_HEADED=1 to watch.
 //

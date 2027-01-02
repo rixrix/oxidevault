@@ -6,7 +6,10 @@
 //! secrets are never put in the status line, a tooltip or a log, and the parsed plan is dropped
 //! as soon as the import is applied or the dialog closes.
 //!
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [FR-4] [NFR-2] [DES-UI]
+//! @see docs/specs/140-import-export/spec.md [FR-1]
+//! @see docs/specs/140-import-export/design.md [DES-OVR]
+//! @see docs/specs/140-import-export/spec.md [FR-2] [FR-3]
+//! @see docs/specs/140-import-export/design.md [DES-APPLY]
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -227,6 +230,8 @@ fn load(path: &Path) -> Result<Loaded, ImportError> {
     read_export(path, format, None).map(|plan| Loaded::Plan(Box::new(Preview::new(plan))))
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 /// Read `path` as a generic CSV with the chosen columns. Blocking.
 pub fn load_mapped(path: &Path, mapping: &CsvMapping) -> Result<ImportPlan, ImportError> {
     read_export(path, ImportFormat::GenericCsv, Some(mapping))
@@ -389,6 +394,8 @@ impl ImportView {
         .detach();
     }
 
+    // @see docs/specs/140-import-export/spec.md [FR-1]
+    // @see docs/specs/140-import-export/design.md [DES-OVR]
     fn finish_load(&mut self, result: Result<Loaded, ImportError>, cx: &mut Context<Self>) {
         self.loading = false;
         match result {
@@ -451,6 +458,8 @@ impl ImportView {
         cx.notify();
     }
 
+    // @see docs/specs/140-import-export/spec.md [FR-2] [FR-3]
+    // @see docs/specs/140-import-export/design.md [DES-APPLY]
     /// Add the plan to the vault (in memory). The plan is dropped on success; on a failure the
     /// vault is unchanged and the plan stays for another try.
     fn apply(&mut self, cx: &mut Context<Self>) -> bool {

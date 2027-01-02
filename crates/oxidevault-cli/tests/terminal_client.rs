@@ -1,5 +1,7 @@
 //! Subprocess checks of the installed-style terminal binary against a synthetic
 //! broker over the OS-verified transport. Desktop consent is tested in the app.
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-2] [FR-3] [FR-5] [FR-6] [NFR-1] [NFR-2]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-PAIR] [DES-RUN]
 
 #![cfg(target_os = "macos")]
 
@@ -101,6 +103,8 @@ impl Setup {
     }
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-5] [FR-6] [NFR-2]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-RUN]
 #[test]
 fn foreground_cli_runs_child_once_and_preserves_exit_code() -> io::Result<()> {
     const MARKER: &str = "ov-terminal-fixture";
@@ -185,6 +189,8 @@ fn readiness_and_offline_discovery() -> io::Result<()> {
     Ok(())
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-2] [FR-3] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-PAIR]
 #[test]
 fn enrollment_persists_bearer_only_after_comparison() -> io::Result<()> {
     let setup = Setup::new()?;
@@ -290,6 +296,8 @@ fn python_child_reads_a_real_terminal_and_returns_its_own_status() -> io::Result
     Ok(())
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-5] [FR-6] [NFR-2]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-RUN]
 #[test]
 fn an_acknowledged_release_still_refuses_an_implicit_shell_or_replaced_project() -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
@@ -339,11 +347,12 @@ fn an_acknowledged_release_still_refuses_an_implicit_shell_or_replaced_project()
     Ok(())
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-2] [FR-3] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-PAIR]
 /// Two sessions under their own `OXIDEVAULT_CLIENT` present their own token files, never
 /// the default one or each other's. A desktop that holds its eight requests answers `busy`,
 /// and the terminal says what the limit is.
 ///
-/// @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-17] [DES-MULTI]
 #[test]
 fn each_labelled_session_presents_its_own_token_and_a_full_desktop_names_the_limit() -> io::Result<()> {
     use std::os::unix::fs::DirBuilderExt as _;

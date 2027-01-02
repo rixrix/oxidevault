@@ -4,6 +4,8 @@
 //! chose in the picker and has not confirmed yet. A run card is a description list and a table of
 //! keys with **Deny**, **Allow for…** and **Allow once**; no other card offers a time. A new card
 //! is one more child of [`Panel::waiting_area`].
+// @see docs/specs/320-approvals/spec.md [FR-1]
+// @see docs/specs/320-approvals/design.md [DES-OVR]
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -29,12 +31,12 @@ use crate::theme::hint;
 /// What the checkout row says about where it came from.
 const CHECKOUT_NOTE: &str = "Read from the project folder. Treat it as a hint, not a check.";
 
+// @see docs/specs/300-local-access/spec.md [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
 /// How long a pairing lasts. Only the kind is known, terminal or browser, and the label the
 /// client chose is never used for this: the sentence is true for every browser. Firefox keeps
 /// its credential in memory, so its pairing ends when it quits; any other browser keeps it
 /// until it is revoked.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-34] [DES-DESKTOP]
 pub(super) fn pairing_lasts(role: Role) -> &'static str {
     match role {
         Role::Terminal => "This pairing lasts until you revoke it on the Clients tab.",
@@ -45,9 +47,9 @@ pub(super) fn pairing_lasts(role: Role) -> &'static str {
     }
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
 /// Whom this pairing is for and what follows from it. The person confirms it with **Pair**.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-UI]
 pub(super) fn pairing_use_text(pairing_use: PairingUse) -> &'static str {
     match pairing_use {
         PairingUse::Agent => {
@@ -168,6 +170,8 @@ impl Panel {
         order.clone()
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-1]
+    // @see docs/specs/320-approvals/design.md [DES-OVR]
     /// The area above the tabs. Drawn while local access is on or something still waits.
     pub(super) fn waiting_area(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let state = &self.state;
@@ -179,7 +183,8 @@ impl Panel {
         let mut body = v_flex().gap_3();
         // Cards keep the order in which they first appeared. A card that arrives later is
         // added below, so no button of a card moves because another one came.
-        // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-32] [DES-DESKTOP]
+        // @see docs/specs/320-approvals/spec.md [FR-1]
+        // @see docs/specs/320-approvals/design.md [DES-OVR]
         for key in self.ordered_cards() {
             match key {
                 CardKey::Approval(_) => {
@@ -584,7 +589,8 @@ impl Panel {
                 );
         }
         // A pairing is not a one-time release, so its button does not say so.
-        // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-34] [DES-DESKTOP]
+        // @see docs/specs/300-local-access/spec.md [FR-2]
+        // @see docs/specs/300-local-access/design.md [DES-PAIR]
         let answer = if request.pairing.is_some() {
             "Pair"
         } else {

@@ -1,6 +1,6 @@
 //! The command interface: what every client (UI, future CLI and bridge) goes through.
-//!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-13] [DES-API]
+//! @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+//! @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 
 mod common;
 
@@ -10,6 +10,8 @@ use oxidevault_core::{
 
 use common::{FIXTURE_PASSWORD, fixture, password, scratch_copy};
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 fn unlock(path: &std::path::Path) -> VaultService {
     VaultService::unlock(path, Credentials::password(password(FIXTURE_PASSWORD))).expect("unlock")
 }
@@ -34,12 +36,16 @@ fn detail(service: &mut VaultService, id: oxidevault_core::EntryId) -> oxidevaul
     }
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 #[test]
 fn no_credentials_is_rejected_before_reading_the_vault() {
     let err = VaultService::unlock(&fixture("interop-sample.kdbx"), Credentials::default()).expect_err("must fail");
     assert!(matches!(err, UnlockError::NoCredentials), "{err:?}");
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 #[test]
 fn update_entry_with_custom_fields_tags_and_expiry_round_trips() {
     let (_dir, path) = scratch_copy("interop-sample.kdbx");
@@ -88,6 +94,8 @@ fn update_entry_with_custom_fields_tags_and_expiry_round_trips() {
     }
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 #[test]
 fn duplicate_or_reserved_custom_field_names_are_rejected() {
     let mut service = unlock(&fixture("interop-sample.kdbx"));
@@ -105,6 +113,8 @@ fn duplicate_or_reserved_custom_field_names_are_rejected() {
     assert!(!service.is_dirty());
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 #[test]
 fn write_commands_are_refused_on_a_read_only_vault() {
     let mut service = unlock(&fixture("kdbx31-minimal.kdbx"));
@@ -120,6 +130,8 @@ fn write_commands_are_refused_on_a_read_only_vault() {
     assert!(matches!(service.execute(Command::Save), Err(VaultError::ReadOnly)));
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 #[test]
 fn debug_output_never_contains_secrets() {
     let mut service = unlock(&fixture("interop-sample.kdbx"));

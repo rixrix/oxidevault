@@ -1,5 +1,11 @@
 //! macOS desktop broker. Only the unlocked desktop can resolve a vault field.
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [DES-SESSION]
+// @see docs/specs/300-local-access/spec.md [FR-1]
+// @see docs/specs/300-local-access/design.md [DES-OVR]
+// @see docs/specs/310-project-bindings/spec.md [FR-3]
+// @see docs/specs/310-project-bindings/design.md [DES-BIND]
+// @see docs/specs/320-approvals/spec.md [FR-2]
+// @see docs/specs/320-approvals/design.md [DES-RELEASE]
+
 mod checkout;
 mod exact;
 mod scan;
@@ -153,6 +159,8 @@ enum Decision {
 }
 
 impl Decision {
+    // @see docs/specs/300-local-access/spec.md [FR-2]
+    // @see docs/specs/300-local-access/design.md [DES-PAIR]
     /// The pairing that asked. A client that is still pairing is named `enrollment`.
     fn pair(&self) -> &str {
         match self {
@@ -323,18 +331,18 @@ fn random_id() -> String {
 }
 /// Reads the user that owns the console device. `None` when it cannot be read.
 type ConsoleOwner = Box<dyn FnMut() -> Option<u32>>;
+// @see docs/specs/320-approvals/spec.md [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-LOCK]
 /// The user that owns the console device, which is the user whose session is in front.
 /// When the person switches to another user, the console passes to that user.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-3] [DES-SEC]
 fn console_owner() -> Option<u32> {
     use std::os::unix::fs::MetadataExt as _;
     fs::metadata("/dev/console").ok().map(|meta| meta.uid())
 }
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 /// The build identifier the desktop reports in its answers to `authenticate` and
 /// `doctor_probe`.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-API]
 fn desktop_build() -> String {
     oxidevault_access::build_id::current()
 }
@@ -351,10 +359,12 @@ impl From<Code> for Refusal {
         Self::Code(code)
     }
 }
+// @see docs/specs/310-project-bindings/spec.md [FR-2]
+// @see docs/specs/310-project-bindings/design.md [DES-ADD]
+// @see docs/specs/320-approvals/spec.md [FR-5]
+// @see docs/specs/320-approvals/design.md [DES-LIMIT]
 /// Whole seconds left of `remaining`, rounded up so the client never asks too early, and
 /// at least 1, which is the shortest wait the protocol can state.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-4] [DES-ERR]
 fn retry_seconds(remaining: Duration) -> u32 {
     let up = remaining
         .as_secs()
@@ -506,6 +516,8 @@ impl DesktopAccess {
     fn storage(&mut self) -> Result<&mut Store, Code> {
         self.store.as_mut().filter(|s| s.writable()).ok_or(Code::Unavailable)
     }
+    // @see docs/specs/300-local-access/spec.md [FR-1]
+    // @see docs/specs/300-local-access/design.md [DES-OVR]
     pub(crate) fn enable(&mut self, s: &Session) -> Result<(), String> {
         if !cfg!(all(target_arch = "aarch64", debug_assertions)) {
             return Err("Local access is available for qualification in Apple silicon development builds.".into());
@@ -567,6 +579,8 @@ impl DesktopAccess {
             .finish(event, outcome, receipt)
             .map_err(|_| Code::Unavailable)
     }
+    // @see docs/specs/300-local-access/spec.md [FR-1]
+    // @see docs/specs/300-local-access/design.md [DES-OVR]
     fn invalidate(&mut self) {
         self.cancel_scan();
         if let Some(server) = &self.server {
@@ -592,6 +606,8 @@ impl DesktopAccess {
             let _ = self.finish(&w.event, "unknown", None);
         }
     }
+    // @see docs/specs/300-local-access/spec.md [FR-1]
+    // @see docs/specs/300-local-access/design.md [DES-OVR]
     /// Stop serving. Disabling always takes effect. Its history record is written first
     /// when the store still accepts writes. Every grant ends, held or not.
     pub(crate) fn disable(&mut self) -> Result<(), String> {
@@ -667,6 +683,8 @@ impl DesktopAccess {
             .as_ref()
             .map(|(_, code)| code.as_str())
     }
+    // @see docs/specs/300-local-access/spec.md [FR-2]
+    // @see docs/specs/300-local-access/design.md [DES-PAIR]
     pub(crate) fn pair(&mut self, role: Role, label: &str, now: Instant) {
         let label: String = label
             .trim()
@@ -705,6 +723,8 @@ impl DesktopAccess {
         self.invalidate();
         Ok(kind)
     }
+    // @see docs/specs/310-project-bindings/spec.md [FR-3]
+    // @see docs/specs/310-project-bindings/design.md [DES-BIND]
     pub(crate) fn bind(
         &mut self,
         s: &Session,
@@ -821,6 +841,8 @@ impl DesktopAccess {
             })
             .collect()
     }
+    // @see docs/specs/320-approvals/spec.md [FR-1]
+    // @see docs/specs/320-approvals/design.md [DES-OVR]
     pub(crate) fn pending(&mut self, now: Instant) -> Option<PromptSummary> {
         let (id, Decision::Release(p)) = self.queue.visible(now)? else {
             return None;
@@ -1001,6 +1023,8 @@ impl DesktopAccess {
     fn admit(&self, connection: u64, pair: Option<&str>) -> Result<(), Code> {
         self.queue.admit(connection, pair).map_err(|_| Code::Busy)
     }
+    // @see docs/specs/320-approvals/spec.md [FR-1]
+    // @see docs/specs/320-approvals/design.md [DES-OVR]
     fn enqueue(
         &mut self,
         route: &Arc<Route>,
@@ -1040,6 +1064,8 @@ impl DesktopAccess {
     pub(crate) fn decide(&mut self, id: ApprovalId, allow: bool, s: &Session, now: Instant) -> Result<(), String> {
         self.answer(id, allow, None, s, now)
     }
+    // @see docs/specs/320-approvals/spec.md [FR-2]
+    // @see docs/specs/320-approvals/design.md [DES-RELEASE]
     /// Answer the visible approval. `grant` is the lifetime in seconds and the
     /// keep-working marker of [`Self::approve_for`], which is its only source.
     fn answer(
@@ -1102,6 +1128,8 @@ impl DesktopAccess {
             }
         }
     }
+    // @see docs/specs/320-approvals/spec.md [FR-2]
+    // @see docs/specs/320-approvals/design.md [DES-RELEASE]
     fn release(
         &mut self,
         s: &Session,
@@ -1192,7 +1220,7 @@ impl DesktopAccess {
                         let salt: [u8; 32] = rand::random();
                         // What every covered entry is now, so any later change to one of them
                         // ends the grant. An entry whose revision cannot be computed gets no
-                        // grant. [FR-2] [DES-SEC]
+                        // grant.
                         let revisions = covered_entries(&bindings)?
                             .into_iter()
                             .map(|entry| {
@@ -1371,6 +1399,8 @@ impl DesktopAccess {
             }
         }
     }
+    // @see docs/specs/300-local-access/spec.md [FR-3]
+    // @see docs/specs/300-local-access/design.md [DES-WIRE]
     fn request(
         &mut self,
         s: Option<&Session>,
@@ -1409,7 +1439,8 @@ impl DesktopAccess {
         }
         // Before the overview, the locked path and any timed approval, so a client that must
         // wait gets no card and no value whatever the state of the vault.
-        // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-9] [DES-SEC]
+        // @see docs/specs/320-approvals/spec.md [FR-5]
+        // @see docs/specs/320-approvals/design.md [DES-LIMIT]
         if let Some((peer, Role::Terminal)) = self.peers.get(&conn)
             && limiter::counted(&op)
         {
@@ -1461,12 +1492,13 @@ impl DesktopAccess {
             }
             // Idle suspension spares a held grant. It is served from its holder, but only
             // after it is compared with the open vault, which a person may have edited
-            // since the suspension began. [FR-2]
+            // since the suspension began.
             self.grants_checked = None;
             self.keep_grants(Some(s), now);
             // Not compared, so not served: a save may hold the vault, and what it saves
             // may be an edit this grant has not been compared with.
-            // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-SEC]
+            // @see docs/specs/320-approvals/spec.md [FR-4]
+            // @see docs/specs/320-approvals/design.md [DES-LOCK]
             if Self::vault_unavailable(s) {
                 return Err(Code::Suspended.into());
             }
@@ -1558,7 +1590,8 @@ impl DesktopAccess {
                         Ok(Some(ResultBody::Bindings { bindings }))
                     }
                     // Names, purposes and states only. A literal's text stays in the template.
-                    // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-6] [NFR-1] [DES-API]
+                    // @see docs/specs/310-project-bindings/spec.md [FR-1] [NFR-1]
+                    // @see docs/specs/310-project-bindings/design.md [DES-OVR]
                     Operation::Describe { project, environment } if role == Role::Terminal => {
                         let environment = environment.as_deref();
                         let project = self.registered_or_quiet(&peer, &project, environment, now)?;
@@ -1713,7 +1746,8 @@ impl DesktopAccess {
                         self.enqueue(route, peer, s.revision, Action::Workflow { binding, revision }, now)?;
                         Ok(None)
                     }
-                    // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-10] [DES-SEC]
+                    // @see docs/specs/320-approvals/spec.md [FR-6]
+                    // @see docs/specs/320-approvals/design.md [DES-SCOPE]
                     Operation::GitCredential { host, path } if role == Role::Terminal => {
                         // Before a host is looked up, so an agent learns nothing about which are bound.
                         self.may_ask_git(&peer)?;
@@ -1776,7 +1810,8 @@ impl DesktopAccess {
                             &route.id,
                             ResultBody::Login {
                                 // Only the approved ticket chooses what is read for release.
-                                // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-23] [DES-SEC]
+                                // @see docs/specs/320-approvals/spec.md [FR-6]
+                                // @see docs/specs/320-approvals/design.md [DES-SCOPE]
                                 username: t.fields.username().then(|| read("UserName")).transpose()?,
                                 password: t.fields.password().then(|| read("Password")).transpose()?,
                             },
@@ -2265,6 +2300,8 @@ impl DesktopAccess {
         })
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-2]
+    // @see docs/specs/310-project-bindings/design.md [DES-ADD]
     /// Answer `show_project`. A known project becomes the focus hint. An unknown one is held
     /// as a request for the user, one per pair. It shares the pair's one prompt slot with
     /// approvals: neither starts while the other is pending. The folder is not opened,
@@ -2322,11 +2359,11 @@ impl DesktopAccess {
         Ok(())
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-2]
+    // @see docs/specs/310-project-bindings/design.md [DES-ADD]
     /// The answer for a project the person answered a moment ago, during its quiet time.
     /// After **Not now** it is `declined` with the whole seconds left, so the client can
     /// say how long to wait. After a card that ran out unanswered it stays `expired`.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-4] [DES-ERR] [DES-API]
     fn project_outcome(&self, pair: &str, path: &Path, environment: Option<&str>, now: Instant) -> Option<Refusal> {
         let (key, code, until) = self.declined.get(pair)?;
         if key.path != path || key.environment.as_deref() != environment || now >= *until {
@@ -2339,13 +2376,13 @@ impl DesktopAccess {
         })
     }
 
+    // @see docs/specs/300-local-access/spec.md [FR-4] [NFR-1]
+    // @see docs/specs/300-local-access/design.md [DES-STATUS]
     /// [`Self::registered_project`], except that an unknown project in its quiet time is
     /// answered as [`Self::project_outcome`] says, for `setup` and `run` alike.
     /// Answer `doctor_probe`. A peer that has not authenticated learns the protocol version
     /// and the build, and nothing about the vault. A project that is not added and a folder
     /// that does not exist get the same answer.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-5] [DES-API] [DES-SEC]
     fn probe(
         &self,
         s: Option<&Session>,
@@ -2451,6 +2488,8 @@ impl DesktopAccess {
         Ok(ask)
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-2]
+    // @see docs/specs/310-project-bindings/design.md [DES-ADD]
     /// Decline a folder request or a later copy. Only a folder refusal starts
     /// [`DECLINED_QUIET`]. Declining a copy keeps ordinary setup available.
     ///
@@ -2471,6 +2510,8 @@ impl DesktopAccess {
         Ok(())
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-2]
+    // @see docs/specs/310-project-bindings/design.md [DES-ADD]
     /// Add the folder, or confirm a subsequent offer to copy bindings.
     /// Only the first action permits reading the new folder. Each consumes its own ticket.
     ///
@@ -2652,6 +2693,8 @@ impl DesktopAccess {
             .collect()
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-3]
+    // @see docs/specs/310-project-bindings/design.md [DES-BIND]
     /// Every alias of one known project with its keys, state and bound field. A project that
     /// is not known is reported as a missing folder and is not read.
     pub(crate) fn project_aliases(&self, s: &Session, key: &ProjectKey) -> ProjectAliases {
@@ -2753,6 +2796,8 @@ impl DesktopAccess {
         self.remove_record(id).map(|_| ())
     }
 
+    // @see docs/specs/300-local-access/spec.md [FR-2]
+    // @see docs/specs/300-local-access/design.md [DES-PAIR]
     /// Revoke one pair. Its connections close, its project request is dropped and history
     /// receives a `revoke` record in the same journal write.
     ///
@@ -2783,10 +2828,10 @@ impl DesktopAccess {
         self.pairing_use(pair).unwrap_or(PairingUse::Person)
     }
 
+    // @see docs/specs/300-local-access/spec.md [FR-2]
+    // @see docs/specs/300-local-access/design.md [DES-PAIR]
     /// The masking level that applies to a request of `pair`. An agent's pairing always masks
     /// everything, and `None` refuses its request for no masking.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-API] [DES-SEC]
     fn applied(&self, pair: &str, asked: Masking) -> Option<Masking> {
         match (self.stated_use(pair), asked) {
             (PairingUse::Person, level) => Some(level),
@@ -2795,14 +2840,14 @@ impl DesktopAccess {
         }
     }
 
+    // @see docs/specs/300-local-access/spec.md [FR-2]
+    // @see docs/specs/300-local-access/design.md [DES-PAIR]
     /// Say who works through a terminal's pairing. Its timed approvals end and its waiting
     /// request is cancelled, because both name the old use.
     ///
     /// # Errors
     /// The client is no longer paired, is not a terminal, or the store cannot be written.
     /// Then nothing has changed.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-SEC]
     pub(crate) fn set_client_use(&mut self, id: &str, pairing_use: PairingUse, now: Instant) -> Result<(), String> {
         if !self
             .clients()
@@ -2843,9 +2888,9 @@ impl DesktopAccess {
         })
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-5]
+    // @see docs/specs/320-approvals/design.md [DES-LIMIT]
     /// Count the person's refusal and pause what it says to pause.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-9] [DES-SEC]
     fn count_denial(&mut self, pair: Option<String>, now: Instant) {
         let Some(pair) = pair.filter(|pair| self.is_terminal(pair)) else {
             return;
@@ -2912,12 +2957,12 @@ impl DesktopAccess {
         }
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-5]
+    // @see docs/specs/320-approvals/design.md [DES-LIMIT]
     /// **Resume** on the Clients tab: lift the pause of one client, whatever its reason.
     ///
     /// # Errors
     /// The client is not paused now.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-9] [DES-UI]
     pub(crate) fn resume_client(&mut self, id: &str, now: Instant) -> Result<(), String> {
         if !self.limiter.resume(id, now) {
             return Err("This client is not paused.".into());
@@ -3010,11 +3055,13 @@ const GRANT_RECHECK: Duration = Duration::from_secs(2);
 const CLOSE_SETTLE: Duration = Duration::from_secs(1);
 /// The longest the endpoint waits for that acknowledgement.
 const CLOSE_GRACE: Duration = Duration::from_secs(5);
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 /// Shown when the grant clock could not be read and every grant it was asked about ended.
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-1] [DES-ERR]
 const CLOCK_FAILED: &str = "Timed approvals ended because the system clock could not be read.";
+// @see docs/specs/320-approvals/spec.md [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-LOCK]
 /// Shown when another user took the console and local access was turned off.
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-3] [DES-SEC]
 const USER_SWITCHED: &str =
     "Local access was turned off because another user took over this computer. Turn it on to use it again.";
 
@@ -3064,13 +3111,16 @@ pub(crate) fn ends_at_idle_lock(lifetime_secs: u32, idle_minutes: u64) -> bool {
     u64::from(lifetime_secs) > idle_minutes.saturating_mul(60)
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-3] [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 /// Approvals for a limited time. Only the desktop's own actions create, mark or stop one.
-/// @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-18] [DES-GRANT]
 #[allow(
     dead_code,
     reason = "the approval card, grants list, lock screen and unlock report call these"
 )]
 impl DesktopAccess {
+    // @see docs/specs/320-approvals/spec.md [FR-3]
+    // @see docs/specs/320-approvals/design.md [DES-GRANT]
     /// Approve the visible run request and keep the approval for `lifetime_secs`. With
     /// `keep_after_lock` the grant copies the values of its own bindings into a holder
     /// and outlasts the vault lock. A refusal leaves the request waiting, so **Allow once**
@@ -3178,6 +3228,8 @@ impl DesktopAccess {
         Ok(())
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-4]
+    // @see docs/specs/320-approvals/design.md [DES-LOCK]
     /// Stop every grant and report how many ended. Works while the vault is locked.
     pub(crate) fn stop_all_grants(&mut self) -> usize {
         let ended = self.end_grants(GrantEndReason::Stopped, |_| true);
@@ -3199,6 +3251,8 @@ impl DesktopAccess {
         report
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-3]
+    // @see docs/specs/310-project-bindings/design.md [DES-BIND]
     /// Pause one project and environment: its requests are answered `suspended` and its
     /// grants end, held or not. Kept in memory until **Resume**, turn-off or lock.
     pub(crate) fn pause_project(&mut self, key: &ProjectKey, now: Instant) {
@@ -3273,6 +3327,8 @@ impl DesktopAccess {
         Ok(())
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-4]
+    // @see docs/specs/320-approvals/design.md [DES-LOCK]
     /// A vault was unlocked. Held grants stay only for the vault they were approved in.
     pub(crate) fn vault_opened(&mut self, s: &Session) {
         if !self.locked {
@@ -3311,14 +3367,16 @@ impl DesktopAccess {
         let _ = self.shutdown(GrantEndReason::Quit);
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-4]
+    // @see docs/specs/320-approvals/design.md [DES-LOCK]
     /// The person is leaving their session: every grant ends with `logout`, every holder is
     /// wiped and the endpoint closes. Only **Turn on** in the desktop window opens it again.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-3] [DES-SEC]
     pub(crate) fn logout(&mut self) {
         let _ = self.shutdown(GrantEndReason::Logout);
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-4]
+    // @see docs/specs/320-approvals/design.md [DES-LOCK]
     /// Fast user switching. While the endpoint is open, compare the owner of the console
     /// device with this process's user on the grant recheck interval. When another user
     /// has the console, or its owner cannot be read, run [`Self::logout`] and report that
@@ -3327,8 +3385,6 @@ impl DesktopAccess {
     /// No `unsafe` code is needed for this, unlike the system's session notifications. If
     /// an attended switch shows that the console owner does not change, remove this check
     /// and its call in [`Self::tick`] and state user switching as a limit instead.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-3] [DES-SEC]
     fn end_on_user_switch(&mut self, now: Instant) -> bool {
         if self.server.is_none()
             || self
@@ -3358,6 +3414,8 @@ impl DesktopAccess {
         (!self.ended_notes.is_empty()).then(|| std::mem::take(&mut self.ended_notes).join(" "))
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-3]
+    // @see docs/specs/320-approvals/design.md [DES-GRANT]
     /// After a change the app made to the vault, compare every timed approval with it now and
     /// end each whose covered entry changed, so the screen and the list of approvals tell the
     /// truth at once and not at the next look. This is the comparison made before each
@@ -3367,8 +3425,6 @@ impl DesktopAccess {
     /// comparison waits as it always did and runs after it.
     ///
     /// Returns whether anything ended.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-32] [DES-SEC]
     pub(crate) fn compare_after_change(&mut self, s: &Session, now: Instant) -> bool {
         if self.grants.is_empty() {
             return false;
@@ -3437,11 +3493,11 @@ impl DesktopAccess {
         ending.len()
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-3]
+    // @see docs/specs/320-approvals/design.md [DES-GRANT]
     /// The grant clock could not be read. Without the elapsed time no grant can be shown to
     /// be inside its lifetime, so every grant the reading was for ends, recorded as expired,
     /// and the desktop says why.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-1] [DES-ERR]
     fn clock_failed(&mut self, ends: impl Fn(&grants::Grant) -> bool) {
         if self.end_grants(GrantEndReason::Lifetime, ends) > 0 {
             self.notice = Some(CLOCK_FAILED);
@@ -3456,11 +3512,11 @@ impl DesktopAccess {
         }
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-3]
+    // @see docs/specs/320-approvals/design.md [DES-GRANT]
     /// The session has no vault service to compare with, only because a save or an upgrade
     /// holds it. The vault is unchanged in the meantime as far as the broker can tell, which
     /// is not the same as a comparison that was made and failed.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-SEC] [DES-ERR]
     fn vault_unavailable(s: &Session) -> bool {
         s.is_busy() || s.access_service().is_none()
     }
@@ -3489,7 +3545,8 @@ impl DesktopAccess {
             // for the time, so the look is skipped as it is for a freeze. It is not a
             // comparison that failed, so no grant ends for it, and it is not recorded as a
             // comparison made, so the first look after it compares every grant.
-            // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-SEC] [DES-ERR]
+            // @see docs/specs/320-approvals/spec.md [FR-3]
+            // @see docs/specs/320-approvals/design.md [DES-GRANT]
             let paused = !self.locked && s.is_some_and(Self::vault_unavailable);
             let vault = s.filter(|s| !self.frozen && !paused && (!self.locked || self.same_vault(s)));
             let revision = vault.map_or(0, |s| s.revision);
@@ -3535,6 +3592,8 @@ impl DesktopAccess {
             .map(|b| b.id.as_str())
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-3]
+    // @see docs/specs/320-approvals/design.md [DES-GRANT]
     /// Why a grant must end now, or `None` when its whole plan still holds: time, count,
     /// program identity, project folder, template digest and bindings. `s` is the open
     /// vault, or `None` when only the holder may be used.
@@ -3575,7 +3634,6 @@ impl DesktopAccess {
         // whether the binding reads it or not. This runs before the bindings are looked up,
         // so an entry that is gone ends the grant as a change to the entry. A revision that
         // cannot be computed is a change. With no vault open the check waits: see above.
-        // [FR-2] [DES-SEC]
         let unchanged = covered_entries(&terms.bindings).is_ok_and(|entries| {
             entries.len() == terms.revisions.len()
                 && entries
@@ -3607,7 +3665,7 @@ impl DesktopAccess {
             // a new value is never released without a prompt. Any failure counts as changed.
             // The entry revision above already covers this field. This check is kept: it
             // compares the bound value itself, whatever the revision's encoding, and it is
-            // the direct proof that a holder's copy still equals the vault. [FR-2]
+            // the direct proof that a holder's copy still equals the vault.
             let same = field_id(b)
                 .ok()
                 .and_then(|entry| svc.read_access_field(entry, &b.field, clock()).ok())
@@ -3624,7 +3682,7 @@ impl DesktopAccess {
     /// are written before the grant can release anything.
     fn open_grant(&mut self, terms: grants::Terms) -> Result<(Release, u64), Code> {
         // A lifetime needs a start. Without a clock reading no grant is created and the
-        // approved request fails. [FR-1] [DES-ERR]
+        // approved request fails.
         let Some(now) = self.grant_clock.now() else {
             self.notice = Some(CLOCK_FAILED);
             return Err(Code::Unavailable);
@@ -3678,6 +3736,8 @@ impl DesktopAccess {
         }
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-3]
+    // @see docs/specs/320-approvals/design.md [DES-GRANT]
     /// Release under a grant that covers this exact plan, with no prompt. `Ok(None)`: no
     /// grant covers the request, or the one that did has just ended.
     ///
@@ -3708,7 +3768,7 @@ impl DesktopAccess {
         }
         let Some(clock) = self.grant_clock.now() else {
             // The lifetime cannot be checked, so the grant ends and the request is treated
-            // as one no grant covers. [FR-1] [DES-ERR]
+            // as one no grant covers.
             self.clock_failed(|grant| grant.ordinal == ordinal);
             return Ok(None);
         };
@@ -3839,6 +3899,8 @@ impl DesktopAccess {
         )
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-4]
+    // @see docs/specs/320-approvals/design.md [DES-LOCK]
     /// Requests while the vault is locked or local access is idle. A run that a held
     /// grant covers is released from its holder, and its receipt is accepted. Every other
     /// request receives `refusal`, whatever it names, so nothing is learned from the answer.
@@ -3885,6 +3947,10 @@ impl DesktopAccess {
         }
     }
 
+    // @see docs/specs/300-local-access/spec.md [FR-5]
+    // @see docs/specs/300-local-access/design.md [DES-STORE]
+    // @see docs/specs/320-approvals/spec.md [FR-2]
+    // @see docs/specs/320-approvals/design.md [DES-RELEASE]
     /// Record the client's receipt of a release, or its report that the program did not start.
     fn receipt(&mut self, conn: u64, op: Operation) -> Result<Option<ResultBody>, Code> {
         match op {
@@ -4096,6 +4162,8 @@ mod tests {
         }
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-3]
+    // @see docs/specs/310-project-bindings/design.md [DES-BIND]
     #[gpui::test]
     fn binding_requires_the_enrolled_directory_that_the_picker_opened(cx: &mut TestAppContext) {
         let mut desk = desk(cx);
@@ -4648,6 +4716,8 @@ mod tests {
         assert!(matches!(desk.launch(3, cx).result, Ok(None)));
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-5]
+    // @see docs/specs/310-project-bindings/design.md [DES-RUN]
     #[gpui::test]
     fn a_template_that_sets_a_reserved_key_is_refused_before_any_card(cx: &mut TestAppContext) {
         let (mut desk, pair) = Desk::ready(cx);
@@ -4878,6 +4948,8 @@ mod tests {
         assert!(prompt.details.contains(&"Environment: default".to_owned()));
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-2]
+    // @see docs/specs/310-project-bindings/design.md [DES-ADD]
     #[gpui::test]
     fn show_project_holds_one_request_per_pair_and_reads_nothing_until_confirmed(cx: &mut TestAppContext) {
         let mut desk = desk(cx);
@@ -5029,11 +5101,11 @@ mod tests {
         assert!(desk.access.declined.is_empty());
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-2]
+    // @see docs/specs/310-project-bindings/design.md [DES-ADD]
     /// After **Not now**, `show_project`, `check_bindings` and `launch` for that folder are each
     /// answered `declined` with the whole seconds left, rounded up. No card is made and nothing
     /// is announced. Once the quiet time is over the card is shown again.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-4] [DES-ERR]
     #[gpui::test]
     fn after_not_now_the_folder_is_declined_with_the_wait_and_no_card(cx: &mut TestAppContext) {
         let mut desk = desk(cx);
@@ -5118,9 +5190,9 @@ mod tests {
         assert_eq!(retry_seconds(Duration::MAX), protocol::MAX_RETRY_AFTER);
     }
 
+    // @see docs/specs/300-local-access/spec.md [FR-3]
+    // @see docs/specs/300-local-access/design.md [DES-WIRE]
     /// The answer to `authenticate` is the version 4 `session` answer with the desktop's build.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-API]
     #[gpui::test]
     fn authenticate_is_answered_with_the_desktop_build(cx: &mut TestAppContext) {
         let mut desk = desk(cx);
@@ -5147,9 +5219,9 @@ mod tests {
         assert!(desk.access.peers.contains_key(&1));
     }
 
+    // @see docs/specs/300-local-access/spec.md [FR-4] [NFR-1]
+    // @see docs/specs/300-local-access/design.md [DES-STATUS]
     /// The probe tells an unpaired peer nothing about the vault, and a pair only the state.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-5] [DES-API]
     #[gpui::test]
     fn the_probe_answers_by_what_the_peer_may_know(cx: &mut TestAppContext) {
         use protocol::{ProjectState, VaultState};
@@ -5210,9 +5282,9 @@ mod tests {
         assert_eq!(probe(&mut desk, 77, None, cx), Ok((false, None, None)));
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-1] [NFR-1]
+    // @see docs/specs/310-project-bindings/design.md [DES-OVR]
     /// `describe` lists the fixture project, releases nothing and raises no card.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-6] [NFR-1]
     #[gpui::test]
     fn describe_lists_keys_and_purposes_and_no_value(cx: &mut TestAppContext) {
         use protocol::KeyKind;
@@ -5268,10 +5340,10 @@ mod tests {
         assert_eq!(desk.send(1, op(&path), cx).code(), Some(Code::Locked));
     }
 
-    /// [FR-6] [NFR-1] No form of a commented-out assignment leaves the desktop, and a name is
+    // @see docs/specs/310-project-bindings/spec.md [FR-1] [NFR-1]
+    // @see docs/specs/310-project-bindings/design.md [DES-OVR]
+    /// No form of a commented-out assignment leaves the desktop, and a name is
     /// listed up to the length the protocol carries.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-6] [NFR-1] [DES-API]
     #[gpui::test]
     fn describe_withholds_commented_assignments_and_bounds_names(cx: &mut TestAppContext) {
         let (mut desk, _) = Desk::ready(cx);
@@ -5301,10 +5373,10 @@ mod tests {
         }
     }
 
-    /// [FR-6] The sample project of the walkthrough: three vault-backed keys and one literal,
+    // @see docs/specs/310-project-bindings/spec.md [FR-1] [NFR-1]
+    // @see docs/specs/310-project-bindings/design.md [DES-OVR]
+    /// The sample project of the walkthrough: three vault-backed keys and one literal,
     /// each with the purpose its comment gives.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-6] [NFR-1]
     #[gpui::test]
     fn describe_lists_the_sample_project(cx: &mut TestAppContext) {
         use protocol::KeyKind;

@@ -1,6 +1,6 @@
 //! Vault lifecycle through the service: create, upgrade KDBX 3.x, change the master key.
-//!
-//! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-1] [FR-2] [FR-3] [NFR-2] [DES-API]
+//! @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+//! @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 
 mod common;
 
@@ -96,6 +96,8 @@ fn add_entry(service: &mut VaultService, title: &str, secret: &str) {
 
 // ---- create ----
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 #[test]
 fn created_vault_is_kdbx4_argon2_writable_with_recycle_bin_and_survives_edit_and_save() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -134,6 +136,8 @@ fn created_vault_is_kdbx4_argon2_writable_with_recycle_bin_and_survives_edit_and
     save(&mut reopened);
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 #[test]
 fn created_vault_rejects_the_wrong_password_and_leaves_no_temp_files() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -146,6 +150,8 @@ fn created_vault_rejects_the_wrong_password_and_leaves_no_temp_files() {
     assert!(matches!(err, UnlockError::WrongPassword), "{err:?}");
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 #[test]
 fn created_vault_with_key_file_alone_and_with_both() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -185,6 +191,8 @@ fn created_vault_with_key_file_alone_and_with_both() {
     ));
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 #[test]
 fn create_refuses_an_existing_file_and_leaves_it_untouched() {
     let (dir, path) = scratch_copy("interop-sample.kdbx");
@@ -197,6 +205,8 @@ fn create_refuses_an_existing_file_and_leaves_it_untouched() {
     VaultService::unlock(&path, creds(Some(FIXTURE_PASSWORD), None)).expect("unlock original");
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 #[test]
 fn create_refuses_a_dangling_symlink_target_and_bad_input_without_writing() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -228,6 +238,8 @@ fn create_refuses_a_dangling_symlink_target_and_bad_input_without_writing() {
 
 // ---- upgrade ----
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn kdbx3_vault_upgrades_in_memory_then_saves_as_kdbx4_with_the_same_content() {
     let (_dir, path) = scratch_copy("kdbx31-minimal.kdbx");
@@ -265,6 +277,8 @@ fn kdbx3_vault_upgrades_in_memory_then_saves_as_kdbx4_with_the_same_content() {
     save(&mut reopened);
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn upgrade_is_refused_for_vaults_that_are_not_kdbx3() {
     let (_dir, path) = scratch_copy("interop-sample.kdbx");
@@ -276,6 +290,8 @@ fn upgrade_is_refused_for_vaults_that_are_not_kdbx3() {
     assert!(!service.is_dirty());
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn upgrade_is_refused_if_the_file_changed_on_disk_and_the_vault_stays_as_it_was() {
     let (_dir, path) = scratch_copy("kdbx31-minimal.kdbx");
@@ -294,6 +310,8 @@ fn upgrade_is_refused_if_the_file_changed_on_disk_and_the_vault_stays_as_it_was(
 
 // ---- change credentials ----
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 #[test]
 fn changed_password_applies_on_save_and_the_old_one_stops_working() {
     let (_dir, path) = scratch_copy("interop-sample.kdbx");
@@ -322,6 +340,8 @@ fn changed_password_applies_on_save_and_the_old_one_stops_working() {
     assert_eq!(content(&mut reopened), before);
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 #[test]
 fn credentials_can_move_between_password_key_file_and_both() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -350,6 +370,8 @@ fn credentials_can_move_between_password_key_file_and_both() {
     }
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 #[test]
 fn invalid_new_credentials_are_refused_and_the_old_key_keeps_working() {
     let (_dir, path) = scratch_copy("interop-sample.kdbx");
@@ -367,6 +389,8 @@ fn invalid_new_credentials_are_refused_and_the_old_key_keeps_working() {
     VaultService::unlock(&path, creds(Some(FIXTURE_PASSWORD), None)).expect("old password still opens it");
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 #[test]
 fn a_failed_save_after_a_key_change_leaves_the_file_opening_with_the_old_credentials() {
     let (_dir, path) = scratch_copy("interop-sample.kdbx");
@@ -393,6 +417,8 @@ fn a_failed_save_after_a_key_change_leaves_the_file_opening_with_the_old_credent
     assert!(VaultService::unlock(&path, creds(Some(NEW_PASSWORD), None)).is_err());
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 #[test]
 fn changing_credentials_needs_a_writable_vault() {
     let (_dir, path) = scratch_copy("kdbx31-minimal.kdbx");
@@ -404,6 +430,8 @@ fn changing_credentials_needs_a_writable_vault() {
     assert!(!service.is_dirty());
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn upgrade_then_rekey_in_one_session_saves_once_with_the_new_key() {
     let (_dir, path) = scratch_copy("kdbx31-minimal.kdbx");
@@ -421,6 +449,8 @@ fn upgrade_then_rekey_in_one_session_saves_once_with_the_new_key() {
     assert_eq!(content(&mut reopened), before);
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 /// KeePassXC writes KDBX 4.0 for most vaults; the `keepass` crate can only write 4.1. Such a
 /// vault must open writable, save, and reopen with nothing lost.
 #[test]

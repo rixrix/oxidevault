@@ -1,8 +1,7 @@
 //! The unlocked vault: unlock, preservation state, verified atomic save, lock.
 //! Entry and group operations live in the per-area modules and go through `service.rs`.
-//!
-//! @see docs/specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md [FR-1] [FR-2] [FR-3] [FR-4] [FR-5] [FR-6] [FR-7] [FR-8] [FR-9] [DES-API]
-//! @see docs/specs/900-sprint/07-save-conflict-recovery/07-save-conflict-recovery.md [FR-2] [NFR-1] [DES-SAVE]
+//! @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+//! @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 
 use std::fmt;
 use std::fs;
@@ -84,6 +83,8 @@ fn credentials_error(e: &UnlockError) -> VaultError {
     VaultError::InvalidOperation(e.to_string())
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-2]
+// @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
 /// All KDBX publication paths encrypt and decrypt the proposed model before touching the destination.
 fn verified_bytes(db: &Database, keys: &KeyParts) -> Result<Zeroizing<Vec<u8>>, SaveError> {
     let mut bytes = Zeroizing::new(Vec::new());
@@ -97,6 +98,8 @@ fn verified_bytes(db: &Database, keys: &KeyParts) -> Result<Zeroizing<Vec<u8>>, 
 }
 
 impl Vault {
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
     /// Create a new, empty KDBX 4 vault at `path`, then open it through the normal unlock path
     /// so the preservation guard runs on it. Never replaces an existing file. Runs key
     /// derivation several times; call off the UI thread.
@@ -152,11 +155,15 @@ impl Vault {
         Ok(vault)
     }
 
+    // @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+    // @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
     /// True if the vault is read-only only because it is KDBX 3.x, which can be upgraded.
     pub(crate) fn can_upgrade(&self) -> bool {
         matches!(self.db.config.version, DatabaseVersion::KDB3(_)) && !self.is_writable()
     }
 
+    // @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+    // @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
     /// Upgrade a KDBX 3.x vault to KDBX 4 in memory. The guard re-compares the file as it is on
     /// disk against what the KDBX 4 writer would produce; if anything but the KDBX 3 binary
     /// pool (see `guard::FORMAT_ONLY`) would be lost, the vault is left exactly as it was.
@@ -201,9 +208,11 @@ impl Vault {
         }
     }
 
-    /// Swap the master key. Needs a writable vault. Nothing reaches disk until `save`, which
-    /// encrypts with the new key and verifies the result by reading it back with that key; if
-    /// the save fails the file on disk is untouched and still opens with the old key.
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
+    /// Swap the master key of a writable vault. Save verifies the result with the new key.
+    /// A failure before replacement leaves the old key in effect on disk. A directory sync
+    /// error after replacement can leave the new key in effect even when save reports an error.
     pub(crate) fn change_credentials(&mut self, new: Credentials) -> Result<(), VaultError> {
         if !self.is_writable() {
             return Err(VaultError::ReadOnly);
@@ -215,6 +224,8 @@ impl Vault {
         Ok(())
     }
 
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
     /// See [`crate::VaultService::verify_credentials`].
     pub(crate) fn verify_credentials(&self, given: Credentials) -> Result<(), UnlockError> {
         // One error for every reason, an unreadable key file included.
@@ -238,11 +249,15 @@ impl Vault {
         (self.db, self.dirty) = snapshot;
     }
 
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
     /// Unlock with a password only. See [`Vault::unlock_with`].
     pub fn unlock(path: impl AsRef<Path>, password: SecretString) -> Result<Vault, UnlockError> {
         Self::unlock_with(path, Credentials::password(password))
     }
 
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
     /// Unlock a vault. This runs the vault's key derivation twice (once to load, once for the
     /// preservation check), so call it off the UI thread.
     pub fn unlock_with(path: impl AsRef<Path>, credentials: Credentials) -> Result<Vault, UnlockError> {
@@ -300,6 +315,8 @@ impl Vault {
         })
     }
 
+    // @see docs/specs/110-kdbx-storage/spec.md [FR-3]
+    // @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
     /// Turn the backup of the previous file on or off (on by default).
     pub fn set_backup_before_save(&mut self, on: bool) {
         self.backup_before_save = on;
@@ -360,6 +377,8 @@ impl Vault {
         entries::detail(self, id)
     }
 
+    // @see docs/specs/120-entries/spec.md [FR-1]
+    // @see docs/specs/120-entries/design.md [DES-OVR]
     /// Update a login's standard fields, leaving everything else alone. The previous version
     /// goes into the entry's history. Returns `false` if nothing changed.
     pub fn update_login(&mut self, id: EntryId, edit: &LoginEdit) -> Result<bool, VaultError> {
@@ -373,6 +392,8 @@ impl Vault {
         entries::update(self, id, &full)
     }
 
+    // @see docs/specs/120-entries/spec.md [FR-1]
+    // @see docs/specs/120-entries/design.md [DES-OVR]
     /// Call after every `track_changes()` edit of entry `id`.
     ///
     /// The `keepass` crate files the previous version at the *front* of the entry's history.
@@ -430,11 +451,14 @@ impl Vault {
         Ok(())
     }
 
+    // @see docs/specs/110-kdbx-storage/spec.md [FR-2]
+    // @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
     /// Save atomically. Refuses read-only vaults and vaults changed on disk since unlock.
     /// Unless turned off, the file being replaced is first kept as `<stem>.old.kdbx`; if that
     /// fails nothing is saved.
-    /// The encrypted output is decrypted and compared to the in-memory vault before it replaces
-    /// the original; on any failure the original file is untouched.
+    /// Compare the decrypted output with the in-memory vault before replacing the original.
+    /// A failure before rename preserves the original. On Unix, syncing the directory can
+    /// still fail after replacement, so inspect the file before retrying.
     pub fn save(&mut self) -> Result<(), SaveError> {
         if let Preservation::ReadOnly { issues } = &self.preservation {
             return Err(SaveError::ReadOnly(issues.clone()));
@@ -460,6 +484,8 @@ impl Vault {
         Ok(())
     }
 
+    // @see docs/specs/110-kdbx-storage/spec.md [FR-4]
+    // @see docs/specs/110-kdbx-storage/design.md [DES-RECOVERY]
     /// Write the current model with its current credentials, retaining the original save baseline.
     pub(crate) fn save_recovery_copy(&self, target: &Path) -> Result<(), SaveError> {
         if let Preservation::ReadOnly { issues } = &self.preservation {
@@ -497,6 +523,8 @@ impl Vault {
         })
     }
 
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-4]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
     /// Lock the vault: drop the decrypted database and the master password.
     pub fn lock(self) {
         drop(self);
@@ -508,6 +536,8 @@ mod tests {
     use super::*;
     use crate::save::Fault;
 
+    // @see docs/specs/110-kdbx-storage/spec.md [FR-4]
+    // @see docs/specs/110-kdbx-storage/design.md [DES-RECOVERY]
     #[cfg(unix)]
     #[test]
     fn recovery_faults_distinguish_before_and_after_publication() {
@@ -554,6 +584,8 @@ mod tests {
         ));
     }
 
+    // @see docs/specs/110-kdbx-storage/spec.md [FR-2]
+    // @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
     #[test]
     fn fault_before_rename_leaves_original_intact_and_cleans_up() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kdbx/interop-sample.kdbx");
@@ -581,13 +613,13 @@ mod tests {
         assert_ne!(fs::read(&path).expect("read"), original);
     }
 
+    // @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+    // @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
     /// The `keepass` crate can't write KDBX 3, so a KDBX 3 file that holds data the KDBX 4
     /// writer would drop can't be built here. The guard only compares the file's inner XML
     /// with what the writer would produce from the model, so the same situation is made by
     /// taking a real KDBX 3.1 file (written by KeePassXC) and removing data from the loaded
     /// model: the file then holds something the upgraded vault no longer has.
-    ///
-    /// @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-11]
     #[test]
     fn upgrading_a_kdbx3_file_that_would_lose_data_is_refused_and_it_stays_kdbx3() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kdbx/kdbx31-attachment.kdbx");
@@ -636,6 +668,8 @@ mod tests {
         }
     }
 
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
     #[test]
     fn failed_save_after_key_change_keeps_the_old_key_working_and_a_retry_uses_the_new_one() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kdbx/interop-sample.kdbx");

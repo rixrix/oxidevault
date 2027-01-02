@@ -1,5 +1,7 @@
 //! The Browsers tab: a table of the browsers this computer has, and the ones it does not
 //! have under a collapsed **Not installed** group, so the list shows what can be acted on.
+// @see docs/specs/300-local-access/spec.md [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _};

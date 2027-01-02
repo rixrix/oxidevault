@@ -10,9 +10,8 @@
 //! Optionally the file being replaced is first copied, as it is (still encrypted), to
 //! `<stem>.old.kdbx` beside it: one backup, replaced by the next save, with the vault's
 //! permissions. If the backup can't be made the save stops before the vault is touched.
-//!
-//! @see docs/specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md [FR-6] [DES-SAVE]
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [DES-API]
+//! @see docs/specs/110-kdbx-storage/spec.md [FR-2] [NFR-1]
+//! @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -30,12 +29,16 @@ pub(crate) enum Fault {
     AfterCreate,
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-3]
+// @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
 /// Where the backup of `target` goes: `work.kdbx` becomes `work.old.kdbx` in the same folder.
 pub(crate) fn backup_path(target: &Path) -> Option<PathBuf> {
     let stem = target.file_stem()?.to_string_lossy();
     Some(target.with_file_name(format!("{stem}.old.kdbx")))
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-3]
+// @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
 /// Write `previous` (the encrypted file about to be replaced) to the backup path: temp file in
 /// the same folder, synced, same permissions as `target`, then renamed over any older backup.
 fn write_backup(target: &Path, previous: &[u8]) -> Result<(), SaveError> {
@@ -55,6 +58,8 @@ fn write_backup(target: &Path, previous: &[u8]) -> Result<(), SaveError> {
     Ok(())
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-2]
+// @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
 /// Replace `target` with `bytes`. With `backup_of` set to the file's current contents, those
 /// are saved as the backup first (just before the rename, after `bytes` has been verified).
 pub(crate) fn replace_atomically(
@@ -108,6 +113,8 @@ pub(crate) fn replace_atomically(
     Ok(())
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-4]
+// @see docs/specs/110-kdbx-storage/design.md [DES-RECOVERY]
 /// Write a brand-new vault file. Same temp-file, sync and read-back steps as
 /// [`replace_atomically`], but the final step refuses to replace anything: if `target` exists
 /// (even if it appears while we write) nothing is changed and `AlreadyExists` is returned.

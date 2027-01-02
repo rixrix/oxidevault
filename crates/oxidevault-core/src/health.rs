@@ -1,4 +1,6 @@
 //! Read-only password health analysis for an unlocked vault.
+//! @see docs/specs/150-vault-health/spec.md [FR-1] [NFR-1]
+//! @see docs/specs/150-vault-health/design.md [DES-OVR]
 
 use std::collections::HashMap;
 
@@ -57,6 +59,8 @@ pub struct HealthScan {
 const MAX_SCORED_CHARS: usize = 100;
 
 impl HealthScan {
+    // @see docs/specs/150-vault-health/spec.md [FR-1]
+    // @see docs/specs/150-vault-health/design.md [DES-OVR]
     pub(crate) fn new(vault: &Vault, as_of: Timestamp) -> Self {
         let active = active_entries(vault);
         let (reused, distinct_passwords) = password_reuse(&active);
@@ -91,6 +95,8 @@ impl HealthScan {
         Self { report, candidates }
     }
 
+    // @see docs/specs/150-vault-health/spec.md [FR-2]
+    // @see docs/specs/150-vault-health/design.md [DES-SCORE]
     /// Analyze candidates, dropping any remaining secrets if the caller cancels.
     pub fn finish(mut self, cancelled: impl Fn() -> bool) -> Option<HealthReport> {
         let mut estimates = HashMap::new();
@@ -113,6 +119,8 @@ fn scores_weak(password: &str) -> bool {
     matches!(zxcvbn::zxcvbn(password, &[]).score(), Score::Zero | Score::One)
 }
 
+// @see docs/specs/150-vault-health/spec.md [FR-2]
+// @see docs/specs/150-vault-health/design.md [DES-SCORE]
 /// True if the health report would list this password as weak: a nonempty password of at most 100
 /// characters that the estimator scores 0 or 1. Longer passwords are not rated, as in the report.
 /// Lets the entry view mark one entry without scanning the vault.
@@ -137,6 +145,8 @@ fn finding(entry: &EntryRef<'_>) -> HealthEntry {
     }
 }
 
+// @see docs/specs/150-vault-health/spec.md [FR-1]
+// @see docs/specs/150-vault-health/design.md [DES-OVR]
 /// Find reused passwords and count distinct passwords using the same scope and comparison.
 fn password_reuse(active: &[EntryRef<'_>]) -> (Vec<HealthEntry>, usize) {
     let passwords = active.iter().filter(|entry| entry.quality_check).filter_map(|entry| {
@@ -160,6 +170,8 @@ mod tests {
     use crate::model::{Credentials, EntryEdit};
     use crate::{SecretString, groups};
 
+    // @see docs/specs/150-vault-health/spec.md [FR-2]
+    // @see docs/specs/150-vault-health/design.md [DES-SCORE]
     #[test]
     fn one_password_is_rated_by_the_rule_the_report_uses() {
         assert!(is_weak_password("password123"));
@@ -171,6 +183,8 @@ mod tests {
         );
     }
 
+    // @see docs/specs/150-vault-health/spec.md [FR-1]
+    // @see docs/specs/150-vault-health/design.md [DES-OVR]
     #[test]
     fn reuse_reports_each_eligible_entry_and_leaves_the_vault_unchanged() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -268,6 +282,8 @@ mod tests {
         assert!(vault.is_dirty(), "the report did not clear unsaved changes");
     }
 
+    // @see docs/specs/150-vault-health/spec.md [FR-3]
+    // @see docs/specs/150-vault-health/design.md [DES-OVR]
     #[test]
     fn expiry_checks_enabled_dates_and_persists_exclusions_across_reopen() {
         let dir = tempfile::tempdir().expect("tempdir");

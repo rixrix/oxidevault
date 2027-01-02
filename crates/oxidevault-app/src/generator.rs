@@ -7,8 +7,8 @@
 //! licence. Each word is drawn uniformly and independently, so a passphrase of `n` words carries
 //! `n * log2(list size)` bits; capitalising and the separator are fixed choices and add nothing.
 //!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-14] [DES-SEC]
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-9] [DES-UI]
+//! @see docs/specs/130-generation-and-totp/spec.md [FR-1]
+//! @see docs/specs/130-generation-and-totp/design.md [DES-OVR]
 
 use std::sync::LazyLock;
 
@@ -94,6 +94,8 @@ impl GeneratorOptions {
     }
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-1]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OVR]
 /// A random password of `options.length` (clamped to 4..=128) with at least one character from
 /// every selected class. `None` if no class is selected.
 pub fn generate(options: &GeneratorOptions) -> Option<String> {
@@ -148,6 +150,8 @@ pub fn bits_per_word() -> f64 {
     (word_list().len() as f64).log2()
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-1]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OVR]
 /// A passphrase of `options.words` (clamped to 3..=12) random words.
 pub fn generate_passphrase(options: &PassphraseOptions) -> String {
     let words = word_list();

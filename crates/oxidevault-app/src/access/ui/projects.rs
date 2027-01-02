@@ -8,6 +8,8 @@
 //!
 //! **Add project folder** takes one or several folders from the picker. Each is shown for
 //! confirmation, one at a time, and its template is read only after **Add**.
+// @see docs/specs/310-project-bindings/spec.md [FR-2] [FR-3]
+// @see docs/specs/310-project-bindings/design.md [DES-ADD]
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -237,6 +239,8 @@ impl Panel {
         cx.notify();
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-3]
+    // @see docs/specs/310-project-bindings/design.md [DES-BIND]
     pub(super) fn save_binding(&mut self, cx: &mut Context<Self>) {
         let Some(picker) = &self.picker else {
             return;

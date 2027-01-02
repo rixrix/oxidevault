@@ -1,6 +1,6 @@
 //! Entry history through the command interface.
-//!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-8] [DES-API]
+//! @see docs/specs/120-entries/spec.md [FR-3]
+//! @see docs/specs/120-entries/design.md [DES-HISTORY]
 
 mod common;
 
@@ -41,6 +41,8 @@ fn history(service: &mut VaultService, id: EntryId) -> Vec<HistoryItem> {
     }
 }
 
+// @see docs/specs/120-entries/spec.md [FR-3]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 fn version(service: &mut VaultService, id: EntryId, index: usize) -> Result<EntryDetail, VaultError> {
     match service.execute(Command::HistoryVersion { id, index })? {
         Outcome::Entry(d) => Ok(*d),
@@ -61,6 +63,8 @@ fn save(service: &mut VaultService) {
     assert!(matches!(service.execute(Command::Save).expect("save"), Outcome::Saved));
 }
 
+// @see docs/specs/120-entries/spec.md [FR-3]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 #[test]
 fn lists_the_versions_stored_in_the_vault() {
     let mut service = unlock(&fixture("interop-sample.kdbx"));
@@ -81,6 +85,8 @@ fn lists_the_versions_stored_in_the_vault() {
     assert_ne!(detail(&mut service, id).password.as_str(), "fixture-password-v1");
 }
 
+// @see docs/specs/120-entries/spec.md [FR-3]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 #[test]
 fn an_entry_without_history_lists_nothing_and_a_bad_index_is_invalid() {
     let mut service = unlock(&fixture("interop-sample.kdbx"));
@@ -96,6 +102,8 @@ fn an_entry_without_history_lists_nothing_and_a_bad_index_is_invalid() {
     assert!(history(&mut service, other).is_empty());
 }
 
+// @see docs/specs/120-entries/spec.md [FR-3]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 #[test]
 fn each_edit_adds_one_version_and_indexes_match_between_list_and_version() {
     let (_dir, path) = scratch_copy("interop-sample.kdbx");
@@ -127,6 +135,8 @@ fn each_edit_adds_one_version_and_indexes_match_between_list_and_version() {
     assert_eq!(detail(&mut service, id).password.as_str(), "third-pw");
 }
 
+// @see docs/specs/120-entries/spec.md [FR-3]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 #[test]
 fn restore_makes_the_version_current_and_files_the_replaced_one() {
     let (_dir, path) = scratch_copy("interop-sample.kdbx");
@@ -190,6 +200,8 @@ fn restore_makes_the_version_current_and_files_the_replaced_one() {
     assert_eq!(reopened.history_len, len + 1);
 }
 
+// @see docs/specs/120-entries/spec.md [FR-3]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 #[test]
 fn restore_covers_fields_tags_expiry_and_attachments() {
     let (_dir, path) = scratch_copy("interop-sample.kdbx");
@@ -249,6 +261,8 @@ fn restore_covers_fields_tags_expiry_and_attachments() {
     assert_eq!(reopened.attachments, original.attachments);
 }
 
+// @see docs/specs/120-entries/spec.md [FR-3]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 #[test]
 fn history_commands_on_unknown_entries_fail_cleanly() {
     let mut service = unlock(&fixture("interop-sample.kdbx"));
@@ -267,6 +281,8 @@ fn history_commands_on_unknown_entries_fail_cleanly() {
     ));
 }
 
+// @see docs/specs/120-entries/spec.md [FR-3]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 #[test]
 fn history_versions_never_expose_secrets_in_debug_output() {
     let mut service = unlock(&fixture("interop-sample.kdbx"));
@@ -275,6 +291,8 @@ fn history_versions_never_expose_secrets_in_debug_output() {
     assert!(!format!("{old:?}").contains("fixture-password-v1"));
 }
 
+// @see docs/specs/120-entries/spec.md [FR-3]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 #[test]
 fn restore_needs_a_writable_vault() {
     let mut service = unlock(&fixture("kdbx31-minimal.kdbx"));
@@ -285,6 +303,8 @@ fn restore_needs_a_writable_vault() {
     assert!(matches!(err, VaultError::ReadOnly), "{err:?}");
 }
 
+// @see docs/specs/120-entries/spec.md [FR-3]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 /// KDBX stores history oldest first and KeePassXC trims from the front, so the version an
 /// edit replaces must be filed at the END of the stored history.
 #[test]

@@ -8,6 +8,8 @@ OxideVault is an open-source desktop password manager for local KDBX vaults on m
 
 ## Features
 
+The [feature index](../README.md) connects requirements to designs, implementation and tests. Start with [vault lifecycle](../100-vault-lifecycle/spec.md), [desktop navigation](../210-search-and-navigation/spec.md) or the [Local Access preview](../300-local-access/spec.md).
+
 The [feature table](../../../README.md#features) describes what users can do and which features are in preview.
 
 - **Vault management.** Create, unlock, switch, and back up local vaults. Recover conflicting edits into a separate encrypted file.

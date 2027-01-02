@@ -28,6 +28,8 @@
 //! The master password is read from the first line of stdin. `--key-file <path>` may be given to
 //! any command. Writes print `saved` after a successful save (`new` prints it after creating the
 //! file). Secrets are never taken from argv or printed (the TOTP code of `totp` is the only exception).
+//! @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+//! @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 #![allow(
     clippy::print_stdout,
     clippy::print_stderr,
@@ -60,6 +62,8 @@ fn main() -> ExitCode {
     }
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 fn run(raw: &[String], lines: &mut impl Iterator<Item = std::io::Result<String>>) -> Result<(), String> {
     let mut args = raw.to_vec();
     let key_file = take_opt(&mut args, "--key-file")?.map(PathBuf::from);
@@ -79,6 +83,8 @@ fn run(raw: &[String], lines: &mut impl Iterator<Item = std::io::Result<String>>
     }
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 /// `ov new <vault> <name>`: the vault file must not exist yet; the credentials come from stdin
 /// line 1 and `--key-file`.
 fn create_vault(path: &str, args: &[String], creds: Credentials) -> Result<(), String> {
@@ -151,6 +157,8 @@ fn legacy(
     }
 }
 
+// @see docs/specs/120-entries/spec.md [FR-1]
+// @see docs/specs/120-entries/design.md [DES-OVR]
 fn edit_login(
     vault: &mut Vault,
     args: &[String],
@@ -200,6 +208,8 @@ fn edit_login(
 
 // ---- write and read commands through the command interface (VaultService::execute) ----
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 fn service_command(
     cmd: &str,
     path: &str,

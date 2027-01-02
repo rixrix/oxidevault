@@ -8,8 +8,8 @@
 //! Every limit is checked while reading, not after: a file over 64 MiB, a zip entry that
 //! inflates past its declared size, more than 100,000 items or an attachment over 16 MiB is
 //! refused or skipped, whatever the file claims about itself.
-//!
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-1] [FR-2] [FR-3] [FR-4] [NFR-2] [NFR-3] [DES-API]
+//! @see docs/specs/140-import-export/spec.md [FR-1] [NFR-1]
+//! @see docs/specs/140-import-export/design.md [DES-OVR]
 
 mod bitwarden;
 mod common;
@@ -116,6 +116,8 @@ pub(crate) struct Parsed {
     pub(crate) warnings: Vec<String>,
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 /// Work out the format from the file's content (the file name only breaks ties for CSV).
 pub fn detect_format(path: &Path) -> Result<ImportFormat, ImportError> {
     if common::is_zip(path)? {
@@ -134,12 +136,16 @@ pub fn detect_format(path: &Path) -> Result<ImportFormat, ImportError> {
     }
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 /// The header row of a CSV export, for building a [`CsvMapping`].
 pub fn csv_headers(path: &Path) -> Result<Vec<String>, ImportError> {
     let bytes = common::read_file(path)?;
     tabular::headers(common::strip_bom(&bytes))
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 /// Parse an export file. `mapping` is required for [`ImportFormat::GenericCsv`] and ignored otherwise.
 pub fn read_export(path: &Path, format: ImportFormat, mapping: Option<&CsvMapping>) -> Result<ImportPlan, ImportError> {
     let parsed = match format {

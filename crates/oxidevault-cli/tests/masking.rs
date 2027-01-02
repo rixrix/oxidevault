@@ -2,8 +2,8 @@
 //! signals and statuses pass, and what happens when output cannot be written. The real
 //! program runs against a scripted desktop, on pipes and on a pseudo-terminal. Every value
 //! is synthetic.
-//!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [NFR-1] [DES-LAUNCH] [DES-API] [DES-SEC] [DES-ERR]
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-6] [NFR-2]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-MASK]
 
 #![cfg(target_os = "macos")]
 
@@ -379,6 +379,8 @@ fn alive(pid: &str) -> bool {
     }
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-6] [NFR-2]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-MASK]
 /// A successful supervised request still has one approval, preserves the exit
 /// status and keeps both streams masked.
 #[test]
@@ -432,6 +434,8 @@ fn losing_the_launcher_cancels_the_pending_request() -> io::Result<()> {
     Ok(())
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-6] [NFR-2]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-MASK]
 /// A host can kill the CLI without letting it forward a signal. Neither member of
 /// this group writes output or accepts TERM. Both have their own finite safety bound.
 #[test]
@@ -931,6 +935,8 @@ fn a_writer_closing_just_before_cutoff_keeps_its_last_line() -> io::Result<()> {
     Ok(())
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-6] [NFR-2]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-MASK]
 /// A cut is not EOF. The remaining bytes could be the beginning of the bound value.
 #[test]
 fn an_abandoned_stream_does_not_flush_a_partial_match() -> io::Result<()> {

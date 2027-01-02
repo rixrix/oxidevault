@@ -1,4 +1,6 @@
 //! Git's credential stream is separate from CLI output and diagnostics.
+// @see docs/specs/420-git-helper/spec.md [FR-3] [FR-4] [NFR-1]
+// @see docs/specs/420-git-helper/design.md [DES-REQUEST] [DES-REPLY]
 use std::io::{self, Read, Write};
 
 use oxidevault_access::protocol::{Operation, Request, ResultBody};
@@ -8,6 +10,8 @@ use crate::{Failure, client};
 
 const LIMIT: usize = 64 * 1024;
 
+// @see docs/specs/420-git-helper/spec.md [FR-3] [NFR-1]
+// @see docs/specs/420-git-helper/design.md [DES-REQUEST]
 // Git may keep its end open while waiting for the answer. Do not wait for EOF.
 // Use one allocation so growing a buffer cannot leave a stale copy of a field.
 fn record(mut source: impl Read) -> Option<Zeroizing<Vec<u8>>> {
@@ -30,6 +34,8 @@ fn record(mut source: impl Read) -> Option<Zeroizing<Vec<u8>>> {
     None
 }
 
+// @see docs/specs/420-git-helper/spec.md [FR-3] [NFR-1]
+// @see docs/specs/420-git-helper/design.md [DES-REQUEST]
 fn parse(bytes: &[u8]) -> Option<(Operation, Option<&str>)> {
     let fields = std::str::from_utf8(bytes).ok()?.strip_suffix('\n')?;
     let input = fields.strip_suffix('\n').unwrap_or(fields);
@@ -70,6 +76,8 @@ fn safe(field: &str) -> bool {
     !field.is_empty() && !field.chars().any(char::is_control)
 }
 
+// @see docs/specs/420-git-helper/spec.md [FR-3] [FR-4] [NFR-1]
+// @see docs/specs/420-git-helper/design.md [DES-REPLY]
 pub(super) fn helper(get: bool, out: &mut impl Write) -> Result<(), Failure> {
     let Some(bytes) = record(io::stdin().lock()) else {
         return Ok(());
@@ -106,6 +114,8 @@ pub(super) fn helper(get: bool, out: &mut impl Write) -> Result<(), Failure> {
 mod tests {
     use super::*;
 
+    // @see docs/specs/420-git-helper/spec.md [FR-3] [NFR-1]
+    // @see docs/specs/420-git-helper/design.md [DES-REQUEST]
     #[test]
     fn bounded_records_require_an_end_and_reject_extra_fields() {
         let header = b"protocol=https\nhost=example.test\nstate[]=";

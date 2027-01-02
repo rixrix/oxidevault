@@ -1,5 +1,10 @@
 //! Real Chromium action, built Chromium extension output, compiled native host, protected local IPC,
 //! GPUI controls and one synthetic KDBX. The browser and app each get a temporary profile.
+//!
+//! @see docs/specs/430-browser-fill/spec.md [FR-1]
+//! @see docs/specs/430-browser-fill/design.md [DES-OVR]
+//! @see docs/specs/430-browser-fill/spec.md [FR-4] [FR-5]
+//! @see docs/specs/430-browser-fill/design.md [DES-DELIVERY]
 #![cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
 
 #[path = "support/access_flow.rs"]
@@ -119,6 +124,8 @@ fn client_binary(workspace: &Path, variable: &str, name: &str) -> PathBuf {
         .unwrap_or_else(|_| panic!("missing test binary at {}", path.display()))
 }
 
+// @see docs/specs/430-browser-fill/spec.md [FR-4] [FR-5]
+// @see docs/specs/430-browser-fill/design.md [DES-DELIVERY]
 #[gpui::test]
 #[ignore = "requires Playwright Chromium, OpenSSL, the built Chromium extension, a compiled native host and local IPC"]
 fn browser_fills_once_through_the_desktop(cx: &mut TestAppContext) {
@@ -448,12 +455,16 @@ fn leak_matrix(browser_name: &str, cx: &mut TestAppContext) {
     assert_eq!(fs::read(path).expect("vault after the matrix"), before);
 }
 
+// @see docs/specs/430-browser-fill/spec.md [FR-4] [FR-5]
+// @see docs/specs/430-browser-fill/design.md [DES-DELIVERY]
 #[gpui::test]
 #[ignore = "requires Playwright Chromium, OpenSSL, the built Chromium extension, a compiled native host and terminal client"]
 fn chromium_leak_matrix_through_the_desktop(cx: &mut TestAppContext) {
     leak_matrix("chromium", cx);
 }
 
+// @see docs/specs/430-browser-fill/spec.md [FR-4] [FR-5]
+// @see docs/specs/430-browser-fill/design.md [DES-DELIVERY]
 #[gpui::test]
 #[ignore = "requires Firefox 153 or later, OpenSSL, the built Firefox extension, a compiled native host and terminal client"]
 fn firefox_leak_matrix_through_the_desktop(cx: &mut TestAppContext) {

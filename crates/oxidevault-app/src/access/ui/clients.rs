@@ -1,4 +1,8 @@
 //! The Clients tab: one table of paired terminals and browsers, with a single action column.
+// @see docs/specs/300-local-access/spec.md [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
+// @see docs/specs/320-approvals/spec.md [FR-5]
+// @see docs/specs/320-approvals/design.md [DES-LIMIT]
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _};
@@ -57,14 +61,14 @@ pub(super) enum Upkeep {
     Unknown,
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
 /// Classify one client. `shown` is the newest request the history on screen names, which is
 /// taken with the record's own last request, whichever is later.
 ///
 /// Only a request the record shows, or a complete record, can make a client unused. Trimming
 /// drops the oldest records first, so the newest request survives it: a client whose newest
 /// request is older than the window is unused whatever was trimmed.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-34] [DES-DESKTOP]
 pub(super) fn upkeep(client: &ClientRow, shown: Option<&str>, now: jiff::Timestamp) -> Upkeep {
     let cutoff = now.as_second().saturating_sub(UNUSED_SECONDS);
     let parse = |text: &str| text.parse::<jiff::Timestamp>().map(jiff::Timestamp::as_second);
@@ -288,6 +292,8 @@ impl Panel {
             )
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-5]
+    // @see docs/specs/320-approvals/design.md [DES-LIMIT]
     /// **Resume** on a paused client. The rate limit and the next denial still count.
     fn resume_control(&self, index: usize, client: &ClientRow, cx: &Context<Self>) -> Option<AnyElement> {
         client.pause?;
@@ -309,10 +315,10 @@ impl Panel {
         )
     }
 
+    // @see docs/specs/300-local-access/spec.md [FR-2]
+    // @see docs/specs/300-local-access/design.md [DES-PAIR]
     /// One button for each use this terminal's pairing does not have. A pairing with none
     /// set offers both. Either way the next request asks again, so nothing is confirmed first.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-SEC]
     fn use_controls(&self, index: usize, client: &ClientRow, cx: &Context<Self>) -> Vec<AnyElement> {
         if client.role != Role::Terminal {
             return Vec::new();

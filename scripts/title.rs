@@ -1,5 +1,7 @@
 #!/usr/bin/env rust-script
 //! Apply one title policy to local messages, PR titles and the actual commits in a PR.
+//! @see docs/specs/500-desktop-distribution/spec.md [NFR-1]
+//! @see docs/specs/500-desktop-distribution/design.md [DES-OVR]
 #![forbid(unsafe_code)]
 #![allow(clippy::print_stdout, reason = "Report the release signal to the contributor")]
 
@@ -10,6 +12,8 @@ use std::process::Command;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
+// @see docs/specs/500-desktop-distribution/spec.md [NFR-1]
+// @see docs/specs/500-desktop-distribution/design.md [DES-OVR]
 fn validate(message: &str) -> Result<&'static str> {
     let title = message.trim_end_matches(['\r', '\n']);
     if title.chars().any(char::is_control) {
@@ -49,6 +53,8 @@ fn validate(message: &str) -> Result<&'static str> {
     Ok(if breaking { "major" } else { impact })
 }
 
+// @see docs/specs/500-desktop-distribution/spec.md [NFR-1]
+// @see docs/specs/500-desktop-distribution/design.md [DES-OVR]
 fn check_pr() -> Result<()> {
     let impact = validate(&env::var("PR_TITLE")?)?;
     println!("PR title release signal: {impact}");

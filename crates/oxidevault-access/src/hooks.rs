@@ -1,5 +1,8 @@
 //! Minimal input shared by the observed Claude Code and Codex command hooks.
 //! Ignore unrelated host metadata without retaining or rendering it.
+// @see docs/specs/410-agent-tools/spec.md [FR-3]
+// @see docs/specs/410-agent-tools/design.md [DES-COMMAND]
+
 use std::fmt;
 use std::marker::PhantomData;
 
@@ -10,6 +13,8 @@ use zeroize::Zeroizing;
 /// Upper bound for the complete UTF-8 envelope, including whitespace.
 pub const EVENT_LIMIT: usize = 1024 * 1024;
 
+// @see docs/specs/410-agent-tools/spec.md [FR-3]
+// @see docs/specs/410-agent-tools/design.md [DES-COMMAND]
 /// Return only a proposed Bash command from a single PreToolUse event. Any other
 /// event or decoding error is a refusal. The caller must still check the command.
 pub fn command(input: &[u8]) -> Option<Zeroizing<String>> {

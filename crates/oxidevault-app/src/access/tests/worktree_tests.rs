@@ -1,4 +1,7 @@
 //! Exercise the same two project cards a paired setup client sees.
+// @see docs/specs/310-project-bindings/spec.md [FR-4]
+// @see docs/specs/310-project-bindings/design.md [DES-COPY]
+
 use super::*;
 
 pub(super) fn linked(d: &Desk, name: &str) -> PathBuf {
@@ -101,6 +104,8 @@ fn worktree_copy_never_falls_back_from_named_default(cx: &mut TestAppContext) {
     );
 }
 
+// @see docs/specs/310-project-bindings/spec.md [FR-4]
+// @see docs/specs/310-project-bindings/design.md [DES-COPY]
 #[gpui::test]
 fn worktree_copy_refusal_changes_and_failed_append_preserve_the_added_folder(cx: &mut TestAppContext) {
     let (mut d, pair) = Desk::ready(cx);

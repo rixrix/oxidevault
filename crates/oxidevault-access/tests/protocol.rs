@@ -1,4 +1,6 @@
 //! Round-trip and rejected-frame evidence for version 4 of the local protocol.
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 
 use std::collections::BTreeMap;
 use std::io::{self, Cursor, ErrorKind, Read};
@@ -95,6 +97,8 @@ fn handshake_and_metadata_round_trip() -> io::Result<()> {
     Ok(())
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 #[test]
 fn rejects_ambiguous_unknown_or_secret_bearing_inputs() {
     for payload in [

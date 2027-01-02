@@ -1,6 +1,9 @@
 //! Exercise attended approval and cancellation through the desktop controls and a real local socket.
 //!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-3] [FR-7] [DES-SESSION]
+//! @see docs/specs/300-local-access/spec.md [FR-2]
+//! @see docs/specs/300-local-access/design.md [DES-PAIR]
+//! @see docs/specs/320-approvals/spec.md [FR-4]
+//! @see docs/specs/320-approvals/design.md [DES-LOCK]
 #![cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
 
 use sha2::{Digest as _, Sha256};
@@ -58,6 +61,8 @@ fn confirm(runtime: PathBuf) -> thread::JoinHandle<io::Result<Outcome>> {
     })
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
 #[gpui::test]
 fn pairing_requires_a_desktop_decision_and_lock_removes_the_endpoint(cx: &mut TestAppContext) {
     let _guard = PREFS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -473,6 +478,8 @@ fn finish_cli(child: &mut Child, cx: &mut VisualTestContext) -> Option<i32> {
     panic!("CLI did not complete");
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-LOCK]
 #[gpui::test]
 fn idle_suspends_external_access_while_unsaved_work_survives(cx: &mut TestAppContext) {
     let _guard = PREFS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -869,6 +876,8 @@ fn one_pair_holds_one_pending_approval_across_its_connections_over_the_real_sock
     );
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-5]
+// @see docs/specs/410-agent-tools/design.md [DES-EXACT]
 #[gpui::test]
 fn exact_scan_needs_one_decision_and_copies_only_the_current_report_until_dismissal_or_lock(cx: &mut TestAppContext) {
     let _guard = PREFS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

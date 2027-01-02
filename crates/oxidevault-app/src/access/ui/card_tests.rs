@@ -4,8 +4,8 @@
 //! are driven against the real desktop in `tests/local_access_screen.rs`.
 //!
 //! Every name, path and entry here is synthetic, and no field value exists in this file.
-//!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-13] [FR-14] [FR-17] [FR-18] [DES-SCREENS] [DES-GRANT] [DES-MULTI]
+// @see docs/specs/320-approvals/spec.md [FR-1] [FR-2]
+// @see docs/specs/320-approvals/design.md [DES-OVR]
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -200,7 +200,9 @@ fn entry_id(n: u128) -> EntryId {
         .expect("synthetic id")
 }
 
-/// [FR-14] criterion 1: a description list, then a table of key and source. Program,
+// @see docs/specs/320-approvals/spec.md [FR-1]
+// @see docs/specs/320-approvals/design.md [DES-OVR]
+/// A description list, then a table of key and source. Program,
 /// arguments and project are whole, wrap instead of being cut off, and stay escaped.
 #[gpui::test]
 fn the_run_card_is_a_description_list_then_a_key_table_with_whole_wrapping_escaped_values(cx: &mut TestAppContext) {
@@ -262,7 +264,9 @@ fn the_run_card_is_a_description_list_then_a_key_table_with_whole_wrapping_escap
     );
 }
 
-/// [FR-18] criterion 2: Deny, Allow for… and Allow once, with Allow once the only filled
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
+/// Deny, Allow for… and Allow once, with Allow once the only filled
 /// button. Allow for… lists the four times and Custom…, and nothing is chosen in advance.
 #[gpui::test]
 fn the_run_card_offers_deny_allow_for_and_allow_once_and_preselects_no_time(cx: &mut TestAppContext) {
@@ -361,6 +365,8 @@ fn custom_takes_a_number_and_a_unit_and_refuses_a_time_outside_five_minutes_to_t
     assert_eq!(*log.borrow(), ["allow-for 5400 false"]);
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-1]
+// @see docs/specs/320-approvals/design.md [DES-OVR]
 /// Criterion 2: neither allow action accepts input for 500 ms, in the view; the desktop holds
 /// the same guard where the action is handled.
 #[gpui::test]
@@ -412,7 +418,9 @@ fn the_timed_action_is_absent_with_its_reason_when_the_grant_cap_is_reached(cx: 
     assert!(shown("access-allow-for-absent", cx));
 }
 
-/// [FR-18] criterion 3: the box is unticked, names the keys that stay available, and the card
+// @see docs/specs/320-approvals/spec.md [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-LOCK]
+/// The box is unticked, names the keys that stay available, and the card
 /// says when the grant would end at the lock, with the idle lock time.
 #[gpui::test]
 fn the_keep_box_is_unticked_names_the_keys_and_the_card_says_when_a_grant_ends_at_lock(cx: &mut TestAppContext) {
@@ -454,7 +462,9 @@ fn the_keep_box_is_unticked_names_the_keys_and_the_card_says_when_a_grant_ends_a
     assert!(warning.contains("30 minutes"), "{warning}");
 }
 
-/// [FR-18] criterion 6: a fill card, a pairing card and a workflow-status card never offer a
+// @see docs/specs/320-approvals/spec.md [FR-6]
+// @see docs/specs/320-approvals/design.md [DES-SCOPE]
+/// A fill card, a pairing card and a workflow-status card never offer a
 /// time. The fill card lists its entries as a single-choice list with a mark, and Allow once
 /// says why it waits.
 #[gpui::test]
@@ -494,7 +504,9 @@ fn no_card_but_a_run_offers_a_timed_action_and_the_fill_card_is_a_single_choice_
     }
 }
 
-/// [FR-18] criterion 7: every string on a grant row, none a value, and **Stop** on each row.
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
+/// Every string on a grant row, none a value, and **Stop** on each row.
 #[gpui::test]
 fn each_grant_row_has_stop_and_every_string_on_it_is_a_name_a_time_or_a_count(cx: &mut TestAppContext) {
     const MARKER: &str = "synthetic-marker-value";
@@ -564,7 +576,9 @@ fn git_card(path: Option<&str>) -> PromptSummary {
     }
 }
 
-/// [FR-10]: the card labels the host and the path as the requester's, names the source, says
+// @see docs/specs/420-git-helper/spec.md [FR-3]
+// @see docs/specs/420-git-helper/design.md [DES-REPLY]
+/// The card labels the host and the path as the requester's, names the source, says
 /// what it cannot verify and who receives the value, and offers no time.
 #[gpui::test]
 fn the_git_card_labels_what_the_requester_said_and_offers_one_answer_only(cx: &mut TestAppContext) {
@@ -622,7 +636,9 @@ fn git_state() -> ViewState {
     }
 }
 
-/// [FR-10]: each Git host is listed with its source and state, and is removed only after the
+// @see docs/specs/420-git-helper/spec.md [FR-3]
+// @see docs/specs/420-git-helper/design.md [DES-REPLY]
+/// Each Git host is listed with its source and state, and is removed only after the
 /// confirmation that names it.
 #[gpui::test]
 fn a_git_host_is_listed_with_its_state_and_removed_after_a_confirmation(cx: &mut TestAppContext) {
@@ -647,7 +663,9 @@ fn a_git_host_is_listed_with_its_state_and_removed_after_a_confirmation(cx: &mut
     assert_eq!(*log.borrow(), ["remove-git-host g2 git.example.com:443"]);
 }
 
-/// [FR-10]: the form takes a host, an entry and a field, says what is missing, refuses a
+// @see docs/specs/420-git-helper/spec.md [FR-3]
+// @see docs/specs/420-git-helper/design.md [DES-REPLY]
+/// The form takes a host, an entry and a field, says what is missing, refuses a
 /// duplicate in any case and keeps a named port apart.
 #[gpui::test]
 fn the_git_host_form_says_what_is_missing_and_refuses_a_duplicate(cx: &mut TestAppContext) {
@@ -732,7 +750,9 @@ fn bind_state(root: &str) -> ViewState {
     }
 }
 
-/// [FR-13] [FR-17] criterion 8: entry, field and use as three labelled steps and a one-line
+// @see docs/specs/310-project-bindings/spec.md [FR-3]
+// @see docs/specs/310-project-bindings/design.md [DES-BIND]
+/// Entry, field and use as three labelled steps and a one-line
 /// summary. A suggestion fills the steps and saves nothing until **Save binding**.
 #[gpui::test]
 fn the_bind_panel_has_three_labelled_steps_a_summary_and_a_suggestion_that_saves_nothing(cx: &mut TestAppContext) {
@@ -802,7 +822,9 @@ fn the_bind_panel_has_three_labelled_steps_a_summary_and_a_suggestion_that_saves
     assert_eq!(*log.borrow(), ["bind mail_token Password"]);
 }
 
-/// [FR-17] criterion 10: **Pause** on the header and **Pause project** on a row, each with a
+// @see docs/specs/310-project-bindings/spec.md [FR-3]
+// @see docs/specs/310-project-bindings/design.md [DES-BIND]
+/// **Pause** on the header and **Pause project** on a row, each with a
 /// visible paused state and a **Resume** action.
 #[gpui::test]
 fn pause_and_pause_project_show_a_paused_state_and_a_resume_action(cx: &mut TestAppContext) {
@@ -850,7 +872,9 @@ fn pause_and_pause_project_show_a_paused_state_and_a_resume_action(cx: &mut Test
     assert_eq!(log.borrow()[3], "resume");
 }
 
-/// [DES-UX]: the cards and the bind panel are built from the components of the table, and each
+// @see docs/specs/320-approvals/spec.md [FR-1]
+// @see docs/specs/320-approvals/design.md [DES-OVR]
+/// The cards and the bind panel are built from the components of the table, and each
 /// substitution is the one the journal records. This reads the sources, so a component swapped
 /// for hand-built rows fails here.
 #[test]
@@ -957,7 +981,9 @@ fn a_window_activating_click_cannot_allow_or_choose_a_time(cx: &mut TestAppConte
     assert_eq!(*log.borrow(), ["allow-for 3600 false", "decide true"]);
 }
 
-/// [FR-20]: a new card puts the keyboard focus on **Deny**, so no allow control keeps the
+// @see docs/specs/320-approvals/spec.md [FR-1]
+// @see docs/specs/320-approvals/design.md [DES-OVR]
+/// A new card puts the keyboard focus on **Deny**, so no allow control keeps the
 /// focus of the card before it and Enter on a fresh card can only refuse.
 #[gpui::test]
 fn a_new_card_puts_the_focus_on_deny_so_no_allow_control_keeps_it(cx: &mut TestAppContext) {
@@ -983,7 +1009,9 @@ fn a_new_card_puts_the_focus_on_deny_so_no_allow_control_keeps_it(cx: &mut TestA
     );
 }
 
-/// [FR-20]: Enter on the card that has just appeared denies it and nothing else.
+// @see docs/specs/320-approvals/spec.md [FR-1]
+// @see docs/specs/320-approvals/design.md [DES-OVR]
+/// Enter on the card that has just appeared denies it and nothing else.
 #[gpui::test]
 fn enter_on_a_fresh_card_denies_it(cx: &mut TestAppContext) {
     let (_, log, cx) = open(plain_run(), cx);
@@ -1121,7 +1149,9 @@ fn long_request_keeps_decisions_reachable_across_resizes(cx: &mut TestAppContext
     assert_eq!(*log.borrow(), ["decide false"]);
 }
 
-/// [FR-20]: a card that arrives while the person types in a text field does not take the
+// @see docs/specs/320-approvals/spec.md [FR-1]
+// @see docs/specs/320-approvals/design.md [DES-OVR]
+/// A card that arrives while the person types in a text field does not take the
 /// focus from it. The conflict is settled in favour of the typing: the card waits for the
 /// pointer or Tab, and the half-second guard on Allow once still holds.
 #[gpui::test]
@@ -1268,7 +1298,9 @@ fn access_announcements_change_once_per_decision_and_stay_quiet_during_countdown
     });
 }
 
-/// [FR-32]: while a card is shown its buttons keep their bounds when a notice appears and
+// @see docs/specs/320-approvals/spec.md [FR-1]
+// @see docs/specs/320-approvals/design.md [DES-OVR]
+/// While a card is shown its buttons keep their bounds when a notice appears and
 /// goes, a second approval and a project request arrive, and the setup guide opens. At the
 /// smallest widths too, where a wrapped header or notice would show first.
 #[gpui::test]
@@ -1315,7 +1347,9 @@ fn a_cards_buttons_keep_their_bounds_through_a_notice_a_second_card_and_the_guid
     }
 }
 
-/// [FR-32]: when the first card is a project request, an approval that arrives later is
+// @see docs/specs/320-approvals/spec.md [FR-1]
+// @see docs/specs/320-approvals/design.md [DES-OVR]
+/// When the first card is a project request, an approval that arrives later is
 /// drawn below it, so the request's buttons do not move.
 #[gpui::test]
 fn a_later_approval_is_drawn_below_an_earlier_project_request(cx: &mut TestAppContext) {
@@ -1351,7 +1385,9 @@ fn a_later_approval_is_drawn_below_an_earlier_project_request(cx: &mut TestAppCo
     );
 }
 
-/// [FR-32] [FR-20]: choosing a login on a fill card moves neither Allow once nor Deny, and
+// @see docs/specs/320-approvals/spec.md [FR-6]
+// @see docs/specs/320-approvals/design.md [DES-SCOPE]
+/// Choosing a login on a fill card moves neither Allow once nor Deny, and
 /// a single matching login is chosen at once but still needs Allow once.
 #[gpui::test]
 fn choosing_a_login_moves_no_button_and_one_match_is_chosen_but_not_allowed(cx: &mut TestAppContext) {
@@ -1392,7 +1428,9 @@ fn choosing_a_login_moves_no_button_and_one_match_is_chosen_but_not_allowed(cx: 
     assert!(!shown("access-login-selected-0", cx) && !shown("access-login-selected-1", cx));
 }
 
-/// [FR-20]: with one match, only Allow once answers, with that login.
+// @see docs/specs/320-approvals/spec.md [FR-6]
+// @see docs/specs/320-approvals/design.md [DES-SCOPE]
+/// With one match, only Allow once answers, with that login.
 #[gpui::test]
 fn the_single_match_is_allowed_only_by_allow_once(cx: &mut TestAppContext) {
     let [_, mut one, _] = other_cards();
@@ -1418,7 +1456,9 @@ fn the_single_match_is_allowed_only_by_allow_once(cx: &mut TestAppContext) {
     assert_eq!(*seen.borrow(), Some((true, Some(entry_id(1)))));
 }
 
-/// [FR-32]: after a duration is chosen its confirm button is beside the choices and inside
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
+/// After a duration is chosen its confirm button is beside the choices and inside
 /// the window at the smallest sizes, and it is not the focused control.
 #[gpui::test]
 fn the_confirm_button_is_beside_the_choices_and_inside_the_smallest_window(cx: &mut TestAppContext) {
@@ -1599,8 +1639,10 @@ fn the_confirming_action_of_a_timed_approval_is_visible_without_scrolling(cx: &m
     assert!(shown("access-allow-for-title", cx) && shown("access-keep-keys", cx));
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-1]
+// @see docs/specs/320-approvals/design.md [DES-OVR]
 /// Only the visible card is drawn, but the count and a line under it tell the person how many
-/// requests wait. [FR-14]
+/// requests wait.
 #[gpui::test]
 fn requests_behind_the_visible_card_are_counted_and_named_under_it(cx: &mut TestAppContext) {
     let mut state = plain_run();
@@ -1631,7 +1673,9 @@ fn synthetic_repository(head: &str) -> (tempfile::TempDir, PathBuf) {
     (temp, root)
 }
 
-/// [FR-20]: a run card from a linked worktree names the worktree and branch, labelled as read
+// @see docs/specs/310-project-bindings/spec.md [FR-4]
+// @see docs/specs/310-project-bindings/design.md [DES-COPY]
+/// A run card from a linked worktree names the worktree and branch, labelled as read
 /// from the folder, and escapes what the folder says.
 #[gpui::test]
 fn a_run_card_shows_the_worktree_and_branch_read_from_the_folder_escaped(cx: &mut TestAppContext) {
@@ -1652,7 +1696,9 @@ fn a_run_card_shows_the_worktree_and_branch_read_from_the_folder_escaped(cx: &mu
     assert!(shown("approval-checkout", cx));
 }
 
-/// [FR-20]: a folder that is not a repository shows neither the worktree nor the branch, nor
+// @see docs/specs/310-project-bindings/spec.md [FR-4]
+// @see docs/specs/310-project-bindings/design.md [DES-COPY]
+/// A folder that is not a repository shows neither the worktree nor the branch, nor
 /// the label. The same for a malformed head and for a card that has no folder.
 #[gpui::test]
 fn a_folder_that_is_not_a_repository_shows_no_checkout_row(cx: &mut TestAppContext) {
@@ -1674,7 +1720,9 @@ fn a_folder_that_is_not_a_repository_shows_no_checkout_row(cx: &mut TestAppConte
     assert!(!shown("approval-checkout", cx), "a fill card has no folder");
 }
 
-/// [FR-20]: the row is there from the card's first frame, so it never moves a button later.
+// @see docs/specs/320-approvals/spec.md [FR-1]
+// @see docs/specs/320-approvals/design.md [DES-OVR]
+/// The row is there from the card's first frame, so it never moves a button later.
 #[gpui::test]
 fn the_checkout_row_is_in_the_first_frame_of_its_card(cx: &mut TestAppContext) {
     let (_keep, root) = synthetic_repository("ref: refs/heads/main\n");
@@ -1770,7 +1818,9 @@ fn pairing_comparison_requires_the_current_code_in_the_rendered_panel(cx: &mut T
     assert!(!matches("654321", cx));
 }
 
-/// [FR-34]: a pairing card says **Pair** and how long the pairing lasts, true of every
+// @see docs/specs/300-local-access/spec.md [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
+/// A pairing card says **Pair** and how long the pairing lasts, true of every
 /// browser. Run and fill cards keep **Allow once**. The client's label decides nothing.
 #[gpui::test]
 fn a_pairing_card_says_pair_and_how_long_it_lasts_and_the_other_cards_keep_allow_once(cx: &mut TestAppContext) {
@@ -1805,7 +1855,9 @@ fn a_pairing_card_says_pair_and_how_long_it_lasts_and_the_other_cards_keep_allow
     }
 }
 
-/// [FR-8]: every launch card says who works through the pairing and how the output is
+// @see docs/specs/300-local-access/spec.md [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
+/// Every launch card says who works through the pairing and how the output is
 /// protected, in one of four texts, and names a program that changed lately.
 #[gpui::test]
 fn a_run_card_says_whose_pairing_asks_and_how_output_is_protected(cx: &mut TestAppContext) {
@@ -1849,7 +1901,9 @@ fn a_run_card_says_whose_pairing_asks_and_how_output_is_protected(cx: &mut TestA
     }
 }
 
-/// [FR-8]: the pairing card names the use that **Pair** confirms.
+// @see docs/specs/300-local-access/spec.md [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
+/// The pairing card names the use that **Pair** confirms.
 #[gpui::test]
 fn a_pairing_card_names_the_use_it_confirms(cx: &mut TestAppContext) {
     use oxidevault_access::protocol::PairingUse;

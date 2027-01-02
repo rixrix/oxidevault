@@ -1,4 +1,6 @@
 //! Exercise Git's line protocol with a paired, isolated desktop fixture.
+// @see docs/specs/420-git-helper/spec.md [FR-1] [FR-2] [FR-3] [FR-4] [NFR-1]
+// @see docs/specs/420-git-helper/design.md [DES-OVR] [DES-REQUEST] [DES-REPLY]
 #![cfg(target_os = "macos")]
 
 #[path = "fixtures/harness.rs"]
@@ -11,6 +13,8 @@ use std::io;
 
 const VALID: &[u8] = b"protocol=https\nhost=Git.example.test:8443\npath=team/repo\n\n";
 
+// @see docs/specs/420-git-helper/spec.md [FR-3] [FR-4] [NFR-1]
+// @see docs/specs/420-git-helper/design.md [DES-REPLY]
 #[test]
 fn only_the_approved_get_releases_a_pair() -> io::Result<()> {
     let setup = Setup::new()?;
@@ -46,6 +50,8 @@ fn only_the_approved_get_releases_a_pair() -> io::Result<()> {
     Ok(())
 }
 
+// @see docs/specs/420-git-helper/spec.md [FR-3] [NFR-1]
+// @see docs/specs/420-git-helper/design.md [DES-REQUEST]
 #[test]
 fn real_git_can_close_the_helper_pipe_after_the_last_field() -> io::Result<()> {
     let setup = Setup::new()?;
@@ -86,6 +92,8 @@ fn real_git_can_close_the_helper_pipe_after_the_last_field() -> io::Result<()> {
     Ok(())
 }
 
+// @see docs/specs/420-git-helper/spec.md [FR-3] [FR-4] [NFR-1]
+// @see docs/specs/420-git-helper/design.md [DES-REPLY]
 #[test]
 fn existing_username_can_complete_a_password_only_response() -> io::Result<()> {
     let setup = Setup::new()?;
@@ -112,6 +120,8 @@ fn existing_username_can_complete_a_password_only_response() -> io::Result<()> {
     Ok(())
 }
 
+// @see docs/specs/420-git-helper/spec.md [FR-3] [NFR-1]
+// @see docs/specs/420-git-helper/design.md [DES-REQUEST]
 #[test]
 fn invalid_or_inert_inputs_never_connect() -> io::Result<()> {
     let setup = Setup::new()?;
@@ -142,6 +152,8 @@ fn invalid_or_inert_inputs_never_connect() -> io::Result<()> {
     Ok(())
 }
 
+// @see docs/specs/420-git-helper/spec.md [FR-3] [FR-4] [NFR-1]
+// @see docs/specs/420-git-helper/design.md [DES-REPLY]
 #[test]
 fn malformed_response_fields_never_reach_git() -> io::Result<()> {
     let setup = Setup::new()?;
@@ -166,6 +178,8 @@ fn malformed_response_fields_never_reach_git() -> io::Result<()> {
     Ok(())
 }
 
+// @see docs/specs/420-git-helper/spec.md [FR-1] [FR-2] [NFR-1]
+// @see docs/specs/420-git-helper/design.md [DES-OVR]
 #[test]
 fn setup_and_undo_share_only_the_repository_config() -> io::Result<()> {
     use std::path::Path;
@@ -301,6 +315,8 @@ fn setup_and_undo_share_only_the_repository_config() -> io::Result<()> {
     Ok(())
 }
 
+// @see docs/specs/420-git-helper/spec.md [FR-1] [FR-2] [NFR-1]
+// @see docs/specs/420-git-helper/design.md [DES-OVR]
 #[test]
 #[ignore = "requires macOS Git, OpenSSL, Python 3 and an available loopback socket"]
 fn https_push_reaches_only_the_bound_helper_and_undo_restores_both_checkouts() -> io::Result<()> {

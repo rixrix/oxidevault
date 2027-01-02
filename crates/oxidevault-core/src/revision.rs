@@ -5,8 +5,8 @@
 //! the group tree and everything a person can edit on it. It derives from vault content only,
 //! never from a counter in memory, so an unchanged entry has the same revision after a save,
 //! a lock and a reopen. Secret values are fed to the hasher by reference and never copied.
-//!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-SEC]
+//! @see docs/specs/320-approvals/spec.md [FR-3]
+//! @see docs/specs/320-approvals/design.md [DES-GRANT]
 
 use std::collections::HashMap;
 
@@ -81,6 +81,8 @@ impl Encoder {
     }
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 /// Compute the revision of an available entry at the supplied UTC time.
 ///
 /// Covers, in this order, after the domain label, the encoding version and the salt:
@@ -121,6 +123,8 @@ pub(crate) fn access_entry_revision(
     Ok(digest(&entry, salt, in_bin))
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 fn digest(entry: &EntryRef<'_>, salt: &[u8], in_bin: bool) -> AccessRevision {
     let mut e = Encoder(Sha256::new());
     e.bytes(DOMAIN);

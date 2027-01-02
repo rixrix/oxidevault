@@ -1,6 +1,6 @@
 //! Group tree, create, rename, move, delete and the recycle bin through the command interface.
-//!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-3] [FR-5]
+//! @see docs/specs/120-entries/spec.md [FR-2]
+//! @see docs/specs/120-entries/design.md [DES-TREE]
 
 mod common;
 
@@ -133,6 +133,8 @@ fn child<'a>(node: &'a GroupNode, name: &str) -> &'a GroupNode {
         .unwrap_or_else(|| panic!("no child {name}"))
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 #[test]
 fn tree_shows_groups_entry_counts_and_marks_no_bin_when_absent() {
     let mut service = unlock(&fixture("interop-sample.kdbx"));
@@ -144,6 +146,8 @@ fn tree_shows_groups_entry_counts_and_marks_no_bin_when_absent() {
     assert!(t.children.iter().all(|c| !c.is_recycle_bin));
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 #[test]
 fn create_rename_and_move_group_round_trip() {
     let (_dir, path) = scratch_copy("interop-sample.kdbx");
@@ -199,6 +203,8 @@ fn close_to_now(t: Option<chrono::NaiveDateTime>) -> bool {
     t.is_some_and(|t| (chrono::Utc::now().naive_utc() - t).num_seconds().abs() < 120)
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 #[test]
 fn group_operations_refuse_invalid_requests() {
     let mut service = unlock(&fixture("interop-sample.kdbx"));
@@ -270,6 +276,8 @@ fn group_operations_refuse_invalid_requests() {
     assert_eq!(child(&t, "Email").children.len(), 1);
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 #[test]
 fn delete_group_with_recycle_bin_disabled_records_every_object() {
     let (_dir, path) = scratch_copy("interop-sample.kdbx");
@@ -294,6 +302,8 @@ fn delete_group_with_recycle_bin_disabled_records_every_object() {
     assert!(raw.recycle_bin().is_none());
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 #[test]
 fn delete_group_with_recycle_bin_enabled_moves_it_into_the_bin() {
     let (_dir, path) = vault_with_recycle_bin();
@@ -339,6 +349,8 @@ fn delete_group_with_recycle_bin_enabled_moves_it_into_the_bin() {
     assert!(raw.deleted_objects.contains_key(&id.uuid()));
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 #[test]
 fn empty_recycle_bin_deletes_everything_in_it_but_keeps_the_bin() {
     let (_dir, path) = vault_with_recycle_bin();
@@ -371,6 +383,8 @@ fn empty_recycle_bin_deletes_everything_in_it_but_keeps_the_bin() {
     assert!(!raw.deleted_objects.contains_key(&keep.uuid()));
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 #[test]
 fn empty_recycle_bin_does_nothing_when_the_bin_is_disabled() {
     let mut service = unlock(&fixture("interop-sample.kdbx"));

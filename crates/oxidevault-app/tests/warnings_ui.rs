@@ -2,7 +2,10 @@
 //! backup preference. Kept in its own test binary because the preferences override is
 //! process-wide.
 //!
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [DES-UI]
+//! @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+//! @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
+//! @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+//! @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
 
 use std::path::{Path, PathBuf};
 
@@ -132,6 +135,8 @@ async fn kdbx40_notice_stays_hidden_for_a_vault_already_dismissed(cx: &mut TestA
     assert!(!notice(&session, cx));
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[gpui::test]
 async fn kdbx40_notice_goes_away_after_the_vault_is_saved(cx: &mut TestAppContext) {
     let s = scratch();
@@ -181,6 +186,10 @@ async fn settings_warn_about_weak_key_derivation_as_it_is_chosen(cx: &mut TestAp
     assert!(warnings(cx).is_empty());
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-2] [FR-3]
+// @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
+// @see docs/specs/220-preferences/spec.md [FR-1]
+// @see docs/specs/220-preferences/design.md [DES-WRITE]
 #[gpui::test]
 async fn backup_is_on_by_default_and_the_switch_turns_it_off(cx: &mut TestAppContext) {
     let s = scratch();

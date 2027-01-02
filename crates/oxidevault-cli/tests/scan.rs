@@ -1,4 +1,6 @@
 //! Offline checks with an isolated home and disposable Git index.
+// @see docs/specs/410-agent-tools/spec.md [FR-4] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-FILES]
 
 use std::fs;
 use std::path::Path;
@@ -36,6 +38,8 @@ fn scan(root: &Path, home: &Path, args: &[&str], code: i32) -> String {
     text
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-4] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-FILES]
 #[test]
 fn index_only_and_working_findings_stay_separate_and_read_only() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -117,6 +121,8 @@ fn bounded_inputs_escaped_paths_and_container_exclusions() {
     assert!(unknown.contains("unknown") && !unknown.contains("excluded"));
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-4] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-FILES]
 #[test]
 fn broken_index_is_incomplete() {
     let dir = tempfile::tempdir().unwrap();

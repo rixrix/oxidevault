@@ -26,6 +26,10 @@
 //! `grant` is an identifier the desktop makes up for its own history. It never appears
 //! in a protocol message, and no record holds enough to rebuild a grant: there is no
 //! field for a value, an entry title, a program, an argument or a template digest.
+// @see docs/specs/300-local-access/spec.md [FR-5] [NFR-1]
+// @see docs/specs/300-local-access/design.md [DES-STORE]
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 
 use std::fmt;
 
@@ -162,6 +166,8 @@ pub fn valid_grant_lifetime(seconds: u32) -> bool {
     (MIN_GRANT_LIFETIME..=MAX_GRANT_LIFETIME).contains(&seconds)
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 /// Uses a grant of `seconds` allows: 100 for each started 15 minutes, so 100 to 4,800.
 /// `None` for a lifetime that [`valid_grant_lifetime`] refuses.
 #[must_use]
@@ -252,10 +258,10 @@ pub enum GrantEndReason {
     HistoryWriteFailed,
     /// The person logged out of the operating system session.
     Logout,
+    // @see docs/specs/320-approvals/spec.md [FR-3]
+    // @see docs/specs/320-approvals/design.md [DES-GRANT]
     /// An entry the grant covers was moved, recycled, deleted or edited, or its revision
     /// could not be computed.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-DATA]
     EntryChanged,
 }
 

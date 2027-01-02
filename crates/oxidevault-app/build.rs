@@ -1,4 +1,6 @@
 //! Embed the Windows icon and file properties in the executable.
+//! @see docs/specs/500-desktop-distribution/spec.md [FR-1]
+//! @see docs/specs/500-desktop-distribution/design.md [DES-PACKAGE]
 
 use std::env;
 use std::error::Error;
@@ -6,6 +8,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
+// @see docs/specs/500-desktop-distribution/spec.md [FR-1]
+// @see docs/specs/500-desktop-distribution/design.md [DES-PACKAGE]
 fn main() -> Result<(), Box<dyn Error>> {
     if env::var("CARGO_CFG_TARGET_OS")?.as_str() != "windows" || env::var("CARGO_CFG_TARGET_ENV")?.as_str() != "msvc" {
         return Ok(());

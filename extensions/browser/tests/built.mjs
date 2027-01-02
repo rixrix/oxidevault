@@ -1,3 +1,5 @@
+// @see docs/specs/430-browser-fill/spec.md [FR-1] [FR-2] [FR-3] [FR-4] [NFR-1] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-OVR] [DES-FORM]
 // Helpers that load the built extension, never its TypeScript source. The background bundle
 // runs in an isolated context against a scripted browser API, so a test sees the same code a
 // browser would load.
@@ -62,6 +64,8 @@ function area(log, name) {
  * `send(op)` posts a popup message, `port()` is the latest native port, `injections` lists
  * each `scripting.executeScript` call and `inject` decides what each one returns.
  */
+// @see docs/specs/430-browser-fill/spec.md [FR-1] [FR-2] [NFR-1]
+// @see docs/specs/430-browser-fill/design.md [DES-OVR]
 export function loadBackground(target) {
   const directory = outputDirectory(target);
   const manifest = readManifest(target);
@@ -173,6 +177,8 @@ export function loadBackground(target) {
  * The page function exactly as the browser would serialise it: the source text of the
  * function the built background passes to `scripting.executeScript`.
  */
+// @see docs/specs/430-browser-fill/spec.md [FR-3] [FR-4] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-FORM]
 export async function pageFunctionSource(target) {
   const background = loadBackground(target);
   background[target === "firefox" ? "session" : "local"].pairBearer =

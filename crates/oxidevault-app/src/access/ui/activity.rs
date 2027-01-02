@@ -5,8 +5,8 @@
 //! of a timed approval. The project filter lists the folders of the Projects tab and the
 //! client filter the pairs of the Clients tab. The three combine: a row is shown when it
 //! passes each one that is set.
-//!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-17] [DES-MULTI]
+// @see docs/specs/300-local-access/spec.md [FR-5]
+// @see docs/specs/300-local-access/design.md [DES-STORE]
 
 use std::path::PathBuf;
 

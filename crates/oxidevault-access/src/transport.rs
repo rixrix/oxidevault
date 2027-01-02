@@ -4,6 +4,8 @@
 //! The runtime directory serves a single desktop installation. Legitimate listeners
 //! hold its guard for their entire lifetime, including socket cleanup. Software
 //! controlling the same OS account can interfere with files the user owns.
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 
 use std::fs::{self, DirBuilder, File, Metadata, OpenOptions, Permissions, TryLockError};
 use std::io::{self, ErrorKind};
@@ -31,6 +33,8 @@ pub struct LocalListener {
 }
 
 impl LocalListener {
+    // @see docs/specs/300-local-access/spec.md [FR-3]
+    // @see docs/specs/300-local-access/design.md [DES-WIRE]
     /// Create the listener in a user-private directory under an existing trusted parent.
     ///
     /// # Errors
@@ -158,6 +162,8 @@ fn socket_state(stream: &UnixStream) -> Option<bool> {
         }
     }
 }
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 fn verify_peer(stream: &UnixStream) -> io::Result<()> {
     let (uid, gid) = getpeereid(stream)?;
     if uid != geteuid() || gid != getegid() {

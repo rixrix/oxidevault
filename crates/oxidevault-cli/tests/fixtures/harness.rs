@@ -1,6 +1,8 @@
 //! Shared harness of the subprocess tests: a scripted desktop on the OS-verified transport,
 //! a disposable profile and project, the schema check for `--json` and the golden files.
 //! Every value is synthetic.
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -37,6 +39,8 @@ pub(crate) struct Done {
 }
 
 impl Done {
+    // @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+    // @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
     pub(crate) fn assert_no_value(&self) {
         for text in [&self.stdout, &self.stderr] {
             assert!(!text.contains(MARKER) && !text.contains(LITERAL));

@@ -5,8 +5,10 @@
 //! request asks, the card says who receives the value, and no timed approval exists for it.
 //!
 //! The path stays in memory with the waiting request. It is never stored and never logged.
-//!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-10] [DES-DATA] [DES-SEC]
+// @see docs/specs/320-approvals/spec.md [FR-6]
+// @see docs/specs/320-approvals/design.md [DES-SCOPE]
+// @see docs/specs/420-git-helper/spec.md [FR-3]
+// @see docs/specs/420-git-helper/design.md [DES-REPLY]
 
 use std::time::Instant;
 
@@ -244,6 +246,8 @@ impl DesktopAccess {
         rows
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-6]
+    // @see docs/specs/320-approvals/design.md [DES-SCOPE]
     /// Whether this pair may ask for a Git credential at all. An agent's pairing may not, and
     /// it is told so before any host is looked up. Only an explicit person pairing is eligible.
     pub(super) fn may_ask_git(&self, pair: &str) -> Result<(), Code> {
@@ -276,6 +280,8 @@ impl DesktopAccess {
         Ok(binding.clone())
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-6]
+    // @see docs/specs/320-approvals/design.md [DES-SCOPE]
     /// Prepare the card for a request. No field value is read.
     pub(super) fn plan_git(&self, s: &Session, host: String, path: Option<String>) -> Result<Plan, Code> {
         // The frame reader checked both. Check again where they are shown.
@@ -299,6 +305,8 @@ impl DesktopAccess {
         })
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-6]
+    // @see docs/specs/320-approvals/design.md [DES-SCOPE]
     /// Check everything the card stated once more, then read the login for this one answer.
     pub(super) fn release_git(&self, s: &Session, request: &str, pair: &str, plan: &Plan) -> Result<ResultBody, Code> {
         self.may_ask_git(pair)?;

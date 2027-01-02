@@ -1,3 +1,5 @@
+// @see docs/specs/430-browser-fill/spec.md [FR-4] [FR-5] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-DELIVERY]
 import { browser } from "wxt/browser";
 import {
   NATIVE_ERRORS,
@@ -31,6 +33,8 @@ interface Pending {
   reject(error: Error): void;
 }
 
+// @see docs/specs/430-browser-fill/spec.md [FR-4] [FR-5] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-DELIVERY]
 /** One native port carries one pending action. Requests on it are strictly sequential. */
 export function openHost(
   connect: () => NativePort = () => browser.runtime.connectNative(HOST),

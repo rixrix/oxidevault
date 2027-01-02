@@ -1,6 +1,10 @@
 //! Frozen messages of the current protocol version, environment names and administrative
 //! history shapes. The fixture files are the contract: a change to one is a protocol or
 //! store change. `contract_v3.rs` and `contract_v4.rs` cover what versions 3 and 4 added.
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
+// @see docs/specs/310-project-bindings/spec.md [FR-1]
+// @see docs/specs/310-project-bindings/design.md [DES-OVR]
 
 use std::collections::BTreeSet;
 use std::io::{self, ErrorKind};

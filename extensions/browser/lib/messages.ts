@@ -1,3 +1,5 @@
+// @see docs/specs/430-browser-fill/spec.md [FR-2] [FR-5] [NFR-1]
+// @see docs/specs/430-browser-fill/design.md [DES-GESTURE]
 // Every sentence the popup can show, in one table. Each entry is a named state with a
 // heading, one line of explanation, one primary action, an optional secondary action and a
 // hint that names the next step. No entry holds a user name, a password or an entry title:

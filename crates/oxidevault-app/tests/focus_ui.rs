@@ -1,7 +1,8 @@
 //! Keyboard focus: shortcuts and menu actions need a focused element to dispatch from.
 //! Kept in its own test binary because the preferences override is process-wide.
 //!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [NFR-6] [DES-TEST]
+//! @see docs/specs/210-search-and-navigation/spec.md [FR-5]
+//! @see docs/specs/210-search-and-navigation/design.md [DES-FOCUS]
 
 use std::path::{Path, PathBuf};
 
@@ -66,7 +67,8 @@ async fn shortcuts_work_when_nothing_is_focused(cx: &mut TestAppContext) {
     );
 }
 
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-19] [DES-TEST]
+// @see docs/specs/210-search-and-navigation/spec.md [FR-5]
+// @see docs/specs/210-search-and-navigation/design.md [DES-FOCUS]
 #[gpui::test]
 async fn tab_traverses_unlock_and_new_vault_in_both_directions(cx: &mut TestAppContext) {
     let _guard = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -206,7 +208,8 @@ async fn tab_keeps_escape_working_in_the_palette_and_generator(cx: &mut TestAppC
     }
 }
 
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-19]
+// @see docs/specs/210-search-and-navigation/spec.md [FR-5]
+// @see docs/specs/210-search-and-navigation/design.md [DES-FOCUS]
 #[gpui::test]
 async fn sidebar_filters_are_reachable_from_search(cx: &mut TestAppContext) {
     use oxidevault_core::SearchScope;
@@ -227,7 +230,8 @@ async fn sidebar_filters_are_reachable_from_search(cx: &mut TestAppContext) {
     );
 }
 
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-19]
+// @see docs/specs/210-search-and-navigation/spec.md [FR-5]
+// @see docs/specs/210-search-and-navigation/design.md [DES-FOCUS]
 #[gpui::test]
 async fn sidebar_group_disclosure_skips_hidden_children_without_changing_scope(cx: &mut TestAppContext) {
     use oxidevault_core::SearchScope;
@@ -398,6 +402,8 @@ async fn sidebar_sibling_folders_keep_focus_and_independent_disclosure(cx: &mut 
     assert_eq!(session.read_with(cx, |s, _| s.scope.clone()), SearchScope::All);
 }
 
+// @see docs/specs/210-search-and-navigation/spec.md [FR-5]
+// @see docs/specs/210-search-and-navigation/design.md [DES-FOCUS]
 #[gpui::test]
 async fn sidebar_tag_focus_stays_on_the_same_tag_after_insertion(cx: &mut TestAppContext) {
     let _guard = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -425,6 +431,8 @@ async fn sidebar_tag_focus_stays_on_the_same_tag_after_insertion(cx: &mut TestAp
     );
 }
 
+// @see docs/specs/210-search-and-navigation/spec.md [FR-5]
+// @see docs/specs/210-search-and-navigation/design.md [DES-FOCUS]
 #[gpui::test]
 async fn preferences_returns_to_shell_when_the_invoking_tag_disappears(cx: &mut TestAppContext) {
     let _guard = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

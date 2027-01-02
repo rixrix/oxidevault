@@ -1,7 +1,7 @@
 //! The texts of `agent show`, and that no command writes outside the project.
 //! Every value is synthetic.
-//!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-7] [NFR-7] [DES-FILES] [DES-SEC]
+// @see docs/specs/410-agent-tools/spec.md [FR-1] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-OVR]
 
 #![cfg(target_os = "macos")]
 
@@ -150,6 +150,8 @@ fn the_instructions_are_short_and_neither_text_overstates_a_control() -> io::Res
     Ok(())
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-1] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-OVR]
 #[test]
 fn hooks_are_opt_in_and_name_the_correct_offline_check() -> io::Result<()> {
     let mut setup = Setup::new()?;
@@ -226,6 +228,8 @@ fn described() -> Vec<DescribedKey> {
 /// those a program writes to without keeping anything.
 const NO_WRITES: &str = r#"(version 1)(allow default)(deny file-write*)(allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper"))"#;
 
+// @see docs/specs/410-agent-tools/spec.md [FR-1] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-OVR]
 /// Each command runs where the system refuses every write to a file, inside the project as
 /// much as outside it, and still does its work. So none of them needs to write one. A
 /// comparison of the folders the test owns before and after says the same for those. What

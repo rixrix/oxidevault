@@ -1,8 +1,12 @@
 //! Only launch the companion installed beside this executable.
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-7] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-WATCH]
 use super::{Failure, guide::Guidance};
 use std::io::{self, IsTerminal as _};
 use std::process::Command;
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-7] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-WATCH]
 pub(super) fn launch() -> Result<(), Failure> {
     if !io::stdin().is_terminal()
         || !io::stdout().is_terminal()

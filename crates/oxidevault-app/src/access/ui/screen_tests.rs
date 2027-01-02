@@ -3,6 +3,8 @@
 //! Each drives the real [`Panel`] with a synthetic [`ViewState`] and asserts structure and
 //! labels. None compares a screenshot. The tests of the real desktop are in
 //! `tests/local_access_screen.rs`.
+// @see docs/specs/300-local-access/spec.md [FR-1] [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-OVR]
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -109,8 +111,10 @@ fn finished_terminal() -> ViewState {
     }
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-1]
+// @see docs/specs/300-local-access/design.md [DES-OVR]
 /// The stepper is not shown once a track is complete, and returns only from the explicit
-/// **Show setup guide** action. [FR-13] [DES-SCREENS]
+/// **Show setup guide** action.
 #[gpui::test]
 fn the_setup_guide_is_gone_once_a_track_is_complete_and_returns_only_from_show_setup_guide(cx: &mut TestAppContext) {
     let (panel, cx) = open(finished_terminal(), cx);
@@ -156,8 +160,10 @@ fn the_setup_guide_is_gone_once_a_track_is_complete_and_returns_only_from_show_s
     drop(panel);
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-1]
+// @see docs/specs/300-local-access/design.md [DES-OVR]
 /// A browser-only setup that is complete hides the guide too, and its guide never lists a
-/// project step. [FR-13]
+/// project step.
 #[gpui::test]
 fn a_finished_browser_track_hides_the_guide_and_a_browser_only_guide_has_no_project_step(cx: &mut TestAppContext) {
     let browser_only = |filled: bool| ViewState {
@@ -204,8 +210,9 @@ fn a_finished_browser_track_hides_the_guide_and_a_browser_only_guide_has_no_proj
     assert_eq!(steps[2..], [("Pair the browser", "now"), ("Try it", "todo")]);
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-1]
+// @see docs/specs/300-local-access/design.md [DES-OVR]
 /// Every disabled control states its reason beside it, and an enabled one states none.
-/// [FR-13] [NFR-6]
 #[gpui::test]
 fn every_disabled_control_states_its_reason(cx: &mut TestAppContext) {
     let mut state = finished_terminal();
@@ -240,8 +247,10 @@ fn every_disabled_control_states_its_reason(cx: &mut TestAppContext) {
     assert!(!shown("access-add-project-reason", cx));
 }
 
+// @see docs/specs/310-project-bindings/spec.md [FR-3]
+// @see docs/specs/310-project-bindings/design.md [DES-BIND]
 /// A project is its folder name with the home-relative path beneath it, and the whole path
-/// is the tooltip. Another folder shows its whole path. [FR-14]
+/// is the tooltip. Another folder shows its whole path.
 #[gpui::test]
 fn a_project_shows_its_folder_name_and_home_relative_path_with_the_full_path_as_tooltip(cx: &mut TestAppContext) {
     let mut state = finished_terminal();
@@ -276,8 +285,10 @@ fn a_project_shows_its_folder_name_and_home_relative_path_with_the_full_path_as_
     assert!(shown("project-ready-0-2-2", cx) && shown("project-ready-1-0-1", cx));
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 /// The active grants show project, environment, program, end time and use count, never the
-/// grant id or a value. [FR-14] [DES-SCREENS]
+/// grant id or a value.
 #[gpui::test]
 fn each_active_grant_is_a_row_with_project_environment_program_end_time_and_uses(cx: &mut TestAppContext) {
     let mut state = finished_terminal();
@@ -326,8 +337,10 @@ fn each_active_grant_is_a_row_with_project_environment_program_end_time_and_uses
     assert!(!shown("access-grants-empty", cx));
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-1]
+// @see docs/specs/300-local-access/design.md [DES-OVR]
 /// Waiting requests and grants are structural areas of the home screen on every tab, with a
-/// count in the title and in the header. [FR-14] [DES-SCREENS]
+/// count in the title and in the header.
 #[gpui::test]
 fn the_header_counts_and_the_waiting_and_grants_areas_sit_above_the_tabs_on_every_tab(cx: &mut TestAppContext) {
     let mut state = finished_terminal();
@@ -372,7 +385,9 @@ fn the_header_counts_and_the_waiting_and_grants_areas_sit_above_the_tabs_on_ever
 
 #[test]
 fn the_screen_is_built_from_the_library_components_of_the_ux_table() {
-    // [DES-UX] maps each need to a component. This reads the sources, so a component that is
+    // @see docs/specs/300-local-access/spec.md [FR-1]
+    // @see docs/specs/300-local-access/design.md [DES-OVR]
+    // The screen maps each need to a component. This reads the sources, so a component that is
     // swapped for hand-built rows fails here.
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/access");
     let read = |file: &str| std::fs::read_to_string(root.join(file)).expect("source");
@@ -397,9 +412,11 @@ fn the_screen_is_built_from_the_library_components_of_the_ux_table() {
     }
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-1]
+// @see docs/specs/300-local-access/design.md [DES-OVR]
 /// Every cell of a table keeps to its column, from a narrow window to a wide one: its content
 /// starts at or after the head of its column and ends before the head of the next, and the last
-/// ends inside the screen. Nothing is drawn over a neighbour. [DES-SCREENS]
+/// ends inside the screen. Nothing is drawn over a neighbour.
 #[gpui::test]
 fn every_table_cell_keeps_to_its_column_from_620_to_1200_points(cx: &mut TestAppContext) {
     use crate::access::{AliasRow, AliasState, BindingPurpose, BoundField, ProjectAliases};
@@ -582,7 +599,9 @@ fn the_empty_grants_box_shows_its_command_and_no_hint_is_said_twice(cx: &mut Tes
     assert!(shown("access-status-hint", cx));
 }
 
-/// [FR-32]: once setup was completed the guide opens only from **Show setup guide**, also
+// @see docs/specs/300-local-access/spec.md [FR-1]
+// @see docs/specs/300-local-access/design.md [DES-OVR]
+/// Once setup was completed the guide opens only from **Show setup guide**, also
 /// after the last client is revoked, after the history is trimmed, and on a screen opened
 /// afresh over a history that shows a delivered run.
 #[gpui::test]
@@ -622,7 +641,9 @@ fn browsers(states: [Option<BrowserState>; 4]) -> ViewState {
     }
 }
 
-/// [FR-34]: an installed browser that has never run says so and offers Register, and the
+// @see docs/specs/300-local-access/spec.md [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
+/// An installed browser that has never run says so and offers Register, and the
 /// empty text names both ways forward.
 #[gpui::test]
 fn an_installed_browser_that_never_ran_says_so_and_offers_register(cx: &mut TestAppContext) {
@@ -658,7 +679,9 @@ fn an_installed_browser_that_never_ran_says_so_and_offers_register(cx: &mut Test
     drop(panel);
 }
 
-/// [FR-34]: registering or removing a browser keeps its row, and every other row, where it
+// @see docs/specs/300-local-access/spec.md [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
+/// Registering or removing a browser keeps its row, and every other row, where it
 /// was, so no other button moves under the pointer.
 #[gpui::test]
 fn a_browser_row_keeps_its_place_when_it_is_registered_or_removed(cx: &mut TestAppContext) {
@@ -738,7 +761,9 @@ fn upkeep_client(
     }
 }
 
-/// [FR-34]: the Clients tab marks a client with no request in seven days and removes the
+// @see docs/specs/300-local-access/spec.md [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
+/// The Clients tab marks a client with no request in seven days and removes the
 /// unused ones together after one confirmation that names them. A client used within seven
 /// days stays, and so does one whose record may have been trimmed.
 #[gpui::test]
@@ -945,7 +970,9 @@ fn onboarding_first_terminal_explains_command_discovery(cx: &mut TestAppContext)
     );
 }
 
-/// [FR-8]: each terminal row says who works through the pairing and offers each other use.
+// @see docs/specs/300-local-access/spec.md [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
+/// Each terminal row says who works through the pairing and offers each other use.
 /// A browser has none.
 #[gpui::test]
 fn the_clients_tab_shows_and_changes_the_use_of_a_terminal(cx: &mut TestAppContext) {
@@ -1002,7 +1029,9 @@ fn the_clients_tab_shows_and_changes_the_use_of_a_terminal(cx: &mut TestAppConte
     );
 }
 
-/// [FR-9]: a paused client says why and for how long, and **Resume** is on its row only.
+// @see docs/specs/320-approvals/spec.md [FR-5]
+// @see docs/specs/320-approvals/design.md [DES-LIMIT]
+/// A paused client says why and for how long, and **Resume** is on its row only.
 #[gpui::test]
 fn a_paused_client_says_why_and_has_resume(cx: &mut TestAppContext) {
     use crate::access::PauseReason;

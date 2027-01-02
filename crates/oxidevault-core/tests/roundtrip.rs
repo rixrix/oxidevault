@@ -1,6 +1,6 @@
 //! Round-trip and failure-path tests against fixtures written by KeePassXC 2.8.0.
-//!
-//! @see docs/specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md [DES-TEST]
+//! @see docs/specs/110-kdbx-storage/spec.md [FR-2]
+//! @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
 
 mod common;
 
@@ -29,18 +29,24 @@ fn find(vault: &Vault, title: &str) -> oxidevault_core::EntryId {
     vault.entries().into_iter().find(|e| e.title == title).expect(title).id
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-2]
+// @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
 #[test]
 fn wrong_password_is_reported_distinctly() {
     let err = Vault::unlock(fixture(SAMPLE), password("not-the-password")).expect_err("must fail");
     assert!(matches!(err, UnlockError::WrongPassword), "{err:?}");
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-2]
+// @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
 #[test]
 fn missing_file_is_an_io_error() {
     let err = Vault::unlock(fixture("does-not-exist.kdbx"), password("x")).expect_err("must fail");
     assert!(matches!(err, UnlockError::Io { .. }), "{err:?}");
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-2]
+// @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
 #[test]
 fn browse_and_search() {
     let vault = open(&fixture(SAMPLE));
@@ -80,6 +86,8 @@ fn browse_and_search() {
     );
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-2]
+// @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
 #[test]
 fn edit_save_lock_reopen_preserves_everything_else() {
     let (_dir, path) = scratch_copy(SAMPLE);
@@ -159,6 +167,8 @@ fn edit_save_lock_reopen_preserves_everything_else() {
     }
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-2]
+// @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
 #[test]
 fn unchanged_edit_is_a_no_op() {
     let vault_path = fixture(SAMPLE);
@@ -176,6 +186,8 @@ fn unchanged_edit_is_a_no_op() {
     assert!(!vault.is_dirty());
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn kdbx3_vault_opens_read_only_and_refuses_to_save() {
     let (_dir, path) = scratch_copy("kdbx31-minimal.kdbx");
@@ -194,6 +206,8 @@ fn kdbx3_vault_opens_read_only_and_refuses_to_save() {
     assert_eq!(fs::read(&path).expect("read"), original, "file untouched");
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-2]
+// @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
 #[test]
 fn save_refuses_when_file_changed_on_disk() {
     let (_dir, path) = scratch_copy(SAMPLE);
@@ -212,6 +226,8 @@ fn save_refuses_when_file_changed_on_disk() {
     assert_eq!(fs::read(&path).expect("read"), other, "other writer's file untouched");
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-2]
+// @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
 #[cfg(unix)]
 #[test]
 fn failed_save_in_read_only_directory_leaves_original_intact() {

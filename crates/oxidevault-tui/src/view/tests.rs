@@ -1,3 +1,5 @@
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-7] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-WATCH]
 use super::*;
 use oxidevault_access::protocol::{
     ActivityOutcome, ActivityRow, ApprovalRow, ListedEnvironment, RequestKind, WaitingRequest,
@@ -68,6 +70,8 @@ fn four_tabs() {
         assert_eq!(m.update(&Event::Key(KeyCode::Tab.into())), Action::Continue);
     }
 }
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-7] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-WATCH]
 #[test]
 fn lost_or_stale_connections_clear_rows_and_paste_is_inert() {
     let mut m = sample();

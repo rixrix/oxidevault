@@ -3,8 +3,8 @@
 //!
 //! It detects a stale or shadowed helper. It is not tamper protection, because a replaced
 //! program can report any identifier.
-//!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-5] [DES-API] [DES-SEC]
+// @see docs/specs/300-local-access/spec.md [FR-3] [FR-4] [NFR-1]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 
 /// What a build without a valid identifier reports, such as a plain `cargo build`.
 const DEVELOPMENT: &str = "dev";
@@ -72,6 +72,8 @@ fn parts(text: &str) -> Option<(&str, Option<&str>)> {
     valid_version(version).then_some((version, identifier.filter(|text| valid_identifier(text))))
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 /// Compare two reported builds. The first rule that applies decides, so another version
 /// differs even when one side is a development build.
 #[must_use]

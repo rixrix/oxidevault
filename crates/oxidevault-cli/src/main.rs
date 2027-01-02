@@ -1,3 +1,4 @@
+// OxideVault · rixrix/oxidevault · OVLT-4F564C54
 //! Public terminal interface for project templates and attended local vault access.
 //!
 //! Results that a tool parses are written to stdout. Guidance, the waiting line and
@@ -8,9 +9,10 @@
 //! and must wait.
 //!
 //! Hook input has its own convention. Any refusal exits 2 with one fixed warning.
-//!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-1] [FR-2] [FR-4] [FR-5] [FR-9] [FR-10] [FR-15] [FR-17] [DES-OUTPUT]
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-4] [NFR-2] [DES-ERR] [DES-API]
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-1] [FR-2] [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-OVR] [DES-READ]
+// @see docs/specs/410-agent-tools/spec.md [FR-6] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-LOOKUP]
 
 mod agent;
 mod args;
@@ -149,11 +151,12 @@ impl Failure {
         }
     }
 
+    // @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+    // @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
     /// The failure for a refusal as the reply carried it: the wait of `declined`,
     /// `client_limited` and `cooling_down`, and the desktop's version of a version refusal.
     /// No message holds anything but a number of seconds or a version.
     ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-4] [NFR-2] [DES-ERR]
     #[cfg(target_os = "macos")]
     fn refusal(code: Code, retry_after_s: Option<u32>, supported: Option<u32>) -> Self {
         let mut failure = Self::remote(code);
@@ -287,6 +290,10 @@ fn main() -> ExitCode {
     }
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-1] [FR-2] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-OVR]
+// @see docs/specs/410-agent-tools/spec.md [FR-6] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-LOOKUP]
 fn dispatch(command: Command) -> Result<ExitCode, Failure> {
     // The client label is checked before any file or socket is opened, by any command
     // that would talk to the desktop.
@@ -479,6 +486,8 @@ fn unchecked(declarations: &[Declaration]) -> Vec<StatusAlias> {
         .collect()
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-1] [FR-2] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-OVR]
 fn check(offline: bool, scope: &Scope, out: &mut impl Write) -> Result<(), Failure> {
     let template = read_template(scope)?;
     let declarations = declarations(&template);

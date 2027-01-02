@@ -4,6 +4,8 @@
 //! Only the worker makes a request or handles released values. Its parent owns no
 //! copy of them. The worker still performs every normal check and masks both streams.
 //! An uncatchable signal to the worker itself remains outside this guarantee.
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-6] [NFR-2]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-MASK]
 
 use std::env;
 use std::io;
@@ -53,6 +55,8 @@ impl Launcher {
     }
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-6] [NFR-2]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-MASK]
 /// Called only for explicit full masking. The name is a recursion marker, never
 /// authorization. A caller choosing its own `argv[0]` cannot change the masking level.
 pub(crate) fn supervise() -> io::Result<Arc<Launcher>> {

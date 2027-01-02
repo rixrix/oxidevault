@@ -1,7 +1,7 @@
 //! The shared template parser refuses every reserved key, whatever its ASCII case, and
 //! names only the line and the key.
-//!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-4] [DES-RUN]
+// @see docs/specs/310-project-bindings/spec.md [FR-1]
+// @see docs/specs/310-project-bindings/design.md [DES-OVR]
 
 use oxidevault_access::template::{Template, TemplateError, forbidden_key};
 
@@ -55,6 +55,8 @@ fn assert_allowed(key: &str) {
     }
 }
 
+// @see docs/specs/310-project-bindings/spec.md [FR-1]
+// @see docs/specs/310-project-bindings/design.md [DES-OVR]
 #[test]
 fn every_reserved_key_and_prefixed_key_is_refused_with_its_line_and_name() {
     let reserved = list("reserved");

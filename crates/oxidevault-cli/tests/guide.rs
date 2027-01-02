@@ -1,6 +1,10 @@
 //! Subprocess checks of the guidance the terminal binary gives: help, `status`, `setup`,
 //! environments, the waiting line and the next step for each state. A scripted broker
 //! stands in for the desktop over the OS-verified transport. Every value is synthetic.
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-2] [FR-3] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-PAIR]
+// @see docs/specs/410-agent-tools/spec.md [FR-6] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-LOOKUP]
 
 #![cfg(target_os = "macos")]
 
@@ -712,6 +716,8 @@ fn every_terminal_state_names_its_next_step_and_keeps_its_status() -> io::Result
     Ok(())
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-6] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-LOOKUP]
 #[test]
 fn the_waiting_line_is_printed_once_without_control_characters() -> io::Result<()> {
     let setup = Setup::new()?;
@@ -1180,6 +1186,8 @@ fn connection(
     }
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-2] [FR-3] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-PAIR]
 #[test]
 fn setup_reconnects_when_the_desktop_closes_the_connection_and_reports_each_alias_once() -> io::Result<()> {
     let setup = Setup::new()?;

@@ -5,7 +5,10 @@
 //! and friends, never for a literal colour. Every foreground/background pair the UI relies on is
 //! listed in [`required_pairs`] and checked against WCAG AA by the unit tests, in both modes.
 //!
-//! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-7] [DES-UI]
+//! @see docs/specs/200-desktop-shell/spec.md [FR-2]
+//! @see docs/specs/200-desktop-shell/design.md [DES-PANES]
+//! @see docs/specs/200-desktop-shell/spec.md [NFR-1]
+//! @see docs/specs/200-desktop-shell/design.md [DES-PANES]
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -19,6 +22,8 @@ use crate::generator::Strength;
 use crate::icons::{Ph, icon};
 use crate::prefs::{Appearance, Prefs};
 
+// @see docs/specs/200-desktop-shell/spec.md [FR-2]
+// @see docs/specs/200-desktop-shell/design.md [DES-PANES]
 /// Keep the thumb outside the scrolling content. GPUI reads the same offset and
 /// viewport used by wheel and keyboard scrolling, and hides an unneeded track.
 /// Change the track identity when filtering or resizing can hide overflow. A hidden GPUI thumb
@@ -304,6 +309,8 @@ pub fn init(window: &mut Window, cx: &mut App) {
         .detach();
 }
 
+// @see docs/specs/220-preferences/spec.md [FR-1] [FR-2] [FR-5]
+// @see docs/specs/220-preferences/design.md [DES-WRITE]
 pub(crate) fn follow_system(window: Option<&mut Window>, cx: &mut App) {
     use gpui_component::ThemeMode;
     match Prefs::load().appearance {
@@ -381,6 +388,8 @@ impl Pair {
     }
 }
 
+// @see docs/specs/200-desktop-shell/spec.md [NFR-1]
+// @see docs/specs/200-desktop-shell/design.md [DES-PANES]
 /// Every pair the panes draw, read from the live theme colours. A pane that introduces a new
 /// combination adds it here.
 pub fn required_pairs(c: &ThemeColor) -> Vec<Pair> {
@@ -462,6 +471,8 @@ thread_local! {
     pub(crate) static ICON_CONTROLS: std::cell::RefCell<std::collections::BTreeSet<String>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
 }
 
+// @see docs/specs/200-desktop-shell/spec.md [NFR-1]
+// @see docs/specs/200-desktop-shell/design.md [DES-PANES]
 /// A quiet icon-only button with a tooltip, for actions that sit next to a value.
 pub fn icon_button(id: impl Into<ElementId>, icon_name: Ph, label: impl Into<SharedString>) -> Button {
     let label = label.into();

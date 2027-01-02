@@ -1,7 +1,7 @@
 //! Idle auto-lock timing.
 //!
-//! @see docs/specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md [FR-11]
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
+//! @see docs/specs/230-session-safeguards/spec.md [FR-1]
+//! @see docs/specs/230-session-safeguards/design.md [DES-OVR]
 
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,8 @@ pub const IDLE_CHECK_EVERY: Duration = Duration::from_secs(1);
 /// A clock that also counts the time the machine was asleep. `None` when it cannot be read.
 pub type SleepClock = Box<dyn Fn() -> Option<Duration>>;
 
+// @see docs/specs/230-session-safeguards/spec.md [FR-1] [FR-2]
+// @see docs/specs/230-session-safeguards/design.md [DES-OVR]
 /// The system's clock that counts sleep: on macOS the raw monotonic clock that timed approvals
 /// use. Elsewhere there is none without another dependency, so idle time is measured with
 /// [`Instant`] alone, as before. On Linux that clock stands still while the machine sleeps.
@@ -50,6 +52,8 @@ impl Activity {
         self.counted = self.clock.as_ref().and_then(|clock| clock());
     }
 
+    // @see docs/specs/230-session-safeguards/spec.md [FR-1] [FR-2]
+    // @see docs/specs/230-session-safeguards/design.md [DES-OVR]
     /// Fails closed: when the clock that counts sleep cannot be read, or went back, the time
     /// since the last input is unknown and the vault counts as idle.
     pub fn is_idle(&self, now: Instant, timeout: Duration) -> bool {
@@ -74,6 +78,8 @@ pub struct Keys {
 }
 
 impl Keys {
+    // @see docs/specs/230-session-safeguards/spec.md [FR-1] [FR-2]
+    // @see docs/specs/230-session-safeguards/design.md [DES-OVR]
     /// A key went down. True if a person pressed it: the same key again, with no release and no
     /// other key in between, is a repeat.
     pub fn pressed(&mut self, key: &Keystroke) -> bool {
@@ -128,6 +134,8 @@ mod tests {
         assert!(activity.is_idle(now + TIMEOUT, TIMEOUT));
     }
 
+    // @see docs/specs/230-session-safeguards/spec.md [FR-1] [FR-2]
+    // @see docs/specs/230-session-safeguards/design.md [DES-OVR]
     #[test]
     fn an_unreadable_or_reversed_clock_counts_as_idle() {
         let start = Duration::from_secs(1_000);
@@ -152,6 +160,8 @@ mod tests {
         assert!(activity.is_idle(now + TIMEOUT, TIMEOUT));
     }
 
+    // @see docs/specs/230-session-safeguards/spec.md [FR-1] [FR-2]
+    // @see docs/specs/230-session-safeguards/design.md [DES-OVR]
     #[test]
     fn a_held_key_counts_once() {
         let key = |name: &'static str| Keystroke::parse(name).expect("key");

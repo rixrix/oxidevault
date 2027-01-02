@@ -1,4 +1,6 @@
 //! The I/O workers own sockets only. Vault access and user decisions stay on the foreground.
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
@@ -37,9 +39,11 @@ impl Route {
         };
         reply.is_ok_and(|r| self.tx.try_send((generation, r)).is_ok())
     }
+    // @see docs/specs/310-project-bindings/spec.md [FR-2]
+    // @see docs/specs/310-project-bindings/design.md [DES-ADD]
+    // @see docs/specs/320-approvals/spec.md [FR-5]
+    // @see docs/specs/320-approvals/design.md [DES-LIMIT]
     /// Refuse with a code that states how long to wait, such as `declined`.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-4] [DES-API]
     pub(super) fn send_wait(&self, generation: u64, code: Code, retry_after_s: u32) -> bool {
         Reply::retry(&self.id, code, retry_after_s).is_ok_and(|r| self.tx.try_send((generation, r)).is_ok())
     }
@@ -52,9 +56,9 @@ pub(super) enum Message {
 
 /// Connections served at once.
 pub(super) const CONNECTIONS: usize = 16;
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 /// The most of them that one pairing may hold, so the others can still connect.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-9] [DES-SEC]
 pub(super) const CONNECTIONS_EACH: usize = 4;
 
 pub(super) struct Server {
@@ -188,6 +192,8 @@ impl Read for Until<'_> {
     }
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 fn conversation(id: u64, mut stream: UnixStream, inbox: &mpsc::SyncSender<Message>, generation: &RwLock<u64>) {
     let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
     let mut seen = BTreeSet::new();
@@ -374,7 +380,9 @@ mod tests {
         worker.join().unwrap();
     }
 
-    /// [FR-4] A `declined` refusal carries its wait. A code that states no wait is never sent
+    // @see docs/specs/310-project-bindings/spec.md [FR-2]
+    // @see docs/specs/310-project-bindings/design.md [DES-ADD]
+    /// A `declined` refusal carries its wait. A code that states no wait is never sent
     /// through this path, so a client cannot receive a wait it does not expect.
     #[test]
     fn a_wait_is_sent_with_its_seconds() {

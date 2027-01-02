@@ -1,9 +1,10 @@
 //! Root view: switches between the unlock screen and the unlocked shell, and owns the status
 //! line and the idle auto-lock.
 //!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [DES-ARCH] [DES-UI]
-//! @see docs/specs/900-sprint/08-security-timers/08-security-timers.md [FR-2] [DES-TIMERS]
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
+//! @see docs/specs/200-desktop-shell/spec.md [FR-1]
+//! @see docs/specs/200-desktop-shell/design.md [DES-OVR]
+//! @see docs/specs/230-session-safeguards/spec.md [FR-1] [FR-2]
+//! @see docs/specs/230-session-safeguards/design.md [DES-OVR]
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -105,6 +106,8 @@ pub struct OxideVault {
 }
 
 impl OxideVault {
+    // @see docs/specs/200-desktop-shell/spec.md [FR-1]
+    // @see docs/specs/200-desktop-shell/design.md [DES-OVR]
     pub fn new(initial_path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
             screen: Screen::Locked(cx.new(|cx| UnlockView::new(initial_path, window, cx))),
@@ -430,6 +433,8 @@ impl OxideVault {
         self.enforce_idle(window, cx);
     }
 
+    // @see docs/specs/230-session-safeguards/spec.md [FR-1] [FR-2]
+    // @see docs/specs/230-session-safeguards/design.md [DES-OVR]
     /// Past the idle time, lock a vault with nothing to lose and cover one with unsaved changes
     /// or a running save. True if that happened now: what caused the check must not reach the
     /// vault then.
@@ -461,6 +466,8 @@ impl OxideVault {
         true
     }
 
+    // @see docs/specs/230-session-safeguards/spec.md [FR-2] [FR-3]
+    // @see docs/specs/230-session-safeguards/design.md [DES-COVER]
     /// Hide the vault behind a question for the master key. The session, the open editor and the
     /// open dialog stay as they are.
     fn cover(&mut self, session: &Entity<Session>, window: &mut Window, cx: &mut Context<Self>) {
@@ -520,6 +527,8 @@ impl OxideVault {
         let _ = (covered, cx);
     }
 
+    // @see docs/specs/230-session-safeguards/spec.md [FR-2] [FR-3]
+    // @see docs/specs/230-session-safeguards/design.md [DES-COVER]
     /// The session accepted the master key. Show the vault as it was left.
     fn uncover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(covered) = self.covered.take() else { return };
@@ -538,6 +547,8 @@ impl OxideVault {
         cx.notify();
     }
 
+    // @see docs/specs/230-session-safeguards/spec.md [FR-2] [FR-3]
+    // @see docs/specs/230-session-safeguards/design.md [DES-COVER]
     /// Stop one action in front of every handler when the window is covered or its idle time has
     /// passed. A menu can send an action without any key or mouse event.
     fn guard_action<A: gpui::Action>(page: Div, cx: &Context<Self>) -> Div {
@@ -595,10 +606,10 @@ impl OxideVault {
         self.person_acted(cx);
     }
 
+    // @see docs/specs/230-session-safeguards/spec.md [FR-1] [FR-2]
+    // @see docs/specs/230-session-safeguards/design.md [DES-OVR]
     /// Input that counts for the idle time. It also ends the pause of a client whose cards
     /// nobody answered.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-9] [DES-SEC]
     fn person_acted(&mut self, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         self.activity.touch(now);
@@ -1596,9 +1607,9 @@ impl OxideVault {
         }
     }
 
+    // @see docs/specs/300-local-access/spec.md [NFR-1]
+    // @see docs/specs/300-local-access/design.md [DES-OVR]
     /// Show the reason for a broker-initiated end. Only fixed messages may cross a lock.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-1] [FR-3] [DES-ERR]
     fn show_access_notice(&mut self, cx: &mut Context<Self>) {
         let visible = self.covered.is_none() && self.session().is_some();
         if let Some(text) = self.access.take_notice() {

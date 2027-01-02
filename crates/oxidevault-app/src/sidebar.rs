@@ -3,10 +3,12 @@
 //! Activating a row sets the session scope; the selected scope is highlighted. When the core has
 //! no group tree yet (`session.tree` is `None`) only "All entries" and the tags are shown.
 //!
-//! The tags section can be folded away; the choice is kept in the preferences file. [FR-15]
+//! The tags section can be folded away; the choice is kept in the preferences file.
 //!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-3] [FR-10] [FR-11] [DES-UI]
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-15] [FR-19] [DES-DESKTOP]
+//! @see docs/specs/210-search-and-navigation/spec.md [FR-1]
+//! @see docs/specs/210-search-and-navigation/design.md [DES-OVR]
+//! @see docs/specs/220-preferences/spec.md [FR-3] [FR-4]
+//! @see docs/specs/220-preferences/design.md [DES-LAYOUT]
 
 use std::collections::HashSet;
 
@@ -40,6 +42,8 @@ pub struct Sidebar {
     tags_collapsed: bool,
 }
 
+// @see docs/specs/210-search-and-navigation/spec.md [FR-5]
+// @see docs/specs/210-search-and-navigation/design.md [DES-FOCUS]
 /// GPUI routes Enter and Space to the same click handler as pointer input.
 fn sidebar_button(
     id: impl Into<ElementId>,
@@ -85,6 +89,8 @@ fn find_bin(node: &GroupNode) -> Option<&GroupNode> {
     node.children.iter().find_map(find_bin)
 }
 
+// @see docs/specs/210-search-and-navigation/spec.md [FR-5]
+// @see docs/specs/210-search-and-navigation/design.md [DES-FOCUS]
 fn flatten(node: &GroupNode, depth: usize, collapsed: &HashSet<GroupId>, out: &mut Vec<GroupRow>) {
     let children: Vec<&GroupNode> = node.children.iter().filter(|c| !c.is_recycle_bin).collect();
     let expanded = !collapsed.contains(&node.id);
@@ -103,6 +109,8 @@ fn flatten(node: &GroupNode, depth: usize, collapsed: &HashSet<GroupId>, out: &m
     }
 }
 
+// @see docs/specs/220-preferences/spec.md [FR-3] [FR-4]
+// @see docs/specs/220-preferences/design.md [DES-LAYOUT]
 /// Keep the root open so all top-level folders are reachable. A deeper
 /// branch stays folded until explicitly opened, even after opening its parent.
 fn seed_folders(root: &GroupNode, collapsed: &mut HashSet<GroupId>) {
@@ -197,13 +205,17 @@ impl Sidebar {
         self.tags_collapsed
     }
 
-    /// Fold or unfold the tags section and remember the choice. [FR-15]
+    // @see docs/specs/220-preferences/spec.md [FR-3] [FR-4]
+    // @see docs/specs/220-preferences/design.md [DES-LAYOUT]
+    /// Fold or unfold the tags section and remember the choice.
     pub fn toggle_tags(&mut self, cx: &mut Context<Self>) {
         self.tags_collapsed = !self.tags_collapsed;
         Prefs::store_tags_collapsed(self.tags_collapsed);
         cx.notify();
     }
 
+    // @see docs/specs/210-search-and-navigation/spec.md [FR-1]
+    // @see docs/specs/210-search-and-navigation/design.md [DES-OVR]
     fn set_scope(&mut self, scope: SearchScope, cx: &mut Context<Self>) {
         self.session.update(cx, |s, cx| s.set_scope(scope, cx));
     }

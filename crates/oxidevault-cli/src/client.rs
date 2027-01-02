@@ -5,8 +5,8 @@
 //! which `oxidevault_access::credential` checks as it checks the default one: a private
 //! folder, the current owner, mode 0600 and one link. The label is checked with the
 //! protocol's own rule before any file or socket is touched.
-//!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-17] [DES-MULTI]
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-2] [FR-3] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-PAIR]
 
 use std::fs::{DirBuilder, OpenOptions};
 use std::io::{BufRead as _, BufReader, ErrorKind, Read as _, Write};
@@ -34,6 +34,8 @@ const CLIENTS: &str = "clients";
 
 static LABEL: OnceLock<Option<String>> = OnceLock::new();
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-2] [FR-3] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-PAIR]
 /// Read `OXIDEVAULT_CLIENT` once, and refuse a label the protocol would refuse. Nothing
 /// is opened before this has passed. An unset variable is the default client.
 pub(crate) fn select_label() -> Result<(), Failure> {
@@ -167,6 +169,8 @@ impl Client {
     }
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-2] [FR-3] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-PAIR]
 /// Enroll through the controlling terminal. Only the completion status goes to `out`.
 pub(crate) fn pair(agent: bool, out: &mut impl Write) -> Result<(), Failure> {
     let root = root()?;
