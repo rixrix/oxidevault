@@ -1,5 +1,9 @@
 //! The scripted broker in `support/` answers the version 3 requests, so client tests
 //! in other crates can rely on it.
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
+// @see docs/specs/310-project-bindings/spec.md [FR-2]
+// @see docs/specs/310-project-bindings/design.md [DES-ADD]
 
 #![cfg(unix)]
 

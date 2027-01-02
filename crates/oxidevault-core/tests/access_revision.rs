@@ -1,6 +1,6 @@
 //! The salted, content-derived entry revision that ends a timed approval when its entry changes.
-//!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-SEC]
+//! @see docs/specs/320-approvals/spec.md [FR-3]
+//! @see docs/specs/320-approvals/design.md [DES-GRANT]
 
 mod common;
 
@@ -147,6 +147,8 @@ fn setup() -> Setup {
     }
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 #[test]
 fn an_unchanged_entry_keeps_its_revision_across_calls_and_a_reopen() {
     let Setup {
@@ -178,6 +180,8 @@ fn an_unchanged_entry_keeps_its_revision_across_calls_and_a_reopen() {
     assert_eq!(fs::read(&path).expect("read vault again"), bytes);
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 #[test]
 fn moves_recycling_and_restoring_change_the_revision() {
     let Setup {
@@ -221,6 +225,8 @@ fn moves_recycling_and_restoring_change_the_revision() {
     assert!(restored != before_recycle, "recycling and restoring");
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 #[test]
 fn edits_to_fields_tags_attachments_and_expiry_change_the_revision() {
     let Setup { mut service, entry, .. } = setup();
@@ -309,6 +315,8 @@ fn edits_to_fields_tags_attachments_and_expiry_change_the_revision() {
     });
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 #[test]
 fn other_entries_and_group_names_leave_the_revision_alone() {
     let Setup {
@@ -347,6 +355,8 @@ fn other_entries_and_group_names_leave_the_revision_alone() {
     assert!(before == revision(&service, entry));
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 #[test]
 fn short_salts_and_refused_entries_return_errors() {
     let Setup {
@@ -399,6 +409,8 @@ fn short_salts_and_refused_entries_return_errors() {
     );
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 #[test]
 fn no_value_reaches_debug_or_error_text() {
     let Setup { mut service, entry, .. } = setup();
@@ -427,6 +439,8 @@ fn no_value_reaches_debug_or_error_text() {
     }
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 #[test]
 fn custom_field_names_and_values_that_concatenate_alike_give_different_revisions() {
     let Setup { mut service, entry, .. } = setup();
@@ -445,6 +459,8 @@ fn custom_field_names_and_values_that_concatenate_alike_give_different_revisions
     assert!(split_early != split_late);
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 #[test]
 fn moving_a_custom_field_between_protected_and_unprotected_changes_the_revision() {
     let Setup { mut service, entry, .. } = setup();

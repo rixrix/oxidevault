@@ -1,4 +1,8 @@
 //! Non-exiting command parser. Keep child arguments outside all CLI parsing.
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-1] [FR-2] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-OVR]
+// @see docs/specs/410-agent-tools/spec.md [FR-6] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-LOOKUP]
 use std::ffi::OsString;
 use std::io::Write;
 
@@ -160,6 +164,10 @@ fn usage(topic: Topic, error: &clap::Error) -> Failure {
     Failure::usage(topic, &message)
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-1] [FR-2] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-OVR]
+// @see docs/specs/410-agent-tools/spec.md [FR-6] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-LOOKUP]
 pub(super) fn parse(args: &[OsString]) -> Result<Command, Failure> {
     let Some((command, rest)) = args.split_first() else {
         return Err(Failure::usage(Topic::Top, "a command is required"));

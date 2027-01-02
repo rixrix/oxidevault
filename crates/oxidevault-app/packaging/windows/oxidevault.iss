@@ -1,3 +1,5 @@
+; @see docs/specs/500-desktop-distribution/spec.md [FR-1]
+; @see docs/specs/500-desktop-distribution/design.md [DES-PACKAGE]
 [Setup]
 AppId=dev.oxidevault.app
 AppName=OxideVault

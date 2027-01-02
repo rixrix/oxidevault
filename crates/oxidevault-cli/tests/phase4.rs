@@ -1,4 +1,6 @@
 //! Terminal interface regression tests using synthetic input only.
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-1] [FR-2] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-OVR]
 use std::process::Command;
 
 fn cli() -> Command {
@@ -33,6 +35,8 @@ fn suggest_without_repeating_the_option_value() {
     );
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-1] [FR-2] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-OVR]
 #[test]
 fn all_shells_have_completions() {
     for shell in ["bash", "zsh", "fish"] {

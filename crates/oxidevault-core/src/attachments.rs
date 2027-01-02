@@ -6,8 +6,8 @@
 //! drops the attachment.
 //!
 //! Attachment bytes never appear in errors or `Debug` output.
-//!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-7] [DES-API] [DES-SEC]
+//! @see docs/specs/120-entries/spec.md [FR-4]
+//! @see docs/specs/120-entries/design.md [DES-HISTORY]
 
 use keepass::db::Value;
 
@@ -15,6 +15,8 @@ use crate::error::VaultError;
 use crate::model::EntryId;
 use crate::vault::Vault;
 
+// @see docs/specs/120-entries/spec.md [FR-4]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 pub(crate) fn read(vault: &Vault, id: EntryId, name: &str) -> Result<Vec<u8>, VaultError> {
     let entry = vault.db.entry(id).ok_or(VaultError::EntryNotFound)?;
     let attachment = entry
@@ -23,6 +25,8 @@ pub(crate) fn read(vault: &Vault, id: EntryId, name: &str) -> Result<Vec<u8>, Va
     Ok(attachment.data.get().clone())
 }
 
+// @see docs/specs/120-entries/spec.md [FR-4]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 /// Add an attachment. A name the entry already uses is refused (the user removes the old one
 /// first). Returns `true` once the entry changed.
 pub(crate) fn add(vault: &mut Vault, id: EntryId, name: &str, data: Vec<u8>) -> Result<bool, VaultError> {
@@ -41,6 +45,8 @@ pub(crate) fn add(vault: &mut Vault, id: EntryId, name: &str, data: Vec<u8>) -> 
     Ok(true)
 }
 
+// @see docs/specs/120-entries/spec.md [FR-4]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 /// Remove an attachment by name. Returns `false` if the entry has none with that name.
 pub(crate) fn remove(vault: &mut Vault, id: EntryId, name: &str) -> Result<bool, VaultError> {
     let entry = vault.db.entry(id).ok_or(VaultError::EntryNotFound)?;

@@ -1,3 +1,5 @@
+// @see docs/specs/430-browser-fill/spec.md [FR-1] [FR-2] [NFR-1]
+// @see docs/specs/430-browser-fill/design.md [DES-OVR]
 // Regenerate the toolbar icons from the desktop's icon source. Run on macOS:
 //   node scripts/make-icons.mjs
 // The PNGs are committed. The build only copies them, so it stays reproducible.

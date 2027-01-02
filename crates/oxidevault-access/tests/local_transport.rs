@@ -1,5 +1,7 @@
 //! Native macOS qualification for the local socket boundary. Run in an environment
 //! that permits Unix-domain sockets, including the installed desktop qualification.
+// @see docs/specs/300-local-access/spec.md [FR-3] [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 
 #![cfg(target_os = "macos")]
 
@@ -18,6 +20,8 @@ use tempfile::tempdir_in;
 const CHILD_DIR: &str = "OV_TRANSPORT_TEST_CHILD_DIRECTORY";
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 /// A separate instance of the integration-test executable plays the CLI, using the
 /// product connector while another process owns the listening socket.
 #[test]

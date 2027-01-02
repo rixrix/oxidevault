@@ -3,6 +3,8 @@
 //! Guidance is written to stderr. Results that a tool parses stay on stdout. No text
 //! here is built from a field value or a literal template value: only alias names, the
 //! template file name, the environment name and the local access socket path appear.
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
 
 #[cfg(target_os = "macos")]
 use std::io::{self, Write as _};
@@ -607,10 +609,11 @@ pub(crate) fn wait_text(seconds: u32) -> String {
     }
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
 /// The message of a refusal that states a wait. Every line stays within 80 columns for the
 /// longest wait the protocol allows.
 ///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-4] [DES-ERR]
 #[cfg(target_os = "macos")]
 pub(crate) fn wait_message(code: Code, seconds: u32) -> String {
     let wait = wait_text(seconds);
@@ -631,9 +634,10 @@ pub(crate) fn wait_next(code: Code) -> Guidance {
     }
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
 /// The message of a version refusal. Without the desktop's version, the desktop is older.
 ///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-ERR]
 #[cfg(target_os = "macos")]
 pub(crate) fn version_message(desktop: Option<u32>) -> String {
     let own = oxidevault_access::protocol::VERSION;
@@ -677,10 +681,11 @@ pub(crate) fn not_added(environment: Option<&str>) -> Guidance {
     .note(format!("This project{scope} is not added in OxideVault yet."))
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
 /// The next step for a connection that failed, from what was observed. `failed` is the path
 /// that did not pass this client's own check.
 ///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-5] [DES-UI] [DES-ERR]
 #[cfg(target_os = "macos")]
 pub(crate) fn unreachable(reason: Unreachable, failed: Option<&Path>) -> Guidance {
     match reason {

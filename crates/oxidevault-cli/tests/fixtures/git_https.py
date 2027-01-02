@@ -1,4 +1,6 @@
 """Loopback Git HTTPS test. Only a fabricated pair and a temporary repository."""
+# @see docs/specs/420-git-helper/spec.md [FR-1] [FR-2] [NFR-1]
+# @see docs/specs/420-git-helper/design.md [DES-OVR]
 import base64
 import http.server
 import os
@@ -21,6 +23,8 @@ def require(ok):
         raise RuntimeError("fixture check failed")
 
 
+# @see docs/specs/420-git-helper/spec.md [FR-1] [FR-2] [NFR-1]
+# @see docs/specs/420-git-helper/design.md [DES-OVR]
 def execute(args, env, cwd, data=b"", success=True):
     result = subprocess.run(args, env=env, cwd=cwd, input=data,
                             capture_output=True, timeout=10)

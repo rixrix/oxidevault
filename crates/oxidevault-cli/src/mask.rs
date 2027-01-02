@@ -12,8 +12,8 @@
 //! or part of a longer encoded text is not found.
 //!
 //! No type here implements `Debug`, and everything that holds a value is wiped on drop.
-//!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [NFR-1] [DES-LAUNCH] [DES-SEC]
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-6] [NFR-2]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-MASK]
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -178,6 +178,8 @@ impl Filter {
         }
     }
 
+    // @see docs/specs/400-cli-and-terminal/spec.md [FR-6] [NFR-2]
+    // @see docs/specs/400-cli-and-terminal/design.md [DES-MASK]
     /// Take the next bytes of the stream and add to `out` everything that is decided.
     pub(crate) fn push(&mut self, input: &[u8], out: &mut Vec<u8>) {
         for chunk in input.chunks(CHUNK) {
@@ -196,6 +198,8 @@ impl Filter {
         }
     }
 
+    // @see docs/specs/400-cli-and-terminal/spec.md [FR-6] [NFR-2]
+    // @see docs/specs/400-cli-and-terminal/design.md [DES-MASK]
     /// The stream ended. What is held began a form and did not complete it.
     pub(crate) fn finish(&mut self, out: &mut Vec<u8>) {
         self.settle(self.read, out);
@@ -289,6 +293,8 @@ mod tests {
         assert!(forms("a\u{1f511}\n").contains(&Zeroizing::new(b"a\\ud83d\\udd11\\n".to_vec())));
     }
 
+    // @see docs/specs/400-cli-and-terminal/spec.md [FR-6] [NFR-2]
+    // @see docs/specs/400-cli-and-terminal/design.md [DES-MASK]
     #[test]
     fn every_form_is_masked_at_every_split() {
         for form in forms(VALUE) {

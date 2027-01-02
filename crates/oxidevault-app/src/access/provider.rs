@@ -1,5 +1,9 @@
 //! Read-only GitHub Actions adapter. Production URLs are constructed here from validated
 //! segments; response URLs and pagination links never determine the authenticated destination.
+// @see docs/specs/320-approvals/spec.md [FR-6] [NFR-1]
+// @see docs/specs/320-approvals/design.md [DES-SCOPE]
+// @see docs/specs/410-agent-tools/spec.md [FR-6]
+// @see docs/specs/410-agent-tools/design.md [DES-LOOKUP]
 
 use std::io::Read;
 use std::time::Duration;
@@ -153,6 +157,8 @@ pub(super) struct Client {
 pub(super) type Fixture = std::sync::Arc<dyn Fn(&str, &str) -> Result<(Vec<u8>, bool), Code> + Send + Sync>;
 
 impl Client {
+    // @see docs/specs/320-approvals/spec.md [FR-6]
+    // @see docs/specs/320-approvals/design.md [DES-SCOPE]
     pub(super) fn lookup(
         &self,
         target: Target<'_>,

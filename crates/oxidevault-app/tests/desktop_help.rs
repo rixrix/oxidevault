@@ -1,9 +1,14 @@
 //! Help must return to the caller without starting the desktop event loop.
+//!
+//! @see docs/specs/200-desktop-shell/spec.md [FR-1]
+//! @see docs/specs/200-desktop-shell/design.md [DES-OVR]
 
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+// @see docs/specs/200-desktop-shell/spec.md [FR-1]
+// @see docs/specs/200-desktop-shell/design.md [DES-OVR]
 #[test]
 fn help_prints_desktop_usage_and_points_to_the_terminal_client() {
     for argument in ["--help", "-h", "help"] {

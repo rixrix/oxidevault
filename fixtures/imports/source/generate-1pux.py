@@ -1,3 +1,5 @@
+# @see docs/specs/140-import-export/spec.md [FR-1]
+# @see docs/specs/140-import-export/design.md [DES-OVR]
 """Write the fixed synthetic 1PUX fixture."""
 
 import json, sys, zipfile

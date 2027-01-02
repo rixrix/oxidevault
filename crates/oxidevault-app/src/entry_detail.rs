@@ -5,13 +5,14 @@
 //! Also: open the URL in the browser, copy values, save an attachment to a chosen file, and the
 //! history viewer entry point.
 //!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-6] [FR-7] [FR-8] [FR-9] [DES-UI]
 //! Each field row has a copy action with an accessible name and a tooltip, a click on the
 //! one-time code copies it, and a badge marks an expired, soon-expiring or weak entry. A badge
-//! shows only those words, never a value. [FR-18]
+//! shows only those words, never a value.
 //!
-//! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-5] [FR-7] [DES-UI]
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-18] [NFR-6] [DES-DESKTOP]
+//! @see docs/specs/200-desktop-shell/spec.md [FR-3] [FR-4]
+//! @see docs/specs/200-desktop-shell/design.md [DES-EDIT]
+//! @see docs/specs/230-session-safeguards/spec.md [FR-4] [FR-5]
+//! @see docs/specs/230-session-safeguards/design.md [DES-CLIP]
 
 use std::collections::HashSet;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -35,7 +36,7 @@ use crate::session::binding_count;
 use crate::session::{EditorRequest, Session};
 use crate::theme::{WARNING_TINT, divided, hint, icon_button, icon_sm, icon_tile, section_title, tint};
 
-/// An entry expiring within this many days gets the "Expires soon" badge. [FR-18]
+/// An entry expiring within this many days gets the "Expires soon" badge.
 pub const EXPIRING_SOON_DAYS: i64 = 14;
 
 /// What a badge says about the shown entry. The words are all it shows: no date, no password text.
@@ -59,6 +60,8 @@ impl Badge {
     }
 }
 
+// @see docs/specs/200-desktop-shell/spec.md [FR-3] [FR-4]
+// @see docs/specs/200-desktop-shell/design.md [DES-EDIT]
 /// The expiry badge for an entry that expires at `expires` (Unix seconds), seen at `now`. The
 /// expired test is the one Vault Health uses: expiry at or before the moment of the check.
 pub fn expiry_badge(expires: Option<i64>, now: i64) -> Option<Badge> {
@@ -89,10 +92,10 @@ pub struct EntryDetailView {
     /// Protected values currently shown in clear (`password` or `field:<name>`).
     revealed: HashSet<String>,
     totp: Option<TotpCode>,
-    /// Focus target of the read view, so Enter in the list can move here. [FR-13]
+    /// Focus target of the read view, so Enter in the list can move here.
     focus_handle: FocusHandle,
     /// Whether the shown entry's password is weak, for the entry and vault revision it was rated
-    /// at. One estimate per entry and revision, never one per frame. [FR-18]
+    /// at. One estimate per entry and revision, never one per frame.
     weak: Option<(EntryId, u64, bool)>,
     /// The badges drawn last. Used by tests.
     badges: Vec<Badge>,
@@ -284,6 +287,8 @@ impl EntryDetailView {
         window.dispatch_action(Box::new(crate::actions::LocalAccess), cx);
     }
 
+    // @see docs/specs/130-generation-and-totp/spec.md [FR-2] [FR-3]
+    // @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
     fn refresh_totp(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.detail.as_ref().filter(|d| d.has_totp && d.totp.is_some()) else {
             if self.totp.take().is_some() {
@@ -402,12 +407,16 @@ impl EntryDetailView {
         cx.notify();
     }
 
+    // @see docs/specs/230-session-safeguards/spec.md [FR-4] [FR-5]
+    // @see docs/specs/230-session-safeguards/design.md [DES-CLIP]
     fn copy_value(&mut self, value: String, label: &str, cx: &mut Context<Self>) {
         let title = self.detail.as_ref().map(|detail| detail.summary.title.as_str());
         self.session
             .update(cx, |s, cx| s.copy_entry_value(value, label, title, cx));
     }
 
+    // @see docs/specs/130-generation-and-totp/spec.md [FR-2] [FR-3]
+    // @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
     pub fn copy_totp(&mut self, cx: &mut Context<Self>) {
         if let Some(code) = self.totp.as_ref().map(|t| t.code.clone()) {
             self.copy_value(code, "TOTP code", cx);
@@ -426,6 +435,8 @@ impl EntryDetailView {
         self.editor.as_ref().is_some_and(|e| e.read(cx).has_changes(cx))
     }
 
+    // @see docs/specs/200-desktop-shell/spec.md [FR-3] [FR-4]
+    // @see docs/specs/200-desktop-shell/design.md [DES-EDIT]
     /// Push an open editor's changes into the session (in memory; saving is separate). The
     /// editor stays open.
     pub fn commit(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
@@ -462,6 +473,8 @@ impl EntryDetailView {
         }
     }
 
+    // @see docs/specs/120-entries/spec.md [FR-3] [FR-4]
+    // @see docs/specs/120-entries/design.md [DES-HISTORY]
     /// Save an attachment to a file the user picks. Nothing is written elsewhere.
     pub fn save_attachment(&mut self, id: EntryId, name: &str, cx: &mut Context<Self>) {
         let bytes = match self.session.update(cx, |s, cx| {
@@ -522,6 +535,8 @@ impl EntryDetailView {
     }
 }
 
+// @see docs/specs/200-desktop-shell/spec.md [FR-3] [FR-4]
+// @see docs/specs/200-desktop-shell/design.md [DES-EDIT]
 /// The URL to hand to the browser: http(s) only; a bare host gets https://.
 pub fn browser_url(url: &str) -> Option<String> {
     let url = url.trim();
@@ -580,7 +595,7 @@ impl EntryDetailView {
         };
         let theme = cx.theme();
         let (muted, mono, border) = (theme.muted_foreground, theme.mono_font_family.clone(), theme.border);
-        // Every icon-only button gets an accessible name; the tooltip may add a shortcut. [FR-18]
+        // Every icon-only button gets an accessible name; the tooltip may add a shortcut.
         let drawn = std::cell::RefCell::new(Vec::<(String, String)>::new());
         let tool = |id: ElementId, ph: Ph, name: &str, tip: gpui::SharedString| {
             drawn.borrow_mut().push((name.to_string(), tip.to_string()));

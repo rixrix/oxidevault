@@ -1,6 +1,6 @@
 //! Group tree, group operations and the recycle bin.
-//!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-3] [FR-5] [DES-API]
+//! @see docs/specs/120-entries/spec.md [FR-2]
+//! @see docs/specs/120-entries/design.md [DES-TREE]
 
 use keepass::db::{GroupRef, Times};
 
@@ -92,6 +92,8 @@ fn clean_name(name: &str) -> Result<String, VaultError> {
     Ok(name.to_string())
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 /// New group under `parent` with fresh id and times and KeePassXC's default folder icon.
 pub(crate) fn create(vault: &mut Vault, parent: GroupId, name: &str) -> Result<GroupId, VaultError> {
     let name = clean_name(name)?;
@@ -104,6 +106,8 @@ pub(crate) fn create(vault: &mut Vault, parent: GroupId, name: &str) -> Result<G
     Ok(id)
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 pub(crate) fn rename(vault: &mut Vault, id: GroupId, name: &str) -> Result<bool, VaultError> {
     let name = clean_name(name)?;
     let mut group = vault.db.group_mut(id).ok_or(VaultError::GroupNotFound)?;
@@ -115,6 +119,8 @@ pub(crate) fn rename(vault: &mut Vault, id: GroupId, name: &str) -> Result<bool,
     Ok(true)
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 /// Move a group. Refuses the root and moves into the group itself or one of its descendants.
 /// Updates `LocationChanged` and the previous-parent group. `false` if already there.
 pub(crate) fn move_to(vault: &mut Vault, id: GroupId, to: GroupId) -> Result<bool, VaultError> {
@@ -142,6 +148,8 @@ pub(crate) fn move_to(vault: &mut Vault, id: GroupId, to: GroupId) -> Result<boo
     Ok(true)
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 /// Recycle the group, or delete it permanently with everything inside it (each recorded as a
 /// deleted object) if it is already in the bin, contains the bin, or the bin is disabled.
 pub(crate) fn delete(vault: &mut Vault, id: GroupId) -> Result<bool, VaultError> {
@@ -174,6 +182,8 @@ pub(crate) fn delete(vault: &mut Vault, id: GroupId) -> Result<bool, VaultError>
     Ok(true)
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 /// Permanently delete everything in the recycle bin (the bin itself stays). Only acts when the
 /// bin is enabled and exists, as KeePassXC does. `false` if there was nothing to delete.
 pub(crate) fn empty_recycle_bin(vault: &mut Vault) -> Result<bool, VaultError> {

@@ -1,4 +1,7 @@
+// OxideVault · rixrix/oxidevault · OVLT-4F564C54
 //! Headless project configuration and local client contracts for OxideVault.
+// @see docs/specs/300-local-access/spec.md [FR-1]
+// @see docs/specs/300-local-access/design.md [DES-OVR]
 
 #[cfg(target_os = "macos")]
 pub mod account;

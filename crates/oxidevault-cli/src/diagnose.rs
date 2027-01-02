@@ -4,8 +4,8 @@
 //! Every row states what was observed. A refusal by the system gives a sandbox as one
 //! possible cause and never as the cause. No value, entry title or credential reaches this
 //! module, and no network host is contacted.
-//!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-5] [NFR-1] [DES-UI] [DES-API] [DES-ERR]
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
 
 use std::ffi::OsString;
 use std::fs;
@@ -110,6 +110,8 @@ pub(crate) fn refused(failure: Failure, out: &mut impl Write) -> Result<(), Fail
     report.finish(true, out)
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
 pub(crate) fn diagnose(
     json: bool,
     skill: Option<&str>,
@@ -334,12 +336,13 @@ fn ancestor(project: &Path, file: &str) -> Option<PathBuf> {
     None
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
 /// A row for a client that has to wait, and none for one that may ask. A paused client may
 /// still ask for its state, so this is where it learns why its requests are refused. When
 /// the desktop gives no answer the check has not been made, and that is a failed check: a
 /// client is not called ready while it may be paused.
 ///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-9] [DES-SEC]
 fn pause_row(report: &mut Report, link: &mut Client) {
     let mut answer = link.request(Operation::ClientOverview {});
     // The desktop answers this a few times a second for each client, and `watch` may have

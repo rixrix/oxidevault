@@ -1,6 +1,9 @@
 //! Headless tests for the browsing panes (sidebar, list, detail).
 //!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-10] [FR-11] [NFR-5] [NFR-6] [DES-UI]
+//! @see docs/specs/210-search-and-navigation/spec.md [FR-1]
+//! @see docs/specs/210-search-and-navigation/design.md [DES-OVR]
+//! @see docs/specs/210-search-and-navigation/spec.md [FR-2]
+//! @see docs/specs/210-search-and-navigation/design.md [DES-FOCUS]
 
 use std::path::{Path, PathBuf};
 
@@ -45,6 +48,8 @@ fn unlock(app: &Entity<OxideVault>, password: &str, cx: &mut VisualTestContext) 
     app.read_with(cx, |app, _| app.session())
 }
 
+// @see docs/specs/210-search-and-navigation/spec.md [FR-1]
+// @see docs/specs/210-search-and-navigation/design.md [DES-OVR]
 #[gpui::test]
 async fn list_shows_entries_and_search_filters(cx: &mut TestAppContext) {
     let (_dir, path) = scratch_vault();
@@ -69,6 +74,8 @@ async fn selecting_shows_detail_without_unsaved(cx: &mut TestAppContext) {
     assert!(!session.read_with(cx, |s, _| s.is_dirty()));
 }
 
+// @see docs/specs/210-search-and-navigation/spec.md [FR-2]
+// @see docs/specs/210-search-and-navigation/design.md [DES-FOCUS]
 #[gpui::test]
 async fn arrow_keys_move_selection(cx: &mut TestAppContext) {
     let (_dir, path) = scratch_vault();

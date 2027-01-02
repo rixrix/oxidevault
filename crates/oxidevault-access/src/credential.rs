@@ -1,4 +1,6 @@
 //! Terminal pair credential storage for the current macOS desktop installation.
+// @see docs/specs/300-local-access/spec.md [FR-2] [NFR-1]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read as _, Write as _};
@@ -14,6 +16,8 @@ use crate::transport::private_dir;
 
 const TERMINAL_PAIR: &str = "terminal.pair";
 
+// @see docs/specs/300-local-access/spec.md [FR-2] [NFR-1]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
 /// Load an existing pair token from a verified private, single-link regular file.
 ///
 /// # Errors
@@ -38,6 +42,8 @@ pub fn load(root: &Path) -> io::Result<Bearer> {
     Bearer::new(std::mem::take(&mut *text))
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-2] [NFR-1]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
 /// Durably replace the terminal pair token without modifying any symlink target.
 ///
 /// # Errors

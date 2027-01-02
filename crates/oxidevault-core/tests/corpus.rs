@@ -4,8 +4,8 @@
 //!
 //! The 8 MiB attachment vault is built in a temp dir at test time; only small vaults are committed.
 //! `crates/oxidevault-core/tests/support/interop-roundtrip.sh` opens the same kinds of vaults with `keepassxc-cli`.
-//!
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-5] [FR-6] [NFR-5]
+//! @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+//! @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 
 mod common;
 
@@ -396,6 +396,8 @@ fn entry_by_title(service: &mut VaultService, title: &str) -> EntryId {
 
 // ---- Argon2id ----
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn argon2id_vault_opens_with_expected_kdf_and_content() {
     let path = fixture("kdbx4-argon2id.kdbx");
@@ -424,6 +426,8 @@ fn argon2id_vault_opens_with_expected_kdf_and_content() {
     assert_eq!(find(&rows, "KeePassXC Added").password, "kpxc-added-secret");
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn argon2id_vault_survives_edit_save_reopen_with_same_kdf() {
     let (_dir, mut service) = edit_save_reopen("kdbx4-argon2id.kdbx", "Argon2id Login");
@@ -439,6 +443,8 @@ fn argon2id_vault_survives_edit_save_reopen_with_same_kdf() {
     assert_eq!(snapshot(&mut service).len(), 4);
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn keepassxc_cipher_fixtures_keep_their_cipher_and_kdf_after_save() {
     for (name, cipher) in [
@@ -474,6 +480,8 @@ fn keepassxc_cipher_fixtures_keep_their_cipher_and_kdf_after_save() {
 
 // ---- AES-KDF on KDBX 4 ----
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn aes_kdf_vault_on_kdbx4_opens_with_expected_kdf_and_content() {
     let path = fixture("kdbx4-aes.kdbx");
@@ -499,6 +507,8 @@ fn aes_kdf_vault_on_kdbx4_opens_with_expected_kdf_and_content() {
     assert_eq!(find(&rows, "Team Wiki").group, ["Team"]);
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn aes_kdf_vault_survives_edit_save_reopen_with_same_kdf() {
     let path = fixture("kdbx4-aes.kdbx");
@@ -513,6 +523,8 @@ fn aes_kdf_vault_survives_edit_save_reopen_with_same_kdf() {
 
 // ---- emoji, right-to-left, combining and multi-line text ----
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn unicode_vault_reads_every_value_exactly() {
     let (_dir, mut service) = scratch("kdbx4-unicode.kdbx");
@@ -540,6 +552,8 @@ fn unicode_vault_reads_every_value_exactly() {
     assert_eq!(names, want);
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn unicode_vault_survives_edit_save_reopen() {
     let (_dir, mut service) = edit_save_reopen(
@@ -555,6 +569,8 @@ fn unicode_vault_survives_edit_save_reopen() {
     assert_eq!(rows.len(), UNICODE.len() + 1);
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn unicode_vault_written_by_oxidevault_reads_back_exactly() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -611,6 +627,8 @@ fn unicode_vault_written_by_oxidevault_reads_back_exactly() {
     assert_eq!(sorted_fields(snapshot(&mut service)), expected_rows(UNICODE));
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn unicode_vault_keeps_its_content_when_the_kdf_changes() {
     let (_dir, mut service) = scratch("kdbx4-unicode.kdbx");
@@ -652,6 +670,8 @@ fn large_attachment() -> Vec<u8> {
     out
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn large_attachment_round_trips_byte_for_byte() {
     let data = large_attachment();

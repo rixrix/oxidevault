@@ -20,8 +20,8 @@
 //!
 //! Only three answers carry a field value: `launch`, `redeem_fill` and `git_credential`.
 //! Every other answer has no member that could hold one.
-//!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-API] [DES-ERR] [DES-ROLLOUT]
+// @see docs/specs/300-local-access/spec.md [FR-3] [NFR-1]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -184,10 +184,10 @@ pub enum FillOutcome {
     Unknown,
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-6]
+// @see docs/specs/320-approvals/design.md [DES-SCOPE]
 /// The login fields one page step shows, and so the only fields its answer carries.
 /// Required on every `prepare_fill`: an absent set is refused, never read as `both`.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-23] [DES-API] [DES-SEC]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FillFields {
@@ -221,10 +221,10 @@ impl FillFields {
     }
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
 /// Who works through a pairing. The person confirms it on the desktop, and only the desktop
 /// changes it.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-API] [DES-SEC]
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PairingUse {
@@ -232,10 +232,10 @@ pub enum PairingUse {
     Agent,
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 /// What the client says it will do with the two output streams of the command. The desktop
 /// shows it and compares it with the level of a timed approval. It cannot check it.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-API]
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Masking {
@@ -737,10 +737,12 @@ pub enum Code {
 }
 
 impl Code {
+    // @see docs/specs/320-approvals/spec.md [FR-5]
+    // @see docs/specs/320-approvals/design.md [DES-LIMIT]
+    // @see docs/specs/310-project-bindings/spec.md [FR-2]
+    // @see docs/specs/310-project-bindings/design.md [DES-ADD]
     /// Whether a failure with this code states how long to wait, as `retry_after_s`. Only
     /// these codes carry it, and they never appear without it.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-4] [FR-9] [DES-API] [DES-ERR]
     #[must_use]
     pub fn needs_retry_after(self) -> bool {
         matches!(self, Self::Declined | Self::ClientLimited | Self::CoolingDown)
@@ -857,10 +859,10 @@ pub enum KeyKind {
     Vault,
 }
 
+// @see docs/specs/310-project-bindings/spec.md [FR-1] [NFR-1]
+// @see docs/specs/310-project-bindings/design.md [DES-OVR]
 /// One key of a project template in a `describe` answer. There is no member for a
 /// value, an entry title or a field name: a literal's text stays in the template.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-6] [NFR-1] [DES-API]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DescribedKey {
@@ -941,10 +943,10 @@ impl WaitingRequest {
     }
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-4] [NFR-1]
+// @see docs/specs/300-local-access/design.md [DES-STATUS]
 /// One timed approval this client holds. It has no member for the program, an argument
 /// or an identifier, so the overview cannot list a command that needs no prompt.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-27] [DES-TUI] [DES-SEC]
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApprovalRow {
@@ -1125,10 +1127,10 @@ pub enum ResultBody {
         username: Option<Secret>,
         password: Option<Secret>,
     },
+    // @see docs/specs/320-approvals/spec.md [FR-6]
+    // @see docs/specs/320-approvals/design.md [DES-SCOPE]
     /// The answer to `git_credential`, under its own `credential` member so that it is
     /// never read as a login answer, nor a login answer as this.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-10] [DES-API] [DES-SEC]
     Credential {
         username: Option<Secret>,
         password: Secret,
@@ -1249,14 +1251,14 @@ impl ResultBody {
         }
     }
 
+    // @see docs/specs/300-local-access/spec.md [FR-4]
+    // @see docs/specs/300-local-access/design.md [DES-STATUS]
     /// Build a `client_overview` answer that fits one message. Drops every row while no
     /// vault is unlocked, sorts the projects as `list_projects` does and the activity
     /// newest first, then keeps the waiting request and the leading approvals, projects
     /// and activity rows that fit the count bounds and [`MAX_OVERVIEW_BYTES`]. Sets
     /// `truncated` when anything was left out. [`Reply::success`] still refuses a row that
     /// is itself invalid.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-27] [DES-API] [DES-TUI]
     #[must_use]
     pub fn overview(
         vault: VaultState,
@@ -1601,14 +1603,16 @@ impl Reply {
         })
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-5]
+    // @see docs/specs/320-approvals/design.md [DES-LIMIT]
+    // @see docs/specs/310-project-bindings/spec.md [FR-2]
+    // @see docs/specs/310-project-bindings/design.md [DES-ADD]
     /// Build a `declined`, `client_limited` or `cooling_down` response with the seconds
     /// until the client may ask again.
     ///
     /// # Errors
     /// Returns an error for an invalid ID, a code that states no wait, or a wait outside
     /// 1 to [`MAX_RETRY_AFTER`] seconds.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-4] [FR-9] [DES-API] [DES-ERR]
     pub fn retry(id: &str, code: Code, retry_after_s: u32) -> io::Result<Self> {
         if !valid_id(id) || !code.needs_retry_after() || !(1..=MAX_RETRY_AFTER).contains(&retry_after_s) {
             return Err(invalid());
@@ -1627,11 +1631,11 @@ impl Reply {
         self.retry_after_s
     }
 
+    // @see docs/specs/300-local-access/spec.md [FR-3]
+    // @see docs/specs/300-local-access/design.md [DES-WIRE]
     /// The version the answering side speaks, in an `unsupported_version` refusal from a
     /// peer at version 4 or later. Absent from a version 3 or older peer, which is then
     /// older than this client, so a client can name both versions or say which is older.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-API] [DES-ERR]
     pub fn supported(&self) -> Option<u32> {
         self.supported
     }
@@ -2006,6 +2010,8 @@ struct Envelope {
     id: String,
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 /// Receive one frame for a broker. Call after checking the transport peer.
 ///
 /// # Errors
@@ -2056,14 +2062,14 @@ struct VersionRefusal<'a> {
 /// The first version whose clients read `supported` in a version refusal.
 const NAMES_SUPPORTED_FROM: u32 = 4;
 
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 /// Tell a client in another protocol version why its request was refused.
 ///
 /// The envelope repeats the client's own version, because a client discards a reply
 /// in any version but its own. A client at version 4 or later also receives
 /// `supported`, this side's version, so it can name both. A client at version 3 or
 /// older receives the exact shape it was built to read: it refuses any unknown member.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-API] [DES-ERR]
 ///
 /// # Errors
 /// Returns an error for an invalid ID or when writing fails.
@@ -2083,6 +2089,8 @@ pub fn write_unsupported_version(writer: &mut impl Write, id: &str, version: u32
     )
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 /// Send one request. On I/O failure discard the connection.
 ///
 /// # Errors
@@ -2095,6 +2103,8 @@ pub fn write_request(writer: &mut impl Write, request: &Request) -> io::Result<(
     write_frame(writer, request)
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 /// Receive one typed reply. The caller must verify its ID and expected operation.
 ///
 /// # Errors
@@ -2158,6 +2168,8 @@ fn invalid() -> io::Error {
     io::Error::new(ErrorKind::InvalidData, "invalid local protocol message")
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 fn read_frame(reader: &mut impl Read) -> io::Result<Zeroizing<Vec<u8>>> {
     let mut header = [0u8; 4];
     reader.read_exact(&mut header)?;

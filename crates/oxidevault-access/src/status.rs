@@ -7,8 +7,8 @@
 //! `tests/fixtures/status-documents.json` holds one document for each state.
 //!
 //! No member holds a field value, an entry title or a credential.
-//!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-15] [DES-OUTPUT]
+// @see docs/specs/300-local-access/spec.md [FR-4]
+// @see docs/specs/300-local-access/design.md [DES-STATUS]
 
 use serde::{Deserialize, Deserializer, Serialize};
 

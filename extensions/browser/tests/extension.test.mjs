@@ -1,3 +1,5 @@
+// @see docs/specs/430-browser-fill/spec.md [FR-2] [FR-3] [FR-4] [FR-5] [NFR-1] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-GESTURE] [DES-FORM] [DES-DELIVERY]
 // Unit tests for the built extension. Each test runs once per target against the files a
 // browser would load. Set OXIDEVAULT_EXTENSION_TARGETS to "chromium" or "firefox" to run one.
 import assert from "node:assert/strict";
@@ -26,6 +28,8 @@ const BEARER = "a".repeat(64);
 const DESKTOP_BUILD = "0.2.6+synthetic.1";
 const ORIGIN = "https://login.example.test";
 
+// @see docs/specs/430-browser-fill/spec.md [FR-1] [FR-2] [NFR-1]
+// @see docs/specs/430-browser-fill/design.md [DES-OVR]
 test("the Chromium manifest keeps its identifier and a service worker", {
   skip: !targets.includes("chromium"),
 }, () => {
@@ -41,6 +45,8 @@ test("the Chromium manifest keeps its identifier and a service worker", {
   assert.equal(manifest.browser_specific_settings, undefined);
 });
 
+// @see docs/specs/430-browser-fill/spec.md [FR-1] [FR-2] [NFR-1]
+// @see docs/specs/430-browser-fill/design.md [DES-OVR]
 test("the Firefox manifest is an event page with a fixed identifier and no key", {
   skip: !targets.includes("firefox"),
 }, () => {
@@ -217,6 +223,8 @@ for (const target of targets) {
     }
   });
 
+  // @see docs/specs/430-browser-fill/spec.md [FR-2] [FR-5] [NFR-1]
+  // @see docs/specs/430-browser-fill/design.md [DES-GESTURE]
   test(target + ": popup clicks cannot retarget an open popup", async () => {
     const bg = loadBackground(target);
     bg[target === "firefox" ? "session" : "local"].pairBearer = BEARER;
@@ -229,6 +237,8 @@ for (const target of targets) {
   });
 
   for (const gesture of ["command", "menu"]) {
+    // @see docs/specs/430-browser-fill/spec.md [FR-2] [FR-5] [NFR-1]
+    // @see docs/specs/430-browser-fill/design.md [DES-GESTURE]
     test(target + ": " + gesture + " uses the same approval path", async () => {
       const bg = loadBackground(target);
       bg[target === "firefox" ? "session" : "local"].pairBearer = BEARER;
@@ -315,6 +325,8 @@ for (const target of targets) {
     assert.doesNotMatch(popup, /<script(?![^>]*\bsrc=)/);
   });
 
+  // @see docs/specs/430-browser-fill/spec.md [FR-1] [FR-2] [NFR-1]
+  // @see docs/specs/430-browser-fill/design.md [DES-OVR]
   test(target + ": pairing stores the credential in the protected area only", async () => {
     const background = loadBackground(target);
     assert.equal((await background.send("state")).paired, false);
@@ -437,6 +449,8 @@ for (const target of targets) {
     assert.equal((await background.send("pair")).phase, "native_unavailable");
   });
 
+  // @see docs/specs/430-browser-fill/spec.md [FR-2] [FR-5] [NFR-1]
+  // @see docs/specs/430-browser-fill/design.md [DES-GESTURE]
   test(target + ": only this installation's popup can command the background", async () => {
     const background = loadBackground(target);
     const popup = { id: background.id, url: background.popupUrl };
@@ -452,6 +466,8 @@ for (const target of targets) {
     assert.equal(background.port(), undefined);
   });
 
+  // @see docs/specs/430-browser-fill/spec.md [FR-4] [FR-5] [NFR-2]
+  // @see docs/specs/430-browser-fill/design.md [DES-DELIVERY]
   test(target + ": a fill sends metadata, targets one document and acknowledges once", async () => {
     const background = loadBackground(target);
     background[target === "firefox" ? "session" : "local"].pairBearer = BEARER;
@@ -535,6 +551,8 @@ for (const target of targets) {
     assert.ok(background.storageLog.every(([, op]) => op !== "set"));
   });
 
+  // @see docs/specs/430-browser-fill/spec.md [FR-4] [FR-5] [NFR-2]
+  // @see docs/specs/430-browser-fill/design.md [DES-DELIVERY]
   test(target + ": a login answer missing the user name or the password is refused for a both-fields request", async () => {
     for (const result of [
       { password: "synthetic-password" },
@@ -558,6 +576,8 @@ for (const target of targets) {
     }
   });
 
+  // @see docs/specs/430-browser-fill/spec.md [FR-4] [FR-5] [NFR-2]
+  // @see docs/specs/430-browser-fill/design.md [DES-DELIVERY]
   test(target + ": a fill is refused when a guarantee cannot be met", async () => {
     const prepared = { action: ORIGIN + "/session", fields: "both" };
     for (const [setup, phase, requests] of [
@@ -601,6 +621,8 @@ for (const target of targets) {
     );
   });
 
+  // @see docs/specs/430-browser-fill/spec.md [FR-4] [FR-5] [NFR-2]
+  // @see docs/specs/430-browser-fill/design.md [DES-DELIVERY]
   test(target + ": a tab event ends a fill that waits for the desktop, and the popup closing does not", async () => {
     const prepared = { action: ORIGIN + "/session", fields: "both" };
     const events = [
@@ -637,6 +659,8 @@ for (const target of targets) {
   });
 
   for (const fields of ["username", "password", "both"]) {
+    // @see docs/specs/430-browser-fill/spec.md [FR-3] [FR-4] [NFR-2]
+    // @see docs/specs/430-browser-fill/design.md [DES-FORM]
     test(target + ": exact fields and refusal checks for " + fields, async () => {
       const source = await pageFunctionSource(target);
       const setup = () => {

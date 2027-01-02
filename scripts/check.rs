@@ -1,5 +1,7 @@
 #!/usr/bin/env rust-script
 //! Run from the repository root. Checks never rewrite or stage source files.
+//! @see docs/specs/500-desktop-distribution/spec.md [NFR-1]
+//! @see docs/specs/500-desktop-distribution/design.md [DES-OVR]
 #![forbid(unsafe_code)]
 #![allow(clippy::print_stdout, reason = "Show contributors which check is running")]
 
@@ -80,6 +82,8 @@ fn contains(bytes: &[u8], needle: &str) -> bool {
     bytes.windows(needle.len()).any(|window| window == needle.as_bytes())
 }
 
+// @see docs/specs/430-browser-fill/spec.md [FR-1]
+// @see docs/specs/430-browser-fill/design.md [DES-OVR]
 /// Install from the lockfile without lifecycle scripts, build each target twice and compare,
 /// then inspect and test the built output. Writes only ignored and target directories.
 fn extension() -> Result<()> {
@@ -150,6 +154,8 @@ fn extension() -> Result<()> {
         .args(["--test", "tests/extension.test.mjs"]))
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 fn interop() -> Result<()> {
     // Keep detailed fixture output out of shared logs.
     let report = Command::new("bash")
@@ -167,6 +173,8 @@ fn interop() -> Result<()> {
     Ok(())
 }
 
+// @see docs/specs/500-desktop-distribution/spec.md [NFR-1]
+// @see docs/specs/500-desktop-distribution/design.md [DES-OVR]
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let mode = args.next();

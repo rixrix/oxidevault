@@ -9,8 +9,8 @@
 //! LastPass `fav` is ignored, and a LastPass secure note (URL `http://sn`) imports with an empty URL.
 //!
 //! The `csv` reader keeps each record in its own buffers, which are not wiped when dropped.
-//!
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [NFR-2] [NFR-3]
+//! @see docs/specs/140-import-export/spec.md [FR-1]
+//! @see docs/specs/140-import-export/design.md [DES-OVR]
 
 use std::path::Path;
 
@@ -62,6 +62,8 @@ fn has_all(lower: &[String], names: &[&str]) -> bool {
 const LASTPASS_REQUIRED: &[&str] = &["url", "username", "password", "name", "grouping"];
 const KEEPASSXC_REQUIRED: &[&str] = &["group", "title", "username", "password", "url", "notes"];
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 /// Recognise a CSV by its header row; the extension only decides for an unknown header.
 pub(super) fn detect(text: &[u8], path: &Path) -> Option<ImportFormat> {
     let head = &text[..text.len().min(SNIFF_BYTES)];
@@ -179,6 +181,8 @@ fn timestamp(value: &str) -> Option<NaiveDateTime> {
     ((1..=9999).contains(&time.year()) && time.nanosecond() == 0).then_some(time)
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 pub(super) fn read(format: ImportFormat, text: &[u8], mapping: Option<&CsvMapping>) -> Result<Parsed, ImportError> {
     let mut reader = records(text);
     let mut record = StringRecord::new();

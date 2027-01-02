@@ -23,7 +23,9 @@ hmac = "0.12"
 data-encoding = "2"
 tempfile = "3"
 thiserror = "2"
-# Import/export (sprint 04): JSON and CSV parsing, and reading 1Password .1pux archives (deflate only).
+# @see docs/specs/140-import-export/spec.md [FR-1]
+# @see docs/specs/140-import-export/design.md [DES-OVR]
+# Import and export use JSON, CSV and 1Password archives (deflate only).
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 csv = "1"

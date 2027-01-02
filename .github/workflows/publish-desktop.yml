@@ -1,3 +1,5 @@
+# @see docs/specs/500-desktop-distribution/spec.md [FR-2]
+# @see docs/specs/500-desktop-distribution/design.md [DES-VERIFY]
 name: Publish desktop release
 
 on:

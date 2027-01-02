@@ -6,8 +6,8 @@
 //! or terabytes of memory and hang the app at the unlock screen. This module reads only the
 //! header framing (no cryptography) and stops such a file before the vault library sees it.
 //! Anything it can't make sense of is left for the library to reject with its own error.
-//!
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [5.1]
+//! @see docs/specs/100-vault-lifecycle/spec.md [NFR-1]
+//! @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 
 use crate::error::UnlockError;
 
@@ -29,6 +29,8 @@ const MAX_ARGON2_MEMORY_BYTES: u64 = 4 << 30;
 pub(crate) const MAX_ARGON2_WORK_BYTES: u64 = 256 << 30;
 const MAX_ARGON2_PARALLELISM: u64 = 255;
 
+// @see docs/specs/100-vault-lifecycle/spec.md [NFR-1]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 /// Check the key-derivation cost declared in a vault file's header.
 pub(crate) fn check(file: &[u8]) -> Result<(), UnlockError> {
     match declared_cost(file) {
@@ -46,6 +48,8 @@ struct Cost {
 }
 
 impl Cost {
+    // @see docs/specs/100-vault-lifecycle/spec.md [NFR-1]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
     fn is_absurd(&self) -> bool {
         let memory = self.argon2_memory_bytes.unwrap_or(0);
         let work = memory.saturating_mul(self.argon2_iterations.unwrap_or(0));

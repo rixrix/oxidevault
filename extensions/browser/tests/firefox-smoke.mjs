@@ -1,3 +1,5 @@
+// @see docs/specs/430-browser-fill/spec.md [FR-4] [FR-5] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-DELIVERY]
 // Firefox qualification against the scripted stdio helper. It loads the built Firefox output
 // as a temporary add-on in a real Firefox 153 or later and drives it over the browser's own
 // remote protocol, so it needs no extra package.

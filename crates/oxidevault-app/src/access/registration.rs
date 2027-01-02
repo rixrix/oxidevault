@@ -2,6 +2,10 @@
 //! reads its own folder, so each gets its own manifest. A stable sidecar lock serializes
 //! cooperating installations. The marker and exact prior executable path protect a different
 //! installation's registration during repair and removal.
+// @see docs/specs/300-local-access/spec.md [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
+// @see docs/specs/430-browser-fill/spec.md [FR-1]
+// @see docs/specs/430-browser-fill/design.md [DES-OVR]
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
@@ -198,13 +202,13 @@ pub(crate) fn state_in(home: &Path, host: &Path, browser: Browser) -> io::Result
     state_with(home, host, browser, &[home.join("Applications")])
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
 /// [`state_in`] with the folders to look for the application in.
 ///
 /// A browser counts as installed when its profile folder or its application exists. One
 /// that is installed and has never run has no profile folder, so it is reported as
 /// [`State::NeverOpened`] and can be registered.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-34] [DES-DESKTOP]
 pub(crate) fn state_with(home: &Path, host: &Path, browser: Browser, roots: &[PathBuf]) -> io::Result<State> {
     match existing(&browser.manifest_directory(home).join(FILENAME)) {
         Ok(Some(manifest)) if !manifest.owned(browser) => Ok(State::Foreign),
@@ -233,6 +237,8 @@ fn configure_all(home: &Path, host: &Path, install: bool) -> io::Result<bool> {
     failure.map_or(Ok(changed), Err)
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-PAIR]
 pub(crate) fn configure_installation(home: &Path, host: &Path, browser: Browser, install: bool) -> io::Result<bool> {
     let directory = browser.manifest_directory(home);
     let receipts = home.join(SUPPORT).join("OxideVault/browser-installations");

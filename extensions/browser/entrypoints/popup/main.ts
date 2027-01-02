@@ -1,10 +1,11 @@
+// @see docs/specs/430-browser-fill/spec.md [FR-2] [FR-5] [NFR-1]
+// @see docs/specs/430-browser-fill/design.md [DES-GESTURE]
 import { browser } from "wxt/browser";
 import type { Action } from "../../lib/messages.ts";
 import { CREDENTIAL_AREA } from "../../lib/platform";
 import { type PopupOp, type PopupState } from "../../lib/protocol";
 import { describe, type PageInfo, type View } from "../../lib/state.ts";
 
-// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-22] [DES-EXT]
 // All text goes in with textContent. Nothing here builds markup from a string.
 
 const element = (id: string): HTMLElement => {
@@ -115,6 +116,8 @@ function tick(next: View): void {
   element("countdown").textContent = countdown.label;
 }
 
+// @see docs/specs/430-browser-fill/spec.md [FR-2] [FR-5] [NFR-1]
+// @see docs/specs/430-browser-fill/design.md [DES-GESTURE]
 function draw(): void {
   const next = describe({
     report,
@@ -149,6 +152,8 @@ async function send(op: PopupOp): Promise<void> {
   draw();
 }
 
+// @see docs/specs/430-browser-fill/spec.md [FR-2] [FR-5] [NFR-1]
+// @see docs/specs/430-browser-fill/design.md [DES-GESTURE]
 async function act(action: Action): Promise<void> {
   if (action.op === "close") {
     window.close();

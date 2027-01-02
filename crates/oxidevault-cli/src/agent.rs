@@ -2,8 +2,8 @@
 //!
 //! The CLI writes nothing into a coding tool's configuration. Where a text goes is the
 //! person's choice, and the copy in the binary is as trustworthy as the CLI itself.
-//!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-7] [NFR-7] [DES-FILES] [DES-SEC]
+// @see docs/specs/410-agent-tools/spec.md [FR-1] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-OVR]
 
 use std::io::Write;
 
@@ -48,6 +48,8 @@ impl Text {
     }
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-1] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-OVR]
 /// Print one text as it is, for a file or a pipe as much as for a terminal.
 pub(crate) fn show(text: Text, out: &mut impl Write) -> Result<(), Failure> {
     out.write_all(text.render().as_bytes())

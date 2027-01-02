@@ -1,3 +1,5 @@
+// @see docs/specs/430-browser-fill/spec.md [NFR-1] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-HOST]
 // This synthetic executable is copied to a temporary directory by browser-smoke.mjs.
 const fs = require("node:fs");
 const path = require("node:path");

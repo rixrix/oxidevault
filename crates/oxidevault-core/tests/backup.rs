@@ -1,6 +1,6 @@
 //! Backup of the previous file before a save, and the vault warnings read from fixtures.
-//!
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [DES-API]
+//! @see docs/specs/110-kdbx-storage/spec.md [FR-3]
+//! @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
 
 mod common;
 
@@ -30,6 +30,8 @@ fn rename_first_entry(vault: &mut Vault, title: &str) {
     vault.update_login(id, &edit).expect("edit");
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-3]
+// @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
 #[test]
 fn backup_is_the_previous_file_byte_for_byte_and_opens_with_the_old_state() {
     let (dir, path) = scratch_copy(SAMPLE);
@@ -51,6 +53,8 @@ fn backup_is_the_previous_file_byte_for_byte_and_opens_with_the_old_state() {
     assert_eq!(names.len(), 2, "only the vault and its backup remain: {names:?}");
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-3]
+// @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
 #[test]
 fn second_save_replaces_the_backup() {
     let (_dir, path) = scratch_copy(SAMPLE);
@@ -65,6 +69,8 @@ fn second_save_replaces_the_backup() {
     assert_eq!(fs::read(backup_of(&path)).expect("backup"), after_first);
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-3]
+// @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
 #[test]
 fn disabled_backup_writes_no_file() {
     let (_dir, path) = scratch_copy(SAMPLE);
@@ -75,6 +81,8 @@ fn disabled_backup_writes_no_file() {
     assert!(!backup_of(&path).exists());
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-3]
+// @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
 #[test]
 fn creating_a_new_vault_makes_no_backup() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -84,6 +92,8 @@ fn creating_a_new_vault_makes_no_backup() {
     assert_eq!(fs::read_dir(dir.path()).expect("ls").count(), 1);
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-3]
+// @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
 #[test]
 fn refused_save_leaves_the_backup_alone() {
     let (_dir, path) = scratch_copy(SAMPLE);
@@ -98,6 +108,8 @@ fn refused_save_leaves_the_backup_alone() {
     assert_eq!(fs::read(backup_of(&path)).expect("backup"), backup);
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-3]
+// @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
 #[test]
 fn failed_backup_stops_the_save_and_leaves_the_vault_untouched() {
     let (_dir, path) = scratch_copy(SAMPLE);
@@ -116,6 +128,8 @@ fn failed_backup_stops_the_save_and_leaves_the_vault_untouched() {
     assert_eq!(fs::read(backup_of(&path)).expect("backup"), previous);
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-3]
+// @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
 #[cfg(unix)]
 #[test]
 fn backup_has_the_vault_permissions() {
@@ -135,6 +149,8 @@ fn service(name: &str) -> VaultService {
     VaultService::unlock(&fixture(name), Credentials::password(password(FIXTURE_PASSWORD))).expect("unlock")
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn kdbx40_vault_reports_it_was_upgraded_in_memory() {
     assert!(service("kdbx40-sample.kdbx").opened_as_kdbx40());
@@ -142,6 +158,8 @@ fn kdbx40_vault_reports_it_was_upgraded_in_memory() {
     assert!(!service("kdbx31-minimal.kdbx").opened_as_kdbx40());
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn kdbx3_fixture_is_reported_with_its_aes_kdf() {
     let warnings = service("kdbx31-minimal.kdbx").warnings();
@@ -149,6 +167,8 @@ fn kdbx3_fixture_is_reported_with_its_aes_kdf() {
     assert!(warnings.contains(&VaultWarning::AesKdf), "{warnings:?}");
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-3]
+// @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
 #[test]
 fn default_argon2_fixture_is_clean_until_the_cost_is_lowered() {
     let mut service = service("kdbx40-sample.kdbx");

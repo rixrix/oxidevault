@@ -3,9 +3,8 @@
 //!
 //! A grant marked to keep working after the vault locks owns a [`Holder`]: a copy of the
 //! values of its own bindings in the core's wiping container. Dropping the grant wipes them.
-//!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-18] [DES-GRANT]
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-1] [FR-2] [DES-SEC]
+// @see docs/specs/320-approvals/spec.md [FR-3] [FR-4] [NFR-1]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -19,23 +18,23 @@ use oxidevault_core::{AccessFieldValue, AccessRevision, EntryId};
 use super::launch;
 use super::store::Binding;
 
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 /// The end reason recorded when an entry a grant covers changed in any way, or its
 /// revision could not be computed. Every caller and test names this constant.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-DATA]
 pub(super) const ENTRY_CHANGED: GrantEndReason = GrantEndReason::EntryChanged;
 
 /// One reading of a clock for grant lifetimes, or `None` when it could not be read.
 pub(super) type ClockSource = Box<dyn FnMut() -> Option<Duration>>;
 
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 /// Time on `CLOCK_MONOTONIC_RAW`, which counts time the machine was asleep and does not
 /// follow changes to the wall clock, so a lifetime is measured in elapsed time whatever
 /// the wall clock does. `None` when the clock cannot be read.
 ///
 /// `nix` does not name this clock for Apple targets, so the identifier is built from the
 /// C library's constant with the safe [`ClockId::from_raw`].
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-1] [DES-SEC]
 pub(crate) fn raw_monotonic() -> Option<Duration> {
     let now = clock_gettime(ClockId::from_raw(nix::libc::CLOCK_MONOTONIC_RAW)).ok()?;
     // A negative or out-of-range reading is no reading: it would wrap into a far future.
@@ -44,12 +43,12 @@ pub(crate) fn raw_monotonic() -> Option<Duration> {
     Some(Duration::new(seconds, nanos))
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 /// The clock grant lifetimes are measured on. The source is injected so a test can move it.
 ///
 /// A reading is refused when the source fails or goes back: either means the elapsed time
 /// is unknown, and an unknown elapsed time must end a grant rather than extend it.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-1] [DES-SEC] [DES-ERR]
 pub(super) struct Continuous {
     source: ClockSource,
     last: Option<Duration>,
@@ -164,13 +163,13 @@ impl Grant {
         self.terms.holder.is_some()
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-3]
+    // @see docs/specs/320-approvals/design.md [DES-GRANT]
     /// The parts of a request that are compared without reading a file. The template
     /// digest, the program's identity and the bindings are compared by the broker next.
     ///
     /// Another pairing's label never matches, whatever its use. The masking level is the
     /// client's own statement: this stops an honest client from doing less than was approved.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-8] [DES-API] [DES-SEC]
     fn covers(&self, asked: &Asked<'_>) -> bool {
         self.terms.pair == asked.pair
             && self.terms.scope.project == asked.project
@@ -270,6 +269,8 @@ impl Grants {
             .map(|grant| grant.ordinal)
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-3]
+    // @see docs/specs/320-approvals/design.md [DES-GRANT]
     /// Why a grant can no longer be used, by time or by count.
     pub(super) fn spent(&self, ordinal: u64, now: Duration) -> Option<GrantEndReason> {
         let grant = self.get(ordinal)?;

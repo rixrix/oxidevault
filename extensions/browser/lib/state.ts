@@ -1,3 +1,5 @@
+// @see docs/specs/430-browser-fill/spec.md [FR-2] [FR-5] [NFR-1]
+// @see docs/specs/430-browser-fill/design.md [DES-GESTURE]
 // The popup's one state function. It maps what the background reported to the view the popup
 // draws. It is pure: no browser API, no clock, no storage. The popup passes in the page it
 // is looking at and the time now, and draws the result.
@@ -78,6 +80,8 @@ function pick(input: StateInput): string {
   return isMapped(phase) ? phase : "unrecognised";
 }
 
+// @see docs/specs/430-browser-fill/spec.md [FR-2] [FR-5] [NFR-1]
+// @see docs/specs/430-browser-fill/design.md [DES-GESTURE]
 export function describe(input: StateInput): View {
   const id = pick(input);
   const entry: Entry = ENTRIES[id] ?? (ENTRIES["unrecognised"] as Entry);

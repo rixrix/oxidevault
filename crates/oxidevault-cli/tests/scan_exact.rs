@@ -1,4 +1,6 @@
 //! Exercise the CLI with a disposable project and a scripted desktop.
+// @see docs/specs/410-agent-tools/spec.md [FR-5] [NFR-1] [NFR-2]
+// @see docs/specs/410-agent-tools/design.md [DES-EXACT]
 
 #![cfg(target_os = "macos")]
 
@@ -204,6 +206,8 @@ fn scan_exact_warns_of_incomplete_coverage_without_printing_a_skipped_name() -> 
     Ok(())
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-5] [NFR-1] [NFR-2]
+// @see docs/specs/410-agent-tools/design.md [DES-EXACT]
 #[test]
 fn scan_exact_rejects_unrelated_incomplete_and_disclosing_receipts() -> io::Result<()> {
     let setup = Setup::new()?;
@@ -227,6 +231,8 @@ fn scan_exact_rejects_unrelated_incomplete_and_disclosing_receipts() -> io::Resu
     Ok(())
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-5] [NFR-1] [NFR-2]
+// @see docs/specs/410-agent-tools/design.md [DES-EXACT]
 #[test]
 fn scan_exact_never_retries_or_falls_back_after_refusal() -> io::Result<()> {
     let setup = Setup::new()?;

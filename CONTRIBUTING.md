@@ -39,7 +39,13 @@ Saving Rust runs rustfmt and requests Clippy diagnostics. Saving Markdown format
 
 ## Plan the change
 
-Track public bugs, tasks and proposals in [GitHub Issues](https://github.com/rixrix/oxidevault/issues). Use [GitHub Projects](https://github.com/rixrix/oxidevault/projects) for priority and scheduling. Include the intended outcome and the platforms affected. Discuss changes to the file format, dependencies or security boundaries with the maintainer before implementation. For planned features, link the relevant [specification](docs/specs/) and requirement IDs.
+Track public bugs, tasks and proposals in [GitHub Issues](https://github.com/rixrix/oxidevault/issues). Use [GitHub Projects](https://github.com/rixrix/oxidevault/projects) for priority and scheduling. Include the intended outcome and the platforms affected. Discuss changes to the file format, dependencies or security boundaries with the maintainer before implementation. Find the relevant [feature specification and design](docs/specs/README.md). Cite the requirement and design IDs in the change description.
+
+## Keep the feature documents current
+
+Follow the [reference guide](docs/agents/sprints.md). Update affected behaviour, design, code and tests together. Put source references in file headers and at the functions or tests the design names. Keep the links valid through renames. Leave the feature task files empty and track work in GitHub Issues.
+
+Run `rust-script scripts/check-specs.rs` from the repository root to check paths and IDs. Check that each linked requirement describes the code and that the design points back to the right implementation and test. A valid ID alone cannot establish that a feature works.
 
 ## Write and review the change
 

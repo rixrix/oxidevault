@@ -1,8 +1,8 @@
 //! Subprocess checks of the environment the terminal binary gives an approved child: the
 //! documented baseline, then the template's keys, and nothing else of the caller's. A
 //! scripted broker stands in for the desktop. Children record key names, never values.
-//!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-4] [NFR-2] [DES-RUN]
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-5] [FR-6] [NFR-2]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-RUN]
 
 #![cfg(target_os = "macos")]
 
@@ -205,6 +205,8 @@ fn caller_only() -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-5] [FR-6] [NFR-2]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-RUN]
 #[test]
 fn the_child_receives_the_baseline_present_in_the_caller_and_the_template_keys() -> io::Result<()> {
     let setup = Setup::new(&format!("PORT={LITERAL}\nTEST_VALUE={{{{synthetic}}}}\n"))?;

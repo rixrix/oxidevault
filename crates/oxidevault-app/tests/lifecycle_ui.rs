@@ -2,7 +2,10 @@
 //! Native file dialogs can't be driven headlessly; the logic under them (`plan_new_vault`,
 //! `validate_new_key`, the form setters) is tested directly.
 //!
-//! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-1] [FR-2] [FR-3] [NFR-3] [DES-UI]
+//! @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+//! @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
+//! @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+//! @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 
 use std::path::{Path, PathBuf};
 
@@ -170,6 +173,8 @@ fn plan_checks_file_name_and_never_overwrites() {
 
 // ---- new vault ----
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 #[gpui::test]
 async fn new_vault_is_created_opened_saved_and_reopened(cx: &mut TestAppContext) {
     let s = scratch();
@@ -298,6 +303,8 @@ fn read_only_notice_sits_above_the_footer_and_opens_details(cx: &mut TestAppCont
     assert!(cx.debug_bounds("vault-read-only-diagnostic").is_some());
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[gpui::test]
 async fn kdbx3_vault_offers_an_upgrade_that_makes_it_writable(cx: &mut TestAppContext) {
     let s = scratch();
@@ -411,6 +418,8 @@ async fn upgrade_is_not_offered_for_a_kdbx4_vault(cx: &mut TestAppContext) {
 
 // ---- change master key ----
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 #[gpui::test]
 async fn change_master_key_applies_on_save_and_old_password_stops_working(cx: &mut TestAppContext) {
     let s = scratch();

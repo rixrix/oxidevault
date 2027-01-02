@@ -1,3 +1,5 @@
+# @see docs/specs/400-cli-and-terminal/spec.md [FR-5]
+# @see docs/specs/400-cli-and-terminal/design.md [DES-RUN]
 """Child probe for the launch tests: values, terminal input and output, Ctrl-C, status.
 
     python3 terminal_child.py <record-dir> <KEY:sha256-hex | KEY:->...

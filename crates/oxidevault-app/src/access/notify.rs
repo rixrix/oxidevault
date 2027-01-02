@@ -3,8 +3,10 @@
 //! The text is fixed. It never holds a path, an alias, an entry title, a client label or a
 //! value, so nothing a client sends can reach the notification center. The window is never
 //! raised or activated for a request: the notification and the dock are the only signals.
-//!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-11] [DES-FLOW]
+// @see docs/specs/320-approvals/spec.md [FR-1]
+// @see docs/specs/320-approvals/design.md [DES-OVR]
+// @see docs/specs/300-local-access/spec.md [FR-5] [NFR-1]
+// @see docs/specs/300-local-access/design.md [DES-STORE]
 
 use block2::RcBlock;
 use gpui::{App, SystemNotification};
@@ -55,6 +57,8 @@ impl Watch {
         }
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-1]
+    // @see docs/specs/320-approvals/design.md [DES-OVR]
     /// Compare the waiting requests with the last look. Each new one is announced once. A
     /// request that is still waiting on a later look is not announced again.
     pub(crate) fn observe(&mut self, waiting: Vec<Waiting>, sink: &mut dyn Sink) {

@@ -2,7 +2,10 @@
 //! option on the upgrade banner. Native file dialogs can't be driven headlessly; the logic under
 //! them (`ImportView::open_path`, `Dialogs::export_to`) is tested directly.
 //!
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [FR-4] [FR-5] [FR-6] [DES-UI]
+//! @see docs/specs/140-import-export/spec.md [FR-1]
+//! @see docs/specs/140-import-export/design.md [DES-OVR]
+//! @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+//! @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
 
 use std::io::{BufWriter, Write as _};
 use std::path::{Path, PathBuf};
@@ -185,6 +188,8 @@ fn unlock_time_estimates_exist_for_argon2_only() {
 
 // ---- import flow ----
 
+// @see docs/specs/140-import-export/spec.md [FR-2] [FR-3]
+// @see docs/specs/140-import-export/design.md [DES-APPLY]
 #[gpui::test]
 async fn bitwarden_import_previews_then_applies_in_memory_and_can_be_discarded(cx: &mut TestAppContext) {
     let s = scratch();
@@ -412,6 +417,8 @@ async fn saving_after_an_import_makes_it_permanent(cx: &mut TestAppContext) {
     );
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 #[gpui::test]
 async fn unknown_csv_headers_lead_to_column_mapping(cx: &mut TestAppContext) {
     let s = scratch();
@@ -482,6 +489,8 @@ async fn import_is_refused_on_a_read_only_vault(cx: &mut TestAppContext) {
 
 // ---- CSV export ----
 
+// @see docs/specs/140-import-export/spec.md [FR-4]
+// @see docs/specs/140-import-export/design.md [DES-CSV]
 #[gpui::test]
 async fn csv_export_warns_first_then_writes_only_where_chosen_and_round_trips(cx: &mut TestAppContext) {
     let s = scratch();
@@ -556,6 +565,8 @@ fn open_settings(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> (Entity<D
     (dialogs, form)
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
 #[gpui::test]
 async fn settings_dialog_applies_changes_in_memory_and_they_survive_save_and_reopen(cx: &mut TestAppContext) {
     let s = scratch();

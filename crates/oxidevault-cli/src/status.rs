@@ -2,8 +2,8 @@
 //!
 //! A fact is reported only when a reply established it. A state that hides a later
 //! fact leaves that fact `unknown`: a missing socket says nothing about the vault.
-//!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-2] [FR-9] [FR-10] [FR-15] [FR-17] [DES-OUTPUT]
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-2] [FR-3] [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-PAIR] [DES-READ]
 
 use std::collections::BTreeSet;
 use std::env;
@@ -263,6 +263,8 @@ fn discover() -> Vec<Scope> {
         .collect()
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
 /// `status`: the facts in a fixed order, as sections or as one JSON document.
 ///
 /// The exit status is 0 when everything is ready. Otherwise it is the status `run` would
@@ -296,6 +298,8 @@ pub(crate) fn status(json: bool, all: bool, scope: &Scope, out: &mut impl Write)
     facts.failure.map_or(Ok(()), Err)
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
 /// `status --all`: every environment of the folder in one document.
 fn status_all(json: bool, project: &str, out: &mut impl Write) -> Result<(), Failure> {
     let scopes = discover();
@@ -378,6 +382,8 @@ fn skeleton(first: &Facts) -> Facts {
     }
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
 /// `projects`: the projects and environments bound in the open vault. Names and states only.
 pub(crate) fn projects(json: bool, out: &mut impl Write) -> Result<(), Failure> {
     let style = Style::detect();
@@ -415,7 +421,8 @@ fn projects_failure(json: bool, style: Style, failure: Failure, out: &mut impl W
             "next_step": next_step(Some(&failure)),
         });
         // A refusal that states a wait adds its code and the seconds. No other member changes.
-        // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-4] [DES-ERR]
+        // @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+        // @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
         if let (Some(code), Some(seconds)) = (failure.remote, failure.retry_after_s) {
             value["code"] = serde_json::json!(code);
             value["retry_after_s"] = seconds.into();
@@ -485,6 +492,8 @@ fn project_failure(err: Failure, scope: &Scope) -> Failure {
     }
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-2] [FR-3] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-PAIR]
 /// `setup`: pair when needed, show the project in the desktop and report each alias on
 /// stdout once, as it becomes ready. An interrupt ends the process; nothing needs undoing.
 ///

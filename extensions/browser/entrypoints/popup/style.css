@@ -1,3 +1,5 @@
+/* @see docs/specs/430-browser-fill/spec.md [FR-2] [FR-5] [NFR-1] */
+/* @see docs/specs/430-browser-fill/design.md [DES-GESTURE] */
 /* One hand-written stylesheet in the shadcn/ui style: neutral surfaces, 1px borders, a small
    radius and a clear focus ring. The tokens mirror the desktop theme (copper accent, warm
    greys) for light and dark. No framework and no remote font or image. */

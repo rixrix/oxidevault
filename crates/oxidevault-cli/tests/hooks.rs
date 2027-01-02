@@ -1,4 +1,6 @@
 //! Exercise both offline hook entry points with synthetic input and isolated settings.
+// @see docs/specs/410-agent-tools/spec.md [FR-2] [FR-3] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-COMMAND]
 use std::fs;
 use std::io::{self, Write as _};
 use std::process::{Command, Stdio};
@@ -46,6 +48,8 @@ fn event(command: &str) -> Vec<u8> {
     .expect("synthetic event")
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-2] [FR-3] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-COMMAND]
 #[test]
 fn both_hosts_use_the_same_offline_guard_without_echo_or_execution() -> io::Result<()> {
     for host in HOSTS {
@@ -113,6 +117,8 @@ fn invalid_hook_options_never_print_usage_or_input() -> io::Result<()> {
     Ok(())
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-2] [FR-3] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-COMMAND]
 #[test]
 fn command_and_envelope_have_independent_byte_limits() -> io::Result<()> {
     let mut input = event("pwd");

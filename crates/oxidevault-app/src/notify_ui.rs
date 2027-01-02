@@ -1,6 +1,7 @@
 //! In-app notifications. Clipboard notices receive display metadata and a countdown, never the value.
 //!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-14] [DES-DESKTOP]
+//! @see docs/specs/230-session-safeguards/spec.md [FR-4] [FR-5]
+//! @see docs/specs/230-session-safeguards/design.md [DES-CLIP]
 
 use gpui::{
     Anchor, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _,
@@ -12,6 +13,8 @@ use gpui_component::notification::{Notification, NotificationDelivery, Notificat
 
 use crate::session::Session;
 
+// @see docs/specs/230-session-safeguards/spec.md [FR-4] [FR-5]
+// @see docs/specs/230-session-safeguards/design.md [DES-CLIP]
 /// Keep a live region mounted without drawing a second copy of its text or taking up room.
 pub(crate) fn announcement(id: impl Into<gpui::ElementId>, message: SharedString) -> LiveRegion {
     LiveRegion::new(id, message)
@@ -148,6 +151,8 @@ impl Notifications {
         );
     }
 
+    // @see docs/specs/230-session-safeguards/spec.md [FR-4] [FR-5]
+    // @see docs/specs/230-session-safeguards/design.md [DES-CLIP]
     fn push(list: &mut Option<Entity<NotificationList>>, notice: Notification, window: &mut Window, cx: &mut App) {
         list.get_or_insert_with(|| cx.new(|cx| NotificationList::new(window, cx)))
             .update(cx, |list, cx| {

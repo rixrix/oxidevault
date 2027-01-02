@@ -13,8 +13,8 @@
 //! Skipped or reduced, each with a warning: trashed items, unknown item types (imported as
 //! plain entries), attachments missing from the archive or over 16 MiB, password history and
 //! fields of a kind this importer doesn't know.
-//!
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-2] [NFR-2] [NFR-3]
+//! @see docs/specs/140-import-export/spec.md [FR-1]
+//! @see docs/specs/140-import-export/design.md [DES-OVR]
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -225,6 +225,8 @@ struct UrlItem {
     url: Option<String>,
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 fn open_archive(path: &Path) -> Result<ZipArchive<BufReader<File>>, ImportError> {
     let archive = ZipArchive::new(BufReader::new(open_regular(path)?))
         .map_err(|_| ImportError::Malformed("not a readable zip archive".into()))?;
@@ -234,6 +236,8 @@ fn open_archive(path: &Path) -> Result<ZipArchive<BufReader<File>>, ImportError>
     Ok(archive)
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 /// True if the file is a zip with an `export.data` entry.
 pub(super) fn detect(path: &Path) -> bool {
     open_archive(path).is_ok_and(|a| a.index_for_name("export.data").is_some())
@@ -295,6 +299,8 @@ struct Reader<R: Read + Seek> {
     warnings: Warnings,
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 pub(super) fn read(path: &Path) -> Result<Parsed, ImportError> {
     let mut archive = open_archive(path)?;
     let index = archive

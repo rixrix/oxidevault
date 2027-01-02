@@ -1,6 +1,8 @@
 //! The frozen shape of the `status --json` document. `fixtures/status.schema.json` is
 //! the contract and `fixtures/status-documents.json` holds one document for each state
 //! the command can end in.
+// @see docs/specs/300-local-access/spec.md [FR-4]
+// @see docs/specs/300-local-access/design.md [DES-STATUS]
 
 use std::collections::BTreeSet;
 
@@ -74,6 +76,8 @@ fn fixtures() -> (Value, Value) {
     )
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-4]
+// @see docs/specs/300-local-access/design.md [DES-STATUS]
 #[test]
 fn every_terminal_state_has_a_document_that_matches_the_schema() {
     let (schema, documents) = fixtures();

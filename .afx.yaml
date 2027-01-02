@@ -17,16 +17,24 @@ paths:
 # Active features (used by /afx:report, /afx:next)
 # Add your feature folder names here. Use /afx:scaffold spec to scaffold a new feature.
 features:
-  - 900-sprint/01-vault-first-slice
-  - 900-sprint/02-daily-driver
-  - 900-sprint/03-vault-lifecycle
-  - 900-sprint/04-import-and-settings
-  - 900-sprint/05-health-and-reach
-  - 900-sprint/06-security-review
-  - 900-sprint/07-save-conflict-recovery
-  - 900-sprint/08-security-timers
-  - 900-sprint/09-browser-and-agent-access
-  # - my-feature                         # Example: uncomment and rename
+  - 100-vault-lifecycle
+  - 110-kdbx-storage
+  - 120-entries
+  - 130-generation-and-totp
+  - 140-import-export
+  - 150-vault-health
+  - 200-desktop-shell
+  - 210-search-and-navigation
+  - 220-preferences
+  - 230-session-safeguards
+  - 300-local-access
+  - 310-project-bindings
+  - 320-approvals
+  - 400-cli-and-terminal
+  - 410-agent-tools
+  - 420-git-helper
+  - 430-browser-fill
+  - 500-desktop-distribution
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Library (Upstream Artifacts) - Optional
@@ -43,15 +51,24 @@ library:
 # Format: feature-folder: PREFIX (2-3 letters, uppercase)
 prefixes:
   specs: GEN                             # General cross-cutting discussions
-  01-vault-first-slice: VFS
-  02-daily-driver: DD
-  03-vault-lifecycle: VL
-  04-import-and-settings: IS
-  05-health-and-reach: HR
-  06-security-review: SR
-  07-save-conflict-recovery: SCR
-  08-security-timers: ST
-  09-browser-and-agent-access: LCA
+  100-vault-lifecycle: VLT
+  110-kdbx-storage: KDB
+  120-entries: ENT
+  130-generation-and-totp: CRD
+  140-import-export: IMP
+  150-vault-health: HLT
+  200-desktop-shell: DSK
+  210-search-and-navigation: NAV
+  220-preferences: PRF
+  230-session-safeguards: SES
+  300-local-access: LAC
+  310-project-bindings: BND
+  320-approvals: APR
+  400-cli-and-terminal: CLI
+  410-agent-tools: AGT
+  420-git-helper: GIT
+  430-browser-fill: WEB
+  500-desktop-distribution: DST
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Packs & Skills — Managed by afx-cli, do not edit manually

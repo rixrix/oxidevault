@@ -9,6 +9,8 @@
 //! The guide is not drawn once setup has been completed, even after the last client is
 //! revoked. **Show setup guide** brings it back and
 //! **Hide setup guide** closes it again.
+// @see docs/specs/300-local-access/spec.md [FR-1]
+// @see docs/specs/300-local-access/design.md [DES-OVR]
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, Context, Div, IntoElement, ParentElement as _, Styled as _, div};
@@ -187,6 +189,8 @@ pub(crate) fn started_track(state: &ViewState) -> Track {
 }
 
 impl Panel {
+    // @see docs/specs/300-local-access/spec.md [FR-1]
+    // @see docs/specs/300-local-access/design.md [DES-OVR]
     /// Whether the guide is drawn: setup is open and either no track is complete or the
     /// person asked for the guide.
     pub(super) fn guide_visible(&self) -> bool {

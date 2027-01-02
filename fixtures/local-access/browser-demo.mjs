@@ -1,3 +1,5 @@
+// @see docs/specs/430-browser-fill/spec.md [FR-1]
+// @see docs/specs/430-browser-fill/design.md [DES-OVR]
 // One command for the browser part of the local access walkthrough: start the synthetic
 // loopback HTTPS login page, then open a test browser on it with the built extension loaded.
 // The browser uses a fresh profile inside the walkthrough's temporary home, never your own.

@@ -1,4 +1,6 @@
 //! Offline checks and approved exact comparisons. No excerpts or arbitrary error messages enter a report.
+// @see docs/specs/410-agent-tools/spec.md [FR-4] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-FILES]
 
 #[cfg(target_os = "macos")]
 mod exact;
@@ -173,6 +175,8 @@ fn agent(path: &Path) -> bool {
         )
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-4] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-FILES]
 fn walk(root: &Path, report: &mut Report) {
     let mut dirs = vec![PathBuf::new()];
     while let Some(dir) = dirs.pop() {
@@ -248,6 +252,8 @@ fn home(report: &mut Report) {
     }
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-4] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-FILES]
 // Only assert an exclusion for the simple root rules we can establish.
 // Negation, globs and alternate ignore files need a review in the build tool.
 fn container(root: &Path, report: &mut Report) {
@@ -310,6 +316,8 @@ fn container(root: &Path, report: &mut Report) {
     }
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-4] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-FILES]
 pub(super) fn run(include_home: bool, json: bool, out: &mut impl Write) -> io::Result<u8> {
     let mut report = Report::default();
     if let Ok(root) = env::current_dir() {

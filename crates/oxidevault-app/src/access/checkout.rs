@@ -7,8 +7,8 @@
 //! bound. A file that is missing, too large, not text or not in a known shape gives nothing,
 //! and so does a folder that is not a repository. The result is a hint the folder can change,
 //! and the card says so.
-//!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-20] [DES-DESKTOP] [DES-SEC]
+// @see docs/specs/310-project-bindings/spec.md [FR-4] [NFR-1]
+// @see docs/specs/310-project-bindings/design.md [DES-COPY]
 
 use std::fs;
 use std::io::Read as _;
@@ -221,6 +221,8 @@ pub(super) fn candidate(project: &Path) -> Result<Option<Verified>, ()> {
     Ok(None)
 }
 
+// @see docs/specs/310-project-bindings/spec.md [FR-4]
+// @see docs/specs/310-project-bindings/design.md [DES-COPY]
 fn verify_at(project: &Path, root: &Path, dot: PathBuf, meta: &fs::Metadata) -> Option<Verified> {
     let (common, admin, worktree) = if meta.is_dir() {
         (dot.clone(), dot, None)

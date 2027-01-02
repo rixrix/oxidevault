@@ -1,5 +1,7 @@
 #!/usr/bin/env rust-script
 //! Regenerate synthetic vaults with KeePassXC's writer. Run from the repository root.
+//! @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+//! @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #![forbid(unsafe_code)]
 #![allow(clippy::print_stdout, reason = "Report generated fixtures to the contributor")]
 
@@ -366,6 +368,8 @@ fn generate(work: &Path, mode: Option<&str>) -> Result<()> {
     }
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let mode = args.next();

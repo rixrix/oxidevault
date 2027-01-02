@@ -3,6 +3,8 @@
 //! Each row names the project, environment, program, end time and use count. It never holds a
 //! grant's keys' values and never shows the grant id. **Stop** sits in the action cell of
 //! [`Panel::grant_row`], named `grant-actions-<index>`, and ends that grant at once.
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, div};

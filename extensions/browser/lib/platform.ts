@@ -1,3 +1,5 @@
+// @see docs/specs/430-browser-fill/spec.md [FR-1] [FR-2] [NFR-1]
+// @see docs/specs/430-browser-fill/design.md [DES-OVR]
 // The only module that knows which browser the build targets.
 //
 // Background context: Chromium runs the background as a service worker and Firefox runs it
@@ -32,6 +34,8 @@ export interface CredentialStore {
  * Return the protected area for the pair credential. This rejects when the browser cannot
  * give the protection this build relies on. The caller then reports storage as unavailable.
  */
+// @see docs/specs/430-browser-fill/spec.md [FR-1] [FR-2] [NFR-1]
+// @see docs/specs/430-browser-fill/design.md [DES-OVR]
 export async function credentialStore(): Promise<CredentialStore> {
   if (import.meta.env.FIREFOX) {
     const session = browser.storage.session;

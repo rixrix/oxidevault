@@ -6,10 +6,10 @@
 //! - `EntryDetailView::new(session, window, cx)`, `commit(cx)` to push pending edits into the
 //!   session, `has_unsaved(cx)` to report edits not yet pushed.
 //!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-11] [FR-12] [DES-UI]
-//! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-2] [FR-3] [FR-5] [FR-7] [DES-UI]
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [FR-4] [FR-5] [FR-6] [FR-8] [DES-UI]
-//! @see docs/specs/900-sprint/07-save-conflict-recovery/07-save-conflict-recovery.md [FR-1] [DES-UI]
+//! @see docs/specs/200-desktop-shell/spec.md [FR-2]
+//! @see docs/specs/200-desktop-shell/design.md [DES-PANES]
+//! @see docs/specs/200-desktop-shell/spec.md [FR-3] [FR-4]
+//! @see docs/specs/200-desktop-shell/design.md [DES-EDIT]
 
 use std::path::PathBuf;
 
@@ -44,7 +44,6 @@ use crate::theme::{WARNING_TINT, brand_tile, icon_sm, tint};
 
 /// The narrowest the detail pane may get, so a field row and its copy button stay usable. With the
 /// sidebar and list at their narrowest (160 + 240) the window needs 760 px; `main.rs` keeps it wider.
-/// [FR-15]
 pub const DETAIL_MIN_WIDTH: f32 = 360.;
 
 pub struct Shell {
@@ -55,7 +54,7 @@ pub struct Shell {
     dialogs: Entity<Dialogs>,
     palette: Entity<Palette>,
     generator: Entity<GeneratorPanel>,
-    /// The three panes' sizes. Written to the preferences when a drag ends. [FR-15]
+    /// The three panes' sizes. Written to the preferences when a drag ends.
     panes: Entity<ResizableState>,
     /// The size each side pane starts with: the chosen widths, fitted to the window. Later sizes
     /// live in `panes`.
@@ -71,6 +70,8 @@ pub struct Shell {
     _subscriptions: Vec<Subscription>,
 }
 
+// @see docs/specs/200-desktop-shell/spec.md [FR-2]
+// @see docs/specs/200-desktop-shell/design.md [DES-PANES]
 /// The sidebar and list widths that leave the detail pane its smallest width in a window this wide.
 /// The list gives way first, then the sidebar, and neither goes below its own smallest width.
 fn fitted_widths((sidebar, list): (f32, f32), window: f32) -> (f32, f32) {
@@ -94,7 +95,7 @@ impl Shell {
             cx.observe(&session, |_, _, cx| cx.notify()),
             // Focus is taken back in this one place. Closing the editor, a dialog or the local
             // access screen removes the focused element; with nothing focused the shell's actions
-            // have no dispatch path, so the menus would stay disabled until a click. [FR-13]
+            // have no dispatch path, so the menus would stay disabled until a click.
             cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus_handle, cx)),
             cx.subscribe_in(
                 &list,
@@ -178,8 +179,10 @@ impl Shell {
         self.panes.clone()
     }
 
+    // @see docs/specs/200-desktop-shell/spec.md [FR-2]
+    // @see docs/specs/200-desktop-shell/design.md [DES-PANES]
     /// Store the sidebar and list widths once a drag has ended. Nothing but the two numbers goes to
-    /// the file. [FR-15] [DES-DATA]
+    /// the file.
     fn remember_panes(&mut self, panes: &Entity<ResizableState>, cx: &mut Context<Self>) {
         let sizes = panes.read(cx).sizes();
         if let [sidebar, list, ..] = sizes.as_slice() {
@@ -188,9 +191,11 @@ impl Shell {
         }
     }
 
+    // @see docs/specs/200-desktop-shell/spec.md [FR-2]
+    // @see docs/specs/200-desktop-shell/design.md [DES-PANES]
     /// Keep room for the detail pane when the window changes size. The toolkit leaves the two side
     /// panes as they are, so in a smaller window they would push the detail out of it. The chosen
-    /// widths are kept and come back when there is room again. Nothing is written. [FR-15]
+    /// widths are kept and come back when there is room again. Nothing is written.
     fn fit_panes(&mut self, window: &Window, cx: &mut Context<Self>) {
         let fitted = fitted_widths(self.wanted_widths, f32::from(window.viewport_size().width));
         let shown = match self.panes.read(cx).sizes().as_slice() {
@@ -208,7 +213,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// One event per finished drag, never one per frame: the file is written once. [FR-15]
+    /// One event per finished drag, never one per frame: the file is written once.
     fn watch_panes(panes: &Entity<ResizableState>, cx: &mut Context<Self>) -> Subscription {
         cx.subscribe(panes, |this, panes, _: &ResizablePanelEvent, cx| {
             this.remember_panes(&panes, cx);
@@ -220,8 +225,10 @@ impl Shell {
         self.list.clone()
     }
 
+    // @see docs/specs/210-search-and-navigation/spec.md [FR-2]
+    // @see docs/specs/210-search-and-navigation/design.md [DES-FOCUS]
     /// Keys typed while nothing that takes text has focus: the shell itself or the detail view.
-    /// A printable character starts a search; navigation keys drive the list. [FR-13]
+    /// A printable character starts a search; navigation keys drive the list.
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(focused) = window.focused(cx) else { return };
         let on_shell = focused == self.focus_handle;
@@ -240,8 +247,10 @@ impl Shell {
         }
     }
 
+    // @see docs/specs/120-entries/spec.md [FR-2]
+    // @see docs/specs/120-entries/design.md [DES-TREE]
     /// Ask where to move the selected entry. A bound entry is warned about first, through the same
-    /// session call as the list's context menu. [FR-12] [DES-DESKTOP]
+    /// session call as the list's context menu.
     pub fn move_selected(&mut self, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
         let allowed = session.is_writable()
@@ -261,6 +270,8 @@ impl Shell {
         self.session.read(cx).is_dirty() || self.detail.read(cx).has_unsaved(cx)
     }
 
+    // @see docs/specs/200-desktop-shell/spec.md [FR-3] [FR-4]
+    // @see docs/specs/200-desktop-shell/design.md [DES-EDIT]
     pub fn save(&mut self, cx: &mut Context<Self>) {
         if let Err(message) = self.detail.update(cx, super::entry_detail::EntryDetailView::commit) {
             self.session.update(cx, |s, cx| s.notify_result(message, true, cx));
@@ -269,6 +280,8 @@ impl Shell {
         self.session.update(cx, super::session::Session::save);
     }
 
+    // @see docs/specs/110-kdbx-storage/spec.md [FR-4]
+    // @see docs/specs/110-kdbx-storage/design.md [DES-RECOVERY]
     /// Commit the editor only after the user has picked a path. Cancelling preserves its draft.
     fn choose_recovery_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
@@ -354,6 +367,8 @@ impl Shell {
         self.session.update(cx, super::session::Session::lock);
     }
 
+    // @see docs/specs/200-desktop-shell/spec.md [FR-3] [FR-4]
+    // @see docs/specs/200-desktop-shell/design.md [DES-EDIT]
     /// True if the app can quit now. Otherwise ask about the unsaved changes, or let the running
     /// save finish first. The session then emits [`SessionEvent::Quit`], unless the answer was
     /// Cancel or the save failed.
@@ -427,6 +442,8 @@ impl Shell {
         self.answer_leave(LockChoice::DiscardAndLock, SessionEvent::Quit, cx);
     }
 
+    // @see docs/specs/200-desktop-shell/spec.md [FR-3] [FR-4]
+    // @see docs/specs/200-desktop-shell/design.md [DES-EDIT]
     fn answer_leave(&mut self, choice: LockChoice, next: SessionEvent, cx: &mut Context<Self>) {
         match choice {
             LockChoice::Cancel => {}
@@ -445,6 +462,8 @@ impl Shell {
         }
     }
 
+    // @see docs/specs/200-desktop-shell/spec.md [FR-3] [FR-4]
+    // @see docs/specs/200-desktop-shell/design.md [DES-EDIT]
     /// The answer to "the editor has changes" when another entry was picked (also what its
     /// buttons do). Apply keeps the editor open, with its error, if the vault refuses the
     /// changes.

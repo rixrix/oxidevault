@@ -7,8 +7,8 @@
 //!
 //! The card names the keys that would stay available after the vault locks, and says that
 //! the approval ends at lock when the chosen time is longer than the idle lock.
-//!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-18] [NFR-6] [DES-GRANT]
+// @see docs/specs/320-approvals/spec.md [FR-3] [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -157,6 +157,8 @@ impl Panel {
         cx.notify();
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-3]
+    // @see docs/specs/320-approvals/design.md [DES-GRANT]
     /// The confirming action. The same guard as **Allow once** holds here, and the desktop
     /// holds it again where the action is handled.
     fn confirm_timed(&mut self, cx: &mut Context<Self>) {
@@ -188,7 +190,8 @@ impl Panel {
         // The confirming action sits in the row of the choices, so choosing and confirming
         // are one place to look at and the pointer does not travel past the card's other
         // controls. It is never focused by default: **Deny** holds the focus.
-        // @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-32] [DES-DESKTOP]
+        // @see docs/specs/320-approvals/spec.md [FR-3]
+        // @see docs/specs/320-approvals/design.md [DES-GRANT]
         let options = h_flex()
             .relative()
             .gap_2()

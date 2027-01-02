@@ -1,4 +1,6 @@
 //! Read a single proposed command without invoking a shell or opening a client.
+// @see docs/specs/410-agent-tools/spec.md [FR-2] [FR-3] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-COMMAND]
 
 use std::io::{self, Read as _};
 
@@ -14,6 +16,8 @@ pub(crate) enum Outcome {
     Uncheckable,
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-2] [FR-3] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-COMMAND]
 /// Even a terminal may deliver a multiline paste. Require EOF before declaring
 /// the first line clean, and stop at the first byte past the limit.
 pub(crate) fn read() -> Outcome {
@@ -30,6 +34,8 @@ pub(super) fn read_bounded(limit: usize) -> Option<Zeroizing<Vec<u8>>> {
     (bytes.len() <= limit).then_some(bytes)
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-2] [FR-3] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-COMMAND]
 pub(super) fn check(bytes: &[u8]) -> Outcome {
     if bytes.len() > LIMIT {
         return Outcome::Uncheckable;

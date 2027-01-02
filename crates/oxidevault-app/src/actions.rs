@@ -3,10 +3,8 @@
 //! Views handle these with `.on_action(cx.listener(...))`. Actions without a handler in the
 //! focused view tree do nothing.
 //!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-11] [DES-UI]
-//! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-2] [FR-3] [DES-UI]
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [FR-5] [DES-UI]
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-16] [DES-DESKTOP]
+//! @see docs/specs/210-search-and-navigation/spec.md [FR-3] [FR-4]
+//! @see docs/specs/210-search-and-navigation/design.md [DES-PALETTE]
 
 use gpui::{Action, App, KeyBinding, Menu, MenuItem, SharedString, Window, actions};
 
@@ -60,7 +58,7 @@ impl MenuName {
 }
 
 /// One row of the action table: everything the menus, the tooltips and the palette show about an
-/// action. [FR-12] [FR-13]
+/// action.
 pub struct ActionDef {
     /// The menu and palette label.
     pub label: &'static str,
@@ -114,7 +112,7 @@ macro_rules! def {
     };
 }
 
-/// Every action with a menu item, in menu order. [FR-12] [DES-DESKTOP]
+/// Every action with a menu item, in menu order.
 static TABLE: [ActionDef; 24] = [
     def!("About OxideVault", App, 0, None, false, false, About),
     def!("Preferences…", App, 0, Some(","), false, false, Preferences),
@@ -142,6 +140,8 @@ static TABLE: [ActionDef; 24] = [
     def!("Command Palette…", Entry, 2, Some("k"), false, false, OpenPalette),
 ];
 
+// @see docs/specs/210-search-and-navigation/spec.md [FR-3] [FR-4]
+// @see docs/specs/210-search-and-navigation/design.md [DES-PALETTE]
 /// Every action on this platform, in menu order.
 pub fn table() -> impl Iterator<Item = &'static ActionDef> {
     TABLE
@@ -154,6 +154,8 @@ pub fn menu_actions(menu: MenuName) -> impl Iterator<Item = &'static ActionDef> 
     table().filter(move |def| def.menu == menu)
 }
 
+// @see docs/specs/210-search-and-navigation/spec.md [FR-3] [FR-4]
+// @see docs/specs/210-search-and-navigation/design.md [DES-PALETTE]
 /// What the palette lists as commands: every menu action except the palette itself.
 pub fn palette_commands() -> impl Iterator<Item = &'static ActionDef> {
     table().filter(|def| def.name() != OpenPalette.name())
@@ -237,6 +239,8 @@ pub fn menus() -> Vec<Menu> {
         .collect()
 }
 
+// @see docs/specs/200-desktop-shell/spec.md [FR-3] [FR-4]
+// @see docs/specs/200-desktop-shell/design.md [DES-EDIT]
 /// Hold back Quit and the window's close button until `may_quit` agrees. The operating system can
 /// still end the app without asking, for example at shutdown.
 pub(crate) fn guard_quit(window: &Window, cx: &mut App, may_quit: impl Fn(&mut App) -> bool + Clone + 'static) {

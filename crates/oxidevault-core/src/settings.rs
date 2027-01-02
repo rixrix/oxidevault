@@ -1,6 +1,6 @@
 //! Vault-level settings a user can change: name, recycle bin, history limits, key derivation.
-//!
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-5] [FR-6] [DES-API]
+//! @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+//! @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
 
 use keepass::config::{DatabaseConfig, KdfConfig};
 use keepass::db::Times;
@@ -57,6 +57,8 @@ pub enum VaultWarning {
 const WEAK_ARGON2_ITERATIONS_BELOW: u64 = 2;
 const WEAK_ARGON2_MEMORY_KIB_BELOW: u64 = 64 * 1024;
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
 /// Warnings that follow from a key-derivation choice alone (used live while it is edited).
 pub fn kdf_warnings(kdf: &KdfSettings) -> Vec<VaultWarning> {
     match *kdf {
@@ -124,6 +126,8 @@ fn read_kdf(config: &KdfConfig) -> KdfSettings {
 }
 
 impl KdfSettings {
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
     /// Check a newly chosen cost before measuring it or applying it to a vault.
     pub fn validate(self) -> Result<(), VaultError> {
         write_kdf(self).map(drop)
@@ -207,6 +211,8 @@ pub(crate) fn read(vault: &Vault) -> VaultSettings {
     }
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
 /// Check and apply new settings. Nothing changes if any value is out of bounds. Returns `false`
 /// if the vault already had these settings.
 pub(crate) fn apply(vault: &mut Vault, new: &VaultSettings) -> Result<bool, VaultError> {

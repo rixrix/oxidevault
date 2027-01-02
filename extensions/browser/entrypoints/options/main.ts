@@ -1,4 +1,5 @@
-// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-24] [DES-EXT]
+// @see docs/specs/430-browser-fill/spec.md [FR-2] [FR-5] [NFR-1]
+// @see docs/specs/430-browser-fill/design.md [DES-GESTURE]
 import { browser } from "wxt/browser";
 import { ENTRIES } from "../../lib/messages";
 

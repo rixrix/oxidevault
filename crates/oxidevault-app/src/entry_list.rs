@@ -3,8 +3,10 @@
 //! Rows have a fixed height so `uniform_list` only builds the visible ones (smooth with 5,000
 //! entries). Up/down move the selection; empty states cover "nothing here" and "no matches".
 //!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-10] [FR-11] [NFR-5] [DES-UI]
-//! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-5] [FR-6] [FR-7] [DES-UI]
+//! @see docs/specs/210-search-and-navigation/spec.md [FR-1]
+//! @see docs/specs/210-search-and-navigation/design.md [DES-OVR]
+//! @see docs/specs/210-search-and-navigation/spec.md [FR-2]
+//! @see docs/specs/210-search-and-navigation/design.md [DES-FOCUS]
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -71,8 +73,9 @@ pub enum EntryListEvent {
     OpenDetail,
 }
 
+// @see docs/specs/210-search-and-navigation/spec.md [FR-2]
+// @see docs/specs/210-search-and-navigation/design.md [DES-FOCUS]
 /// The text a key press types, if it is a printable character without a command modifier.
-/// [FR-13]
 pub fn typed_text(event: &KeyDownEvent) -> Option<String> {
     let modifiers = event.keystroke.modifiers;
     if modifiers.control || modifiers.platform || modifiers.function {
@@ -128,6 +131,8 @@ impl EntryList {
         &self.focus_handle
     }
 
+    // @see docs/specs/210-search-and-navigation/spec.md [FR-2]
+    // @see docs/specs/210-search-and-navigation/design.md [DES-FOCUS]
     /// Start a search with `text`: the search field takes focus and holds exactly that text.
     pub fn start_search(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let text = text.to_string();
@@ -139,6 +144,8 @@ impl EntryList {
         self.session.update(cx, |s, cx| s.set_query(text, cx));
     }
 
+    // @see docs/specs/210-search-and-navigation/spec.md [FR-2]
+    // @see docs/specs/210-search-and-navigation/design.md [DES-FOCUS]
     /// Answer a navigation key. Returns true if it was one. Selecting goes through the session's
     /// request, so an editor with changes still asks "apply or discard?" first. Home and End stay
     /// with the text cursor while the search field has focus.

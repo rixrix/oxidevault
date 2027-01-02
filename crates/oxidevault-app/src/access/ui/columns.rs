@@ -4,6 +4,8 @@
 //! long text in a narrow row is drawn under its neighbour. Every table is built with a list of
 //! [`Col`]s instead: a short column keeps one fixed width and its text wraps inside it, and a
 //! long column takes the rest, down to its own minimum.
+// @see docs/specs/300-local-access/spec.md [FR-1]
+// @see docs/specs/300-local-access/design.md [DES-OVR]
 
 use std::cell::Cell;
 

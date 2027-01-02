@@ -1,3 +1,8 @@
+// @see docs/specs/320-approvals/spec.md [FR-6] [NFR-1]
+// @see docs/specs/320-approvals/design.md [DES-SCOPE]
+// @see docs/specs/410-agent-tools/spec.md [FR-5]
+// @see docs/specs/410-agent-tools/design.md [DES-EXACT]
+
 use super::*;
 
 const MARKER: &str = "synthetic-exact-sample-123";
@@ -34,6 +39,8 @@ fn ask(d: &mut Desk, cx: &mut TestAppContext) -> (Sent, ApprovalId) {
     (sent, card.id)
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-6] [NFR-1]
+// @see docs/specs/320-approvals/design.md [DES-SCOPE]
 #[gpui::test]
 fn exact_scan_equal_receipts_and_history_for_zero_one_and_many_matches(cx: &mut TestAppContext) {
     let mut d = setup(cx);

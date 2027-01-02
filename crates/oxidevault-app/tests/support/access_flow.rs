@@ -1,6 +1,9 @@
 //! Steps of the project-first local access screen, driven through its controls.
 //!
 //! Include this beside `access_ui.rs`: `use super::access_ui` resolves to that module.
+//!
+//! @see docs/specs/310-project-bindings/spec.md [FR-3]
+//! @see docs/specs/310-project-bindings/design.md [DES-BIND]
 
 use std::path::Path;
 
@@ -46,6 +49,8 @@ pub(crate) fn add_project(folder: &Path, environment: Option<&str>, cx: &mut Vis
     draw(cx);
 }
 
+// @see docs/specs/310-project-bindings/spec.md [FR-3]
+// @see docs/specs/310-project-bindings/design.md [DES-BIND]
 /// Bind one alias of the open project: search entry titles, choose the first match, choose
 /// a field by name and save with the default purpose.
 pub(crate) fn bind(alias: &str, title: &str, field: &str, cx: &mut VisualTestContext) {
@@ -77,6 +82,8 @@ pub(crate) fn confirm(selector: &'static str, cx: &mut VisualTestContext) {
     assert!(!shown("access-confirm", cx));
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 /// Answer the visible run card with **Allow for…**: open it, choose `lifetime` (the selector of
 /// one of its options, such as `access-lifetime-15m`), tick **Keep working after the vault
 /// locks** when `keep`, and confirm. Every step is a click on the real control.

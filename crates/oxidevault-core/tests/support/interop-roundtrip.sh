@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# @see docs/specs/110-kdbx-storage/spec.md [FR-2]
+# @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
 # KeePassXC <-> OxideVault round trip on a disposable vault.
 #
 #   1. KeePassXC (keepassxc-cli) creates a fresh vault from the synthetic XML fixture.
@@ -363,6 +365,8 @@ check "$(hash_in "$RECYC" "Untouched Entry")" "$R_UNTOUCHED" "untouched entry id
 echo "13. TOTP codes from OxideVault match keepassxc-cli show -t (one per storage format)"
 TOTP_VAULT="$RUN/totp.kdbx"
 cp "$ROOT/fixtures/kdbx/totp-sample.kdbx" "$TOTP_VAULT"
+# @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+# @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 totp_check() {  # <title>: retried once if the 30-second step changed between the two calls
   local label="TOTP '$1' code equals keepassxc-cli show -t" mine theirs now rc _attempt
   for _attempt in 1 2; do

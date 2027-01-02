@@ -2,8 +2,10 @@
 //!
 //! Usage: `oxidevault [path/to/vault.kdbx]`
 //!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [DES-UI]
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-15] [DES-DESKTOP]
+//! @see docs/specs/200-desktop-shell/spec.md [FR-1]
+//! @see docs/specs/200-desktop-shell/design.md [DES-OVR]
+//! @see docs/specs/200-desktop-shell/spec.md [FR-2]
+//! @see docs/specs/200-desktop-shell/design.md [DES-PANES]
 
 #![cfg_attr(not(test), deny(clippy::expect_used, clippy::panic))]
 #![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
@@ -14,6 +16,8 @@ use std::path::PathBuf;
 use gpui::{App, AppContext as _, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use oxidevault_app::{actions, app::OxideVault, theme};
 
+// @see docs/specs/200-desktop-shell/spec.md [FR-1]
+// @see docs/specs/200-desktop-shell/design.md [DES-OVR]
 fn main() {
     let first = std::env::args_os().nth(1);
     if matches!(
@@ -44,7 +48,7 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 // Wide enough for the three panes at their narrowest (160 + 240 + 360 = 760 px) with room
                 // for the header; tall enough for the local access approval card, which needs 656 px,
-                // plus the window's own title bar and the header above it. [FR-15] [DES-DESKTOP]
+                // plus the window's own title bar and the header above it.
                 window_min_size: Some(size(px(960.), px(720.))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("OxideVault".into()),

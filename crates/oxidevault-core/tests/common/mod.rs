@@ -1,4 +1,6 @@
 //! Shared helpers for integration tests. Fixtures are synthetic; see fixtures/README.md.
+//! @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+//! @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 
 use std::path::{Path, PathBuf};
 

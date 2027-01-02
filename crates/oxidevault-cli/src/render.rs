@@ -7,8 +7,10 @@
 //!
 //! State is always a word. Colour, where it is used, repeats the word and is never the
 //! only signal. CLICOLOR_FORCE explicitly requests colour even in a pipe.
-//!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-15] [NFR-6] [DES-OUTPUT]
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
+// @see docs/specs/410-agent-tools/spec.md [FR-5] [NFR-1] [NFR-2]
+// @see docs/specs/410-agent-tools/design.md [DES-EXACT]
 
 #![cfg_attr(
     not(target_os = "macos"),
@@ -430,6 +432,8 @@ pub(crate) fn diagnose_text(rows: &[(&str, Cell)], passed: bool, color: bool) ->
     blocks([text])
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
 /// One `--json` document: indented on a terminal, one line otherwise. A line feed ends it.
 pub(crate) fn status_json(doc: &StatusDocument, pretty: bool) -> String {
     let text = if pretty {
@@ -579,6 +583,8 @@ pub(crate) fn kind_name(kind: oxidevault_access::matchers::Kind) -> &'static str
     }
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-5] [NFR-1] [NFR-2]
+// @see docs/specs/410-agent-tools/design.md [DES-EXACT]
 /// Show only coverage. Even a skipped filename can contain sensitive text.
 pub(crate) fn scan_receipt(examined: u32, skipped: usize, excluded: usize, not_compared: bool, json: bool) -> String {
     if json {

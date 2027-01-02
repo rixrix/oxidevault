@@ -2,8 +2,10 @@
 //! shows, what is checked again at release and what history keeps.
 //!
 //! Every host, path, name and value here is synthetic.
-//!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-10] [DES-DATA] [DES-SEC]
+// @see docs/specs/320-approvals/spec.md [FR-6]
+// @see docs/specs/320-approvals/design.md [DES-SCOPE]
+// @see docs/specs/420-git-helper/spec.md [FR-3] [FR-4]
+// @see docs/specs/420-git-helper/design.md [DES-REPLY]
 
 use super::*;
 
@@ -130,6 +132,8 @@ fn only_a_plain_host_and_a_field_that_can_be_a_password_are_accepted(cx: &mut Te
     assert!(!desk.journal().contains("git_hosts"));
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-6]
+// @see docs/specs/320-approvals/design.md [DES-SCOPE]
 #[gpui::test]
 fn an_allowed_request_gives_the_login_once_and_the_next_one_asks_again(cx: &mut TestAppContext) {
     let (mut desk, _) = ready(cx);

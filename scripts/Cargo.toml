@@ -38,3 +38,7 @@ path = "make-fixtures.rs"
 [[bin]]
 name = "release-local"
 path = "release-local.rs"
+
+[[bin]]
+name = "check-specs"
+path = "check-specs.rs"

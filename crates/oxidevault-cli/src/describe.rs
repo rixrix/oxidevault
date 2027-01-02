@@ -4,8 +4,8 @@
 //! A literal's text is never printed, although a literal is not a secret by the template's
 //! rules. The comments are written by whoever edits the project, so they are cleaned like
 //! every text from outside.
-//!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-6] [NFR-1] [DES-API]
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
 
 use std::io::Write;
 
@@ -98,6 +98,8 @@ fn write_out(out: &mut impl Write, text: &str) -> Result<(), Failure> {
         .map_err(|_| Failure::transport())
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
 /// The listing answers the question, so a key that is not ready is a state in it and not a
 /// failure of the command.
 pub(crate) fn describe(json: bool, scope: &Scope, out: &mut impl Write) -> Result<(), Failure> {

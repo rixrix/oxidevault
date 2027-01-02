@@ -1,7 +1,10 @@
 //! Headless tests for the action table, the command palette, the keyboard list and keyboard
 //! focus. Only synthetic vaults and marker values.
 //!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-12] [FR-13] [NFR-6] [DES-DESKTOP]
+//! @see docs/specs/210-search-and-navigation/spec.md [FR-3] [FR-4]
+//! @see docs/specs/210-search-and-navigation/design.md [DES-PALETTE]
+//! @see docs/specs/210-search-and-navigation/spec.md [FR-2]
+//! @see docs/specs/210-search-and-navigation/design.md [DES-FOCUS]
 
 use std::path::{Path, PathBuf};
 
@@ -182,6 +185,8 @@ fn tooltips_carry_the_shortcut_from_the_table() {
     assert_eq!(actions::tooltip::<actions::VaultHealth>("Health").to_string(), "Health");
 }
 
+// @see docs/specs/210-search-and-navigation/spec.md [FR-3] [FR-4]
+// @see docs/specs/210-search-and-navigation/design.md [DES-PALETTE]
 #[gpui::test]
 async fn the_table_the_menus_and_the_palette_list_the_same_actions(cx: &mut TestAppContext) {
     let desk = scratch("interop-sample.kdbx");
@@ -326,6 +331,8 @@ async fn the_palette_finds_entries_by_title_user_host_group_and_tag(cx: &mut Tes
     assert!(shown(&shell, cx).contains(&"Lock".to_string()));
 }
 
+// @see docs/specs/210-search-and-navigation/spec.md [FR-3] [NFR-1]
+// @see docs/specs/210-search-and-navigation/design.md [DES-PALETTE]
 #[gpui::test]
 async fn the_palette_index_holds_no_protected_value(cx: &mut TestAppContext) {
     let desk = scratch("interop-sample.kdbx");
@@ -722,6 +729,8 @@ async fn typing_in_the_search_field_is_left_to_the_field(cx: &mut TestAppContext
     assert_eq!(session.read_with(cx, |s, _| s.query.clone()), "qz");
 }
 
+// @see docs/specs/210-search-and-navigation/spec.md [FR-2]
+// @see docs/specs/210-search-and-navigation/design.md [DES-FOCUS]
 #[gpui::test]
 async fn moving_the_selection_with_editor_changes_asks_first(cx: &mut TestAppContext) {
     let desk = scratch("interop-sample.kdbx");

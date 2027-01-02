@@ -1,8 +1,8 @@
 //! Subprocess checks of the three refusals that state a wait and of the version refusal that
 //! names the desktop's version: the message, the status, the streams and the `--json`
 //! members. A scripted desktop answers on the OS-verified transport. Every value is synthetic.
-//!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-4] [NFR-2] [DES-ERR] [DES-API]
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
 
 #![cfg(target_os = "macos")]
 
@@ -89,6 +89,8 @@ fn each_refusal_keeps_its_golden_text() -> io::Result<()> {
     Ok(())
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
 #[test]
 fn projects_json_adds_the_code_and_the_wait_and_keeps_its_other_members() -> io::Result<()> {
     let setup = Setup::new()?;

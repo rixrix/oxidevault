@@ -1,3 +1,5 @@
+// @see docs/specs/430-browser-fill/spec.md [FR-4] [FR-5] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-DELIVERY]
 // Leak qualification shared by every browser harness: synthetic markers, the scanner, the
 // positive controls, the surface collectors and the result table.
 //
@@ -273,6 +275,8 @@ export class Ledger {
  *
  * Forms: a string or file capture is searched for the raw, percent-encoded and Base64 forms.
  */
+// @see docs/specs/430-browser-fill/spec.md [FR-4] [FR-5] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-DELIVERY]
 export function judge(capture, run, { live = [], proof = live.length > 0, prefix = "" } = {}) {
   if (typeof capture !== "string" || !proof)
     return { scan: "not scanned", control: "not captured", kind: "" };

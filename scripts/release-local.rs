@@ -6,6 +6,8 @@
 //! sha2 = "0.10"
 //! tempfile = "3"
 //! ```
+//! @see docs/specs/500-desktop-distribution/spec.md [NFR-1]
+//! @see docs/specs/500-desktop-distribution/design.md [DES-OVR]
 #![forbid(unsafe_code)]
 #![allow(clippy::print_stdout, reason = "Report the release plan and output paths")]
 
@@ -111,6 +113,8 @@ fn on_checkout_history(tree: &Path, commit: &str) -> Result<bool> {
     }
 }
 
+// @see docs/specs/500-desktop-distribution/spec.md [NFR-1]
+// @see docs/specs/500-desktop-distribution/design.md [DES-OVR]
 fn previous_release(tree: &Path) -> Result<Option<ReleaseBase>> {
     let tags = output(
         Command::new("git")
@@ -162,6 +166,8 @@ fn cliff(tree: &Path, previous: Option<&ReleaseBase>) -> Command {
     command
 }
 
+// @see docs/specs/500-desktop-distribution/spec.md [NFR-1]
+// @see docs/specs/500-desktop-distribution/design.md [DES-OVR]
 fn plan_release(tree: &Path) -> Result<Option<ReleasePlan>> {
     let previous = previous_release(tree)?;
     let context = output(cliff(tree, previous.as_ref()).arg("--context"))?;
@@ -263,6 +269,8 @@ fn check_origin() -> Result<()> {
     Ok(())
 }
 
+// @see docs/specs/500-desktop-distribution/spec.md [NFR-1]
+// @see docs/specs/500-desktop-distribution/design.md [DES-OVR]
 fn prepare_tag(tree: &Path, plan: &ReleasePlan) -> Result<()> {
     let tag = plan.tag.as_str();
     let version = version(tag)?;
@@ -328,6 +336,8 @@ fn tool(name: &str) -> Command {
     command
 }
 
+// @see docs/specs/500-desktop-distribution/spec.md [FR-1]
+// @see docs/specs/500-desktop-distribution/design.md [DES-PACKAGE]
 fn build(tag: &str, dir: &Path) -> Result<()> {
     verify_tag_checkout(tag)?;
     fs::create_dir_all(dir)?;
@@ -366,6 +376,8 @@ fn build(tag: &str, dir: &Path) -> Result<()> {
     }
 }
 
+// @see docs/specs/500-desktop-distribution/spec.md [FR-1]
+// @see docs/specs/500-desktop-distribution/design.md [DES-PACKAGE]
 fn assemble(tag: &str, dir: &Path) -> Result<()> {
     verify_tag_checkout(tag)?;
     if env::consts::OS != "macos" {
@@ -405,6 +417,8 @@ fn digest(path: &Path) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
+// @see docs/specs/500-desktop-distribution/spec.md [FR-2]
+// @see docs/specs/500-desktop-distribution/design.md [DES-VERIFY]
 fn verify(tag: &str, dir: &Path) -> Result<(Vec<String>, String)> {
     let version = version(tag)?;
     let mut files = Vec::new();
@@ -454,6 +468,8 @@ fn release_notes(tag: &str) -> Result<String> {
     ))
 }
 
+// @see docs/specs/500-desktop-distribution/spec.md [FR-2]
+// @see docs/specs/500-desktop-distribution/design.md [DES-VERIFY]
 fn publish(tag: &str, dir: &Path) -> Result<()> {
     verify_tag_checkout(tag)?;
     require_local_mode()?;

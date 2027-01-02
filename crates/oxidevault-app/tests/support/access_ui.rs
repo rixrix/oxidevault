@@ -1,4 +1,7 @@
 //! Shared production-control harness for local access on macOS.
+//!
+//! @see docs/specs/300-local-access/spec.md [FR-1]
+//! @see docs/specs/300-local-access/design.md [DES-OVR]
 
 use std::path::PathBuf;
 use std::thread;
@@ -7,6 +10,8 @@ use std::time::Duration;
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use oxidevault_app::{actions, app::OxideVault};
 
+// @see docs/specs/300-local-access/spec.md [FR-1]
+// @see docs/specs/300-local-access/design.md [DES-OVR]
 pub(crate) fn open(
     path: PathBuf,
     profile: PathBuf,

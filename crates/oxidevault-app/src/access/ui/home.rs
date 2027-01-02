@@ -3,6 +3,8 @@
 //! The header is a group box with a tag for the state and a tag for each count. The tab bar
 //! is the library's tab bar, each tab with a count tag and, while selected, a check mark, so
 //! the selected tab does not depend on a shade alone.
+// @see docs/specs/300-local-access/spec.md [FR-1]
+// @see docs/specs/300-local-access/design.md [DES-OVR]
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, Context, Div, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};

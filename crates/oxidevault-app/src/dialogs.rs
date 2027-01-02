@@ -6,10 +6,10 @@
 //! Panes open a dialog by setting `Session::prompt` (plain data, see [`Prompt`]); the single
 //! [`Dialogs`] view owned by the shell renders it as an overlay and carries out the answer.
 //!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-3] [FR-4] [FR-5] [FR-8] [FR-12] [DES-UI] [DES-ERR]
-//! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-3] [FR-5] [DES-UI]
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [FR-4] [FR-5] [FR-8] [DES-UI]
-//! @see docs/specs/900-sprint/08-security-timers/08-security-timers.md [FR-1] [FR-2] [DES-TIMERS]
+//! @see docs/specs/200-desktop-shell/spec.md [FR-3] [FR-4]
+//! @see docs/specs/200-desktop-shell/design.md [DES-EDIT]
+//! @see docs/specs/220-preferences/spec.md [FR-1] [FR-2] [FR-5]
+//! @see docs/specs/220-preferences/design.md [DES-WRITE]
 
 use std::path::PathBuf;
 
@@ -335,6 +335,8 @@ impl Dialogs {
         self.settings_form.clone()
     }
 
+    // @see docs/specs/220-preferences/spec.md [FR-1] [FR-2] [FR-5]
+    // @see docs/specs/220-preferences/design.md [DES-WRITE]
     pub(crate) fn save_preferences(
         &mut self,
         change: impl FnOnce(&mut Prefs),
@@ -360,6 +362,8 @@ impl Dialogs {
         cx.notify();
     }
 
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
     /// Validate the settings form and hand the result to the session; errors stay in the dialog.
     fn apply_settings(&mut self, cx: &mut Context<Self>) {
         let Some(form) = self.settings_form.clone() else { return };
@@ -409,6 +413,8 @@ impl Dialogs {
         .detach();
     }
 
+    // @see docs/specs/140-import-export/spec.md [FR-4]
+    // @see docs/specs/140-import-export/design.md [DES-CSV]
     /// Write the plaintext CSV to `path` (which must not exist) and close the dialog; an error
     /// stays in the dialog.
     pub fn export_to(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
@@ -455,6 +461,8 @@ impl Dialogs {
         cx.notify();
     }
 
+    // @see docs/specs/120-entries/spec.md [FR-3] [FR-4]
+    // @see docs/specs/120-entries/design.md [DES-HISTORY]
     fn restore_version(&mut self, id: EntryId, index: usize, cx: &mut Context<Self>) {
         match self
             .session
@@ -495,6 +503,8 @@ impl Dialogs {
         self.session.update(cx, |s, cx| s.set_prompt(None, cx));
     }
 
+    // @see docs/specs/220-preferences/spec.md [FR-3] [FR-5]
+    // @see docs/specs/220-preferences/design.md [DES-LAYOUT]
     /// Carry out the primary action of the current dialog (button or Enter).
     pub fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(prompt) = self.shown.clone() else { return };
@@ -581,6 +591,8 @@ impl Dialogs {
         }
     }
 
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
     /// Validate the form and hand the new key to the session; errors stay in the dialog.
     fn change_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = self.key_form.clone() else { return };

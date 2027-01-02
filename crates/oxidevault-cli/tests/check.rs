@@ -1,4 +1,6 @@
 //! Exercise project checks through the public binary with disposable templates.
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-1] [FR-2] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-OVR]
 
 use std::fs;
 use std::process::{Command, Output};
@@ -77,6 +79,8 @@ fn missing_template_and_unknown_options_are_errors() {
     assert_eq!(check(Some(b"X=1"), &["check", "--other"]).status.code(), Some(2));
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-1] [FR-2] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-OVR]
 #[cfg(unix)]
 #[test]
 fn template_must_be_a_regular_file_inside_the_project() {

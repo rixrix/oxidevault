@@ -3,7 +3,8 @@
 //!
 //! Use `icon(Ph::Copy)` to get a `gpui_component::Icon`; size and colour it like any icon.
 //!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-11] [DES-UI]
+//! @see docs/specs/200-desktop-shell/spec.md [NFR-1]
+//! @see docs/specs/200-desktop-shell/design.md [DES-PANES]
 
 use std::borrow::Cow;
 
@@ -100,6 +101,8 @@ impl Ph {
     }
 }
 
+// @see docs/specs/200-desktop-shell/spec.md [NFR-1]
+// @see docs/specs/200-desktop-shell/design.md [DES-PANES]
 /// An icon element for `name`.
 pub fn icon(name: Ph) -> Icon {
     Icon::empty().path(name.path())

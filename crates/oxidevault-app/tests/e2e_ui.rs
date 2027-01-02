@@ -1,6 +1,7 @@
 //! Headless UI tests: the real views in a GPUI test window, driven by simulated input.
 //!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [NFR-6] [DES-TEST]
+//! @see docs/specs/200-desktop-shell/spec.md [FR-1]
+//! @see docs/specs/200-desktop-shell/design.md [DES-OVR]
 
 use std::path::{Path, PathBuf};
 
@@ -45,6 +46,8 @@ fn unlock(app: &Entity<OxideVault>, password: &str, cx: &mut VisualTestContext) 
     app.read_with(cx, |app, _| app.session())
 }
 
+// @see docs/specs/200-desktop-shell/spec.md [FR-1]
+// @see docs/specs/200-desktop-shell/design.md [DES-OVR]
 #[gpui::test]
 async fn wrong_password_stays_locked(cx: &mut TestAppContext) {
     let (_dir, path) = scratch_vault();
@@ -52,6 +55,8 @@ async fn wrong_password_stays_locked(cx: &mut TestAppContext) {
     assert!(unlock(&app, "not-the-password", cx).is_none());
 }
 
+// @see docs/specs/200-desktop-shell/spec.md [FR-1]
+// @see docs/specs/200-desktop-shell/design.md [DES-OVR]
 #[gpui::test]
 async fn unlock_search_edit_save_lock_reopen(cx: &mut TestAppContext) {
     let (_dir, path) = scratch_vault();

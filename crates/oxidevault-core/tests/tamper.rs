@@ -13,8 +13,8 @@
 //!
 //! The tests therefore assert "an error, never a vault" for every case, and pin the error class
 //! only where the format allows a distinction (not-a-vault input, truncation to nothing).
-//!
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [5.1]
+//! @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+//! @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 
 mod common;
 
@@ -206,6 +206,8 @@ fn flip_targets(bytes: &[u8]) -> Vec<(&'static str, usize)> {
     targets
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn kdbx31_transform_rounds_flip_must_not_hang() {
     // TransformRounds is a u64 in header field 6 and nothing authenticates it. Flipping bit 0 of
@@ -225,6 +227,8 @@ fn kdbx31_transform_rounds_flip_must_not_hang() {
     assert_eq!(finished, Ok(true), "unlock did not finish within 20 s");
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn kdbx4_absurd_argon2_cost_is_refused_before_any_work() {
     // The KDF parameters are covered only by an unkeyed hash until the key is derived, so a
@@ -254,6 +258,8 @@ fn kdbx4_absurd_argon2_cost_is_refused_before_any_work() {
     );
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn bit_flips_never_unlock() {
     for name in FIXTURES {
@@ -264,6 +270,8 @@ fn bit_flips_never_unlock() {
     }
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn bit_flips_in_authenticated_kdbx4_regions_read_as_wrong_password_or_corrupt() {
     // Header, header MAC, block tag and payload all feed an HMAC keyed by the credentials, so the
@@ -286,6 +294,8 @@ fn bit_flips_in_authenticated_kdbx4_regions_read_as_wrong_password_or_corrupt() 
     }
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn truncation_never_unlocks() {
     for name in FIXTURES {
@@ -318,6 +328,8 @@ fn truncation_never_unlocks() {
     }
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn empty_and_tiny_files_are_not_a_wrong_password() {
     for name in FIXTURES {
@@ -346,6 +358,8 @@ fn extras() -> [(&'static str, Vec<u8>); 3] {
     ]
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn trailing_bytes_on_kdbx31_never_unlock() {
     // The 3.1 payload is one padded cipher stream, so extra bytes break decryption.
@@ -354,6 +368,8 @@ fn trailing_bytes_on_kdbx31_never_unlock() {
     }
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn trailing_bytes_after_kdbx4_terminator_are_ignored() {
     // Finding: KDBX 4 ends at the zero-length terminating HMAC block and the reader (`keepass`
@@ -371,6 +387,8 @@ fn trailing_bytes_after_kdbx4_terminator_are_ignored() {
     }
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn kdbx31_header_bytes_without_meaning_are_not_authenticated() {
     // KDBX 4 covers the whole header (signature, version, filler) in the header hash and HMAC.
@@ -387,6 +405,8 @@ fn kdbx31_header_bytes_without_meaning_are_not_authenticated() {
     }
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn kdbx4_minor_version_and_header_filler_are_authenticated() {
     for name in ["interop-sample.kdbx", "kdbx40-sample.kdbx"] {
@@ -398,6 +418,8 @@ fn kdbx4_minor_version_and_header_filler_are_authenticated() {
     }
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn non_kdbx_input_is_rejected_as_not_a_vault() {
     let pseudo_random: Vec<u8> = (0..8192u32)
@@ -421,6 +443,8 @@ fn non_kdbx_input_is_rejected_as_not_a_vault() {
     }
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn right_signature_with_garbage_after_it_is_rejected() {
     // A file that passes the signature check but nothing else.
@@ -432,6 +456,8 @@ fn right_signature_with_garbage_after_it_is_rejected() {
     }
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn undamaged_fixtures_still_unlock() {
     // Guards the tests above: the harness must be able to succeed on an intact copy.
@@ -441,6 +467,8 @@ fn undamaged_fixtures_still_unlock() {
     }
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn wrong_password_on_intact_file_is_distinct_from_damage() {
     for name in FIXTURES {

@@ -4,8 +4,8 @@
 //! the two actions. Fields list names only. A suggestion offers the entry and field the same
 //! alias name already has in another project of the vault. Using it fills the steps and
 //! nothing more: no binding exists until the person chooses **Save binding**.
-//!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-13] [FR-17] [DES-SCREENS] [DES-MULTI]
+// @see docs/specs/310-project-bindings/spec.md [FR-3]
+// @see docs/specs/310-project-bindings/design.md [DES-BIND]
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, Context, Div, IntoElement as _, ParentElement as _, SharedString, Styled as _, div};

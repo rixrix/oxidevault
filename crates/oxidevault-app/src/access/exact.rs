@@ -1,4 +1,9 @@
 //! Single-use, desktop-only project comparisons. Only the receipt crosses the socket.
+// @see docs/specs/320-approvals/spec.md [FR-6] [NFR-1]
+// @see docs/specs/320-approvals/design.md [DES-SCOPE]
+// @see docs/specs/410-agent-tools/spec.md [FR-5]
+// @see docs/specs/410-agent-tools/design.md [DES-EXACT]
+
 use super::{
     Action, Binding, Code, Decision, DesktopAccess, ResultBody, Route, Session, Waiting, clock, field_id, launch,
     protocol, scan, vault,
@@ -159,6 +164,8 @@ impl DesktopAccess {
         Ok(())
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-6] [NFR-1]
+    // @see docs/specs/320-approvals/design.md [DES-SCOPE]
     pub(super) fn begin_scan(&mut self, s: &Session, w: &Waiting, peer: String, plan: Plan) -> Result<(), Code> {
         if self.scanning() || self.scan_report.is_some() || s.is_busy() {
             return Err(Code::Busy);
@@ -198,6 +205,8 @@ impl DesktopAccess {
         Ok(())
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-6] [NFR-1]
+    // @see docs/specs/320-approvals/design.md [DES-SCOPE]
     pub(super) fn poll_scan(&mut self, s: Option<&Session>, now: Instant) -> bool {
         let Some(s) = s.filter(|s| s.access_service().is_some() && !s.is_busy()) else {
             let changed = self.scanning() || self.scan_report.is_some();

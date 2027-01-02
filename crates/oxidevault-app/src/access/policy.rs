@@ -6,6 +6,8 @@
 //! across all its connections, and eight in total. A pair's slot is the pending request
 //! itself. Only removing that request, by its own ticket or its own connection, frees the
 //! slot, so cleanup for an earlier request cannot free the slot a later one holds.
+// @see docs/specs/320-approvals/spec.md [FR-1] [FR-2]
+// @see docs/specs/320-approvals/design.md [DES-OVR]
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -124,6 +126,8 @@ impl<P> ApprovalQueue<P> {
             .map(|item| item.id)
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-1]
+    // @see docs/specs/320-approvals/design.md [DES-OVR]
     /// The broker calls `expire` before intake to record timeouts and reclaim queue capacity.
     /// Admission and the claim of the pair's slot happen under this one exclusive borrow.
     pub(crate) fn enqueue(
@@ -149,6 +153,8 @@ impl<P> ApprovalQueue<P> {
         Ok(id)
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-1]
+    // @see docs/specs/320-approvals/design.md [DES-OVR]
     /// Start the visible prompt's deadline once. Re-rendering cannot extend it. An expired
     /// head remains available to `expire` for audit, and cannot receive a late decision.
     pub(crate) fn visible(&mut self, now: Instant) -> Option<(ApprovalId, &P)> {
@@ -198,6 +204,8 @@ impl<P> ApprovalQueue<P> {
             .ok_or(GateError::NotCurrent)
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-2]
+    // @see docs/specs/320-approvals/design.md [DES-RELEASE]
     /// After durable intent and final session checks, hand the owned plan to a synchronous
     /// recipient under the same exclusive borrow as consumption. The callback must commit the
     /// actual handoff without awaiting or parking the plan for later unchecked dispatch.
@@ -338,6 +346,8 @@ mod tests {
         assert_eq!(queue.expire(opened + TIMEOUT), vec![shown]);
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-1]
+    // @see docs/specs/320-approvals/design.md [DES-OVR]
     #[test]
     fn stale_click_disconnect_and_epoch_change_cannot_dispatch_a_new_operation() {
         let now = Instant::now();

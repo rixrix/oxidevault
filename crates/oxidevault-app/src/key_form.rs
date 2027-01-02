@@ -4,7 +4,10 @@
 //! The form only builds [`Credentials`]; whoever owns it decides what to do with them and wipes
 //! the password fields afterwards with [`KeyForm::clear`].
 //!
-//! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-1] [FR-3] [NFR-3] [DES-UI]
+//! @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+//! @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
+//! @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+//! @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 
 use std::path::{Path, PathBuf};
 
@@ -29,6 +32,8 @@ pub enum KeyFormEvent {
     Submit,
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 /// Turn what the user typed into credentials, or say what is wrong. Messages never contain the
 /// password.
 pub fn validate_new_key(password: &str, confirm: &str, key_file: Option<&Path>) -> Result<Credentials, String> {
@@ -101,6 +106,8 @@ impl KeyForm {
         }
     }
 
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
     /// Credentials from the form, or a message for the user.
     pub fn credentials(&self, cx: &gpui::App) -> Result<Credentials, String> {
         validate_new_key(

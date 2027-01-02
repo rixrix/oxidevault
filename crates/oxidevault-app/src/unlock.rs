@@ -1,8 +1,8 @@
 //! Unlock screen: choose a vault, enter a password and/or pick a key file. The same card also
 //! creates a new vault (file, name, new master key), so there is one place to start.
 //!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-1] [FR-2] [DES-UI]
-//! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-1] [DES-UI]
+//! @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+//! @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 
 use std::path::PathBuf;
 
@@ -135,6 +135,8 @@ impl std::fmt::Debug for NewVaultPlan {
     }
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 /// Check the new-vault form and turn it into a plan, or say what is wrong. A path without an
 /// extension gets `.kdbx`; an empty name falls back to the file name. An existing file is
 /// refused here as well as in the core, so the user hears about it before the slow key setup.
@@ -393,6 +395,8 @@ impl UnlockView {
         .detach();
     }
 
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
     pub fn unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy.is_some() {
             return;
@@ -421,6 +425,8 @@ impl UnlockView {
         .detach();
     }
 
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
     /// Create the vault from the new-vault form (key derivation runs in the background).
     pub fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy.is_some() {

@@ -1,5 +1,7 @@
 #!/usr/bin/env rust-script
 //! Package an already-built native release executable. Run from the repository root.
+//! @see docs/specs/500-desktop-distribution/spec.md [FR-1]
+//! @see docs/specs/500-desktop-distribution/design.md [DES-PACKAGE]
 #![forbid(unsafe_code)]
 
 use std::env;
@@ -47,6 +49,8 @@ fn linux_installer(version: &str, destination: &Path) -> Result<PathBuf> {
     Ok(installer)
 }
 
+// @see docs/specs/500-desktop-distribution/spec.md [FR-1]
+// @see docs/specs/500-desktop-distribution/design.md [DES-PACKAGE]
 fn build_deb(version: &str, arch: &str, work: &Path, destination: &Path) -> Result<()> {
     let stage = work.join("package");
     let desktop_id = "dev.oxidevault.app";
@@ -202,6 +206,8 @@ fn portable(version: &str, destination: &Path, stage: &Path) -> Result<PathBuf> 
     Ok(archive)
 }
 
+// @see docs/specs/500-desktop-distribution/spec.md [FR-1]
+// @see docs/specs/500-desktop-distribution/design.md [DES-PACKAGE]
 fn installer(version: &str, destination: &Path) -> Result<PathBuf> {
     let numeric_version = version.split(['-', '+']).next().ok_or("missing version")?;
     if numeric_version.split('.').count() != 3
@@ -219,6 +225,8 @@ fn installer(version: &str, destination: &Path) -> Result<PathBuf> {
     }
 }
 
+// @see docs/specs/500-desktop-distribution/spec.md [FR-1]
+// @see docs/specs/500-desktop-distribution/design.md [DES-PACKAGE]
 fn bundle(destination: &Path, release_tag: Option<&str>) -> Result<()> {
     let package = output(Command::new("cargo").args(["pkgid", "--locked", "-p", "oxidevault-app"]))?;
     let version = package.rsplit(['#', '@']).next().ok_or("missing app version")?;

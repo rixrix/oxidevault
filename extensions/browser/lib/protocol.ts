@@ -1,10 +1,10 @@
+// @see docs/specs/430-browser-fill/spec.md [NFR-1] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-HOST]
 // Typed envelopes for the browser role of the local access protocol, version 4. The native
 // host accepts these operations only and relays them to the desktop unchanged.
 
 /**
  * Version carried by every frame.
- *
- * @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-API]
  */
 export const VERSION = 4;
 
@@ -82,6 +82,8 @@ export const NATIVE_ERRORS: ReadonlySet<string> = new Set([
   "delivery_unknown",
 ]);
 
+// @see docs/specs/430-browser-fill/spec.md [NFR-1] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-HOST]
 /** Accept only a well-formed reply in this protocol version. */
 export function parseReply(value: unknown): ReplyEnvelope | null {
   if (typeof value !== "object" || value === null) return null;

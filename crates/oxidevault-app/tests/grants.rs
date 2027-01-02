@@ -2,7 +2,10 @@
 //! endpoint and the files, with the real local transport and a disposable vault.
 //! Values are compared by digest and never printed.
 //!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-18] [DES-GRANT]
+//! @see docs/specs/320-approvals/spec.md [FR-3]
+//! @see docs/specs/320-approvals/design.md [DES-GRANT]
+//! @see docs/specs/320-approvals/spec.md [FR-4]
+//! @see docs/specs/320-approvals/design.md [DES-LOCK]
 #![cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
 
 use std::fs;
@@ -410,11 +413,11 @@ fn the_idle_lock_runs_on_its_timer_with_grants_present_and_ends_the_unmarked_one
     drop(rig.temp);
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-LOCK]
 /// A vault with an unsaved change is covered instead of locked. Requests get what idle suspension
 /// gives them: the marked grant is served, everything else is refused, and no card opens. The
 /// right master key does not turn local access back on.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
 #[gpui::test]
 fn a_covered_vault_serves_only_the_marked_grant_until_local_access_is_resumed(cx: &mut TestAppContext) {
     let mut rig = Rig::new(cx);
@@ -534,12 +537,12 @@ fn no_frame_from_a_client_creates_extends_lists_or_marks_a_grant(cx: &mut TestAp
     drop(rig.temp);
 }
 
-/// [NFR-3] [DES-SEC] The same frames while the vault is locked, when only a grant marked to keep
+// @see docs/specs/320-approvals/spec.md [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-LOCK]
+/// The same frames while the vault is locked, when only a grant marked to keep
 /// working is served. None creates a grant, extends one, lists one or marks one: the grants,
 /// the held values and the journal are as they were, no card is waiting, and the grant
 /// that existed still serves exactly its own plan and nothing else.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-3] [DES-SEC]
 #[gpui::test]
 fn no_frame_from_a_client_creates_extends_lists_or_marks_a_grant_while_locked(cx: &mut TestAppContext) {
     let mut rig = Rig::new(cx);
@@ -570,9 +573,9 @@ fn no_frame_from_a_client_creates_extends_lists_or_marks_a_grant_while_locked(cx
     drop(rig.temp);
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-LOCK]
 /// **Stop all** on the cover needs no password, ends the marked grant and leaves the vault hidden.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
 #[gpui::test]
 fn stop_all_on_the_cover_ends_the_marked_grant(cx: &mut TestAppContext) {
     let mut rig = Rig::new(cx);
@@ -594,11 +597,11 @@ fn stop_all_on_the_cover_ends_the_marked_grant(cx: &mut TestAppContext) {
     drop(rig.temp);
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-LOCK]
 /// A save suspends local access until **Resume** and ends no approval. When the idle time passes
 /// in that state, an approval that is not marked to keep working ends all the same. The marked one
 /// stays but is refused, so the cover does not say that it works.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
 #[gpui::test]
 fn the_idle_time_ends_the_unmarked_grant_also_after_a_save(cx: &mut TestAppContext) {
     let mut rig = Rig::new(cx);
@@ -658,10 +661,10 @@ fn the_idle_time_ends_the_unmarked_grant_also_after_a_save(cx: &mut TestAppConte
     drop(rig.temp);
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-LOCK]
 /// The folder picker of the local access screen was open before the idle time. A folder chosen
 /// under the cover does not wait for **Add** after the right answer.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
 #[gpui::test]
 fn a_folder_chosen_under_the_cover_is_dropped(cx: &mut TestAppContext) {
     let rig = Rig::new(cx);

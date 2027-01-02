@@ -3,8 +3,8 @@
 //! Stopping only reduces access, so it asks for no password. The strip shows a count and fixed
 //! words. It never shows a project path, a program, an argument or a key name: whoever stands at
 //! a locked screen learns that something runs, not what.
-//!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-18] [DES-SCREENS] [DES-GRANT]
+// @see docs/specs/320-approvals/spec.md [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-LOCK]
 
 use gpui::{App, ClickEvent, Div, ParentElement as _, Styled as _, Window};
 use gpui_component::ActiveTheme as _;

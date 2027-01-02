@@ -3,8 +3,8 @@
 //! Applying a plan is all-or-nothing and in memory only: it changes the vault the same way
 //! other edits do (dirty until `Save`, which goes through the preservation guard and the
 //! atomic save path). The CSV export writes only to the path the caller chose.
-//!
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-3] [FR-4] [NFR-2] [DES-API]
+//! @see docs/specs/140-import-export/spec.md [FR-2]
+//! @see docs/specs/140-import-export/design.md [DES-APPLY]
 
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
@@ -39,6 +39,8 @@ impl GroupIndex {
         }
     }
 
+    // @see docs/specs/140-import-export/spec.md [FR-2]
+    // @see docs/specs/140-import-export/design.md [DES-APPLY]
     /// The group at `path` below the base group, created if missing. An existing group is
     /// reused by name; the recycle bin never is.
     fn resolve(&mut self, vault: &mut Vault, path: &[String]) -> Result<GroupId, VaultError> {
@@ -72,6 +74,8 @@ impl GroupIndex {
     }
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-2]
+// @see docs/specs/140-import-export/design.md [DES-APPLY]
 /// Apply `plan` below `into`. On any error the vault, including its dirty flag, is put back
 /// exactly as it was.
 pub(crate) fn apply(vault: &mut Vault, plan: &ImportPlan, into: GroupId) -> Result<usize, VaultError> {
@@ -152,6 +156,8 @@ fn write_failed(e: &std::io::Error) -> VaultError {
     VaultError::InvalidOperation(format!("Couldn't write the file ({}).", e.kind()))
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-4]
+// @see docs/specs/140-import-export/design.md [DES-CSV]
 /// Write every entry outside the recycle bin as KeePassXC-style CSV. The file is created new
 /// (an existing path, including a symlink, is refused) and readable by the owner only; a
 /// partly written file is removed. Custom fields and attachments have no column and are left
@@ -180,6 +186,8 @@ pub(crate) fn export_csv(vault: &Vault, path: &Path) -> Result<usize, VaultError
     }
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-4]
+// @see docs/specs/140-import-export/design.md [DES-CSV]
 fn write_rows(vault: &Vault, file: fs::File) -> Result<usize, VaultError> {
     let root = vault.db.root().name.clone();
     let mut writer = csv::WriterBuilder::new()

@@ -1,4 +1,7 @@
 //! Shared terminal cells. Only generated style sequences may enter a rendered line.
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-7]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-WATCH]
+
 use unicode_width::UnicodeWidthStr as _;
 
 const INDENT: &str = "  ";
@@ -18,6 +21,8 @@ pub struct Cell {
     tone: Tone,
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-7]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-WATCH]
 pub fn cell(text: impl Into<String>, tone: Tone) -> Cell {
     Cell {
         text: crate::sanitize::single_line(&text.into()),

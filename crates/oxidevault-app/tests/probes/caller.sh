@@ -1,4 +1,6 @@
 #!/bin/sh
+# @see docs/specs/400-cli-and-terminal/spec.md [FR-5]
+# @see docs/specs/400-cli-and-terminal/design.md [DES-RUN]
 # Caller probe for the launch tests. It stands for the shell a person runs the terminal
 # client from:
 #

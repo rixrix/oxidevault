@@ -2,6 +2,8 @@
 //! and `setup` in every state, the two streams, `--json`, colour, `status --all`,
 //! `projects`, client labels and the line `run` prints about its release. A scripted
 //! broker stands in for the desktop. Every value is synthetic.
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
 
 #![cfg(target_os = "macos")]
 
@@ -205,6 +207,8 @@ fn setup_prints_the_layout_when_every_alias_is_ready() -> io::Result<()> {
     Ok(())
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-4] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-READ]
 #[test]
 fn every_command_keeps_its_streams_apart() -> io::Result<()> {
     // Once with a desktop that answers, once with none: results on stdout, and the waiting

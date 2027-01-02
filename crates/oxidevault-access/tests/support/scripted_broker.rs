@@ -1,6 +1,8 @@
 //! A scripted stand-in for the desktop broker, for client tests. It answers one
 //! connection from a fixed script and never prompts. Include it from another crate's
 //! tests with `#[path = "../../oxidevault-access/tests/support/scripted_broker.rs"]`.
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 
 use std::collections::BTreeMap;
 use std::io::{self, ErrorKind, Read, Write};

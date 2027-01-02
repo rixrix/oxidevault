@@ -3,9 +3,8 @@
 //! Key-file parsing and key derivation are the `keepass` crate's (XML v1/v2, 32-byte binary,
 //! 64-character hex, anything else SHA-256 hashed, as KeePassXC does); this module only loads the
 //! parts and keeps them in zeroised memory while the vault is unlocked (needed to re-encrypt).
-//!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-2] [DES-SEC]
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
+//! @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+//! @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 
 use std::fs::{self, File};
 use std::io::{self, Read as _};
@@ -25,6 +24,8 @@ use crate::model::Credentials;
 /// still bounds the memory that a wrong choice can take.
 pub(crate) const MAX_KEY_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
 /// Read a key file of at most [`MAX_KEY_FILE_BYTES`] into memory that is wiped on drop.
 ///
 /// The type is checked before the file is opened, because opening a named pipe waits until
@@ -70,6 +71,8 @@ pub(crate) struct KeyParts {
 }
 
 impl KeyParts {
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
     pub(crate) fn load(credentials: Credentials) -> Result<Self, UnlockError> {
         let Credentials { password, key_file } = credentials;
         if password.is_none() && key_file.is_none() {
@@ -92,6 +95,8 @@ impl KeyParts {
         })
     }
 
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
     /// Build a fresh key for the `keepass` crate.
     pub(crate) fn database_key(&self) -> DatabaseKey {
         let mut key = DatabaseKey::new();
@@ -110,6 +115,8 @@ impl KeyParts {
         self.password.as_ref().is_some_and(|password| !password.is_empty())
     }
 
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
     /// Whether `other` holds the same password and the same key file contents, with none missing
     /// and none extra. Both sides are reduced to one tag over all their parts and the tags are
     /// compared in constant time, so neither the answer nor its timing says which part differs.

@@ -1,5 +1,10 @@
 //! Verify role separation, ticket lifetime and revocation against the real desktop
 //! consent UI and authenticated socket with a disposable KDBX.
+//!
+//! @see docs/specs/300-local-access/spec.md [FR-3]
+//! @see docs/specs/300-local-access/design.md [DES-WIRE]
+//! @see docs/specs/320-approvals/spec.md [FR-6]
+//! @see docs/specs/320-approvals/design.md [DES-SCOPE]
 
 #![cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
 
@@ -93,6 +98,8 @@ fn authenticate(peer: &Peer, token: &Bearer, role: Role, cx: &mut VisualTestCont
     )
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 #[gpui::test]
 fn role_ticket_and_revocation_survive_a_new_listener(cx: &mut TestAppContext) {
     let _guard = PREFS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -159,7 +166,7 @@ fn role_ticket_and_revocation_survive_a_new_listener(cx: &mut TestAppContext) {
         ),
         Outcome::Failure(Code::WrongCapability)
     ));
-    // [FR-23] Use the desktop controls for each request, then check the decoded
+    // Use the desktop controls for each request, then check the decoded
     // answer without printing any field contents. A new connection owns each ticket.
     for fields in [FillFields::Username, FillFields::Password, FillFields::Both] {
         let client = Peer::open(&ipc);
@@ -289,6 +296,8 @@ fn show(project: &Path, environment: Option<&str>) -> Operation {
     }
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-6]
+// @see docs/specs/320-approvals/design.md [DES-SCOPE]
 #[gpui::test]
 fn environments_and_project_requests_are_scoped_over_the_real_socket(cx: &mut TestAppContext) {
     let _guard = PREFS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

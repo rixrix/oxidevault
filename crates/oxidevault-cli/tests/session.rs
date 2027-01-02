@@ -1,7 +1,7 @@
 //! Subprocess checks of the answer to `authenticate`: a `Session` admits the client, and an
 //! answer of any other kind is refused as a transport error. Every value is synthetic.
-//!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-API]
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-2] [FR-3] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-PAIR]
 
 #![cfg(target_os = "macos")]
 
@@ -22,6 +22,8 @@ fn answered_with(setup: &Setup, body: fn() -> ResultBody) -> io::Result<harness:
     })
 }
 
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-2] [FR-3] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-PAIR]
 #[test]
 fn a_session_admits_the_client_and_any_other_answer_is_refused() -> io::Result<()> {
     let setup = Setup::new()?;

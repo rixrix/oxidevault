@@ -1,4 +1,6 @@
 //! Display a single replaceable response. Never retain rows across an error.
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-7] [NFR-1]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-WATCH]
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use oxidevault_access::{
     protocol::{BindingState, Code, ProjectState, ResultBody, VaultState},
@@ -50,6 +52,8 @@ impl Model {
         self.sampled = time;
         self.data = data;
     }
+    // @see docs/specs/400-cli-and-terminal/spec.md [FR-7] [NFR-1]
+    // @see docs/specs/400-cli-and-terminal/design.md [DES-WATCH]
     pub(super) fn expire(&mut self, now: Instant) {
         if now.saturating_duration_since(self.sampled) >= Duration::from_secs(2) {
             self.data = Err(Code::Unavailable);

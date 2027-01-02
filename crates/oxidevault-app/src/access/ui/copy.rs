@@ -4,6 +4,8 @@
 //! local access module that writes to the clipboard. The text is built from a fixed command
 //! and from names that were checked here: an environment name, a template key and an alias.
 //! No variant holds free text, so a field value, a pairing code or a pair token has no way in.
+// @see docs/specs/310-project-bindings/spec.md [FR-1] [FR-2]
+// @see docs/specs/310-project-bindings/design.md [DES-OVR]
 
 use gpui::{ClipboardItem, Context, Div};
 use gpui_component::Sizable as _;

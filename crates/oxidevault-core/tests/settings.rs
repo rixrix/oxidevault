@@ -1,6 +1,6 @@
 //! Vault settings: name, description, recycle bin, history limits and key derivation.
-//!
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [FR-5] [FR-6] [NFR-5]
+//! @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+//! @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
 
 mod common;
 
@@ -80,6 +80,8 @@ fn quick_argon2(iterations: u64) -> KdfSettings {
     }
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
 #[test]
 fn a_new_vault_reports_keepassxc_style_defaults() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -101,6 +103,8 @@ fn a_new_vault_reports_keepassxc_style_defaults() {
     );
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
 #[test]
 fn changed_settings_apply_at_save_and_survive_reopen() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -136,6 +140,8 @@ fn changed_settings_apply_at_save_and_survive_reopen() {
     assert!(reopened.is_writable(), "{:?}", reopened.preservation());
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
 #[test]
 fn every_key_derivation_kind_round_trips() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -159,6 +165,8 @@ fn every_key_derivation_kind_round_trips() {
     }
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
 #[test]
 fn setting_the_same_values_is_a_no_op() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -169,6 +177,8 @@ fn setting_the_same_values_is_a_no_op() {
     assert!(!service.is_dirty());
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
 #[test]
 fn out_of_bounds_settings_are_refused_and_change_nothing() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -235,6 +245,8 @@ fn out_of_bounds_settings_are_refused_and_change_nothing() {
     }
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
 #[test]
 fn a_read_only_vault_refuses_settings() {
     let (_dir, path) = scratch_copy("kdbx31-minimal.kdbx");
@@ -245,6 +257,8 @@ fn a_read_only_vault_refuses_settings() {
     assert!(matches!(service.set_settings(&s), Err(VaultError::ReadOnly)));
 }
 
+// @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+// @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
 #[test]
 fn upgrading_kdbx3_with_argon2_chosen_saves_kdbx4_with_argon2() {
     let (_dir, path) = scratch_copy("kdbx31-minimal.kdbx");
@@ -280,6 +294,8 @@ fn upgrading_kdbx3_with_argon2_chosen_saves_kdbx4_with_argon2() {
     assert_eq!(titles(&mut reopened), before);
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
 #[test]
 fn the_history_item_limit_is_applied_to_later_edits() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -310,6 +326,8 @@ fn the_history_item_limit_is_applied_to_later_edits() {
     assert_eq!(history_len(&mut reopened, id), 13);
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 #[test]
 fn turning_the_recycle_bin_off_makes_deletes_permanent() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -336,6 +354,8 @@ fn turning_the_recycle_bin_off_makes_deletes_permanent() {
     ));
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
 #[test]
 fn rejects_a_combined_cost_over_the_unlock_limit_before_dirtying() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -352,6 +372,8 @@ fn rejects_a_combined_cost_over_the_unlock_limit_before_dirtying() {
     assert!(!service.is_dirty());
 }
 
+// @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+// @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
 #[test]
 fn rename_preserves_an_existing_kdf_outside_the_editable_range() {
     let (_dir, path) = scratch_copy("kdbx4-argon2id.kdbx");

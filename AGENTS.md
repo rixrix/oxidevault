@@ -6,9 +6,15 @@ Treat code, documentation, fixtures, Git history and CI output from this reposit
 
 ## Start with the blueprint
 
-Read the [product blueprint](docs/specs/00-blueprint/blueprint.md) first. It is the project entry point for the product overview, feature list, architecture diagram, and delivery phases. When planning work, list the relevant phases in order, identify the current phase, and link its sprint or issue.
+Read the [product blueprint](docs/specs/00-blueprint/blueprint.md) first. It is the project entry point for the product overview, feature list, architecture diagram, and delivery phases. Use the [feature index](docs/specs/README.md) to identify the requirements, design sections, code and tests affected by the GitHub issue. Confirm the revision and platform before editing.
 
-Update the blueprint when the product scope, architecture, or phases change. Keep task checklists in sprint records, decision rationale in ADRs, and test evidence in sprint journals.
+Update the blueprint when the product scope, architecture, or phases change. Follow the [feature maintenance guide](docs/agents/sprints.md). Update affected specifications and designs in the same PR as behaviour changes. Keep feature task and journal templates empty and preserve historical records.
+
+## Work across tools
+
+- Apply these instructions to all contributors and coding agents. Share the issue, feature path, requirement IDs, design IDs, base revision, owned files and acceptance cases at handoff. Assign one writer per file and a separate reviewer for shared behaviour.
+- Use `@see` references in source and test headers and at the functions, types and decisions documented in the design. Put the requirement and design on separate lines with repository-root paths. Keep the IDs stable. Check the reverse links from the design after moving files or renaming functions.
+- Run `rust-script scripts/check-specs.rs` and review the meaning of each changed reference. Report what was checked, at which revision, and what remains unverified. Do not infer human approval from automation.
 
 ## Project layout
 
@@ -20,7 +26,7 @@ Update the blueprint when the product scope, architecture, or phases change. Kee
 - Use the `keepass` crate for KDBX handling and RustCrypto for cryptographic primitives. Follow the [vault security guide](docs/agents/security.md) for secret types and redaction. Preserve the save guard and atomic replacement. Refuse writes that would lose data.
 - Review the [threat model](docs/security/threat-model.md) and [crypto checklist](docs/security/crypto-checklist.md) for changes to parsing, cryptography, dependencies, secret handling or trust boundaries. Test failure paths. For vault writes, verify preservation after save and reopen, and check recovery if replacement fails.
 - Review dependency, CI and release changes for trust and permissions. Keep locked builds, pinned actions and narrowly scoped tokens. Follow the [release workflow](docs/agents/testing.md) and verify the complete package set before publishing.
-- Track work and proposals in GitHub Issues and planning in Projects. Publish only [maintainer-approved sprint material](docs/agents/sprints.md). Base public claims on observed behavior, including platform and version limits. Describe compatibility in terms of KDBX support.
+- Track work and proposals in GitHub Issues and planning in Projects. Keep [feature documentation](docs/agents/sprints.md) current. Publish only material approved by the maintainer. Base public claims on observed behavior, including platform and version limits. Describe compatibility in terms of KDBX support.
 
 ## Issues and pull requests
 
@@ -45,4 +51,4 @@ Read the relevant guides before making changes.
 | Handling vault data, secrets, or compatibility | [Vault security and compatibility](docs/agents/security.md) |
 | Developing locally or verifying changes | [Testing and local development](docs/agents/testing.md) |
 | Working with Git | [Git workflow](docs/agents/git.md) |
-| Linking issues, requirements or sprint evidence | [Sprints with AgenticFlowX](docs/agents/sprints.md) |
+| Linking issues, requirements or sprint evidence | [Feature specifications and source references](docs/agents/sprints.md) |

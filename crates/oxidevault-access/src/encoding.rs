@@ -1,4 +1,8 @@
 //! Shared representations for local masking and desktop comparison.
+// @see docs/specs/410-agent-tools/spec.md [FR-5]
+// @see docs/specs/410-agent-tools/design.md [DES-EXACT]
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-6]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-MASK]
 
 use std::fmt::Write as _;
 
@@ -108,6 +112,10 @@ fn json_all(value: &str, upper: bool) -> Zeroizing<String> {
     text
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-5]
+// @see docs/specs/410-agent-tools/design.md [DES-EXACT]
+// @see docs/specs/400-cli-and-terminal/spec.md [FR-6]
+// @see docs/specs/400-cli-and-terminal/design.md [DES-MASK]
 /// The value and every form of it that is masked. An empty value has none.
 #[must_use]
 pub fn forms(value: &str) -> Vec<Zeroizing<Vec<u8>>> {

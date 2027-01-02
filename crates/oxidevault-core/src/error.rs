@@ -1,6 +1,6 @@
 //! Error types. Messages never contain secrets or field values.
-//!
-//! @see docs/specs/900-sprint/01-vault-first-slice/01-vault-first-slice.md [DES-ERR]
+//! @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+//! @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 
 use std::path::PathBuf;
 

@@ -1,3 +1,5 @@
+// @see docs/specs/430-browser-fill/spec.md [FR-4] [FR-5] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-DELIVERY]
 // Standalone browser qualification against a synthetic stdio helper.
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";

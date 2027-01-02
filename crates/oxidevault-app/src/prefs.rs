@@ -5,9 +5,10 @@
 //! Stored as `key=value` lines in the platform configuration directory.
 //! Override the file with `OV_PREFS`, used by tests.
 //!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-1] [DES-SEC]
-//! @see docs/specs/900-sprint/08-security-timers/08-security-timers.md [FR-1] [DES-TIMERS]
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-15] [DES-DESKTOP] [DES-DATA] [DES-ERR]
+//! @see docs/specs/220-preferences/spec.md [FR-1] [NFR-1]
+//! @see docs/specs/220-preferences/design.md [DES-OVR]
+//! @see docs/specs/220-preferences/spec.md [FR-3] [FR-4]
+//! @see docs/specs/220-preferences/design.md [DES-LAYOUT]
 
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -18,7 +19,7 @@ pub(crate) const IDLE_MINUTES: [u64; 4] = [1, 5, 10, 15];
 pub(crate) const CLIPBOARD_SECONDS: [u64; 4] = [10, 15, 30, 60];
 
 /// Allowed widths of the sidebar and the entry list, in logical pixels. A stored value outside its range is
-/// ignored and the default is used, so a damaged file can never make a pane unusable. [FR-15] [DES-ERR]
+/// ignored and the default is used, so a damaged file can never make a pane unusable.
 pub const SIDEBAR_WIDTHS: std::ops::RangeInclusive<u32> = 160..=400;
 pub const LIST_WIDTHS: std::ops::RangeInclusive<u32> = 240..=560;
 pub const DEFAULT_SIDEBAR_WIDTH: u32 = 220;
@@ -124,6 +125,8 @@ fn file() -> Option<PathBuf> {
 }
 
 impl Prefs {
+    // @see docs/specs/220-preferences/spec.md [FR-1]
+    // @see docs/specs/220-preferences/design.md [DES-OVR]
     pub fn load() -> Self {
         let mut prefs = Self::default();
         let Some(text) = file().and_then(|f| std::fs::read_to_string(f).ok()) else {
@@ -180,8 +183,10 @@ impl Prefs {
         prefs
     }
 
+    // @see docs/specs/220-preferences/spec.md [FR-3] [FR-4]
+    // @see docs/specs/220-preferences/design.md [DES-LAYOUT]
     /// Remember the two pane widths (best effort), keeping every other stored value. A width outside its
-    /// range is clamped, so the file only ever holds a usable number. [FR-15]
+    /// range is clamped, so the file only ever holds a usable number.
     pub fn store_pane_widths(sidebar: f32, list: f32) {
         let clamp = |value: f32, range: &std::ops::RangeInclusive<u32>| {
             // A NaN or negative width saturates to 0 and lands on the range's lower end.
@@ -195,6 +200,8 @@ impl Prefs {
         .save();
     }
 
+    // @see docs/specs/220-preferences/spec.md [FR-3] [FR-4]
+    // @see docs/specs/220-preferences/design.md [DES-LAYOUT]
     /// Remember whether the tags section is collapsed (best effort), keeping every other stored value.
     pub fn store_tags_collapsed(collapsed: bool) {
         Self {
@@ -209,6 +216,8 @@ impl Prefs {
         let _ = self.try_save();
     }
 
+    // @see docs/specs/220-preferences/spec.md [FR-1] [FR-2] [FR-5]
+    // @see docs/specs/220-preferences/design.md [DES-WRITE]
     pub(crate) fn try_save(&self) -> io::Result<()> {
         let file = file().ok_or_else(|| io::Error::other("No preferences directory available"))?;
         let dir = file

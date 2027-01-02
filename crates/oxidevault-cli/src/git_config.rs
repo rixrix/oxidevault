@@ -1,4 +1,6 @@
 //! Read the effective helper order from each checkout. Never run a configured helper.
+// @see docs/specs/420-git-helper/spec.md [FR-1] [FR-2] [NFR-1]
+// @see docs/specs/420-git-helper/design.md [DES-OVR]
 use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -57,6 +59,8 @@ fn common(dir: &Path) -> Result<PathBuf, Failure> {
     Path::new(path).canonicalize().map_err(|_| unsafe_config())
 }
 
+// @see docs/specs/420-git-helper/spec.md [FR-1] [FR-2] [NFR-1]
+// @see docs/specs/420-git-helper/design.md [DES-OVR]
 fn inspect(dir: &Path, config: &Path, key: &str, helper: &str, setup: bool) -> Result<(), Failure> {
     let raw = read(
         dir,
@@ -163,6 +167,8 @@ fn valid_host(host: &str) -> bool {
     .is_ok()
 }
 
+// @see docs/specs/420-git-helper/spec.md [FR-1] [FR-2] [NFR-1]
+// @see docs/specs/420-git-helper/design.md [DES-OVR]
 pub(super) fn report(host: &str, setup: bool, out: &mut impl Write) -> Result<(), Failure> {
     if !valid_host(host) {
         return Err(Failure::input("expected an HTTPS host with an optional port"));

@@ -1,12 +1,12 @@
-//! The single entry point for vault operations. The UI, and later the CLI and browser bridge,
-//! send [`Command`]s and get [`Outcome`]s; nothing else reaches the vault.
+//! The desktop uses this service for vault operations. Commands return [`Outcome`]s.
+//! The desktop also mediates requests from paired clients.
 //!
-//! Write commands change the vault in memory and mark it dirty. Only [`Command::Save`] touches
-//! disk, through the preservation guard and atomic save.
+//! Edits change the in-memory model. [`Command::Save`] replaces the vault through the
+//! preservation guard and atomic save. Recovery copies use a separate destination.
 //!
 //! This file only dispatches. Behaviour lives in the per-area modules.
-//!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-13] [DES-API]
+//! @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+//! @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
 
 use std::fmt;
 use std::path::Path;
@@ -218,6 +218,8 @@ pub struct VaultService {
 }
 
 impl VaultService {
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
     /// Unlock a vault. Runs slow key derivation; call off the UI thread.
     pub fn unlock(path: &Path, credentials: Credentials) -> Result<Self, UnlockError> {
         Ok(Self {
@@ -226,6 +228,8 @@ impl VaultService {
         })
     }
 
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
     pub fn execute(&mut self, command: Command) -> Result<Outcome, VaultError> {
         let v = &mut self.vault;
         if command.is_write() && !v.is_writable() {
@@ -280,6 +284,8 @@ impl VaultService {
         })
     }
 
+    // @see docs/specs/120-entries/spec.md [FR-1]
+    // @see docs/specs/120-entries/design.md [DES-OVR]
     /// All-or-nothing: validate first, then run in order, and on the first error put back the
     /// exact database and dirty flag from before the batch.
     ///
@@ -314,10 +320,14 @@ impl VaultService {
         self.vault.path()
     }
 
+    // @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+    // @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
     pub fn preservation(&self) -> &Preservation {
         self.vault.preservation()
     }
 
+    // @see docs/specs/110-kdbx-storage/spec.md [FR-4]
+    // @see docs/specs/110-kdbx-storage/design.md [DES-RECOVERY]
     /// Write the current vault to a fresh encrypted KDBX file after a save conflict.
     /// The session still targets the original file and keeps its dirty state and undo checkpoint.
     ///
@@ -328,11 +338,15 @@ impl VaultService {
         self.vault.save_recovery_copy(path)
     }
 
+    // @see docs/specs/150-vault-health/spec.md [FR-1]
+    // @see docs/specs/150-vault-health/design.md [DES-OVR]
     /// Prepare password health analysis without modifying the vault.
     pub fn health_scan(&self, as_of: crate::Timestamp) -> HealthScan {
         HealthScan::new(&self.vault, as_of)
     }
 
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-1]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
     /// Create a new, empty KDBX 4 vault at `path` and open it. Refuses to overwrite an existing
     /// file. Runs key derivation; call off the UI thread.
     pub fn create(path: &Path, credentials: Credentials, name: &str) -> Result<Self, VaultError> {
@@ -342,12 +356,16 @@ impl VaultService {
         })
     }
 
+    // @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+    // @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
     /// True if this vault is read-only only because of its file format (KDBX 3.x) and
     /// [`VaultService::upgrade_format`] can make it writable.
     pub fn can_upgrade(&self) -> bool {
         self.vault.can_upgrade()
     }
 
+    // @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+    // @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
     /// Upgrade a KDBX 3.x vault to KDBX 4 in memory and make it writable if nothing would be
     /// lost. Nothing is written until `Save`. Runs key derivation; call off the UI thread.
     pub fn upgrade_format(&mut self) -> Result<(), VaultError> {
@@ -356,6 +374,8 @@ impl VaultService {
         self.vault.upgrade_format()
     }
 
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
     /// Replace the master password and/or key file. Takes effect at the next `Save`; until
     /// then the file on disk still opens with the old credentials.
     pub fn change_credentials(&mut self, new: Credentials) -> Result<(), VaultError> {
@@ -364,6 +384,8 @@ impl VaultService {
         self.vault.change_credentials(new)
     }
 
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
     /// Check that the person at the keyboard knows this open vault's master key, in constant
     /// time and without key derivation.
     ///
@@ -378,21 +400,21 @@ impl VaultService {
     /// # Errors
     /// Always [`UnlockError::WrongPassword`]: for a wrong, missing or extra password or key
     /// file, and for a key file that cannot be read. It does not say which part was wrong.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
     pub fn verify_credentials(&self, credentials: Credentials) -> Result<(), UnlockError> {
         self.vault.verify_credentials(credentials)
     }
 
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-2]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-KEYS]
     /// Whether the open vault's current credentials include a password that is not empty. Without
     /// one the key file alone opens the vault, so a screen that asks for the credentials must not
     /// offer the key file by itself. It says nothing else about the credentials.
-    ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-33] [DES-DESKTOP]
     pub fn has_password(&self) -> bool {
         self.vault.has_password()
     }
 
+    // @see docs/specs/140-import-export/spec.md [FR-2]
+    // @see docs/specs/140-import-export/design.md [DES-APPLY]
     /// Apply an import plan under the group `into`: creates missing groups, then the entries.
     /// All of it applies or none of it. Returns the number of entries created. In memory only.
     ///
@@ -411,6 +433,8 @@ impl VaultService {
         result
     }
 
+    // @see docs/specs/140-import-export/spec.md [FR-3]
+    // @see docs/specs/140-import-export/design.md [DES-APPLY]
     /// Remember the database and dirty flag as they are now, replacing any earlier checkpoint.
     /// This is one full copy of the vault in memory until it is restored or a `Save` succeeds.
     pub fn checkpoint(&mut self) {
@@ -422,6 +446,8 @@ impl VaultService {
         self.checkpoint.is_some()
     }
 
+    // @see docs/specs/140-import-export/spec.md [FR-3]
+    // @see docs/specs/140-import-export/design.md [DES-APPLY]
     /// Put the vault back exactly as it was at the checkpoint (database and dirty flag), then
     /// drop the checkpoint. An error if there is none.
     pub fn restore_checkpoint(&mut self) -> Result<(), VaultError> {
@@ -433,17 +459,23 @@ impl VaultService {
         Ok(())
     }
 
+    // @see docs/specs/140-import-export/spec.md [FR-4]
+    // @see docs/specs/140-import-export/design.md [DES-CSV]
     /// Write the vault's entries as plaintext KeePassXC-style CSV to `path`, which must not
     /// exist. Returns the number of entries written. The caller warns the user first.
     pub fn export_csv(&self, path: &Path) -> Result<usize, VaultError> {
         transfer::export_csv(&self.vault, path)
     }
 
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
     /// The vault's current settings.
     pub fn settings(&self) -> VaultSettings {
         settings::read(&self.vault)
     }
 
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
     /// Change the vault's settings. Returns `false` if nothing differed. Takes effect at Save.
     pub fn set_settings(&mut self, settings: &VaultSettings) -> Result<bool, VaultError> {
         if !self.vault.is_writable() {
@@ -452,24 +484,30 @@ impl VaultService {
         settings::apply(&mut self.vault, settings)
     }
 
+    // @see docs/specs/110-kdbx-storage/spec.md [FR-3]
+    // @see docs/specs/110-kdbx-storage/design.md [DES-SAVE]
     /// Keep the previous file as `<stem>.old.kdbx` when saving over it (on by default). An app
     /// preference: it is not stored in the vault.
     pub fn set_backup_before_save(&mut self, on: bool) {
         self.vault.set_backup_before_save(on);
     }
 
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-3]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-SETTINGS]
     /// Weaknesses in this vault's format and key derivation.
     pub fn warnings(&self) -> Vec<VaultWarning> {
         settings::vault_warnings(self.vault.is_kdbx3(), &settings::read(&self.vault).kdf)
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-3]
+    // @see docs/specs/310-project-bindings/design.md [DES-BIND]
     /// List active, unexpired entries' IDs, titles and URLs at the supplied UTC time.
-    ///
-    /// @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [NFR-3] [DES-ARCH]
     pub fn access_candidates(&self, at: Timestamp) -> Vec<AccessCandidate> {
         entries::access_candidates(&self.vault, at)
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-3]
+    // @see docs/specs/310-project-bindings/design.md [DES-BIND]
     /// List selectable current field names without reading their values.
     ///
     /// # Errors
@@ -478,6 +516,8 @@ impl VaultService {
         entries::access_field_names(&self.vault, id, at)
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-3]
+    // @see docs/specs/310-project-bindings/design.md [DES-BIND]
     /// Check whether one current field may be selected, without reading its value.
     ///
     /// # Errors
@@ -486,6 +526,8 @@ impl VaultService {
         entries::check_access_field(&self.vault, id, name, at)
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-3]
+    // @see docs/specs/310-project-bindings/design.md [DES-BIND]
     /// Count bytes for the desktop consent summary without copying the selected value.
     ///
     /// # Errors
@@ -494,6 +536,8 @@ impl VaultService {
         entries::access_field_len(&self.vault, id, name, at)
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-3]
+    // @see docs/specs/310-project-bindings/design.md [DES-BIND]
     /// Recheck eligibility and copy only the selected current field into a zeroizing value.
     ///
     /// # Errors
@@ -507,6 +551,8 @@ impl VaultService {
         entries::read_access_field(&self.vault, id, name, at)
     }
 
+    // @see docs/specs/320-approvals/spec.md [FR-3]
+    // @see docs/specs/320-approvals/design.md [DES-GRANT]
     /// Compute a salted digest of the entry's current content, to compare with one taken when
     /// a timed approval was given. Any move of the entry or of a containing group, recycle,
     /// restore, or edit of a field, tag, attachment, time or other setting gives a different
@@ -516,7 +562,6 @@ impl VaultService {
     /// revision after a save, a lock and a reopen. Revisions are comparable only under the
     /// same salt; pass a fresh random salt for each approval and keep both in memory.
     ///
-    /// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-2] [DES-SEC]
     ///
     /// # Errors
     /// Returns [`AccessRevisionError::SaltTooShort`] for a salt shorter than
@@ -542,6 +587,8 @@ impl VaultService {
         groups::bin_enabled(&self.vault)
     }
 
+    // @see docs/specs/110-kdbx-storage/spec.md [FR-1]
+    // @see docs/specs/110-kdbx-storage/design.md [DES-OVR]
     pub fn is_writable(&self) -> bool {
         self.vault.is_writable()
     }
@@ -550,6 +597,8 @@ impl VaultService {
         self.vault.is_dirty()
     }
 
+    // @see docs/specs/100-vault-lifecycle/spec.md [FR-4]
+    // @see docs/specs/100-vault-lifecycle/design.md [DES-OVR]
     /// Lock: drop the decrypted vault and the credentials.
     pub fn lock(self) {
         self.vault.lock();
@@ -562,6 +611,8 @@ mod tests {
     use crate::import::ImportPlan;
     use crate::model::EntryEdit;
 
+    // @see docs/specs/120-entries/spec.md [FR-1]
+    // @see docs/specs/120-entries/design.md [DES-OVR]
     /// The strongest form of "exactly as before": the whole in-memory database is equal.
     #[test]
     fn failed_batch_restores_the_database_model_and_dirty_flag() {

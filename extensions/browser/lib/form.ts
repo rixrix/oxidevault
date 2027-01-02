@@ -1,7 +1,8 @@
+// @see docs/specs/430-browser-fill/spec.md [FR-3] [FR-4] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-FORM]
 // The browser serialises this function and runs it in the extension's isolated world of one
 // document. It must stay self-contained: no imports, and every helper declared inside it.
 // Keep identity and field metadata between the probe and fill. Never retain values.
-// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-23] [DES-EXT] [DES-SEC]
 
 import type { FillFields } from "./protocol";
 
@@ -17,6 +18,8 @@ export type FormReply =
   | "cancelled_before_write"
   | "unknown";
 
+// @see docs/specs/430-browser-fill/spec.md [FR-3] [FR-4] [NFR-2]
+// @see docs/specs/430-browser-fill/design.md [DES-FORM]
 export function visitLoginForm(
   step: FormStep,
   nonce: string,

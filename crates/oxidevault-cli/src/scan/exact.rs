@@ -1,5 +1,7 @@
 //! Select project names without opening file contents. The desktop reopens
 //! the selected files independently after approval.
+// @see docs/specs/410-agent-tools/spec.md [FR-5] [NFR-1] [NFR-2]
+// @see docs/specs/410-agent-tools/design.md [DES-EXACT]
 
 use std::io::{self, Write};
 use std::os::fd::OwnedFd;
@@ -44,6 +46,8 @@ impl Folder {
     }
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-5] [NFR-1] [NFR-2]
+// @see docs/specs/410-agent-tools/design.md [DES-EXACT]
 // Descend one component at a time, even if a directory is replaced during enumeration.
 // Retain only the current ancestry and the bounded list of file names.
 fn select() -> Result<(Vec<String>, usize), Failure> {
@@ -88,6 +92,8 @@ fn select() -> Result<(Vec<String>, usize), Failure> {
     Ok((paths, excluded))
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-5] [NFR-1] [NFR-2]
+// @see docs/specs/410-agent-tools/design.md [DES-EXACT]
 pub(crate) fn run(environment: Option<String>, json: bool, out: &mut impl Write) -> Result<(), Failure> {
     let project = project()?;
     if !displayable(&project) || project.len() > 4096 {

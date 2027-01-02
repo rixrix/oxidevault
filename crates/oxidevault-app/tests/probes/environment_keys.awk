@@ -1,3 +1,5 @@
+# @see docs/specs/400-cli-and-terminal/spec.md [FR-5]
+# @see docs/specs/400-cli-and-terminal/design.md [DES-RUN]
 # Child probe for the launch tests. Run it directly, without a shell, because a shell
 # adds variables of its own:
 #

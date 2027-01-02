@@ -1,6 +1,6 @@
 //! Limits, file reading and small helpers shared by the importers.
-//!
-//! @see docs/specs/900-sprint/04-import-and-settings/04-import-and-settings.md [NFR-2] [NFR-3] [DES-API]
+//! @see docs/specs/140-import-export/spec.md [FR-1]
+//! @see docs/specs/140-import-export/design.md [DES-OVR]
 
 use std::collections::HashSet;
 use std::fmt;
@@ -34,6 +34,8 @@ const MAX_LABEL_CHARS: usize = 60;
 /// Attributes the vault uses for its own purposes; an imported custom field never takes them.
 const RESERVED_FIELDS: &[&str] = &["otp", "TOTP Seed", "TOTP Settings"];
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 /// Open a regular file for reading. Devices, pipes and directories are refused so that a
 /// "file" can't make the read run forever.
 pub(super) fn open_regular(path: &Path) -> Result<File, ImportError> {
@@ -48,6 +50,8 @@ pub(super) fn open_regular(path: &Path) -> Result<File, ImportError> {
     Ok(file)
 }
 
+// @see docs/specs/140-import-export/spec.md [FR-1]
+// @see docs/specs/140-import-export/design.md [DES-OVR]
 /// Read up to `limit` bytes, failing if the stream has more. The size a file claims is never
 /// trusted: the read itself is bounded.
 pub(super) fn read_up_to(reader: impl Read, limit: u64) -> Result<Zeroizing<Vec<u8>>, ImportError> {

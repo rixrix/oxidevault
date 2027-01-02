@@ -1,6 +1,13 @@
 //! Drive the project-first local access screen through its controls: projects, the binding
 //! picker, requests from a paired terminal, clients, browser registration and history.
 //! Every vault, folder and profile is synthetic and lives in a temporary directory.
+//!
+//! @see docs/specs/300-local-access/spec.md [FR-1]
+//! @see docs/specs/300-local-access/design.md [DES-OVR]
+//! @see docs/specs/310-project-bindings/spec.md [FR-3]
+//! @see docs/specs/310-project-bindings/design.md [DES-BIND]
+//! @see docs/specs/320-approvals/spec.md [FR-3]
+//! @see docs/specs/320-approvals/design.md [DES-GRANT]
 #![cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
 
 use std::fs;
@@ -434,7 +441,7 @@ fn a_folder_named_by_a_terminal_waits_for_add_and_declining_reads_nothing(cx: &m
     click("project-request-decline-0", cx);
     assert!(shown("projects-empty", cx) && !shown("project-row-0", cx));
     // Not now is answered `declined` with the whole seconds left of the quiet time, through
-    // the real endpoint. [FR-4]
+    // the real endpoint.
     terminal.send(Operation::CheckBindings {
         project: folder.to_str().expect("test path").into(),
         environment: None,
@@ -1817,7 +1824,9 @@ fn turning_local_access_back_on_requires_an_explicit_choice(cx: &mut TestAppCont
     drop(app);
 }
 
-/// [FR-14] [FR-17] [DES-SCREENS]: the home screen with a real grant, the client's own label
+// @see docs/specs/300-local-access/spec.md [FR-4]
+// @see docs/specs/300-local-access/design.md [DES-STATUS]
+/// The home screen with a real grant, the client's own label
 /// and the three grant kinds in the activity filter.
 #[gpui::test]
 fn the_home_screen_lists_a_real_grant_the_clients_own_label_and_the_grant_history_kinds(cx: &mut TestAppContext) {
@@ -1870,7 +1879,7 @@ fn the_home_screen_lists_a_real_grant_the_clients_own_label_and_the_grant_histor
     ));
     draw(cx);
 
-    // The grant is listed above the tabs with the facts of [DES-SCREENS].
+    // The grant is listed above the tabs with its grant details.
     assert_eq!(
         text(&app, "access-grants-title", cx).as_deref(),
         Some("Active grants (1)")
@@ -1958,7 +1967,9 @@ fn the_home_screen_lists_a_real_grant_the_clients_own_label_and_the_grant_histor
     click("access-disable", cx);
 }
 
-/// [FR-13]: each step's state comes from what is recorded, and the two wrong states of the
+// @see docs/specs/300-local-access/spec.md [FR-4]
+// @see docs/specs/300-local-access/design.md [DES-STATUS]
+/// Each step's state comes from what is recorded, and the two wrong states of the
 /// hands-on run do not return: pairing as to do with a bound project, and a project as to do
 /// after a browser-only setup. This is the terminal track.
 #[gpui::test]
@@ -2045,7 +2056,9 @@ fn the_terminal_track_marks_each_step_from_pairs_projects_and_bindings(cx: &mut 
     click("access-disable", cx);
 }
 
-/// [FR-13]: the browser track never shows a project step, and a browser-only setup never
+// @see docs/specs/300-local-access/spec.md [FR-4]
+// @see docs/specs/300-local-access/design.md [DES-STATUS]
+/// The browser track never shows a project step, and a browser-only setup never
 /// marks one as to do.
 #[gpui::test]
 fn a_browser_only_setup_shows_the_browser_track_and_no_project_step(cx: &mut TestAppContext) {
@@ -2105,7 +2118,9 @@ fn a_browser_only_setup_shows_the_browser_track_and_no_project_step(cx: &mut Tes
     click("access-disable", cx);
 }
 
-/// [FR-17] [DES-MULTI]: **Add project folder** takes several folders in turn, each confirmed
+// @see docs/specs/310-project-bindings/spec.md [FR-2]
+// @see docs/specs/310-project-bindings/design.md [DES-ADD]
+/// **Add project folder** takes several folders in turn, each confirmed
 /// before its template is read.
 #[gpui::test]
 fn add_project_folder_adds_several_folders_in_turn_and_reads_each_template_only_after_it_is_confirmed(
@@ -2206,7 +2221,9 @@ fn add_project_folder_adds_several_folders_in_turn_and_reads_each_template_only_
     click("access-disable", cx);
 }
 
-/// [FR-14]: a project by folder name, the home-relative path beneath, the whole path as the
+// @see docs/specs/310-project-bindings/spec.md [FR-2]
+// @see docs/specs/310-project-bindings/design.md [DES-ADD]
+/// A project by folder name, the home-relative path beneath, the whole path as the
 /// tooltip. Control and bidirectional characters stay escaped.
 #[gpui::test]
 fn a_project_is_shown_by_folder_name_with_its_home_relative_path_and_hostile_paths_stay_escaped(
@@ -2276,7 +2293,9 @@ fn a_project_is_shown_by_folder_name_with_its_home_relative_path_and_hostile_pat
     click("access-disable", cx);
 }
 
-/// [FR-13] [NFR-6]: every empty area names the next step and offers its copy action, and
+// @see docs/specs/300-local-access/spec.md [FR-4]
+// @see docs/specs/300-local-access/design.md [DES-STATUS]
+/// Every empty area names the next step and offers its copy action, and
 /// every disabled control states its reason.
 #[gpui::test]
 fn every_empty_area_names_its_next_step_and_every_disabled_control_states_its_reason(cx: &mut TestAppContext) {
@@ -2387,7 +2406,9 @@ fn every_empty_area_names_its_next_step_and_every_disabled_control_states_its_re
     click("access-disable", cx);
 }
 
-/// [FR-14]: a browser that is not installed is listed under a collapsed group.
+// @see docs/specs/300-local-access/spec.md [FR-4]
+// @see docs/specs/300-local-access/design.md [DES-STATUS]
+/// A browser that is not installed is listed under a collapsed group.
 #[gpui::test]
 fn a_browser_that_is_not_installed_is_listed_under_a_collapsed_group(cx: &mut TestAppContext) {
     let Desk {
@@ -2473,7 +2494,9 @@ fn assert_released(outcome: &Outcome) {
     assert!(matches!(*outcome, Outcome::Success(ResultBody::Released { .. })));
 }
 
-/// [FR-14] [FR-18] criteria 1, 2, 6 and 7 against the real desktop: the run card, **Allow for…**
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
+/// Exercise the run card, **Allow for…**
 /// through its controls, the guard, the broker's refusal as a notice, the grant row and **Stop**.
 #[gpui::test]
 fn allow_for_grants_a_time_through_the_real_controls_and_the_grant_row_stops_it(cx: &mut TestAppContext) {
@@ -2607,7 +2630,9 @@ fn allow_for_grants_a_time_through_the_real_controls_and_the_grant_row_stops_it(
     click("access-disable", cx);
 }
 
-/// [FR-18] criterion 2: at eight active grants the timed action is absent with its reason, and
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
+/// At eight active grants the timed action is absent with its reason, and
 /// the desktop refuses a ninth as a notice.
 #[gpui::test]
 fn the_timed_action_is_absent_with_its_reason_at_eight_grants(cx: &mut TestAppContext) {
@@ -2654,7 +2679,9 @@ fn the_timed_action_is_absent_with_its_reason_at_eight_grants(cx: &mut TestAppCo
     click("access-disable", cx);
 }
 
-/// [FR-18] criteria 4 and 5: the lock screen shows the count and **Stop all** and nothing that
+// @see docs/specs/320-approvals/spec.md [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-LOCK]
+/// The lock screen shows the count and **Stop all** and nothing that
 /// names a project, program or key. After the unlock the report lists what ran while locked.
 #[gpui::test]
 fn the_lock_screen_counts_held_grants_and_the_unlock_report_lists_what_ran(cx: &mut TestAppContext) {
@@ -2735,7 +2762,9 @@ fn the_lock_screen_counts_held_grants_and_the_unlock_report_lists_what_ran(cx: &
     assert!(!shown("report", cx));
 }
 
-/// [FR-18] criterion 4: **Stop all** on the lock screen needs no password and ends every grant.
+// @see docs/specs/320-approvals/spec.md [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-LOCK]
+/// **Stop all** on the lock screen needs no password and ends every grant.
 #[gpui::test]
 fn stop_all_on_the_lock_screen_needs_no_password_and_closes_the_endpoint(cx: &mut TestAppContext) {
     let Ready {
@@ -2778,7 +2807,9 @@ fn stop_all_on_the_lock_screen_needs_no_password_and_closes_the_endpoint(cx: &mu
     assert!(transport::connect(&ipc).is_err(), "the endpoint is closed");
 }
 
-/// [FR-17] criterion 10: **Pause project** and **Pause** through their controls.
+// @see docs/specs/320-approvals/spec.md [FR-4]
+// @see docs/specs/320-approvals/design.md [DES-LOCK]
+/// **Pause project** and **Pause** through their controls.
 #[gpui::test]
 fn pause_project_and_pause_refuse_requests_end_grants_and_resume_restores_them(cx: &mut TestAppContext) {
     let Ready {
@@ -2878,7 +2909,9 @@ fn two_projects_with_one_alias(root: &Path, cx: &mut VisualTestContext) -> (Path
     (first, second)
 }
 
-/// [FR-17] criterion 8: the bind panel has three labelled steps and a summary, and a binding of
+// @see docs/specs/310-project-bindings/spec.md [FR-3]
+// @see docs/specs/310-project-bindings/design.md [DES-BIND]
+/// The bind panel has three labelled steps and a summary, and a binding of
 /// the same alias in another project is only suggested: the journal is unchanged until Save.
 #[gpui::test]
 fn a_suggestion_from_another_project_is_offered_and_nothing_is_saved_until_save(cx: &mut TestAppContext) {
@@ -2927,7 +2960,9 @@ fn a_suggestion_from_another_project_is_offered_and_nothing_is_saved_until_save(
     click("access-disable", cx);
 }
 
-/// [FR-17] criterion 9: an entry's detail view lists where it is used, and deleting or moving it
+// @see docs/specs/310-project-bindings/spec.md [FR-3]
+// @see docs/specs/310-project-bindings/design.md [DES-BIND]
+/// An entry's detail view lists where it is used, and deleting or moving it
 /// warns first, naming the number of bindings. The existing flow continues only on confirmation.
 #[gpui::test]
 fn a_bound_entry_lists_its_projects_and_warns_before_it_is_deleted_or_moved(cx: &mut TestAppContext) {

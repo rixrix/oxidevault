@@ -1,6 +1,8 @@
 //! Listing and searching entries.
-//!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-10] [DES-DATA]
+//! @see docs/specs/210-search-and-navigation/spec.md [FR-1]
+//! @see docs/specs/210-search-and-navigation/design.md [DES-OVR]
+//! @see docs/specs/120-entries/spec.md [NFR-1]
+//! @see docs/specs/120-entries/design.md [DES-OVR]
 
 use keepass::db::{GroupRef, fields};
 
@@ -30,6 +32,8 @@ pub(crate) fn active_ids(vault: &Vault) -> Vec<EntryId> {
     ids
 }
 
+// @see docs/specs/210-search-and-navigation/spec.md [FR-1]
+// @see docs/specs/210-search-and-navigation/design.md [DES-OVR]
 /// All tags in use outside the recycle bin, sorted, without duplicates.
 pub(crate) fn tags(vault: &Vault) -> Result<Vec<String>, VaultError> {
     let mut tags: Vec<String> = list(vault, &SearchScope::All, "")?
@@ -41,6 +45,8 @@ pub(crate) fn tags(vault: &Vault) -> Result<Vec<String>, VaultError> {
     Ok(tags)
 }
 
+// @see docs/specs/210-search-and-navigation/spec.md [FR-1]
+// @see docs/specs/210-search-and-navigation/design.md [DES-OVR]
 /// Entries in `scope` matching `query`, in group order. An empty query matches everything.
 /// Case-insensitive; every whitespace-separated term must match somewhere in the title,
 /// username, URL, tags, group names, notes or custom field names. Protected values and custom

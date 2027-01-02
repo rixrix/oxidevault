@@ -1,4 +1,7 @@
 //! An offer is local to the desktop. The terminal polls ordinary binding state.
+// @see docs/specs/310-project-bindings/spec.md [FR-4]
+// @see docs/specs/310-project-bindings/design.md [DES-COPY]
+
 use std::sync::mpsc;
 use std::time::Instant;
 
@@ -44,6 +47,8 @@ pub(super) struct Offer {
 
 // Resolve only folders already enrolled in the open vault. Do the bounded Git
 // and template reads away from the UI thread, with one deadline for the set.
+// @see docs/specs/310-project-bindings/spec.md [FR-4]
+// @see docs/specs/310-project-bindings/design.md [DES-COPY]
 fn unique(target: ProjectKey, candidates: Vec<ProjectKey>) -> Option<Match> {
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
@@ -106,6 +111,8 @@ impl DesktopAccess {
         }
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-4]
+    // @see docs/specs/310-project-bindings/design.md [DES-COPY]
     pub(super) fn worktree_offer(&self, s: &Session, key: &ProjectKey) -> Option<Box<Offer>> {
         let env = key.environment.as_deref();
         let (svc, path, root) = vault(s).ok()?;
@@ -169,6 +176,8 @@ impl DesktopAccess {
         }))
     }
 
+    // @see docs/specs/310-project-bindings/spec.md [FR-4]
+    // @see docs/specs/310-project-bindings/design.md [DES-COPY]
     pub(super) fn copy_worktree(
         &mut self,
         s: &Session,

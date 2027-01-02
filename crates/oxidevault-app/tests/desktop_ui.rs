@@ -1,7 +1,12 @@
 //! Headless tests for the resizable panes and the header, the standalone generator, and the entry
 //! detail's copy actions and badges. Only synthetic vaults and marker values.
 //!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-15] [FR-16] [FR-18] [NFR-6] [DES-DESKTOP]
+//! @see docs/specs/200-desktop-shell/spec.md [FR-2]
+//! @see docs/specs/200-desktop-shell/design.md [DES-PANES]
+//! @see docs/specs/200-desktop-shell/spec.md [FR-5]
+//! @see docs/specs/200-desktop-shell/design.md [DES-GEN]
+//! @see docs/specs/200-desktop-shell/spec.md [FR-3] [FR-4]
+//! @see docs/specs/200-desktop-shell/design.md [DES-EDIT]
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -139,7 +144,7 @@ fn pane_widths(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> (f32, f32) 
     })
 }
 
-// ---- panes and header [FR-15] ----
+// ---- panes and header ----
 
 #[gpui::test]
 async fn pane_widths_start_from_the_stored_numbers(cx: &mut TestAppContext) {
@@ -199,6 +204,8 @@ async fn a_dragged_divider_is_written_when_the_drag_ends_and_survives_a_restart(
     assert_eq!((again.0.round(), again.1.round()), (after.0.round(), after.1.round()));
 }
 
+// @see docs/specs/220-preferences/spec.md [FR-3] [FR-4]
+// @see docs/specs/220-preferences/design.md [DES-LAYOUT]
 #[gpui::test]
 async fn a_programmatic_resize_is_stored_once_and_other_keys_are_kept(cx: &mut TestAppContext) {
     let desk = scratch("interop-sample.kdbx", "auto_save=true\nidle_minutes=10\n");
@@ -381,7 +388,7 @@ async fn the_header_groups_the_setting_apart_from_save_and_lock(cx: &mut TestApp
     });
 }
 
-// ---- generator [FR-16] ----
+// ---- generator ----
 
 fn open_generator_from_palette(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
     cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-k" } else { "ctrl-k" });
@@ -399,6 +406,8 @@ fn open_generator_from_palette(shell: &Entity<Shell>, cx: &mut VisualTestContext
     cx.run_until_parked();
 }
 
+// @see docs/specs/200-desktop-shell/spec.md [FR-5]
+// @see docs/specs/200-desktop-shell/design.md [DES-GEN]
 #[gpui::test]
 async fn the_generator_opens_from_the_palette_and_the_menu_with_no_entry_open(cx: &mut TestAppContext) {
     let desk = scratch("interop-sample.kdbx", "");
@@ -549,6 +558,8 @@ async fn the_copy_uses_the_clipboard_timer_and_close_drops_the_value(cx: &mut Te
     assert_ne!(generator.read_with(cx, |g, _| g.value()), Some(value));
 }
 
+// @see docs/specs/230-session-safeguards/spec.md [FR-4] [FR-5]
+// @see docs/specs/230-session-safeguards/design.md [DES-CLIP]
 #[gpui::test]
 async fn clear_now_and_an_older_timer_leave_a_newer_copy_alone(cx: &mut TestAppContext) {
     let desk = scratch("interop-sample.kdbx", "clipboard_seconds=10\n");
@@ -581,6 +592,8 @@ async fn clear_now_and_an_older_timer_leave_a_newer_copy_alone(cx: &mut TestAppC
     assert!(bounds(cx, "copy-clear-now").is_none());
 }
 
+// @see docs/specs/200-desktop-shell/spec.md [FR-5]
+// @see docs/specs/200-desktop-shell/design.md [DES-GEN]
 #[gpui::test]
 async fn lock_closes_the_generator_and_drops_its_value_and_the_copy(cx: &mut TestAppContext) {
     let desk = scratch("interop-sample.kdbx", "");
@@ -651,7 +664,7 @@ async fn the_cover_of_an_idle_vault_drops_an_open_generator_and_its_value(cx: &m
     assert_eq!(generator.read_with(cx, |g, _| g.value()), None);
 }
 
-// ---- entry detail [FR-18] ----
+// ---- entry detail ----
 
 #[test]
 fn the_expiry_rule_is_expired_at_or_before_now_and_soon_within_fourteen_days() {
@@ -686,6 +699,8 @@ fn badges_of(
     detail.read_with(cx, |d, _| d.badges())
 }
 
+// @see docs/specs/200-desktop-shell/spec.md [FR-3] [FR-4]
+// @see docs/specs/200-desktop-shell/design.md [DES-EDIT]
 #[gpui::test]
 async fn badges_show_expired_expiring_and_weak_and_are_absent_otherwise(cx: &mut TestAppContext) {
     let desk = scratch("interop-sample.kdbx", "");
@@ -887,6 +902,8 @@ async fn the_password_field_stays_usable_in_the_narrowest_pane(cx: &mut TestAppC
     assert!(field.right() <= px(960.), "inside the window: {field:?}");
 }
 
+// @see docs/specs/200-desktop-shell/spec.md [FR-2]
+// @see docs/specs/200-desktop-shell/design.md [DES-PANES]
 /// A smaller window takes the room from the side panes and keeps the detail in view. The chosen
 /// widths are not forgotten and the file is not touched.
 #[gpui::test]
@@ -964,6 +981,8 @@ fn drag_overflowing_rows(
     assert_visible(cx, first, viewport);
 }
 
+// @see docs/specs/200-desktop-shell/spec.md [FR-2]
+// @see docs/specs/200-desktop-shell/design.md [DES-PANES]
 #[gpui::test]
 async fn compact_scrollbar_drags_do_not_resize_panes_or_select_rows(cx: &mut TestAppContext) {
     let desk = scratch("interop-sample.kdbx", "");
@@ -1151,6 +1170,8 @@ fn folder_startup_pref_defaults_and_survives_partial_writes() {
     }
 }
 
+// @see docs/specs/220-preferences/spec.md [FR-3] [FR-5]
+// @see docs/specs/220-preferences/design.md [DES-LAYOUT]
 #[gpui::test]
 async fn folder_startup_applies_on_reopen_and_survives_a_failed_save(cx: &mut TestAppContext) {
     let desk = scratch("interop-sample.kdbx", "tags_collapsed=1\n");
@@ -1218,6 +1239,8 @@ async fn folder_startup_applies_on_reopen_and_survives_a_failed_save(cx: &mut Te
     assert!(!text.contains("Nested synthetic marker") && !text.contains(&parent.to_string()));
 }
 
+// @see docs/specs/230-session-safeguards/spec.md [FR-4] [FR-5]
+// @see docs/specs/230-session-safeguards/design.md [DES-CLIP]
 #[gpui::test]
 async fn repeated_copy_announces_once_per_action_without_title_or_countdown(cx: &mut TestAppContext) {
     let desk = scratch("interop-sample.kdbx", "clipboard_seconds=10\n");
@@ -1250,6 +1273,8 @@ async fn repeated_copy_announces_once_per_action_without_title_or_countdown(cx: 
     assert!(clipboard(cx).is_empty());
 }
 
+// @see docs/specs/220-preferences/spec.md [FR-3] [FR-5]
+// @see docs/specs/220-preferences/design.md [DES-LAYOUT]
 #[gpui::test]
 async fn folder_startup_in_fresh_windows_does_not_store_folder_identity(cx: &mut TestAppContext) {
     let desk = scratch("interop-sample.kdbx", "folders_collapsed=1\n");

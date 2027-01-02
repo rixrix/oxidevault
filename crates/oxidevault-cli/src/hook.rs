@@ -1,4 +1,6 @@
 //! Host calls are deliberately separate from human-readable command reports.
+// @see docs/specs/410-agent-tools/spec.md [FR-2] [FR-3] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-COMMAND]
 use std::ffi::OsString;
 use std::io::{self, Write as _};
 use std::process::ExitCode;
@@ -11,6 +13,8 @@ pub(super) const HOSTS: [&str; 2] = ["claude-code", "codex"];
 
 const REFUSAL: &str = "OxideVault refused this command. Use oxidevault-cli run with bound values. The original input may be in session history. Rotate any exposed credential.";
 
+// @see docs/specs/410-agent-tools/spec.md [FR-2] [FR-3] [NFR-1]
+// @see docs/specs/410-agent-tools/design.md [DES-COMMAND]
 /// Recognise hook invocations before normal help or usage handling. Conflicting
 /// flags, unknown hosts and non-UTF-8 values get the same fixed refusal.
 pub(super) fn dispatch(args: &[OsString]) -> Option<ExitCode> {

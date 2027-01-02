@@ -13,7 +13,10 @@
 //! one-time code, open URL, edit) select it and then dispatch the ordinary action, so a copy takes
 //! the same path and the same clipboard timer as a click.
 //!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-12] [NFR-6] [DES-DESKTOP] [DES-UI]
+//! @see docs/specs/210-search-and-navigation/spec.md [FR-3] [NFR-1]
+//! @see docs/specs/210-search-and-navigation/design.md [DES-PALETTE]
+//! @see docs/specs/210-search-and-navigation/spec.md [FR-3] [FR-4]
+//! @see docs/specs/210-search-and-navigation/design.md [DES-PALETTE]
 
 use std::rc::Rc;
 
@@ -72,6 +75,8 @@ impl Indexed {
         }
     }
 
+    // @see docs/specs/210-search-and-navigation/spec.md [FR-3] [NFR-1]
+    // @see docs/specs/210-search-and-navigation/design.md [DES-PALETTE]
     /// How well one query term matches: the lower, the better. `None` if it matches no field.
     fn rank(&self, term: &str) -> Option<u8> {
         let has = |text: &str| text.to_lowercase().contains(term);
@@ -93,6 +98,8 @@ impl Indexed {
     }
 }
 
+// @see docs/specs/210-search-and-navigation/spec.md [FR-3] [NFR-1]
+// @see docs/specs/210-search-and-navigation/design.md [DES-PALETTE]
 /// The host of a URL: no scheme, credentials, port, path, query or fragment.
 fn url_host(url: &str) -> String {
     let url = url.trim();
@@ -219,6 +226,8 @@ impl Palette {
         cx.notify();
     }
 
+    // @see docs/specs/210-search-and-navigation/spec.md [FR-3] [NFR-1]
+    // @see docs/specs/210-search-and-navigation/design.md [DES-PALETTE]
     /// Open the palette over the shell, unless a prompt or dialog is open or the vault is locked.
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.open {
@@ -267,6 +276,8 @@ impl Palette {
         }
     }
 
+    // @see docs/specs/210-search-and-navigation/spec.md [FR-3] [NFR-1]
+    // @see docs/specs/210-search-and-navigation/design.md [DES-PALETTE]
     /// Drop the index and the query without touching focus.
     fn reset(&mut self, cx: &mut Context<Self>) {
         self.open = false;
@@ -277,6 +288,8 @@ impl Palette {
         cx.notify();
     }
 
+    // @see docs/specs/210-search-and-navigation/spec.md [FR-3] [NFR-1]
+    // @see docs/specs/210-search-and-navigation/design.md [DES-PALETTE]
     /// The rows for the current query.
     fn sections(&self) -> Sections {
         let terms: Vec<String> = self.query.split_whitespace().map(str::to_lowercase).collect();
@@ -331,6 +344,8 @@ impl Palette {
         }
     }
 
+    // @see docs/specs/210-search-and-navigation/spec.md [FR-3] [FR-4]
+    // @see docs/specs/210-search-and-navigation/design.md [DES-PALETTE]
     /// Enter or a click on a row.
     fn confirm(&mut self, ix: IndexPath, window: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = self.row(ix) else { return };
@@ -348,6 +363,8 @@ impl Palette {
         }
     }
 
+    // @see docs/specs/210-search-and-navigation/spec.md [FR-3] [FR-4]
+    // @see docs/specs/210-search-and-navigation/design.md [DES-PALETTE]
     /// A per-entry shortcut pressed in the palette: act on the highlighted entry. With no entry
     /// highlighted it does nothing, so it never reaches the entry the list happens to have
     /// selected behind the palette.

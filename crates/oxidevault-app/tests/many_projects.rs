@@ -4,7 +4,10 @@
 //! vault. The clients are paired with the real terminal client under `OXIDEVAULT_CLIENT`,
 //! so each has its own token file. Values are compared by digest and never printed.
 //!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [FR-17] [FR-7] [NFR-1] [DES-MULTI] [DES-SESSION]
+//! @see docs/specs/320-approvals/spec.md [FR-5]
+//! @see docs/specs/320-approvals/design.md [DES-LIMIT]
+//! @see docs/specs/310-project-bindings/spec.md [FR-3]
+//! @see docs/specs/310-project-bindings/design.md [DES-BIND]
 #![cfg(all(target_os = "macos", target_arch = "aarch64", debug_assertions))]
 
 use std::fs;
@@ -737,7 +740,9 @@ fn the_sixth_to_eighth_request_queue_in_arrival_order_and_the_ninth_names_the_li
     rig.finish();
 }
 
-/// [FR-9] of Sprint 10: one pairing holds at most four of the connections, and another client
+// @see docs/specs/320-approvals/spec.md [FR-5]
+// @see docs/specs/320-approvals/design.md [DES-LIMIT]
+/// One pairing holds at most four of the connections, and another client
 /// still connects. A connection that ends gives its place back.
 #[gpui::test]
 fn one_client_cannot_hold_more_than_its_share_of_the_connections(cx: &mut TestAppContext) {
@@ -760,6 +765,8 @@ fn one_client_cannot_hold_more_than_its_share_of_the_connections(cx: &mut TestAp
     rig.finish();
 }
 
+// @see docs/specs/310-project-bindings/spec.md [FR-3]
+// @see docs/specs/310-project-bindings/design.md [DES-BIND]
 /// Criterion 3: every ordered pair of the ten scopes, five folders with two environments
 /// each. A request from scope A that uses what scope B declares never receives B's value.
 #[gpui::test]

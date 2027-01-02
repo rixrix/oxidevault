@@ -1,4 +1,7 @@
 //! Shared verified terminal connection. One request in flight per connection.
+// @see docs/specs/300-local-access/spec.md [FR-3] [FR-2]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
+
 use crate::{
     build_id, credential,
     protocol::{Bearer, Code, Operation, Outcome, Request, ResultBody, Role, read_reply, write_request},
@@ -12,10 +15,10 @@ use std::{
     time::Duration,
 };
 
+// @see docs/specs/300-local-access/spec.md [FR-3] [FR-4]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 /// What a failed connection attempt reported. It states what was seen and no cause: a
 /// coding tool's sandbox and wrong permissions can give the same error.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [FR-5] [DES-UI] [DES-ERR]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unreachable {
     NoSocket,
@@ -53,11 +56,11 @@ pub enum Failure {
     Refused(Code, Option<u32>, Option<u32>),
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 /// Whether the answer to `authenticate` admits the client: the version 4 `Session`. The bare
 /// acknowledgement is the version 3 answer, and a version 4 desktop never sends it. Gives the
 /// desktop's build.
-///
-/// @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-API]
 fn admitted_build(reply: ResultBody) -> Option<String> {
     match reply {
         ResultBody::Session { build } => Some(build),
@@ -113,6 +116,8 @@ impl Client {
         })
     }
 
+    // @see docs/specs/300-local-access/spec.md [FR-3]
+    // @see docs/specs/300-local-access/design.md [DES-WIRE]
     /// Present the stored pair credential on this connection.
     pub fn authenticate(&mut self, folder: &Path) -> Result<(), Failure> {
         let bearer = load(folder)?;
@@ -131,6 +136,8 @@ impl Client {
         self.desktop_build.as_deref()
     }
 
+    // @see docs/specs/300-local-access/spec.md [FR-3]
+    // @see docs/specs/300-local-access/design.md [DES-WIRE]
     pub fn request(&mut self, op: Operation) -> Result<(String, ResultBody), Failure> {
         let id = format!("r{}", self.next);
         self.next = self.next.checked_add(1).ok_or(Failure::Transport)?;

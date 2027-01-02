@@ -1,6 +1,6 @@
 //! `Command::Batch`: several commands applied as one change, or not at all.
-//!
-//! @see docs/specs/900-sprint/03-vault-lifecycle/03-vault-lifecycle.md [FR-4] [DES-API]
+//! @see docs/specs/120-entries/spec.md [FR-1]
+//! @see docs/specs/120-entries/design.md [DES-OVR]
 
 mod common;
 
@@ -94,6 +94,8 @@ fn fingerprint(service: &mut VaultService) -> String {
     out
 }
 
+// @see docs/specs/120-entries/spec.md [FR-1]
+// @see docs/specs/120-entries/design.md [DES-OVR]
 #[test]
 fn a_successful_batch_applies_every_command_and_returns_one_outcome_each() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -148,6 +150,8 @@ fn a_successful_batch_applies_every_command_and_returns_one_outcome_each() {
     );
 }
 
+// @see docs/specs/120-entries/spec.md [FR-1]
+// @see docs/specs/120-entries/design.md [DES-OVR]
 #[test]
 fn a_batch_whose_last_command_fails_leaves_the_vault_exactly_as_before() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -191,6 +195,8 @@ fn a_batch_whose_last_command_fails_leaves_the_vault_exactly_as_before() {
     service.execute(Command::Save).expect("save");
 }
 
+// @see docs/specs/120-entries/spec.md [FR-1]
+// @see docs/specs/120-entries/design.md [DES-OVR]
 #[test]
 fn a_failed_batch_keeps_earlier_unsaved_edits_and_the_dirty_flag() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -217,6 +223,8 @@ fn a_failed_batch_keeps_earlier_unsaved_edits_and_the_dirty_flag() {
     assert_eq!(fingerprint(&mut service), before);
 }
 
+// @see docs/specs/120-entries/spec.md [FR-1]
+// @see docs/specs/120-entries/design.md [DES-OVR]
 #[test]
 fn save_and_nested_batches_are_rejected_before_anything_runs() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -236,6 +244,8 @@ fn save_and_nested_batches_are_rejected_before_anything_runs() {
     }
 }
 
+// @see docs/specs/120-entries/spec.md [FR-1]
+// @see docs/specs/120-entries/design.md [DES-OVR]
 #[test]
 fn an_empty_batch_changes_nothing_and_a_read_only_vault_refuses_batches() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -276,6 +286,8 @@ fn full(root: GroupId, title: &str, totp: Option<&str>, attachments: Vec<(String
     }
 }
 
+// @see docs/specs/120-entries/spec.md [FR-1]
+// @see docs/specs/120-entries/design.md [DES-OVR]
 #[test]
 fn create_entry_full_makes_the_entry_with_totp_and_attachments_without_history() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -320,6 +332,8 @@ fn create_entry_full_makes_the_entry_with_totp_and_attachments_without_history()
     assert_eq!(count_entries(&mut service), 3, "the batch's entry was rolled back");
 }
 
+// @see docs/specs/120-entries/spec.md [FR-1]
+// @see docs/specs/120-entries/design.md [DES-OVR]
 #[test]
 fn create_entry_full_with_an_invalid_part_creates_nothing() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -349,6 +363,8 @@ fn create_entry_full_with_an_invalid_part_creates_nothing() {
     }
 }
 
+// @see docs/specs/120-entries/spec.md [FR-1]
+// @see docs/specs/120-entries/design.md [DES-OVR]
 #[test]
 fn create_entry_full_survives_save_and_reopen() {
     let dir = tempfile::tempdir().expect("tempdir");

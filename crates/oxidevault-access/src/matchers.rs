@@ -1,4 +1,6 @@
 //! Pattern checks on already separated words. Findings hold no input text.
+// @see docs/specs/410-agent-tools/spec.md [FR-2] [FR-4]
+// @see docs/specs/410-agent-tools/design.md [DES-COMMAND]
 
 /// A pattern that carries a literal or invokes a credential helper directly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +86,8 @@ fn program(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or_default()
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-2] [FR-4]
+// @see docs/specs/410-agent-tools/design.md [DES-COMMAND]
 /// Return only the first finding. This check neither resolves variables nor runs commands.
 pub fn find(words: &[&str]) -> Option<Finding> {
     let command = words.iter().position(|word| {
@@ -149,6 +153,8 @@ pub fn find(words: &[&str]) -> Option<Finding> {
     None
 }
 
+// @see docs/specs/410-agent-tools/spec.md [FR-2] [FR-4]
+// @see docs/specs/410-agent-tools/design.md [DES-COMMAND]
 /// Check a text line for literal patterns. Keep only distinct categories, never
 /// the matching bytes. This handles common assignments and headers, not a shell
 /// or complete configuration language.

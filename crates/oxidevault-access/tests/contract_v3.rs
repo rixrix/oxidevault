@@ -3,6 +3,10 @@
 //! A grant is held by the desktop alone, so most of this file asserts an absence.
 //! Version 4 kept all of it. The request vocabulary below is the current one, and
 //! `contract_v4.rs` covers what version 4 added.
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
+// @see docs/specs/320-approvals/spec.md [FR-3]
+// @see docs/specs/320-approvals/design.md [DES-GRANT]
 
 use std::collections::BTreeSet;
 use std::io::{self, ErrorKind};

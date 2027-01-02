@@ -1,6 +1,6 @@
 //! Narrow reads of current, eligible synthetic vault fields.
-//!
-//! @see docs/specs/900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md [NFR-2] [NFR-3] [DES-ARCH]
+//! @see docs/specs/310-project-bindings/spec.md [FR-3]
+//! @see docs/specs/310-project-bindings/design.md [DES-BIND]
 
 mod common;
 
@@ -34,6 +34,8 @@ fn create(service: &mut VaultService, group: GroupId, edit: EntryEdit) -> EntryI
     id
 }
 
+// @see docs/specs/310-project-bindings/spec.md [FR-3]
+// @see docs/specs/310-project-bindings/design.md [DES-BIND]
 #[test]
 fn current_fields_and_candidate_metadata_are_projected_independently() {
     let (_dir, path) = vault_with_recycle_bin();
@@ -129,6 +131,8 @@ fn current_fields_and_candidate_metadata_are_projected_independently() {
     assert_eq!(fs::read(path).expect("read after projections"), before);
 }
 
+// @see docs/specs/310-project-bindings/spec.md [FR-3]
+// @see docs/specs/310-project-bindings/design.md [DES-BIND]
 #[test]
 fn expiry_and_recycling_are_rechecked_on_every_projection() {
     let (_dir, path) = vault_with_recycle_bin();
@@ -182,6 +186,8 @@ fn expiry_and_recycling_are_rechecked_on_every_projection() {
     );
 }
 
+// @see docs/specs/310-project-bindings/spec.md [FR-3]
+// @see docs/specs/310-project-bindings/design.md [DES-BIND]
 #[test]
 fn read_only_vault_keeps_its_original_bytes() {
     let (_dir, path) = scratch_copy("kdbx31-attachment.kdbx");

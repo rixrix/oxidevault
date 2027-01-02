@@ -1,3 +1,5 @@
+# @see docs/specs/500-desktop-distribution/spec.md [NFR-1]
+# @see docs/specs/500-desktop-distribution/design.md [DES-OVR]
 name: Check out release candidate
 description: Load the unpublished release tag from this run's build artifact
 inputs:

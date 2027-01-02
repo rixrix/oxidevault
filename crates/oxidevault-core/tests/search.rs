@@ -1,6 +1,6 @@
 //! Scoped listing and search: group, tag, recycle bin, notes and custom field names.
-//!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-10]
+//! @see docs/specs/210-search-and-navigation/spec.md [FR-1]
+//! @see docs/specs/210-search-and-navigation/design.md [DES-OVR]
 
 mod common;
 
@@ -150,6 +150,8 @@ impl EntryDetailBuilder {
     }
 }
 
+// @see docs/specs/210-search-and-navigation/spec.md [FR-1]
+// @see docs/specs/210-search-and-navigation/design.md [DES-OVR]
 #[test]
 fn group_scope_covers_the_group_and_its_subgroups() {
     let (_dir, mut service) = populated();
@@ -178,6 +180,8 @@ fn group_scope_covers_the_group_and_its_subgroups() {
     ));
 }
 
+// @see docs/specs/210-search-and-navigation/spec.md [FR-1]
+// @see docs/specs/210-search-and-navigation/design.md [DES-OVR]
 #[test]
 fn tag_scope_filters_by_tag_and_combines_with_the_query() {
     let (_dir, mut service) = populated();
@@ -196,6 +200,8 @@ fn tag_scope_filters_by_tag_and_combines_with_the_query() {
     assert!(list_in(&mut service, SearchScope::Tag("nothing".into()), "").is_empty());
 }
 
+// @see docs/specs/210-search-and-navigation/spec.md [FR-1]
+// @see docs/specs/210-search-and-navigation/design.md [DES-OVR]
 #[test]
 fn notes_and_custom_field_names_are_searched_but_values_and_passwords_are_not() {
     let (_dir, mut service) = populated();
@@ -213,6 +219,8 @@ fn notes_and_custom_field_names_are_searched_but_values_and_passwords_are_not() 
     );
 }
 
+// @see docs/specs/120-entries/spec.md [FR-2]
+// @see docs/specs/120-entries/design.md [DES-TREE]
 #[test]
 fn recycle_bin_scope_lists_only_binned_entries_and_the_other_scopes_skip_them() {
     let (_dir, path) = vault_with_recycle_bin();

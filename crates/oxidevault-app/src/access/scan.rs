@@ -1,4 +1,8 @@
 //! One approved project scan. Only the receipt crosses the desktop boundary.
+// @see docs/specs/320-approvals/spec.md [FR-6] [NFR-1]
+// @see docs/specs/320-approvals/design.md [DES-SCOPE]
+// @see docs/specs/410-agent-tools/spec.md [FR-5]
+// @see docs/specs/410-agent-tools/design.md [DES-EXACT]
 
 use std::collections::{BTreeSet, VecDeque};
 use std::fs::File;
@@ -41,6 +45,8 @@ fn check(cancelled: &AtomicBool) -> Result<(), Code> {
     Ok(())
 }
 
+// @see docs/specs/320-approvals/spec.md [FR-6] [NFR-1]
+// @see docs/specs/320-approvals/design.md [DES-SCOPE]
 /// Compare all regular files as bytes, including non-UTF-8 input. Keep a file's hits
 /// private until its entire read succeeds. Cancellation and overflow discard the report.
 pub(super) fn run(

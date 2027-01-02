@@ -1,6 +1,6 @@
 //! TOTP: four storage formats, RFC 6238 vectors, set/remove through the command interface.
-//!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-9] [DES-DEC]
+//! @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+//! @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 
 mod common;
 
@@ -45,6 +45,8 @@ fn make(service: &mut VaultService, title: &str, fields: &[(&str, &str, bool)]) 
     }
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 fn code(service: &mut VaultService, id: EntryId, at: u64) -> String {
     match service.execute(Command::Totp { id, at_unix: at }).expect("totp") {
         Outcome::Totp(c) => c.code,
@@ -104,6 +106,8 @@ fn rfc_vectors(service: &mut VaultService, seed: &[u8], algo: &str, expected: [&
     }
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 #[test]
 fn rfc6238_vectors_sha1_sha256_sha512() {
     let (_d, _p, mut s) = scratch();
@@ -127,6 +131,8 @@ fn rfc6238_vectors_sha1_sha256_sha512() {
     );
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 #[test]
 fn fixture_entry_with_otp_url_yields_code_and_countdown() {
     let (_d, _p, mut s) = scratch();
@@ -143,6 +149,8 @@ fn fixture_entry_with_otp_url_yields_code_and_countdown() {
     assert_eq!(code(&mut s, id, 60), code(&mut s, id, 89));
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 #[test]
 fn legacy_seed_and_settings() {
     let (_d, _p, mut s) = scratch();
@@ -176,6 +184,8 @@ fn legacy_seed_and_settings() {
     assert_eq!(code(&mut s, custom, 1_700_000_000).len(), 8);
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 #[test]
 fn base32_tolerance_spaces_lowercase_missing_padding() {
     let (_d, _p, mut s) = scratch();
@@ -207,6 +217,8 @@ fn base32_tolerance_spaces_lowercase_missing_padding() {
     }
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 #[test]
 fn keepass2_attributes() {
     let (_d, _p, mut s) = scratch();
@@ -261,6 +273,8 @@ fn keepass2_attributes() {
     assert_eq!(code(&mut s, plain, 59), "287082"); // RFC 6238 t=59, last six digits of 94287082
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 #[test]
 fn steam_formats_use_the_steam_alphabet() {
     let (_d, _p, mut s) = scratch();
@@ -289,6 +303,8 @@ fn steam_formats_use_the_steam_alphabet() {
     }
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 #[test]
 fn precedence_settings_then_otp_then_keepass2() {
     let (_d, _p, mut s) = scratch();
@@ -342,6 +358,8 @@ fn precedence_settings_then_otp_then_keepass2() {
     );
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 #[test]
 fn defaults_and_clamping() {
     let (_d, _p, mut s) = scratch();
@@ -365,6 +383,8 @@ fn defaults_and_clamping() {
     assert_eq!((i.digits, i.period), (10, 1));
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 #[test]
 fn no_totp_and_unparseable() {
     let (_d, _p, mut s) = scratch();
@@ -380,6 +400,8 @@ fn no_totp_and_unparseable() {
     ));
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 #[test]
 fn set_writes_protected_otp_url_like_keepassxc_and_replaces_legacy() {
     let (_d, _p, mut s) = scratch();
@@ -441,6 +463,8 @@ fn set_writes_protected_otp_url_like_keepassxc_and_replaces_legacy() {
     assert_eq!(detail(&mut s, id).totp.unwrap().format, TotpFormat::Steam);
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 #[test]
 fn set_rejects_garbage_without_echoing_it() {
     let (_d, _p, mut s) = scratch();
@@ -459,6 +483,8 @@ fn set_rejects_garbage_without_echoing_it() {
     }
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 #[test]
 fn remove_deletes_the_three_keepassxc_attributes() {
     let (_d, _p, mut s) = scratch();
@@ -484,6 +510,8 @@ fn remove_deletes_the_three_keepassxc_attributes() {
     ));
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 #[test]
 fn set_and_remove_are_edits_that_save_and_reopen() {
     let (_d, path, mut s) = scratch();
@@ -513,6 +541,8 @@ fn set_and_remove_are_edits_that_save_and_reopen() {
     assert!(detail(&mut s, id).totp.is_none());
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 #[test]
 fn secrets_and_codes_stay_out_of_debug_and_errors() {
     let (_d, _p, mut s) = scratch();
@@ -535,6 +565,8 @@ fn secrets_and_codes_stay_out_of_debug_and_errors() {
     assert!(!format!("{err} {err:?}").contains("SECRET"));
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 /// Manual cross-check against KeePassXC: `cargo test -p oxidevault-core --test totp -- --ignored --nocapture`.
 /// Builds a vault with every format (set via our own `SetTotp` for one entry), asks
 /// `keepassxc-cli show -t` for each, and compares with our code for the same 30-second step.
@@ -683,6 +715,8 @@ fn matches_keepassxc_cli() {
     assert!(ok, "mismatch against keepassxc-cli");
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 /// Values printed by `keepassxc-cli show -t` (2.8.0) for the same entries at this time (see
 /// `matches_keepassxc_cli`); secret JBSWY3DPEHPK3PXP.
 #[test]
@@ -743,6 +777,8 @@ fn codes_pinned_from_keepassxc_cli() {
     assert_eq!(code(&mut s, sha256, t), "05293784");
 }
 
+// @see docs/specs/130-generation-and-totp/spec.md [FR-2]
+// @see docs/specs/130-generation-and-totp/design.md [DES-OTP]
 /// A new bare secret must look like base32; ordinary text is refused and nothing is written.
 #[test]
 fn setting_a_secret_that_is_not_base32_is_refused() {

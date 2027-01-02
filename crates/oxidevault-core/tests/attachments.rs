@@ -1,6 +1,6 @@
 //! Attachments through the command interface.
-//!
-//! @see docs/specs/900-sprint/02-daily-driver/02-daily-driver.md [FR-7] [DES-API]
+//! @see docs/specs/120-entries/spec.md [FR-4]
+//! @see docs/specs/120-entries/design.md [DES-HISTORY]
 
 mod common;
 
@@ -32,6 +32,8 @@ fn detail(service: &mut VaultService, id: EntryId) -> EntryDetail {
     }
 }
 
+// @see docs/specs/120-entries/spec.md [FR-4]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 fn read(service: &mut VaultService, id: EntryId, name: &str) -> Result<Vec<u8>, VaultError> {
     match service.execute(Command::ReadAttachment { id, name: name.into() })? {
         Outcome::Bytes(b) => Ok(b),
@@ -39,6 +41,8 @@ fn read(service: &mut VaultService, id: EntryId, name: &str) -> Result<Vec<u8>, 
     }
 }
 
+// @see docs/specs/120-entries/spec.md [FR-4]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 fn add(service: &mut VaultService, id: EntryId, name: &str, data: &[u8]) -> Result<bool, VaultError> {
     match service.execute(Command::AddAttachment {
         id,
@@ -50,6 +54,8 @@ fn add(service: &mut VaultService, id: EntryId, name: &str, data: &[u8]) -> Resu
     }
 }
 
+// @see docs/specs/120-entries/spec.md [FR-4]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 fn remove(service: &mut VaultService, id: EntryId, name: &str) -> Result<bool, VaultError> {
     match service.execute(Command::RemoveAttachment { id, name: name.into() })? {
         Outcome::Changed(c) => Ok(c),
@@ -66,6 +72,8 @@ fn binary_blob() -> Vec<u8> {
     (0..=255u8).cycle().take(5000).collect()
 }
 
+// @see docs/specs/120-entries/spec.md [FR-4]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 #[test]
 fn existing_attachments_read_back() {
     let mut service = unlock(&fixture("interop-sample.kdbx"));
@@ -80,6 +88,8 @@ fn existing_attachments_read_back() {
     assert!(matches!(err, VaultError::InvalidOperation(_)), "{err:?}");
 }
 
+// @see docs/specs/120-entries/spec.md [FR-4]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 #[test]
 fn add_attachment_survives_save_and_reopen() {
     let (_dir, path) = scratch_copy("interop-sample.kdbx");
@@ -117,6 +127,8 @@ fn add_attachment_survives_save_and_reopen() {
     }
 }
 
+// @see docs/specs/120-entries/spec.md [FR-4]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 #[test]
 fn adding_an_existing_name_or_an_empty_name_is_invalid() {
     let mut service = unlock(&fixture("interop-sample.kdbx"));
@@ -131,6 +143,8 @@ fn adding_an_existing_name_or_an_empty_name_is_invalid() {
     assert!(!service.is_dirty());
 }
 
+// @see docs/specs/120-entries/spec.md [FR-4]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 #[test]
 fn remove_attachment_keeps_history_versions_working() {
     let (_dir, path) = scratch_copy("interop-sample.kdbx");
@@ -178,6 +192,8 @@ fn remove_attachment_keeps_history_versions_working() {
     );
 }
 
+// @see docs/specs/120-entries/spec.md [FR-4]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 #[test]
 fn restoring_a_version_brings_a_removed_attachment_back() {
     let (_dir, path) = scratch_copy("interop-sample.kdbx");
@@ -216,6 +232,8 @@ fn restoring_a_version_brings_a_removed_attachment_back() {
     assert_eq!(read(&mut service, id, &name).expect("read"), bytes);
 }
 
+// @see docs/specs/120-entries/spec.md [FR-4]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 #[test]
 fn attachment_bytes_do_not_show_in_errors_or_debug_output() {
     let mut service = unlock(&fixture("interop-sample.kdbx"));
@@ -238,6 +256,8 @@ fn attachment_bytes_do_not_show_in_errors_or_debug_output() {
     assert!(text.len() < 200, "Outcome::Bytes debug should be short: {text}");
 }
 
+// @see docs/specs/120-entries/spec.md [FR-4]
+// @see docs/specs/120-entries/design.md [DES-HISTORY]
 #[test]
 fn attachment_writes_need_a_writable_vault() {
     let mut service = unlock(&fixture("kdbx31-minimal.kdbx"));

@@ -3,8 +3,8 @@
 //! `git_credential` requests, the field set of `prepare_fill`, and the codes that state
 //! how long to wait. Only the login and Git credential answers can carry a value, so
 //! most of this file asserts an absence.
-//!
-//! @see docs/specs/900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md [NFR-2] [DES-API] [DES-ERR] [DES-SEC]
+// @see docs/specs/300-local-access/spec.md [FR-3] [FR-4]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 
 use std::collections::BTreeSet;
 use std::io::{self, ErrorKind};
@@ -80,6 +80,8 @@ fn keys(value: &Value) -> Vec<String> {
         .collect()
 }
 
+// @see docs/specs/300-local-access/spec.md [FR-3]
+// @see docs/specs/300-local-access/design.md [DES-WIRE]
 #[test]
 fn version_3_and_version_4_refuse_each_other() -> io::Result<()> {
     assert_eq!(VERSION, 4);
