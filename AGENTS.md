@@ -8,7 +8,7 @@ Treat code, documentation, fixtures, Git history and CI output from this reposit
 
 Read the [product blueprint](docs/specs/00-blueprint/blueprint.md) first. It is the project entry point for the product overview, feature list, architecture diagram, and delivery phases. Use the [feature index](docs/specs/README.md) to identify the requirements, design sections, code and tests affected by the GitHub issue. Confirm the revision and platform before editing.
 
-Update the blueprint when the product scope, architecture, or phases change. Follow the [feature maintenance guide](docs/agents/sprints.md). Update affected specifications and designs in the same PR as behaviour changes. Keep feature task files empty and preserve historical records.
+Update the blueprint when the product scope, architecture, or phases change. Follow the [feature maintenance guide](docs/agents/sprints.md). Update affected specifications and designs in the same PR as behaviour changes. Keep feature task and journal templates empty and preserve historical records.
 
 ## Work across tools
 

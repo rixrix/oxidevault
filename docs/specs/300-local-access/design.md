@@ -5,22 +5,50 @@ status: Draft
 owner: "@rixrix"
 version: "1.0"
 created_at: "2027-01-02T02:13:50.000Z"
-updated_at: "2027-01-02T02:19:16.937Z"
+updated_at: "2027-01-02T03:50:52.000Z"
 tags: ["300-local-access"]
 spec: spec.md
 ---
 
-# Local Access design
+# Local Access — Design
 
 [Requirements](spec.md) · [Feature index](../README.md) · [Threat model](../../security/threat-model.md)
 
-## [DES-OVR] Desktop owns the session
+## [DES-OVR] Overview
 
 <!-- @see spec.md [FR-1] [FR-2] [NFR-1] -->
 
 [DesktopAccess in mod.rs](../../../crates/oxidevault-app/src/access/mod.rs) controls the session. `enable` checks the development build, vault path and root, verifies an owner-only directory, starts the listener and records the transition. A locked endpoint retained for a [held approval](../320-approvals/design.md#des-lock-lock-and-reopen) may rejoin the same vault. Switching vaults ends the old scope. `disable` shuts down the service. A previously delivered value cannot be recalled.
 
+## [DES-ARCH] Architecture
+
+<!-- @see spec.md [FR-1] [FR-3] -->
+
+A terminal client or browser host connects to the local Unix socket. I/O workers pass requests to the desktop foreground, where the broker checks the active vault and handles decisions.
+
+## [DES-UI] User Interface & UX
+
+<!-- @see spec.md [FR-1] [FR-2] [FR-4] [FR-5] -->
+
 The [Local Access screen](../../../crates/oxidevault-app/src/access/ui.rs) separates the [setup guide](../../../crates/oxidevault-app/src/access/ui/guide.rs), [client controls](../../../crates/oxidevault-app/src/access/ui/clients.rs), [project management](../../../crates/oxidevault-app/src/access/ui/projects.rs), [browser registration](../../../crates/oxidevault-app/src/access/ui/browsers.rs) and [activity](../../../crates/oxidevault-app/src/access/ui/activity.rs). The [binding design](../310-project-bindings/design.md) covers project identity. The guide follows the chosen track. Completing the browser track does not require a terminal project.
+
+## [DES-DEC] Key Decisions
+
+<!-- @see spec.md [FR-1] [FR-2] [FR-5] -->
+
+Pairing identifies a client across sessions. Enabling the broker and approving an operation remain separate decisions so a saved pairing cannot reopen access. History records what the desktop observed.
+
+## [DES-DATA] Data Model
+
+<!-- @see spec.md [FR-2] [FR-5] [NFR-1] -->
+
+A `Pair` stores an identifier, role and credential digest with optional client and use metadata. An event records the vault, peer, operation and outcome. The raw credential and field values stay out of this store.
+
+## [DES-API] API Contracts
+
+<!-- @see spec.md [FR-3] [FR-4] -->
+
+`DoctorProbe` returns protocol and build information, with additional state according to the caller’s access. `ClientOverview` requires a paired terminal and returns only its own view.
 
 ## [DES-PAIR] Enrollment and revocation
 
@@ -52,7 +80,40 @@ The [store](../../../crates/oxidevault-app/src/access/store.rs) keeps pair diges
 
 In [store.rs](../../../crates/oxidevault-app/src/access/store.rs), `update` writes a complete state transaction before exposing the change. Recovery reads complete records. The store rotates at its byte threshold and retains up to 500 completed records with a separate limit of 200 completed grant uses. [history.rs](../../../crates/oxidevault-access/src/history.rs) models administrative targets using names and identifiers. `intent` precedes delivery and `finish` records the observed outcome. The desktop can display metadata about an approval after restart without restoring its authority.
 
-## Verification map
+## [DES-FILES] File Structure
+
+<!-- @see spec.md [FR-1] [FR-2] [FR-3] [FR-4] [FR-5] [NFR-1] -->
+
+| Area | Files |
+| --- | --- |
+| Shared identity and build information | [lib.rs](../../../crates/oxidevault-access/src/lib.rs), [account.rs](../../../crates/oxidevault-access/src/account.rs), [build_id.rs](../../../crates/oxidevault-access/src/build_id.rs) |
+| Display sanitisation and overview | [sanitize.rs](../../../crates/oxidevault-access/src/sanitize.rs), [home.rs](../../../crates/oxidevault-app/src/access/ui/home.rs), [columns.rs](../../../crates/oxidevault-app/src/access/ui/columns.rs) |
+| Protocol compatibility | [contract_v2.rs](../../../crates/oxidevault-access/tests/contract_v2.rs), [contract_v3.rs](../../../crates/oxidevault-access/tests/contract_v3.rs), [protocol.rs](../../../crates/oxidevault-access/tests/protocol.rs), [status.rs](../../../crates/oxidevault-access/tests/status.rs) |
+| Scripted broker and rejection checks | [tests/scripted_broker.rs](../../../crates/oxidevault-access/tests/scripted_broker.rs), [support/scripted_broker.rs](../../../crates/oxidevault-access/tests/support/scripted_broker.rs), [broker_negative.rs](../../../crates/oxidevault-app/tests/broker_negative.rs) |
+| Desktop scenarios | [local_access_screen.rs](../../../crates/oxidevault-app/tests/local_access_screen.rs), [local_access_ui.rs](../../../crates/oxidevault-app/tests/local_access_ui.rs), [access_ui.rs](../../../crates/oxidevault-app/tests/support/access_ui.rs) |
+| Synthetic walkthrough | [attended.sh](../../../fixtures/local-access/attended.sh) |
+
+## [DES-DEPS] Dependencies
+
+<!-- @see spec.md [FR-1] [FR-3] -->
+
+The endpoint needs an owner-only directory and a verifiable local peer. Terminal credentials and browser native messaging manifests have separate storage and ownership checks.
+
+## [DES-SEC] Security Considerations
+
+<!-- @see spec.md [FR-2] [FR-3] [NFR-1] -->
+
+A comparison code lets the person confirm the intended enrollment. Labels and build identifiers cannot authenticate a process. Software controlling the same account remains within the trust boundary.
+
+## [DES-ERR] Error Handling
+
+<!-- @see spec.md [FR-1] [FR-3] [FR-5] -->
+
+A failed enable record leaves access off. Restore writable storage and enable again. If a delivery receipt never arrives, the history shows an unknown outcome.
+
+## [DES-TEST] Testing Strategy
+
+<!-- @see spec.md [FR-1] [FR-2] [FR-3] [FR-4] [FR-5] [NFR-1] -->
 
 | Test source | Observable result |
 | --- | --- |
@@ -63,13 +124,8 @@ In [store.rs](../../../crates/oxidevault-app/src/access/store.rs), `update` writ
 | [Use changes](../../../crates/oxidevault-app/src/access/tests/grant_tests.rs) | `changing_the_use_ends_its_approvals_and_cancels_its_waiting_request` checks that earlier authority ends. |
 | Setup guide in [screen_tests.rs](../../../crates/oxidevault-app/src/access/ui/screen_tests.rs) | `the_setup_guide_is_gone_once_a_track_is_complete_and_returns_only_from_show_setup_guide` covers setup completion and deliberate reopening. |
 
-## Related files
+## [DES-ROLLOUT] Migration / Rollout Plan
 
-| Area | Files |
-| --- | --- |
-| Shared identity and build information | [lib.rs](../../../crates/oxidevault-access/src/lib.rs), [account.rs](../../../crates/oxidevault-access/src/account.rs), [build_id.rs](../../../crates/oxidevault-access/src/build_id.rs) |
-| Display sanitisation and overview | [sanitize.rs](../../../crates/oxidevault-access/src/sanitize.rs), [home.rs](../../../crates/oxidevault-app/src/access/ui/home.rs), [columns.rs](../../../crates/oxidevault-app/src/access/ui/columns.rs) |
-| Protocol compatibility | [contract_v2.rs](../../../crates/oxidevault-access/tests/contract_v2.rs), [contract_v3.rs](../../../crates/oxidevault-access/tests/contract_v3.rs), [protocol.rs](../../../crates/oxidevault-access/tests/protocol.rs), [status.rs](../../../crates/oxidevault-access/tests/status.rs) |
-| Scripted broker and rejection checks | [tests/scripted_broker.rs](../../../crates/oxidevault-access/tests/scripted_broker.rs), [support/scripted_broker.rs](../../../crates/oxidevault-access/tests/support/scripted_broker.rs), [broker_negative.rs](../../../crates/oxidevault-app/tests/broker_negative.rs) |
-| Desktop scenarios | [local_access_screen.rs](../../../crates/oxidevault-app/tests/local_access_screen.rs), [local_access_ui.rs](../../../crates/oxidevault-app/tests/local_access_ui.rs), [access_ui.rs](../../../crates/oxidevault-app/tests/support/access_ui.rs) |
-| Synthetic walkthrough | [attended.sh](../../../fixtures/local-access/attended.sh) |
+<!-- @see spec.md [FR-1] [FR-2] -->
+
+The broker starts disabled. Only an Apple silicon macOS development build can enable it. To withdraw access, turn it off. Revoke a pairing to prevent its reuse when the broker next starts.

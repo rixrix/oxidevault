@@ -29,6 +29,6 @@ The [desktop downloads](../../README.md#getting-started) keep Local Access disab
 
 For example, start with [storage requirements](110-kdbx-storage/spec.md) for a conflict during save. The [recovery design](110-kdbx-storage/design.md#des-recovery-publish-a-separate-copy) points to the writer and its tests. The corresponding code comments use repository-relative paths and stable IDs.
 
-The folder number identifies the feature across releases. Resolve an ID within its file. Keep existing IDs when changing wording, and assign new IDs for new requirements. The [contributor guide](../../CONTRIBUTING.md) and [reference rules](../agents/sprints.md) describe how to update a feature. Each feature has a default task file without a checklist. Use [GitHub Issues](https://github.com/rixrix/oxidevault/issues) for current work.
+The folder number identifies the feature across releases. Resolve an ID within its file. Keep existing IDs when changing wording, and assign new IDs for new requirements. The [contributor guide](../../CONTRIBUTING.md) and [reference rules](../agents/sprints.md) describe how to update a feature. Each feature includes empty task and journal templates for AFX compatibility. Use [GitHub Issues](https://github.com/rixrix/oxidevault/issues) for current work.
 
 [Published sprint records](900-sprint/) describe earlier decisions and retain their original links. For the behaviour of an earlier release, consult its Git tag.

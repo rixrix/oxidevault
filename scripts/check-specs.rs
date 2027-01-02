@@ -1,5 +1,5 @@
 #!/usr/bin/env rust-script
-//! Check the working tree's feature IDs and references from tracked source files.
+//! Check feature folder structure, requirement IDs and references from tracked source files.
 //! @see docs/specs/500-desktop-distribution/spec.md [NFR-2]
 //! @see docs/specs/500-desktop-distribution/design.md [DES-TRACE]
 #![forbid(unsafe_code)]
@@ -26,6 +26,16 @@ fn definitions(text: &str, design: bool) -> Result<BTreeSet<String>> {
                 .and_then(|s| s.split_once('|'))
                 .map(|(id, _)| id.trim())
         };
+        if design && line.starts_with("## ") {
+            let valid = key.and_then(|id| id.strip_prefix("DES-")).is_some_and(|suffix| {
+                suffix
+                    .split('-')
+                    .all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()))
+            });
+            if !valid {
+                return Err(format!("missing or invalid design ID in {line}").into());
+            }
+        }
         let Some(id) = key else { continue };
         let matches = if design {
             id.starts_with("DES-")
@@ -60,6 +70,90 @@ fn check_ids(ids: &BTreeSet<String>, text: &str) -> Result<()> {
     Ok(())
 }
 
+// @see docs/specs/500-desktop-distribution/spec.md [NFR-2]
+// @see docs/specs/500-desktop-distribution/design.md [DES-TRACE] [DES-TEST]
+fn ordered_headings(text: &str, expected: &[&str]) -> Result<()> {
+    let mut headings = text.lines().filter(|line| line.starts_with("##"));
+    for &heading in expected {
+        if !headings.any(|line| line.trim_end() == heading) {
+            return Err(format!("missing or out of order: {heading}").into());
+        }
+    }
+    Ok(())
+}
+
+// The public templates carry no task state or execution history. Check their simple
+// frontmatter separately from Markdown examples in the body.
+fn check_companion(text: &str, kind: &str) -> Result<()> {
+    let mut lines = text.lines();
+    if lines.next() != Some("---") {
+        return Err("missing frontmatter".into());
+    }
+    let mut fields = BTreeMap::new();
+    for line in lines {
+        if line == "---" {
+            if fields.get("afx") != Some(&"true") || fields.get("type") != Some(&kind) {
+                return Err(format!("expected AFX type {kind}").into());
+            }
+            if fields.contains_key("status") {
+                return Err(format!("{kind} cannot have lifecycle status").into());
+            }
+            return Ok(());
+        }
+        if let Some((key, value)) = line.split_once(':') {
+            fields.insert(key.trim(), value.trim());
+        }
+    }
+    Err("unterminated frontmatter".into())
+}
+
+// @see docs/specs/500-desktop-distribution/spec.md [NFR-2]
+// @see docs/specs/500-desktop-distribution/design.md [DES-TRACE]
+fn check_layout(base: &str, spec: &str, design: &str) -> Result<()> {
+    ordered_headings(
+        spec,
+        &[
+            "## References",
+            "## Problem Statement",
+            "## User Stories",
+            "### Primary Users",
+            "### Stories",
+            "## Requirements",
+            "### Functional Requirements",
+            "### Non-Functional Requirements",
+            "## Acceptance Criteria",
+            "## Non-Goals (Out of Scope)",
+            "## Open Questions",
+            "## Dependencies",
+        ],
+    )
+    .map_err(|e| format!("{base}/spec.md: {e}"))?;
+    ordered_headings(
+        design,
+        &[
+            "## [DES-OVR] Overview",
+            "## [DES-ARCH] Architecture",
+            "## [DES-UI] User Interface & UX",
+            "## [DES-DEC] Key Decisions",
+            "## [DES-DATA] Data Model",
+            "## [DES-API] API Contracts",
+            "## [DES-FILES] File Structure",
+            "## [DES-DEPS] Dependencies",
+            "## [DES-SEC] Security Considerations",
+            "## [DES-ERR] Error Handling",
+            "## [DES-TEST] Testing Strategy",
+            "## [DES-ROLLOUT] Migration / Rollout Plan",
+        ],
+    )
+    .map_err(|e| format!("{base}/design.md: {e}"))?;
+    for (file, kind) in [("tasks.md", "TASKS"), ("journal.md", "JOURNAL")] {
+        let path = format!("{base}/{file}");
+        let text = fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
+        check_companion(&text, kind).map_err(|e| format!("{path}: {e}"))?;
+    }
+    Ok(())
+}
+
 fn catalog() -> Result<Catalog> {
     let mut docs = Catalog::new();
     for entry in fs::read_dir("docs/specs")? {
@@ -71,8 +165,10 @@ fn catalog() -> Result<Catalog> {
         let base = format!("docs/specs/{slug}");
         let spec = format!("{base}/spec.md");
         let design = format!("{base}/design.md");
-        let req = definitions(&fs::read_to_string(&spec)?, false).map_err(|e| format!("{spec}: {e}"))?;
-        let text = fs::read_to_string(&design)?;
+        let requirements = fs::read_to_string(&spec).map_err(|e| format!("{spec}: {e}"))?;
+        let text = fs::read_to_string(&design).map_err(|e| format!("{design}: {e}"))?;
+        check_layout(&base, &requirements, &text)?;
+        let req = definitions(&requirements, false).map_err(|e| format!("{spec}: {e}"))?;
         let sections = definitions(&text, true).map_err(|e| format!("{design}: {e}"))?;
         let mut linked = BTreeSet::new();
         for (n, line) in text.lines().enumerate() {
@@ -172,6 +268,26 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // @see docs/specs/500-desktop-distribution/spec.md [NFR-2]
+    // @see docs/specs/500-desktop-distribution/design.md [DES-TRACE] [DES-TEST]
+    #[test]
+    fn rejects_incomplete_feature_templates() -> Result<()> {
+        let headings = ["## Requirements", "### Functional Requirements"];
+        ordered_headings("## Requirements\n### Notes\n### Functional Requirements", &headings)?;
+        assert!(ordered_headings("## Requirements", &headings).is_err());
+        assert!(ordered_headings("### Functional Requirements\n## Requirements", &headings).is_err());
+        assert!(definitions("## [DES-OVR] Overview\n## No ID", true).is_err());
+        for id in ["DES-", "DES-X-", "DES--X", "DES-lower", "DES-A B"] {
+            assert!(definitions(&format!("## [DES-OVR] Overview\n## [{id}] Extra"), true).is_err());
+        }
+        let tasks = "---\nafx: true\ntype: TASKS\n---\n# Tasks";
+        check_companion(tasks, "TASKS")?;
+        assert!(check_companion(tasks, "JOURNAL").is_err());
+        assert!(check_companion(&tasks.replace("type:", "status: Draft\ntype:"), "TASKS").is_err());
+        assert!(check_companion("---\nafx: true\ntype: JOURNAL", "JOURNAL").is_err());
+        Ok(())
+    }
 
     #[test]
     // @see docs/specs/500-desktop-distribution/spec.md [NFR-2]

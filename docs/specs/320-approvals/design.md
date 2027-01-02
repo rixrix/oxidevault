@@ -5,22 +5,50 @@ status: Draft
 owner: "@rixrix"
 version: "1.0"
 created_at: "2027-01-02T02:15:12.000Z"
-updated_at: "2027-01-02T02:19:16.937Z"
+updated_at: "2027-01-02T03:53:01.000Z"
 tags: ["320-approvals"]
 spec: spec.md
 ---
 
-# Desktop approvals design
+# Desktop approvals — Design
 
 [Requirements](spec.md) · [Feature index](../README.md) · [Threat model](../../security/threat-model.md)
 
-## [DES-OVR] One actionable decision
+## [DES-OVR] Overview
 
 <!-- @see spec.md [FR-1] [FR-2] -->
 
 [policy.rs](../../../crates/oxidevault-app/src/access/policy.rs) bounds the queue at eight items. `enqueue` attaches a process-local ticket to the precomputed payload. A queued item has a 60-second deadline from enqueue. `visible` begins its separate 60-second decision period when shown. `dispatch` moves the approved payload once. The connection, ticket and session generation prevent a late decision or disconnect from releasing a replacement request.
 
+## [DES-ARCH] Architecture
+
+<!-- @see spec.md [FR-1] [FR-2] [FR-3] [FR-5] -->
+
+The broker checks request limits before a card or repeat. The foreground queue holds the prepared operation. The desktop alone can approve it, create a timed grant or release the result.
+
+## [DES-UI] User Interface & UX
+
+<!-- @see spec.md [FR-1] [FR-2] -->
+
 [waiting.rs](../../../crates/oxidevault-app/src/access/ui/waiting.rs) renders the applicable request above the tabs. The [panel](../../../crates/oxidevault-app/src/access/ui.rs) delays the allow actions for 500 ms when the card appears or the window returns to the front. Deny remains available. [notify.rs](../../../crates/oxidevault-app/src/access/notify.rs) tracks waiting items for the badge and notification request. Notification delivery depends on the platform and permission state. A notification cannot approve a request.
+
+## [DES-DEC] Key Decisions
+
+<!-- @see spec.md [FR-1] [FR-2] [FR-6] -->
+
+Only the visible head of the queue accepts a decision. A reconnect cannot transfer a decision to a new ticket. Only a terminal launch can qualify for repeats.
+
+## [DES-DATA] Data Model
+
+<!-- @see spec.md [FR-1] [FR-2] [FR-3] [NFR-1] -->
+
+A pending item records its ticket, connection, optional pairing, plan, queue and display times, and approval state. A timed grant keeps the approved launch scope, lifetime and use count in memory.
+
+## [DES-API] API Contracts
+
+<!-- @see spec.md [FR-1] [FR-2] -->
+
+`approve` checks the current visible ticket and marks it once. `deny` removes the current unapproved item. `dispatch` checks the connection and consumes the approved plan during handoff.
 
 ## [DES-RELEASE] One-time release
 
@@ -58,7 +86,39 @@ A browser ticket in [mod.rs](../../../crates/oxidevault-app/src/access/mod.rs) i
 
 For an exact project comparison, [exact.rs](../../../crates/oxidevault-app/src/access/exact.rs) uses `begin_scan` to start a single approved job and `poll_scan` to handle completion. [scan.rs](../../../crates/oxidevault-app/src/access/scan.rs) confines reads to selected files within the approved project. Short values below 20 bytes are excluded. Findings stay on the desktop. A receipt can report examined and skipped files without disclosing which values matched. A cancelled or invalidated job cannot authorize a later scan.
 
-## Verification map
+## [DES-FILES] File Structure
+
+<!-- @see spec.md [FR-1] [FR-2] [FR-3] [FR-4] [FR-5] [FR-6] -->
+
+The desktop separates queue policy, rate limits and grant matching in `policy.rs`, `limiter.rs` and `grants.rs`. `access/ui/` contains the decision and revocation controls.
+
+| Area | Files |
+| --- | --- |
+| Detect a change to a bound entry | [revision.rs](../../../crates/oxidevault-core/src/revision.rs), [access_revision.rs](../../../crates/oxidevault-core/tests/access_revision.rs) |
+| Grant and Git controls | [grants.rs](../../../crates/oxidevault-app/src/access/ui/grants.rs), [git.rs](../../../crates/oxidevault-app/src/access/ui/git.rs) |
+| Decision and scope checks | [grants.rs](../../../crates/oxidevault-app/tests/grants.rs), [many_projects.rs](../../../crates/oxidevault-app/tests/many_projects.rs), [tests.rs](../../../crates/oxidevault-app/src/access/scan/tests.rs), [workflow_e2e.rs](../../../crates/oxidevault-app/src/access/workflow_e2e.rs) |
+
+## [DES-DEPS] Dependencies
+
+<!-- @see spec.md [FR-2] [FR-3] [FR-4] [FR-5] -->
+
+The [Local Access broker](../300-local-access/design.md) supplies authenticated client identity and durable history. Grant checks also need a monotonic clock and the vault entry revisions.
+
+## [DES-SEC] Security Considerations
+
+<!-- @see spec.md [FR-3] [FR-4] [NFR-1] -->
+
+History carries no reusable permission. Only a grant explicitly marked to continue may hold its own values through lock. Other requests cannot use that holder.
+
+## [DES-ERR] Error Handling
+
+<!-- @see spec.md [FR-2] [FR-3] [FR-5] [NFR-1] -->
+
+A failed intent write blocks release. A missing receipt leaves delivery unknown. A denial ends the attempt. A later operation needs a new request and must respect any pause.
+
+## [DES-TEST] Testing Strategy
+
+<!-- @see spec.md [FR-1] [FR-2] [FR-3] [FR-4] [FR-5] [FR-6] [NFR-1] -->
 
 | Test source | Observable result |
 | --- | --- |
@@ -71,10 +131,8 @@ For an exact project comparison, [exact.rs](../../../crates/oxidevault-app/src/a
 | Lock and reopen in [grant_tests.rs](../../../crates/oxidevault-app/src/access/tests/grant_tests.rs) | `while_locked_only_the_exact_plan_of_a_marked_grant_is_served` checks scope. `after_unlock_a_held_value_that_no_longer_matches_the_vault_is_never_served` checks revalidation. |
 | History failure in [grant_tests.rs](../../../crates/oxidevault-app/src/access/tests/grant_tests.rs) | `a_failed_history_write_refuses_the_use_and_ends_the_grant` checks that no value is released. |
 
-## Related files
+## [DES-ROLLOUT] Migration / Rollout Plan
 
-| Area | Files |
-| --- | --- |
-| Detect a change to a bound entry | [revision.rs](../../../crates/oxidevault-core/src/revision.rs), [access_revision.rs](../../../crates/oxidevault-core/tests/access_revision.rs) |
-| Grant and Git controls | [grants.rs](../../../crates/oxidevault-app/src/access/ui/grants.rs), [git.rs](../../../crates/oxidevault-app/src/access/ui/git.rs) |
-| Decision and scope checks | [grants.rs](../../../crates/oxidevault-app/tests/grants.rs), [many_projects.rs](../../../crates/oxidevault-app/tests/many_projects.rs), [tests.rs](../../../crates/oxidevault-app/src/access/scan/tests.rs), [workflow_e2e.rs](../../../crates/oxidevault-app/src/access/workflow_e2e.rs) |
+<!-- @see spec.md [FR-3] [FR-4] [NFR-1] -->
+
+Timed approvals last at most for the current preview process. Use Stop all to end continued access while locked. After restart, a repeated command requires a new decision.

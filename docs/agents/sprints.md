@@ -22,9 +22,12 @@ Choose a free number in the closest group. Keep the number and path stable. Upda
 
 | File | Contents |
 | --- | --- |
-| `spec.md` | AFX type `SPEC`, purpose, boundaries, requirement table with stable `FR-1` and `NFR-1` style IDs, and observable acceptance examples |
-| `design.md` | AFX type `DESIGN`, `spec: spec.md`, design headings with stable IDs, requirement links, and relevant implementation and test paths |
-| `tasks.md` | AFX type `TASKS`, links to both siblings and a heading. Leave the checklist empty. |
+| `spec.md` | AFX type `SPEC`. Include the eight standard sections. Give functional and non-functional requirements separate tables with stable IDs and observable acceptance criteria. |
+| `design.md` | AFX type `DESIGN` with `spec: spec.md`. Keep all twelve standard design sections, stable IDs on every second-level heading, requirement links and implementation and test paths. |
+| `tasks.md` | AFX type `TASKS` with links to the spec and design and a heading. Leave the task list empty. |
+| `journal.md` | AFX type `JOURNAL` with the feature prefix and empty Captures and Discussions sections. Leave the template empty. |
+
+A Must Have priority describes the behaviour required within the stated scope of that feature. Preview requirements apply only to the preview. Only the spec and design carry lifecycle status. The task and journal templates preserve the AFX folder structure. Use GitHub Issues and pull requests for work history. An empty task list cannot establish task coverage or execution.
 
 Use a real UTC creation time, update the modification time when content changes and keep IDs stable across revisions. A feature can evolve after approval. Use Draft for unreviewed changes and obtain maintainer approval before marking a revision Approved. Keep release status and document review status separate.
 
@@ -47,7 +50,7 @@ In source files, use repository-root paths, one target per line, and an individu
 
 Include a requirement and a design reference in the first 40 lines of each source or test file, after any interpreter line. Use the language's comment syntax. Place precise references next to functions, tests, types and non-obvious decision points named by the design. Avoid repeating an unrelated module reference on every helper. Leave generated files, embedded output text, snapshots, binaries and data fixtures unchanged.
 
-From the repository root, run `rust-script scripts/check-specs.rs` and search for the feature path with `git grep -n 'docs/specs/110-kdbx-storage/'`. The standalone checker reads the working tree for tracked source files and scans feature folders on disk. Stage new source files before the final check. It verifies ID definitions, design coverage and source references. Check semantic accuracy and links to individual functions during review. Markdown lint checks relative paths. No hosted service is required.
+From the repository root, run `rust-script scripts/check-specs.rs` and search for the feature path with `git grep -n 'docs/specs/110-kdbx-storage/'`. The standalone checker reads the working tree for tracked source files and scans feature folders on disk. Stage new source files before the final check. It verifies required spec and design headings in order, checks the companion file types and absence of lifecycle status, and resolves ID definitions, design coverage and source references. It does not replace full AFX validation or review. Check semantic accuracy and links to individual functions during review. Markdown lint checks relative paths. No hosted service is required.
 
 ## Source attribution
 

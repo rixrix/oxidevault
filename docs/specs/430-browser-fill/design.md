@@ -5,16 +5,16 @@ status: Draft
 owner: "@rixrix"
 version: "1.0"
 created_at: "2027-01-02T02:16:09.594Z"
-updated_at: "2027-01-02T02:16:09.594Z"
+updated_at: "2027-01-02T03:53:01.000Z"
 tags: ["430-browser-fill"]
 spec: spec.md
 ---
 
-# Browser login fill design
+# Browser login fill — Design
 
 [Requirements](spec.md) · [Feature index](../README.md)
 
-## [DES-OVR] Extension boundary and pairing
+## [DES-OVR] Overview
 
 <!-- @see spec.md [FR-1] [FR-2] [NFR-1] -->
 
@@ -24,6 +24,36 @@ WXT emits a Manifest V3 Chromium service worker and a Firefox event page. The ma
 - [platform.ts](../../../extensions/browser/lib/platform.ts) — `credentialStore`
 - [background.ts](../../../extensions/browser/entrypoints/background.ts) — `pair`, `confirm`
 - [Tests in built.mjs](../../../extensions/browser/tests/built.mjs) — `loadBackground`
+
+## [DES-ARCH] Architecture
+
+<!-- @see spec.md [FR-1] [FR-2] [FR-3] [FR-4] [NFR-1] -->
+
+The popup, shortcut and context menu route requests to the extension background. It inspects the selected document through an isolated script and reaches the desktop through the native messaging host. Only the desktop makes the approval decision.
+
+## [DES-UI] User Interface & UX
+
+<!-- @see spec.md [FR-1] [FR-2] [FR-5] -->
+
+Compare the pairing code in the popup and desktop. For a fill, the toolbar badge shows progress and the popup explains the outcome. The desktop shows the site and requested fields. Closing the popup leaves a waiting request active.
+
+## [DES-DEC] Key Decisions
+
+<!-- @see spec.md [FR-2] [FR-3] [FR-4] -->
+
+A gesture selects one tab. Later checks may cancel that choice but cannot redirect it. A new document or another login step needs a fresh request because the earlier approval covers only the prepared target.
+
+## [DES-DATA] Data Model
+
+<!-- @see spec.md [FR-1] [FR-3] [FR-4] [NFR-2] -->
+
+The target includes the tab and document IDs, origin, action, nonce and field set (`username`, `password` or `both`). A profile pairing is stored separately. Returned login values stay out of extension storage.
+
+## [DES-API] API Contracts
+
+<!-- @see spec.md [FR-4] [FR-5] [NFR-1] -->
+
+Protocol v4 uses `prepare_fill` to request a ticket and `redeem_fill` to exchange it for the approved fields. `fill_ack` reports `filled`, `cancelled_before_write` or `unknown`.
 
 ## [DES-GESTURE] User action and status
 
@@ -61,7 +91,7 @@ Authenticate on a native port, request approval and obtain a ticket. Reconfirm t
 
 ## [DES-HOST] Native messaging
 
-<!-- @see spec.md [NFR-1] [NFR-2] -->
+<!-- @see spec.md [FR-1] [FR-4] [NFR-1] [NFR-2] -->
 
 The native host checks the browser launch form and admits only the browser operation set. Native frames and desktop transport have distinct framing. Match each reply to the pending operation and its allowed result before forwarding it. Closing the native connection releases a pending request. The caller argument check alone cannot establish a user gesture.
 
@@ -69,7 +99,9 @@ The native host checks the browser launch form and admits only the browser opera
 - [protocol.ts](../../../extensions/browser/lib/protocol.ts) — `parseReply`
 - [Tests in bridge.rs](../../../crates/oxidevault-native-host/tests/bridge.rs) — `wrong_extension_and_oversized_frames_never_produce_diagnostics_or_payloads`, `browser_sequence_uses_one_connection_and_disconnect_closes_a_pending_approval`
 
-## Related files
+## [DES-FILES] File Structure
+
+<!-- @see spec.md [FR-1] [FR-2] [FR-3] [FR-4] [FR-5] [NFR-1] [NFR-2] -->
 
 | Area | Files |
 | --- | --- |
@@ -80,3 +112,33 @@ The native host checks the browser launch form and admits only the browser opera
 | Desktop integration | [browser_e2e.rs](../../../crates/oxidevault-app/tests/browser_e2e.rs), [desktop-smoke.mjs](../../../extensions/browser/tests/desktop-smoke.mjs), [desktop-steps.mjs](../../../extensions/browser/tests/desktop-steps.mjs) |
 | Firefox integration | [firefox-fixture.mjs](../../../extensions/browser/tests/firefox-fixture.mjs), [firefox-smoke.mjs](../../../extensions/browser/tests/firefox-smoke.mjs), [firefox-steps.mjs](../../../extensions/browser/tests/firefox-steps.mjs) |
 | Output checks | [firefox-leak.mjs](../../../extensions/browser/tests/firefox-leak.mjs), [leak-desktop.mjs](../../../extensions/browser/tests/leak-desktop.mjs), [leak-drivers.mjs](../../../extensions/browser/tests/leak-drivers.mjs) |
+
+## [DES-DEPS] Dependencies
+
+<!-- @see spec.md [FR-1] [FR-2] [FR-4] [NFR-1] -->
+
+The browser must support document targeting and the registered native host. The [extension guide](../../../extensions/browser/README.md) lists both build targets, identifiers and registration steps.
+
+## [DES-SEC] Security Considerations
+
+<!-- @see spec.md [FR-2] [FR-3] [FR-4] [NFR-1] [NFR-2] -->
+
+The background accepts popup commands only from the packaged popup. The native host restricts browser operations. Once a field has been written, the page and its scripts can read it even if the acknowledgement fails.
+
+## [DES-ERR] Error Handling
+
+<!-- @see spec.md [FR-2] [FR-4] [FR-5] -->
+
+Refuse a missing document ID before requesting approval. Cancel a changed target before writing. After an uncertain delivery, inspect the page before starting a new request. The extension never retries automatically.
+
+## [DES-TEST] Testing Strategy
+
+<!-- @see spec.md [FR-1] [FR-2] [FR-3] [FR-4] [FR-5] [NFR-1] [NFR-2] -->
+
+Exercise the built Chromium and Firefox extensions on synthetic HTTPS pages. Check one-step and two-step forms, replacement controls, interrupted acknowledgements and output for leaked values. Native bridge tests cover caller and framing failures. Physical shortcut and menu checks require an attended session.
+
+## [DES-ROLLOUT] Migration / Rollout Plan
+
+<!-- @see spec.md [FR-1] [FR-2] -->
+
+Register the host in the Apple silicon macOS development build and load the matching extension in a disposable profile. Pair Firefox again after restart. Forgetting a pairing clears the local credential. Revoke the client on the desktop to invalidate it there.

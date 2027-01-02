@@ -5,22 +5,52 @@ status: Draft
 owner: "@rixrix"
 version: "1.0"
 created_at: "2027-01-02T02:14:28.000Z"
-updated_at: "2027-01-02T02:19:16.937Z"
+updated_at: "2027-01-02T03:51:24.000Z"
 tags: ["310-project-bindings"]
 spec: spec.md
 ---
 
-# Project bindings design
+# Project bindings — Design
 
 [Requirements](spec.md) · [Feature index](../README.md) · [Threat model](../../security/threat-model.md)
 
-## [DES-OVR] Template contract
+## [DES-OVR] Overview
 
 <!-- @see spec.md [FR-1] [NFR-1] -->
 
 [template.rs](../../../crates/oxidevault-access/src/template.rs) selects the file with `file_name`. A name contains 1–32 lowercase ASCII letters, digits, underscores or hyphens and starts with a letter or digit. The unnamed environment and the name `default` are distinct. `Template::parse` caps input at 65,536 bytes and 128 assignments. It treats `{{api}}` as one alias. Mixed text around an alias is invalid. The parser retains literals separately and rejects [reserved keys](../../../crates/oxidevault-access/tests/template_reserved.rs).
 
 `purpose` reads only the immediately preceding comment, removes unsafe display characters, excludes commented assignments and caps the result at 256 bytes. Ordinary comments can still be displayed. The [desktop description operation](../../../crates/oxidevault-app/src/access/mod.rs) returns purposes and binding metadata. Use comments for descriptions only.
+
+## [DES-ARCH] Architecture
+
+<!-- @see spec.md [FR-1] [FR-2] [FR-3] [FR-5] -->
+
+The CLI and desktop share the template parser. The desktop owns enrollment and mappings. It resolves the selected fields in the current vault and checks the project again at release.
+
+## [DES-UI] User Interface & UX
+
+<!-- @see spec.md [FR-2] [FR-3] [FR-4] -->
+
+The Projects tab distinguishes a missing binding from a mapping that the template no longer uses. For a linked checkout, a separate card shows the source, destination and proposed mappings before copying.
+
+## [DES-DEC] Key Decisions
+
+<!-- @see spec.md [FR-2] [FR-3] [FR-4] -->
+
+Adding the folder and copying bindings are separate writes. The first decision survives if the person declines the second or a source changes.
+
+## [DES-DATA] Data Model
+
+<!-- @see spec.md [FR-1] [FR-3] [FR-4] -->
+
+A `Project` identifies a vault by path and root, then a folder and optional environment. A `Binding` adds the alias and purpose to that scope and references an entry and field. An absent environment selects the unnamed template.
+
+## [DES-API] API Contracts
+
+<!-- @see spec.md [FR-1] [FR-2] [FR-3] [NFR-1] -->
+
+In the [shared protocol](../../../crates/oxidevault-access/src/protocol.rs), `ShowProject` carries the folder and optional environment. `CheckBindings` returns alias states. `Describe` returns the key metadata in key order. None of these requests releases field values.
 
 ## [DES-ADD] Enrollment and refusal
 
@@ -50,7 +80,38 @@ In [mod.rs](../../../crates/oxidevault-app/src/access/mod.rs), `show_project` sh
 
 In [launch.rs](../../../crates/oxidevault-app/src/access/launch.rs), `prepare` records the project identity and template digest. `recheck` compares the directory and current template against that scope. The [broker](../../../crates/oxidevault-app/src/access/mod.rs) also checks the executable and mapped fields before delivery. Executable identity does not freeze dependencies, interpreter input or working files. Review the code and folder shown on the card before allowing a command.
 
-## Verification map
+## [DES-FILES] File Structure
+
+<!-- @see spec.md [FR-1] [FR-2] [FR-3] [FR-4] [FR-5] -->
+
+The shared parser lives in `oxidevault-access`. The desktop keeps enrollment, mapping, persistence and launch checks in `oxidevault-app/src/access`.
+
+| Area | Files |
+| --- | --- |
+| Eligible fields and copied mappings | [access_projection.rs](../../../crates/oxidevault-core/tests/access_projection.rs), [copy.rs](../../../crates/oxidevault-app/src/access/ui/copy.rs) |
+| Setup acceptance and shared steps | [local_access_setup_e2e.rs](../../../crates/oxidevault-app/tests/local_access_setup_e2e.rs), [access_flow.rs](../../../crates/oxidevault-app/tests/support/access_flow.rs) |
+
+## [DES-DEPS] Dependencies
+
+<!-- @see spec.md [FR-3] [FR-4] [FR-5] -->
+
+Field selection depends on the open vault. The optional copy path needs consistent Git metadata and exactly one eligible source. A run also requires an independent [approval](../320-approvals/design.md).
+
+## [DES-SEC] Security Considerations
+
+<!-- @see spec.md [FR-1] [FR-4] [FR-5] [NFR-1] -->
+
+Branch names help identify checkouts on screen. The copy decision relies on verified worktree relationships and matching templates. A project author controls comments, so keep sensitive text out of descriptions.
+
+## [DES-ERR] Error Handling
+
+<!-- @see spec.md [FR-2] [FR-3] [FR-5] -->
+
+If the folder changes while the picker is open, reopen the intended directory before binding. If a waiting launch has stale inputs, correct the project and submit a fresh request.
+
+## [DES-TEST] Testing Strategy
+
+<!-- @see spec.md [FR-1] [FR-2] [FR-3] [FR-4] [FR-5] [NFR-1] -->
 
 | Test source | Observable result |
 | --- | --- |
@@ -61,9 +122,8 @@ In [launch.rs](../../../crates/oxidevault-app/src/access/launch.rs), `prepare` r
 | [Environment separation](../../../crates/oxidevault-app/src/access/launch.rs) | `an_approved_plan_for_one_environment_cannot_release_for_another` checks a mismatched request. |
 | Project description in [mod.rs](../../../crates/oxidevault-app/src/access/mod.rs) | `describe_lists_keys_and_purposes_and_no_value` checks the metadata-only response. |
 
-## Related files
+## [DES-ROLLOUT] Migration / Rollout Plan
 
-| Area | Files |
-| --- | --- |
-| Eligible fields and copied mappings | [access_projection.rs](../../../crates/oxidevault-core/tests/access_projection.rs), [copy.rs](../../../crates/oxidevault-app/src/access/ui/copy.rs) |
-| Setup acceptance and shared steps | [local_access_setup_e2e.rs](../../../crates/oxidevault-app/tests/local_access_setup_e2e.rs), [access_flow.rs](../../../crates/oxidevault-app/tests/support/access_flow.rs) |
+<!-- @see spec.md [FR-2] [FR-3] [FR-4] -->
+
+In the development preview, enroll each folder and environment separately. Pause to suspend use temporarily. Remove the project to discard its stored mappings without removing the other checkout.
