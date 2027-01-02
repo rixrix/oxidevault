@@ -22,6 +22,12 @@ Update the blueprint when the product scope, architecture, or phases change. Kee
 - Review dependency, CI and release changes for trust and permissions. Keep locked builds, pinned actions and narrowly scoped tokens. Follow the [release workflow](docs/agents/testing.md) and verify the complete package set before publishing.
 - Track work and proposals in GitHub Issues and planning in Projects. Publish only [maintainer-approved sprint material](docs/agents/sprints.md). Base public claims on observed behavior, including platform and version limits. Describe compatibility in terms of KDBX support.
 
+## Issues and pull requests
+
+- Follow the [reporting guide](README.md#contributing). Search for an existing issue first. When asked to file a report, show the author the proposed text for review before posting. Use only synthetic examples and follow [SECURITY.md](SECURITY.md) for suspected vulnerabilities.
+- Only collaborators with write access to this repository may submit pull requests. Every PR must link an existing GitHub issue that covers the work, including small fixes and documentation changes. If there is no matching issue, file one with the author's approval before opening a PR.
+- Verify the issue link in the PR description before opening or merging. Use `Refs #123` for partial work and `Closes #123` only when the PR completes the issue. Keep sensitive reports and associated changes in the restricted security channel.
+
 ## Build, verification and Git
 
 - Work in a linked Git worktree on a task branch. Confirm the repository, branch and working tree before changes. Run Cargo from the worktree root with a separate target directory for each checkout. On macOS, `scripts/mac-bundle.rs dev` builds an ad hoc signed development app.

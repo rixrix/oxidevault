@@ -4,22 +4,23 @@ type: RES
 status: Draft
 owner: "@richard-sentino"
 created_at: "2026-12-04T13:15:00.000Z"
-updated_at: "2026-12-05T04:31:00.000Z"
+updated_at: "2027-01-02T01:30:05.372Z"
 tags: ["research", "totp", "passkeys"]
 ---
 
-# TOTP and passkeys — plan for S2 and S3
+# TOTP support and passkey storage
 
-## Context
+## What 1.0.0 supports
 
-Planned separately from Sprint 1. Nothing here is implemented yet beyond read-only badges in the entry detail view.
+The desktop can display, copy, add, edit and remove TOTP codes. The [entry editor](../../crates/oxidevault-app/src/entry_editor.rs) keeps passkey attributes out of the editable custom fields and carries them through ordinary edits. OxideVault does not register passkeys or sign in with them. [WebAuthn](https://www.w3.org/TR/webauthn-3/) requires a registration or authentication exchange with a relying party.
+
 KeePassXC references are paths in the checkout at commit `2bc4c186808a877226d3ec5bc1ed247d0dccc70e`.
 
 ---
 
 ## Findings
 
-### Part 1 — TOTP (Sprint 2)
+### TOTP formats
 
 #### How KeePassXC stores TOTP
 
@@ -32,23 +33,13 @@ KeePassXC references are paths in the checkout at commit `2bc4c186808a877226d3ec
 
 KeePassXC protects the `otp` attribute in memory. When it writes TOTP, it writes the `otp` URL form.
 
-#### Scope
+#### Read and edit behaviour
 
-1. Read all three formats; show a live code with a countdown in the detail view; copy code (same clipboard auto-clear as passwords).
-2. Then: add/edit TOTP, always writing the `otp` URL form (KeePassXC's default), keeping legacy attributes untouched unless the user converts.
+The [core implementation](../../crates/oxidevault-core/src/totp.rs) checks the legacy settings and seed first, then the `otp` URL, then KeePass 2 fields. Setting a code writes a protected `otp` URL and removes the legacy seed and settings. Removing a code clears those legacy attributes and `otp`. Both operations leave `TimeOtp-*` fields in place, so those fields can still supply a code.
 
-#### Implementation notes
+The [core tests](../../crates/oxidevault-core/tests/totp.rs) cover time-based generation and editing. The [interoperability script](../../crates/oxidevault-core/tests/support/interop-roundtrip.sh) compares codes with KeePassXC for URL, legacy, KeePass 2 and Steam fixtures. [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238) defines the time-based algorithm. Storage precedence is an application choice.
 
-- HMAC-SHA1/256/512 from RustCrypto (`hmac`, `sha1`, `sha2`), or the `keepass` crate's `totp` feature (`src/db/otp.rs`, uses `totp-lite`). Evaluate the crate's parser against the formats above before relying on it; no hand-written HMAC.
-- Codes computed in the core crate (`oxidevault-core::totp`), time injected for tests.
-
-#### Proof for S2
-
-- Unit tests with RFC 6238 test vectors (SHA1/256/512) and a Steam vector.
-- Interop: for each fixture entry, the code from OxideVault equals `keepassxc-cli show -t` within the same 30-second step (script retries once if the step rolls over).
-- Fixtures: `otp` URL (exists: "Untouched Entry"), legacy `TOTP Seed`/`TOTP Settings`, KeePass 2 `TimeOtp-*`, Steam.
-
-### Part 2 — Passkeys (Sprint 3)
+### Passkeys
 
 #### How KeePassXC stores a passkey
 
@@ -67,74 +58,12 @@ One entry per passkey; attributes (names in `src/core/EntryAttributes.cpp`):
 
 Notes from `src/browser/BrowserPasskeys.cpp`: signature counter is always 0; flags UP and UV are set; algorithms chosen from the site's `pubKeyCredParams` (ES256, EdDSA, RS256 via `buildCredentialPrivateKey`).
 
-Sprint 1 already keeps these attributes intact on save (fixture entry "Passkey Storage Sample", checked by the interop script). **That is storage, not sign-in.** Nothing is proven about passkeys until a real site accepts a signature produced by OxideVault.
+The synthetic passkey entry exercises storage preservation. Keep a regression case that edits an unrelated field, saves, reopens and checks the passkey attributes without printing them. A future authentication decision would require separate evidence of registration and successful sign-in. The [browser preview](../../README.md#status-of-local-access) covers login fill.
 
-#### How a browser passkey request reaches KeePassXC on macOS
-
-```text
-Web page ─ navigator.credentials.create/get
-   │  (KeePassXC-Browser extension content script replaces these calls)
-   ▼
-KeePassXC-Browser extension ─ native messaging (stdio JSON)
-   ▼
-keepassxc-proxy (native messaging host, registered by KeePassXC in each browser's NativeMessagingHosts dir)
-   ▼  Unix socket: $TMPDIR/org.keepassxc.KeePassXC.BrowserServer   (src/browser/BrowserShared.cpp, localServerPath)
-KeePassXC BrowserHost → BrowserAction
-   actions: "change-public-keys", "associate", "get-logins", "get-totp",
-            "passkeys-register", "passkeys-get"                     (src/browser/BrowserAction.cpp)
-   messages after "change-public-keys" are encrypted with a NaCl box (X25519 + XSalsa20-Poly1305)
-   ▼
-BrowserPasskeys builds attestation (register) or assertion (get), stores/reads KPEX_PASSKEY_* attributes
-```
-
-The alternative, a macOS Credential Provider extension (AuthenticationServices passkey provider, macOS 14+), lets Safari and Chrome use the system passkey sheet without a browser extension. It needs a signed app extension, entitlements and an Apple Developer identity. Too much for the first proof; revisit after S3.
-
-#### Options for OxideVault
-
-| Option                                  | What it takes                                                                                                                                                                                                                                                                                    | Coexists with KeePassXC?                                                             |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
-| A. Speak the KeePassXC-Browser protocol | Clean-room implementation from the public protocol docs in the keepassxc-browser project (not KeePassXC code): socket server, NaCl box via a vetted crate (`crypto_box`), the six actions above, WebAuthn attestation/assertion building with `p256`/`ed25519-dalek`/`rsa` + `coset`/`ciborium`. | Only one app can own the socket. Quit KeePassXC while OxideVault serves the browser. |
-| B. macOS Credential Provider extension  | Swift/ObjC app-extension shim, signing, notarisation.                                                                                                                                                                                                                                            | Yes, but different UX.                                                               |
-
-**Recommendation:** A for the proof.
-
-#### Next proof (definition of done for S3)
-
-Run on one browser (Chrome or Firefox with the KeePassXC-Browser extension), on a throwaway test account, with a disposable vault:
-
-1. **Register with KeePassXC, sign in with OxideVault.** Register a passkey on <https://webauthn.io> with a made-up username, using KeePassXC 2.8.0. Quit KeePassXC, start OxideVault on the same vault, sign in on webauthn.io. Pass = the site reports successful authentication.
-2. **Register with OxideVault, sign in with KeePassXC.** Repeat in the other direction with a second made-up username.
-3. **Same stored credential.** For both passkeys, `keepassxc-cli show --all` and OxideVault show the same credential ID and relying party; KeePassXC lists both under its passkeys view.
-4. Optional second site: one real passkey-enabled site with a throwaway account (to be chosen), same two directions.
-
-What doesn't count as passing: attributes existing in the vault, a generated key pair, or a locally verified signature without a relying party accepting it.
-
-Out of scope for S3: mobile, sync, other OSes, Safari (needs option B), hardware-key attestation.
-
----
-
-## Analysis
-
-TOTP is self-contained: KeePassXC's three storage formats are documented above and codes can be checked against `keepassxc-cli show -t`. Passkeys are harder: storage compatibility is already in place, but sign-in needs a browser channel. Speaking the KeePassXC-Browser protocol reuses the existing extension; a macOS Credential Provider extension needs signing and a Swift shim.
-
----
-
-## Recommendations
-
-- S2: TOTP read and display first, then add/edit writing the `otp` URL form.
-- S3: KeePassXC-Browser protocol (option A) for the first passkey proof.
-
----
+The [original design comparison](https://github.com/rixrix/oxidevault/blob/v1.0.0/docs/research/res-totp-and-passkeys.md#options-for-oxidevault) records the browser and operating system options considered at the time. Neither option is part of 1.0.0.
 
 ## References
 
 - [KeePassXC](https://github.com/keepassxreboot/keepassxc) at `2bc4c186808a877226d3ec5bc1ed247d0dccc70e` (source paths listed in each section above)
 - [KeePassXC-Browser](https://github.com/keepassxreboot/keepassxc-browser) protocol documentation
 - [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238) (TOTP), [WebAuthn Level 3](https://www.w3.org/TR/webauthn-3/)
-
----
-
-## Next Steps
-
-- Scaffold sprint `totp` with the S2 proof above as its acceptance criteria.
-- Scaffold sprint `passkeys-proof` with the S3 "Next proof" as its definition of done.

@@ -1,6 +1,6 @@
 # Contributing to OxideVault
 
-Report suspected vulnerabilities through the [private reporting process](SECURITY.md). Use synthetic data in issues, tests, screenshots and pull requests.
+We welcome [bug reports and feature requests](README.md#contributing) from everyone. Only collaborators with write access to this repository may submit pull requests. Report suspected vulnerabilities through the [private reporting process](SECURITY.md). Use synthetic data in issues, tests, screenshots and pull requests.
 
 ## Set up a checkout
 
@@ -50,6 +50,8 @@ Track public bugs, tasks and proposals in [GitHub Issues](https://github.com/rix
 
 ## Before submitting
 
-Run `scripts/check.rs` before each commit. Run `scripts/check.rs --interop` for changes that write vault data. In the pull request, link the issue if applicable, describe the user-visible effect, and list the platforms and checks run. Identify skipped checks and remaining risks. Include a synthetic example for compatibility changes and a screenshot for visual changes when it helps review.
+Every pull request must link an existing GitHub issue in its description, including small fixes and documentation changes. If no issue covers the change, open one first. Use `Refs #123` for partial work and `Closes #123` when the change completes the issue.
+
+Run `scripts/check.rs` before each commit. Run `scripts/check.rs --interop` for changes that write vault data. Describe the user-visible effect and list the platforms and checks run. Identify skipped checks and remaining risks. Include a synthetic example for compatibility changes and a screenshot for visual changes when it helps review.
 
 For dependency changes, explain why the dependency is needed, review the lockfile diff and licence, and refresh the [third-party notices](THIRD_PARTY_NOTICES.txt) as needed. For user-visible changes, update the relevant documentation.

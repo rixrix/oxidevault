@@ -25,7 +25,7 @@
   <a href="#development-stack">Build requirements</a> ·
   <a href="docs/security/threat-model.md">Threat model</a> ·
   <a href="SECURITY.md">Report a vulnerability</a> ·
-  <a href="CONTRIBUTING.md">Contribute</a>
+  <a href="#contributing">Contribute</a>
 </p>
 
 OxideVault is an open-source credential manager written in [Rust](https://rust-lang.org/). Its [vault core](crates/oxidevault-core/) manages encrypted KDBX files independently of the user interface. The [GPUI](https://gpui.rs/) desktop app gives you access to passwords, one-time codes, notes and attachments. OxideVault works offline, requires no account or AI service and collects no analytics or telemetry.
@@ -367,7 +367,14 @@ The [quality workflow](https://github.com/rixrix/oxidevault/actions/workflows/pl
 
 ## Contributing
 
-For a reproducible bug, include your operating system, the affected release and steps using synthetic data. Keep real vaults, key files and exports out of public issues. Report suspected vulnerabilities through the [security policy](SECURITY.md).
+Found a bug or have an idea? Ask your coding agent to search [GitHub Issues](https://github.com/rixrix/oxidevault/issues) for a match. Have it add details to an existing issue or [open a new one](https://github.com/rixrix/oxidevault/issues/new) after you review the report.
+
+- **For a bug**, include your OxideVault version, operating system and architecture, steps to reproduce with a synthetic vault, what you expected and what happened. Mention how often it happens.
+- **For a feature request**, describe what you want to do, what gets in the way and how the change would help.
+
+Keep real vaults, passwords, key files, exports and raw logs out of the agent conversation and the report. For suspected vulnerabilities, follow the [security policy](SECURITY.md) before sharing any details.
+
+**We accept pull requests only from collaborators with write access to this repository.** Every pull request must link a GitHub issue, even for a small fix. Anyone can fork, modify and share OxideVault under the [MIT licence](LICENSE).
 
 Start with the [contributor guide](CONTRIBUTING.md) for Git hooks, checks and VS Code debugging. The [blueprint](docs/specs/00-blueprint/blueprint.md) describes the architecture. See the [changelog](CHANGELOG.md) for shipped changes.
 

@@ -2,6 +2,10 @@
 
 OxideVault is an open-source desktop password manager for local KDBX vaults on macOS, Linux and Windows. Users can manage credentials and one-time codes offline. Vault operations stay on the device and require no account. The application collects no telemetry.
 
+## Desktop 1.0.0
+
+[Version 1.0.0](https://github.com/rixrix/oxidevault/releases/tag/v1.0.0) ships the desktop application with the same [KDBX compatibility](../../../README.md#vault-compatibility) as 0.9.0. The macOS disk image supports Apple silicon and Intel. Windows and Linux downloads remain experimental. Production builds keep Local Access disabled.
+
 ## Features
 
 The [feature table](../../../README.md#features) describes what users can do and which features are in preview.
@@ -17,19 +21,21 @@ The [feature table](../../../README.md#features) describes what users can do and
 
 The GPUI desktop app accesses local vaults through `VaultService`. The UI-independent Rust core owns KDBX parsing, encryption, and verified writes.
 
-On macOS, `oxidevault-cli watch` opens a separate read-only terminal view of the current pairing’s requests, approvals and activity. Only the desktop can approve requests.
+In the [Apple silicon development preview](../../../README.md#status-of-local-access), `oxidevault-cli watch` opens a separate read-only terminal view of the current pairing’s requests, approvals and activity. Only the desktop can approve requests.
 
 ![The desktop app reads and writes encrypted KDBX files through the Rust core. A browser extension and a CLI for terminals and coding agents are in preview and reach the vault only through the desktop app. A mobile app is under consideration.](../../assets/architecture.svg)
 
 ## Delivery phases
 
+Desktop vault management and safeguards shipped first. The current work is verifying desktop usability and qualifying the development preview. The [walkthrough](../../../fixtures/local-access/README.md) describes the supported test setup.
+
 | Phase | Status | High-level tasks |
 | --- | --- | --- |
 | Desktop vault management | Implemented | Support local KDBX vaults, entry editing, migration, and vault health. [Desktop features](../../../README.md#features) |
 | Desktop safeguards | Implemented | Preserve conflicting edits and give users control over session timeouts. [Save conflict recovery](../900-sprint/07-save-conflict-recovery/07-save-conflict-recovery.md) is merged. [Security timers](../900-sprint/08-security-timers/08-security-timers.md) are merged. |
-| Additional clients | Apple silicon preview | Pair local terminals and a browser with the unlocked desktop for approved environment release, workflow status and login fill. Support several projects per vault and time-limited approval of one exact command, which can opt to keep working after the vault locks. [Sprint 09](../900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md) |
-| Interface overhaul | Desktop and browser changes merged | The desktop adds a command palette, resizable panes, Preferences and a clipboard countdown. The browser extension requests approval for each login step. Keyboard and browser checks continue. Terminal improvements and a read-only full-screen view are planned. [Sprint 10](../900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md) |
-| Agent readiness | Planned | Help coding agents find the approved path, explain refused requests, reduce leaks around approved commands and answer Git credential requests. [Sprint 10](../900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md) |
+| Additional clients | Development preview | Pair terminals and browsers, approve a command or a login step, and inspect requests in the read-only terminal view. [Sprint 09](../900-sprint/09-browser-and-agent-access/09-browser-and-agent-access.md) |
+| Interface overhaul | Desktop changes shipped, acceptance open | Pane widths adapt to the window, scrollbars support dragging and users can choose how folders open. The minimum window size remains 960 × 720. Follow [window and folder behaviour](https://github.com/rixrix/oxidevault/issues/23) and [keyboard and screen reader checks](https://github.com/rixrix/oxidevault/issues/13). |
+| Agent readiness | Development preview | The CLI checks commands, scans files and staged changes, supplies optional hook examples and masks command output. Linked checkouts require separate approval. The [HTTPS Git helper](../../../fixtures/local-access/README.md#git-over-https) requires a person to pair a client and approve each request. See [Sprint 10](../900-sprint/10-agent-ready-local-access/10-agent-ready-local-access.md) and [live agent checks](https://github.com/rixrix/oxidevault/issues/26). |
 
 Mobile vault access and cloud-hosted agents remain exploratory. [Product roadmap](../../../README.md#architecture)
 

@@ -4,15 +4,27 @@ type: RES
 status: Draft
 owner: "@richard-sentino"
 created_at: "2026-12-04T12:55:00.000Z"
-updated_at: "2026-12-04T13:10:00.000Z"
+updated_at: "2027-01-02T01:30:05.372Z"
 tags: ["research", "kdbx", "vault-first-slice"]
 ---
 
 # KDBX library review
 
-## Context
+## Decision in 1.0.0
 
-Sprint 1 (`vault-first-slice`) needs a Rust library that reads and writes KDBX 4.x without home-made crypto, under a licence compatible with an open-source app, and without silently dropping data KeePassXC wrote.
+The [workspace](../../Cargo.toml) pins `keepass` 0.18.5 with `save_kdbx4`. The [upstream library](https://github.com/sseemayer/keepass-rs) describes KDBX 4 writing as experimental. OxideVault checks preservation in the [guard](../../crates/oxidevault-core/src/guard.rs) and uses the [save path](../../crates/oxidevault-core/src/save.rs) for replacement. The [format specification](https://keepass.info/help/kb/kdbx.html) describes the container. The following limits apply to OxideVault.
+
+| Input | Behaviour |
+| --- | --- |
+| KDBX 3.x | Opens read-only. The user can explicitly upgrade to KDBX 4. |
+| KDBX 4.0 | Opens for reading. Saving writes 4.1 with notice. |
+| KDBX 4.1 | Supports reading and writing when the app can preserve the contents. |
+
+When preservation fails, keep the original intact. The [round-trip suite](../../crates/oxidevault-core/tests/support/interop-roundtrip.sh) exercises both editors, failed writes and upgrades on synthetic vaults. See [compatibility and recovery](../../README.md#vault-compatibility) before testing another producer.
+
+## Original selection criteria
+
+Sprint 1 (`vault-first-slice`) needed a Rust library that reads and writes KDBX 4.x without home-made crypto, under a licence compatible with an open-source app, and without silently dropping data KeePassXC wrote.
 
 ---
 
@@ -52,11 +64,11 @@ Fixture `fixtures/kdbx/interop-sample.kdbx` (KDBX 4.1, written by KeePassXC from
 
 ## Analysis
 
-`keepass` is the only candidate with KDBX 4 writing, a permissive licence and an established user base. Its one serious risk, silently dropping XML it doesn't model, can be detected before saving by round-tripping the untouched vault in memory, so the risk is containable without forking.
+The review selected `keepass` for KDBX 4 writing, its MIT licence and existing data model. The preservation check compares the untouched vault with an in-memory round trip to detect XML changes before editing. Its coverage depends on the comparisons and fixtures exercised.
 
 ---
 
-## Recommendations
+## Recommendation from the review
 
 Use **`keepass` 0.18.5** (MIT), pinned with `=0.18.5`, feature `save_kdbx4`, and gate every save behind OxideVault's preservation guard (`crates/oxidevault-core/src/guard.rs`).
 
@@ -72,5 +84,5 @@ Use **`keepass` 0.18.5** (MIT), pinned with `=0.18.5`, feature `save_kdbx4`, and
 
 ## Next Steps
 
-- Upstream: preserve unknown XML elements, and add a public history-trim API (blueprint open question 2).
+- Upstream: preserve unknown XML elements, and add a public history-trim API.
 - Re-run the guard against vaults from KeePassXC GUI with KDBX 4.0 (Argon2) and with custom icons, which the CLI can't produce.

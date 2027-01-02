@@ -1,5 +1,13 @@
 # Third-party attribution review
 
+## Packaging review for 1.0.0
+
+The [macOS bundler](../../scripts/mac-bundle.rs) stages `LICENSE` and `THIRD_PARTY_NOTICES.txt` in the release resources. The [desktop packager](../../scripts/package-desktop.rs) stages notices for portable downloads and Debian packages. The [release workflow](../../.github/workflows/publish-desktop.yml) checks package integrity. That check cannot determine whether the notices cover every distributed component.
+
+The [notices header](../../THIRD_PARTY_NOTICES.txt) lists Linux x86-64, while the [release](https://github.com/rixrix/oxidevault/releases/tag/v1.0.0) also ships Linux ARM64. Compare that target with the actual shipped components before claiming full coverage. Review the bundled extension dependencies and the Windows installer separately. Preserve the outstanding licence and provenance questions below until each has evidence.
+
+## Original review
+
 Reviewed 2026-12-05 against OxideVault v0.1.1 and its locked dependency graph. The review covers tracked source, documentation, comments, synthetic fixtures, visual assets and release archives.
 
 ## Findings
